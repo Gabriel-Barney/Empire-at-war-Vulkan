@@ -489,7 +489,7 @@ void test_panels() {
         plain.header = U"The Accuser";
         plain.icon = "i_button_vader.tga";
         plain.unit_class = U"Class: Fleet Commander";
-        plain.description = U"Imperial fleet commander. Commands enhanced Star Destroyer with improved weaponry.";
+        plain.description = U"Imperial fleet commander.\nCommands enhanced\nStar Destroyer.";  // short lines: the test font's boxes are wide
         EncyclopediaEntry full = plain;
         full.population = 4;
         full.abilities = {"i_button_vader.tga", "i_button_vader.tga"};

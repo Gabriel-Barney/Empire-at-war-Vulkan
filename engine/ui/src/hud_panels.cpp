@@ -50,7 +50,8 @@ HudTextStyle style_of(const CommandBarComponent* c, FontCache& fonts, const HudC
                       Rgba8 default_color, TextAlign default_align) {
     HudTextStyle st;
     const std::string face = c && !c->font_name.empty() ? c->font_name : std::string("Arial");
-    st.font = fonts.font(face, c && c->font_point_size > 0 ? c->font_point_size : default_pt, cv.font_height());
+    // Retail asks for bold on every command bar component font (0x349a20, 0x34a4b0, 0x351d50 [H], #1468).
+    st.font = fonts.font(face, c && c->font_point_size > 0 ? c->font_point_size : default_pt, cv.font_height(), 1.0f, true);
     st.color = c && c->has_text_color ? c->text_color : (c && c->has_color ? c->color : default_color);
     st.outline = c && c->text_outline;
     st.emboss = c && c->text_emboss;
@@ -227,7 +228,9 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     HudDrawList scratch;
     HudDrawList& dl = scratch;
     const float wrap = width - 2.0f * pad.x;
-    const TextBlock db = longform ? measure_text_block(fonts, cv, e.description, wrap, ts) : TextBlock{};
+    // 0x2df0c0 [H]: the text component's Size.x is the description's width in characters.
+    const std::u32string description = wrap_columns(e.description, txt && txt->has_size && txt->size.x > 0 ? static_cast<size_t>(txt->size.x) : 41);
+    const TextBlock db = longform ? measure_text_block(fonts, cv, description, 0.0f, ts) : TextBlock{};
     // HUD_GAPS §2.1 / QA U4: every text stays inside the box. The name wraps left of the cost; a row keeps its label on the
     // left and wraps its value in what is left of the width, right-aligned [port: the row grows by whole lines]. A lone
     // word wider than its column splits (wrap_text).
@@ -457,7 +460,7 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     y -= cells_h;
     if (longform) {
         y -= kEncDescGap;
-        add_text_block(dl, layer, HudList::Text, fonts, cv, e.description, {tl.x + pad.x, y}, wrap, ts);
+        add_text_block(dl, layer, HudList::Text, fonts, cv, description, {tl.x + pad.x, y}, 0.0f, ts);
         y -= db.height;
     }
     if (pips) {

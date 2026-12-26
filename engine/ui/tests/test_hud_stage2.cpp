@@ -894,6 +894,10 @@ void test_wrap() {
     CHECK2(wrap_text(fonts, f, U"aaa bbb ccc", 70) == (std::vector<std::u32string>{U"aaa bbb", U"ccc"}));
     CHECK2(wrap_text(fonts, f, U"aaa bbb ccc", 0) == (std::vector<std::u32string>{U"aaa bbb ccc"}));
     CHECK2(wrap_text(fonts, f, U"abcdefghij", 40) == (std::vector<std::u32string>{U"abcd", U"efgh", U"ij"}));
+    CHECK2(wrap_columns(U"aaa bbb ccc", 9) == U"aaa bbb\nccc" && wrap_columns(U"aaa bbb ccc", 8) == U"aaa\nbbb ccc");  // shorter than the limit
+    CHECK2(wrap_columns(U"aaa bbb", 8) == U"aaa bbb" && wrap_columns(U"abcdefgh", 4) == U"abc\ndef\ngh");
+    CHECK2(wrap_columns(U"ab cd\nef gh ij", 6) == U"ab cd\nef\ngh ij");  // a space on the limit breaks before its word, as retail
+    CHECK2(wrap_columns(U"A small escort of STATS =====================", 56) == U"A small escort of STATS =====================");
     CHECK2(wrap_text(fonts, f, U"ab\ncd ef", 1000) == (std::vector<std::u32string>{U"ab", U"cd ef"}));
     CHECK2(wrap_text(fonts, f, U"aa   bb", 30) == (std::vector<std::u32string>{U"aa", U"bb"}));
     const HudCanvas c800 = HudCanvas::make(800, 600), c1024 = HudCanvas::make(1024, 768);
@@ -3003,6 +3007,8 @@ void test_tactical_stage2() {
         CHECK2(units0 && units0->text == U"40%" && near2(units0->build_fill, 40.0f));
         CHECK2(units1 && units1->text.empty() && units1->build_fill == 100.0f);  // it waits: no dial over it
         CHECK2(upgrade && upgrade->text == U"10%");
+        const Rgba8 red = HudConstants{}.right_queue_tint;  // red and see-through, both queues
+        CHECK2(units0->tint == red && units1->tint == red && upgrade->tint == red);
         const Vec2f at = hud.layout().placement(static_cast<uint32_t>(t.find("tqueue05"))).center;
         float text_y = 1.0e9f;
         for (uint32_t layer = 0; layer < kHudLayers; ++layer)

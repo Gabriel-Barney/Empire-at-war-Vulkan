@@ -36,6 +36,7 @@ void TacticalHud::build_queue(const TacticalHudFrame& f) {
         ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(ci));
         r.hidden = false;
         r.icon_override = e.icon;
+        r.tint = constants_.right_queue_tint;  // both queues (0x31a940 [H])
         show_queue_progress(r, e, place == 0);
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
         const Vec2f size = buttons_.draw(dl_, *atlas_, fonts_, canvas_, static_cast<uint32_t>(ci), p.center, p.size,

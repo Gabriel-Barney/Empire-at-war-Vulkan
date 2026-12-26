@@ -423,6 +423,31 @@ std::vector<std::u32string> wrap_text(FontCache& fonts, int32_t font, std::u32st
     return lines;
 }
 
+std::u32string wrap_columns(std::u32string_view text, size_t limit) {
+    std::u32string out(text);
+    if (limit < 2) return out;
+    constexpr size_t npos = std::u32string::npos;
+    size_t start = 0, space = npos;
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (out[i] != U'\n' && i - start + 1 >= limit) {
+            if (space != npos) {
+                out[space] = U'\n';
+                start = space + 1;
+                space = npos;
+            } else {
+                out.insert(i, 1, U'\n');
+            }
+        }
+        if (out[i] == U'\n') {
+            start = i + 1;
+            space = npos;
+        } else if (out[i] == U' ') {
+            space = i;
+        }
+    }
+    return out;
+}
+
 float wrap_width_px(const HudCanvas& canvas, float max_text_width_units, float scale) {
     if (max_text_width_units <= 0.0f) return 0.0f;
     const float s = scale > 0.0f ? scale : 1.0f;
