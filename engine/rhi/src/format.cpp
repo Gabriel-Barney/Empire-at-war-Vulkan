@@ -109,14 +109,44 @@ VkComponentMapping component_mapping(Swizzle s) {
     return {I, I, I, I};
 }
 
-DepthBias depth_bias_from_d3d9(float d3d_bias, float d3d_slope_scale, Format depth_format) {
+DepthBiasUnit pick_depth_bias_unit(const VkPhysicalDeviceDepthBiasControlFeaturesEXT& features) {
+    DepthBiasUnit unit;
+    if (!features.depthBiasControl) return unit;
+    if (features.floatRepresentation) unit.representation = VK_DEPTH_BIAS_REPRESENTATION_FLOAT_EXT;
+    else if (features.leastRepresentableValueForceUnormRepresentation)
+        unit.representation = VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORCE_UNORM_EXT;
+    unit.exact = features.depthBiasExact == VK_TRUE;
+    return unit;
+}
+
+DepthBias depth_bias_from_d3d9(float d3d_bias, float d3d_slope_scale, Format depth_format, DepthBiasUnit unit) {
     float units = 16777216.0f;  // 2^24: D24 and float depth in [0.5, 1)
     if (depth_format == Format::D16) units = 65536.0f;
+    if (unit.representation == VK_DEPTH_BIAS_REPRESENTATION_FLOAT_EXT) units = 1.0f;
     DepthBias b;
     b.constant_factor = d3d_bias * units;
     b.slope_factor = d3d_slope_scale;
     b.clamp = 0.0f;
     return b;
+}
+
+void cmd_set_d3d9_depth_bias(const DeviceFns& fn, VkCommandBuffer cmd, float d3d_bias, float d3d_slope_scale, Format depth_format,
+                             DepthBiasUnit unit) {
+    if (!fn.vkCmdSetDepthBias2EXT) {
+        const DepthBias plain = depth_bias_from_d3d9(d3d_bias, d3d_slope_scale, depth_format);
+        fn.vkCmdSetDepthBias(cmd, plain.constant_factor, plain.clamp, plain.slope_factor);
+        return;
+    }
+    const DepthBias b = depth_bias_from_d3d9(d3d_bias, d3d_slope_scale, depth_format, unit);
+    auto ri = vk_struct<VkDepthBiasRepresentationInfoEXT>(VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT);
+    ri.depthBiasRepresentation = unit.representation;
+    ri.depthBiasExact = unit.exact ? VK_TRUE : VK_FALSE;
+    auto bi = vk_struct<VkDepthBiasInfoEXT>(VK_STRUCTURE_TYPE_DEPTH_BIAS_INFO_EXT);
+    bi.pNext = &ri;
+    bi.depthBiasConstantFactor = b.constant_factor;
+    bi.depthBiasClamp = b.clamp;
+    bi.depthBiasSlopeFactor = b.slope_factor;
+    fn.vkCmdSetDepthBias2EXT(cmd, &bi);
 }
 
 }  // namespace alamo::rhi

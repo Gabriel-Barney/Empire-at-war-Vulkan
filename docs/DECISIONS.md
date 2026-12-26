@@ -245,7 +245,8 @@ the game host; marked `[port: Gabriel]` in code.
   ticks and goes through the command stream (port event 63, subtype `kPortPauseSubtype` "PA"), so replays stay valid: a
   pause changes when ticks run, never what they compute.
 - **Camera FOV:** adjustable field of view for the galactic and the tactical camera, separate settings. Presentation
-  only, never read by the sim.
+  only, never read by the sim. A chosen tactical FOV also holds in the overview levels, and keyboard and edge
+  panning scales with it, so the view moves across the screen as fast as with the data's FOV (2026-12-25, #1816, #1817).
 - **Galactic map FOV zoom (2026-12-11, #1526):** rebindable **Galactic Map Zoom In** and **Galactic Map Zoom Out**
   actions in Camera Controls, defaulting to mouse wheel up and down, narrow and widen the galactic camera FOV within
   its existing `[15°, 60°]` range during play. When a wheel direction is bound to galactic map FOV zoom, it adjusts
@@ -1389,3 +1390,24 @@ Revenge fleet battle and two land battles (Ryzen 7 7800X3D, RX 9070 XT). The tab
   steps take 6 ms together, none above 1 ms, and the largest also run wide inside.
 - **The autosave at battle start and movie decoding stay on the main thread.** The save takes 13 ms in Forces of Corruption
   and 25 ms in Thrawn's Revenge, once, before the load screen. A movie frame takes 1.7 ms, 2.3 ms at worst.
+
+## Optional Vulkan extensions fall back
+
+Gabriel's issue #1945; the choices within it were taken in an unattended run (2026-12-25), pending Gabriel's review.
+
+An extension beyond Vulkan 1.3 is optional: the engine enables it when the device offers it and otherwise keeps the path it
+had. `ContextDesc::hidden_extensions` hides one so that a test can run the other path. Why: what drivers offer differs by
+vendor, and Vulkan 1.3 stays the minimum.
+
+- `VK_EXT_memory_budget`: `Context::memory_budget` gives use and budget per heap, start-up logs them for video memory, and
+  VMA sizes its blocks by them. A heap's size alone does not say how much of it other programs hold.
+- `VK_EXT_swapchain_maintenance1`, or its promoted `VK_KHR_` name (what AMD's 26.11.2 driver offers): each present signals a
+  fence, so replacing a swapchain waits for those (at most 1 s, then the old path) and destroys its semaphores. The 1.3.296 validation layer does not know the KHR
+  name, so with validation on a device that has only that one keeps the retirement path.
+- `VK_EXT_depth_bias_control`: a D3D9 depth bias means the same offset at every depth, on a driver with its float or forced
+  UNORM representation (exactly the D3D9 value where it also has `depthBiasExact`). Without it a D32F depth buffer gives the
+  full offset only from depth 0.5 on, and an eighth of it at 0.1 (measured on an RX 9070 XT, whose driver lacks the
+  extension; the path with it has not run on hardware yet).
+- Not adopted: `VK_KHR_present_id` and `VK_KHR_present_wait`. Their successors `VK_KHR_present_id2` and
+  `VK_KHR_present_wait2` already time presents, and nothing else needs to wait for one. Nor is the present mode switched
+  without a new swapchain: it changes only when the player changes the setting.

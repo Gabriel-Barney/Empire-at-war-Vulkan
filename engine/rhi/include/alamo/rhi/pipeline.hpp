@@ -56,7 +56,7 @@ struct RasterState {
     VkPolygonMode polygon = VK_POLYGON_MODE_FILL;
     VkCullModeFlags cull = VK_CULL_MODE_BACK_BIT;
     VkFrontFace front_face = VK_FRONT_FACE_CLOCKWISE;
-    bool depth_bias = false;  // values set with vkCmdSetDepthBias
+    bool depth_bias = false;  // values set with cmd_set_d3d9_depth_bias
     bool depth_clamp = false;
 };
 
