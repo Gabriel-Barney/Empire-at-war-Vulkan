@@ -776,6 +776,35 @@ ScriptStep step_ability_pick() {
             600};
 }
 
+namespace {
+// Holds the cursor on a HUD component until its info card has replaced the one before it, then takes a picture. The simulation
+// is held, so a queued item stays.
+ScriptStep step_card_over(std::string component, std::string file) {
+    struct State {
+        uint64_t shown = 0;
+        std::optional<std::chrono::steady_clock::time_point> since;
+    };
+    auto st = std::make_shared<State>();
+    return {"the info card over " + component, [st, component, file](AppProbe& a, ui::InputFrame& f) {
+                const int32_t ci = a.ui().components.find(component);
+                if (ci < 0) return false;
+                const ui::Vec2f at = a.ui().tactical_hud.layout().placement(static_cast<uint32_t>(ci)).center;
+                const ui::Vec2f px = a.ui().tactical_hud.canvas().canvas_to_pixel(at.x, at.y);
+                f.mouse_x = static_cast<int32_t>(px.x);
+                f.mouse_y = static_cast<int32_t>(px.y);
+                f.mouse_inside = true;
+                a.control().hold_sim = true;
+                const auto now = std::chrono::steady_clock::now();
+                if (!st->since) st->since = now, st->shown = a.encyclopedia_shown();
+                if (now - *st->since < std::chrono::seconds(3) || a.encyclopedia_shown() < st->shown + 30) return false;
+                a.control().hold_sim = false;
+                if (!a.options().png_dir.empty()) a.control().shot_path = a.options().png_dir + "/" + file;
+                return true;
+            },
+            20000};
+}
+}  // namespace
+
 void add_builder_row_steps(std::vector<ScriptStep>& s, uint32_t options) {
     struct State {
         std::set<objects::ObjectId> tried;
@@ -825,22 +854,8 @@ void add_builder_row_steps(std::vector<ScriptStep>& s, uint32_t options) {
         }
         return true;
     }, 600));
-    // The cursor stays on the option: its info card, and the queue, in the picture.
-    auto shown = std::make_shared<uint64_t>(0);
-    s.push_back({"the option's info card", [shown](AppProbe& a, ui::InputFrame& f) {
-                     const int32_t option = a.ui().components.find("s_select_00");
-                     if (option < 0) return false;
-                     const ui::Vec2f at = a.ui().tactical_hud.layout().placement(static_cast<uint32_t>(option)).center;
-                     const ui::Vec2f px = a.ui().tactical_hud.canvas().canvas_to_pixel(at.x, at.y);
-                     f.mouse_x = static_cast<int32_t>(px.x);
-                     f.mouse_y = static_cast<int32_t>(px.y);
-                     f.mouse_inside = true;
-                     if (*shown == 0) *shown = a.encyclopedia_shown() + 1;
-                     if (a.encyclopedia_shown() < *shown + 30) return false;  // past the fade
-                     if (!a.options().png_dir.empty()) a.control().shot_path = a.options().png_dir + "/game_builder_card.png";
-                     return true;
-                 },
-                 1200});
+    s.push_back(step_card_over("s_select_00", "game_builder_card.png"));
+    s.push_back(step_card_over("tqueue05", "game_builder_queue_card.png"));
 }
 
 }  // namespace alamo_game_app::script
