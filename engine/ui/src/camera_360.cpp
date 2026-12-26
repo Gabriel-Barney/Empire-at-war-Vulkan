@@ -320,6 +320,16 @@ bool TacticalCameraController::anchor_move_clipped(float dx, float dy, float asp
     return std::fabs((look_.x - before.x) - dx) > 0.5f || std::fabs((look_.y - before.y) - dy) > 0.5f;
 }
 
+float TacticalCameraController::clear_distance_360(Vec3 look, Vec3 arm, float distance, bool& needs_lift) const {
+    if (!over_hills_360()) {
+        const float d_min = std::max({c_.near_clip * 2.0f, c_.min_height_above_terrain + 1.0f, std::min(c_.distance_min * 0.25f, 30.0f)});
+        return spring_arm_clear_dist(height_, look, arm, distance, d_min, c_.min_height_above_terrain, needs_lift);
+    }
+    const Vec3 eye = look + arm * distance;
+    needs_lift = eye.z < height_(eye.x, eye.y) + c_.min_height_above_terrain;
+    return distance;
+}
+
 void TacticalCameraController::step_360(float dt) {
     time_ += static_cast<double>(dt);
     const float dist_st = c_.distance_smooth_time > 0.0f ? c_.distance_smooth_time : 0.12f;
@@ -419,12 +429,11 @@ void TacticalCameraController::step_360(float dt) {
     // Land spring-arm smooth recovery when clearance returns
     if (land_ && height_) {
         const float d_req = dist_.value;
-        const float d_min = std::max({c_.near_clip * 2.0f, c_.min_height_above_terrain + 1.0f, std::min(c_.distance_min * 0.25f, 30.0f)});
         const Vec3 arm = q_forward(q_) * -1.0f;
         bool needs_lift = false;
         // [port: Gabriel] land keeps full yaw and roll; only the arm shortens to stay clear of the terrain
         // (docs/DECISIONS.md "Tactical camera v1 scope", its Land roll row).
-        const float target_arm = spring_arm_clear_dist(height_, look_, arm, d_req, d_min, c_.min_height_above_terrain, needs_lift);
+        const float target_arm = clear_distance_360(look_, arm, d_req, needs_lift);
         if (!spring_arm_active_) {
             spring_arm_dist_ = std::min(d_req, target_arm);
             if (target_arm < d_req - 0.5f) spring_arm_active_ = true;
@@ -653,12 +662,14 @@ CameraParams TacticalCameraController::params_360(float aspect) const {
     // Land spring-arm terrain clearance: keep pivot grounded, shorten arm to nearest clear point,
     // and if even minimum arm intersects terrain, lift arm direction toward +Z to a clear pose.
     if (land_ && height_) {
-        const float d_min = std::max({c_.near_clip * 2.0f, c_.min_height_above_terrain + 1.0f, std::min(c_.distance_min * 0.25f, 30.0f)});
         const float d_cap = spring_arm_active_ ? std::min(eff_dist, spring_arm_dist_) : eff_dist;
         const Vec3 arm = fwd * -1.0f;
         bool needs_lift = false;
-        eff_dist = spring_arm_clear_dist(height_, look, arm, d_cap, d_min, c_.min_height_above_terrain, needs_lift);
-        if (needs_lift) {
+        eff_dist = clear_distance_360(look, arm, d_cap, needs_lift);
+        if (needs_lift && over_hills_360()) {  // a hill higher than the eye: the whole view rises by what is missing
+            const Vec3 eye = look + arm * eff_dist;
+            look.z += height_(eye.x, eye.y) + c_.min_height_above_terrain - eye.z;
+        } else if (needs_lift) {
             // Even minimum arm intersects terrain (or shallow eye below clearance): lift displayed arm toward +Z keeping pivot grounded
             auto clear_at = [&](float alpha, Vec3& out_arm) {
                 Vec3 cand{arm.x * (1.0f - alpha), arm.y * (1.0f - alpha), arm.z * (1.0f - alpha) + alpha};
@@ -788,10 +799,9 @@ void TacticalCameraController::rotate_360(float dyaw, float dpitch) {
         // 40-95 degrees (and the drag direction reversed) when the orbit came out on the other side. A pose that is
         // already buried may still pitch (out of it).
         if (land_ && height_) {
-            const float d_min = std::max({c_.near_clip * 2.0f, c_.min_height_above_terrain + 1.0f, std::min(c_.distance_min * 0.25f, 30.0f)});
             auto buried = [&](const CameraQuat& q) {
                 bool lift = false;
-                (void)spring_arm_clear_dist(height_, look_, q_forward(q_norm(q)) * -1.0f, dist_.value, d_min, c_.min_height_above_terrain, lift);
+                (void)clear_distance_360(look_, q_forward(q_norm(q)) * -1.0f, dist_.value, lift);
                 return lift;
             };
             if (buried(dst) && !buried(before)) dst = before;

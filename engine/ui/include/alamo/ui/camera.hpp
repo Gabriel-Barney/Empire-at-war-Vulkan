@@ -439,6 +439,10 @@ private:
     void roll_360(float droll);
     void zoom_360(float notches);
     void bound_delta_360(Vec3 look, float aspect, float& dx, float& dy) const;
+    // The camera distance along `arm` that keeps the eye clear of the ground: the land spring arm. #2171: an overview and
+    // the way back from it keep the full distance over hills; needs_lift when the eye itself is not clear.
+    float clear_distance_360(Vec3 look, Vec3 arm, float distance, bool& needs_lift) const;
+    bool over_hills_360() const { return ov_level_ > 0 || overview_jump_; }
     float pitch_deg_360() const;
     float yaw_deg_360() const;
     float roll_deg_360() const;
