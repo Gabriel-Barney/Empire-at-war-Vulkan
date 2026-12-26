@@ -35,9 +35,9 @@
 //
 // WRITE-BACK (BT §3, §4.1): destroyed objects killed; a non-Is_Playable loser is wiped from the galaxy;
 // retreat player R from the victory type; starbases kept / downgraded / destroyed; a winning attacker
-// clears the planet's land / orbital queue and (land) lands its survivors; fleets of R (or of the loser
-// when R = -1) retreat (destination finders TACTICAL_GAPS 4.5); surface units of R go up into a fleet and leave
-// unless R controls the orbit; a super weapon the winner cannot kill makes the winner R (TACTICAL_GAPS 4.8); other queued conflicts whose defender lost get the winner as defender; story events
+// clears the planet's land / orbital queue and (land) lands its survivors; space: the fleets of R (or of
+// the loser when R = -1) retreat (destination finders TACTICAL_GAPS 4.5); land: the troops of R on the ground go up into a
+// new fleet and leave unless R controls the orbit (docs/re/CHANGE_OWNER_EVACUATION.md); a super weapon the winner cannot kill makes the winner R (TACTICAL_GAPS 4.8); other queued conflicts whose defender lost get the winner as defender; story events
 // BattleWon / BattleLost / BattleRetreat go to the galactic event stream.
 //
 // DETERMINISM: vectors only, list orders as documented; the only randomness is auto_resolve's survival
@@ -142,6 +142,7 @@ struct BattleResult {
     // companies that came out with members lost - (galactic object, the surviving member types)
     std::vector<std::pair<ObjectHandle, std::vector<uint32_t>>> survivors;
     bool starbase_destroyed = false;
+    std::vector<ObjectHandle> landed;  // land: the companies in orbit that came down to fight (0x2bc6a0, 0x2b5fe0)
 };
 
 struct ConflictLogEntry {
@@ -405,7 +406,7 @@ private:
     // write-back
     PlanetIndex nearest_planet(PlanetIndex from, PlanetIndex exclude, int32_t filter, int32_t player) const;
     void retreat_fleets(int32_t player, PlanetIndex planet);
-    void retreat_ground(int32_t player, PlanetIndex planet);
+    void retreat_ground(int32_t player, PlanetIndex planet, const std::vector<ObjectHandle>& units);
     void wipe_player(int32_t player);
     void land_survivors(int32_t attacker, PlanetIndex planet, const std::vector<ObjectHandle>& units);
     void post_results(const ConflictInfo& head, int32_t winner, int32_t loser, int32_t retreat, uint8_t victory);
