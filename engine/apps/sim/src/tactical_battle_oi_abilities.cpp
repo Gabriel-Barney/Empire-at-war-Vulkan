@@ -393,6 +393,7 @@ void TacticalBattle::script_add_types(std::span<const uint32_t> add) {
     if (tables_state_.types_used.size() == before) return;
     tables_extend();
     oi_add_ability_types();  // the new types' DEPLOY_TROOPERS / special spawn / Destruction_Survivors types
+    hg_add_script_types(before);
 }
 
 objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const objects::SpawnParams& p, bool find_space) {

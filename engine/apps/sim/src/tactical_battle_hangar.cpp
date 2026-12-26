@@ -291,56 +291,69 @@ bool TacticalBattle::hg_is_spawner(uint32_t type) const {
            types.has_behavior(static_cast<objects::TypeIndex>(type), objects::BehaviorSet::Union, spawn_squadron_behavior());
 }
 
+void TacticalBattle::hg_use_type(std::vector<uint32_t>& used, objects::TypeIndex t) const {
+    if (t == objects::kNone || t >= catalog_->types().size()) return;
+    const auto ut = static_cast<uint32_t>(t);
+    if (std::find(used.begin(), used.end(), ut) == used.end()) used.push_back(ut);
+}
+
+// A launchable / buildable type with its Squadron_Units / Company_Units members and team types.
+void TacticalBattle::hg_use_spawnable(std::vector<uint32_t>& used, objects::TypeIndex t) const {
+    if (t == objects::kNone) return;
+    const auto x = static_cast<int32_t>(t);
+    hg_use_type(used, t);
+    const auto use_members = [&](const std::vector<int32_t>& members) {
+        for (const int32_t m : members) hg_use_type(used, static_cast<objects::TypeIndex>(m));
+        uint32_t ot = 0xFFFFFFFFu, bt = 0xFFFFFFFFu, squad = 0;
+        if (bt_team(static_cast<uint32_t>(x), static_cast<uint32_t>(members.front()), ot, bt, squad)) {
+            hg_use_type(used, static_cast<objects::TypeIndex>(ot));
+            hg_use_type(used, static_cast<objects::TypeIndex>(bt));
+        }
+    };
+    std::vector<int32_t> members, squadron;
+    if (oi_company_members(x, members) && !members.empty()) use_members(members);
+    // #327 t05: a space hangar launches a type with Squadron_Units as that squadron, Company_Units or not.
+    if (space_ && BattleHangarWorks::squadron_members(catalog_->types(), x, squadron) && squadron != members) use_members(squadron);
+}
+
+// What `type` can bring into the battle: its tactical production list (every faction row; _Multiplayer in a skirmish,
+// _Campaign otherwise, #660), its spawn lists (every tech slot) and the next level of a station.
+void TacticalBattle::hg_use_reachable(std::vector<uint32_t>& used, uint32_t type) const {
+    const objects::GameObjectTypes& types = catalog_->types();
+    const auto ti = static_cast<objects::TypeIndex>(type);
+    for (const std::string_view tok : types.get(ti, buildable_list_tag())) hg_use_spawnable(used, types.resolve_name(hg_trim(tok)));
+    if (hg_is_spawner(type))
+        for (const auto* slots : {kStartingTech, kReserveTech})
+            for (uint32_t k = 0; k < th::kTechSlots; ++k) {
+                const th::SpawnList list = th::parse_spawn_list(types.get(ti, *slots[k]), [&types](std::string_view n) {
+                    const objects::TypeIndex x = types.resolve_name(n);
+                    return x == objects::kNone ? -1 : static_cast<int32_t>(x);
+                });
+                for (const th::SpawnEntry& e : list)
+                    if (e.type >= 0) hg_use_spawnable(used, static_cast<objects::TypeIndex>(e.type));
+            }
+    const std::string_view next = hg_trim(types.get(ti, objects::tags::Next_Level_Base));
+    if (!next.empty()) hg_use_type(used, types.resolve_name(next));
+}
+
+void TacticalBattle::hg_add_script_types(size_t first) {
+    std::vector<uint32_t>& used = tables_state_.types_used;
+    const size_t before = used.size();
+    for (size_t i = first; i < used.size(); ++i) hg_use_reachable(used, used[i]);
+    if (used.size() != before) tables_extend();
+    // In types_used order, so a load, which adds the saved types at once, gives every hangar the same index.
+    if (hangars_)
+        for (th::HangarDesc& d : hg_describe(first)) hangars_->add_desc(std::move(d));
+}
+
 void TacticalBattle::hg_add_types() {
     // The types a spawner can launch (every tech slot), their Squadron_Units / Company_Units members and team types, and
     // the station chain (Next_Level_Base) join the battle tables before combat exists. Transitive, at most three rebuilds.
     if (!tables_state_.data) return;
-    const objects::GameObjectTypes& types = catalog_->types();
     // One pass over `used` (snapshot at its start), appending what it reaches. Reads only the const type data.
     const auto grow = [&](std::vector<uint32_t>& used) {
-        auto use = [&](objects::TypeIndex t) {
-            if (t == objects::kNone || t >= types.size()) return;
-            const auto ut = static_cast<uint32_t>(t);
-            if (std::find(used.begin(), used.end(), ut) == used.end()) used.push_back(ut);
-        };
-        // A launchable / buildable type with its Squadron_Units / Company_Units members and team types.
-        auto use_members = [&](int32_t x, const std::vector<int32_t>& members) {
-            for (const int32_t m : members) use(static_cast<objects::TypeIndex>(m));
-            uint32_t ot = 0xFFFFFFFFu, bt = 0xFFFFFFFFu, squad = 0;
-            if (bt_team(static_cast<uint32_t>(x), static_cast<uint32_t>(members.front()), ot, bt, squad)) {
-                use(static_cast<objects::TypeIndex>(ot));
-                use(static_cast<objects::TypeIndex>(bt));
-            }
-        };
-        auto use_spawnable = [&](int32_t x) {
-            if (x < 0) return;
-            use(static_cast<objects::TypeIndex>(x));
-            std::vector<int32_t> members, squadron;
-            if (oi_company_members(x, members) && !members.empty()) use_members(x, members);
-            // #327 t05: a space hangar launches a type with Squadron_Units as that squadron, Company_Units or not.
-            if (space_ && BattleHangarWorks::squadron_members(types, x, squadron) && squadron != members) use_members(x, squadron);
-        };
         const std::vector<uint32_t> now = used;
-        for (const uint32_t t : now) {
-            const auto ti = static_cast<objects::TypeIndex>(t);
-            // The tactical production lists (every faction row; _Multiplayer in a skirmish, _Campaign otherwise, #660)
-            // join the tables.
-            for (const std::string_view tok : types.get(ti, buildable_list_tag())) {
-                const objects::TypeIndex x = types.resolve_name(hg_trim(tok));
-                if (x != objects::kNone) use_spawnable(static_cast<int32_t>(x));
-            }
-            if (hg_is_spawner(t))
-                for (const auto* slots : {kStartingTech, kReserveTech})
-                    for (uint32_t k = 0; k < th::kTechSlots; ++k) {
-                        const th::SpawnList list = th::parse_spawn_list(types.get(ti, *slots[k]), [&types](std::string_view n) {
-                            const objects::TypeIndex x = types.resolve_name(n);
-                            return x == objects::kNone ? -1 : static_cast<int32_t>(x);
-                        });
-                        for (const th::SpawnEntry& e : list) use_spawnable(e.type);
-                    }
-            const std::string_view next = hg_trim(types.get(ti, objects::tags::Next_Level_Base));
-            if (!next.empty()) use(types.resolve_name(next));
-        }
+        for (const uint32_t t : now) hg_use_reachable(used, t);
     };
     // #109: the passes below find a station chain one level per pass (Next_Level_Base), and each extend would load only
     // that level's models. The same passes on a copy give every type they will add, whose models load in one parallel
@@ -363,18 +376,16 @@ void TacticalBattle::hg_add_types() {
     }
 }
 
-void TacticalBattle::hg_setup(TacticalMode& mode) {
-    hangar_runtime_.hg_mode = &mode;  // the HOLSTER_WEAPON attach of map-load objects runs before l1_setup
+std::vector<th::HangarDesc> TacticalBattle::hg_describe(size_t first) {
     const objects::GameObjectTypes& types = catalog_->types();
-    engine_loops_.set_space_idle_movement_speed(catalog_->space_idle_movement_speed());
-    hg_.tech_bonus.assign(bt_.player_count(), 0);
     std::vector<th::HangarDesc> descs;
-    hangar_runtime_.hangar_desc.assign(types.size(), -1);
+    const size_t have = hangar_runtime_.hg_land_bones.size();
     auto resolve = [&types](std::string_view n) {
         const objects::TypeIndex x = types.resolve_name(n);
         return x == objects::kNone ? -1 : static_cast<int32_t>(x);
     };
-    for (const uint32_t t : tables_state_.types_used) {
+    for (size_t i = first; i < tables_state_.types_used.size(); ++i) {
+        const uint32_t t = tables_state_.types_used[i];
         if (!hg_is_spawner(t) || hangar_runtime_.hangar_desc[t] >= 0) continue;
         const auto ti = static_cast<objects::TypeIndex>(t);
         th::HangarDesc d;
@@ -402,9 +413,19 @@ void TacticalBattle::hg_setup(TacticalMode& mode) {
         d.default_flyout = mv::unit_desc_from_type(types, t).radius;
         d.garrison_on_load = types.get(ti, objects::tags::Spawn_Garrison_On_Load);
         hangar_runtime_.hg_land_bones.push_back(std::move(bones));
-        hangar_runtime_.hangar_desc[t] = static_cast<int32_t>(descs.size());
+        hangar_runtime_.hangar_desc[t] = static_cast<int32_t>(have + descs.size());
         descs.push_back(std::move(d));
     }
+    return descs;
+}
+
+void TacticalBattle::hg_setup(TacticalMode& mode) {
+    hangar_runtime_.hg_mode = &mode;  // the HOLSTER_WEAPON attach of map-load objects runs before l1_setup
+    const objects::GameObjectTypes& types = catalog_->types();
+    engine_loops_.set_space_idle_movement_speed(catalog_->space_idle_movement_speed());
+    hg_.tech_bonus.assign(bt_.player_count(), 0);
+    hangar_runtime_.hangar_desc.assign(types.size(), -1);
+    std::vector<th::HangarDesc> descs = hg_describe(0);
     th::HangarConfig hc;
     hc.skirmish = cfg_.skirmish;
     hc.land = !space_;  // r3g t03

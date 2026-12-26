@@ -185,6 +185,8 @@ public:
     void set_abilities(const abilities::AbilitySystem* a) { abilities_ = a; }
     const HangarConfig& config() const { return cfg_; }
     const HangarDesc& desc(uint32_t i) const { return descs_[i]; }
+    // A spawner type that a script brings into a running battle; its index is the next one.
+    void add_desc(HangarDesc d) { descs_.push_back(std::move(d)); }
 
     // A spawner object was created. `due` (when set, e.g. from ObjectStore's SPAWN_SQUADRON attach draw, #414) sets the
     // first-due frame directly without drawing; otherwise `rng` (synced) makes the first-due draw Get_Int(0, interval - 1)

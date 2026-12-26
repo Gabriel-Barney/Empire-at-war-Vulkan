@@ -65,6 +65,13 @@
     // --- hangars / station upgrade / engine loops (tactical_battle_hangar.cpp) ---
     bool hg_is_spawner(uint32_t type) const;
     void hg_add_types();                         // setup(): spawn lists, members, team types, Next_Level_Base -> tables
+    // #1841, #2017: a builder or carrier that a script creates mid-battle (types_used from `first`) brings what it can
+    // build or launch, and its hangar, with it.
+    void hg_add_script_types(size_t first);
+    std::vector<::alamo::tactical::hangar::HangarDesc> hg_describe(size_t first);  // the hangars of types_used from `first`
+    void hg_use_type(std::vector<uint32_t>& used, objects::TypeIndex t) const;
+    void hg_use_spawnable(std::vector<uint32_t>& used, objects::TypeIndex t) const;
+    void hg_use_reachable(std::vector<uint32_t>& used, uint32_t type) const;
     void ga_add_types();                         // galab: the planet-bonus upgrade types (set_galactic_upgrades) -> tables
     void ga_spawn_upgrades(TacticalMode& mode);  // galab: after the start forces (0x2afc10 per battle player)
     void bt_sky_domes(TacticalMode& mode);       // storyb t16 (STORYB_T16_SKY_DOME): the environment's sky dome objects
