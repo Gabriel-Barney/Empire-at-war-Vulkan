@@ -29,8 +29,8 @@ CombatSystem::TurretTurn CombatSystem::turret_turn_of(const Unit& u) const {
 Vec3 CombatSystem::undo_turret(const Unit& u, const HardpointDesc& hd, TurretTurn turn, Vec3 p) const {
     if (!hd.on_unit_turret || (turn.sin == 0.0f && turn.cos == 1.0f)) return p;
     const UnitDesc& ud = desc_of(u);
-    const Vec3 o = local_to_world(u, ud.turret_pivot);
-    const Vec3 k = local_to_world(u, ud.turret_axis) - u.pos;
+    const Vec3 o = local_to_world(u, ud.turret_mount.pivot);
+    const Vec3 k = local_to_world(u, ud.turret_mount.axis) - u.pos;
     const Vec3 v = p - o;
     const Vec3 across{k.y * v.z - k.z * v.y, k.z * v.x - k.x * v.z, k.x * v.y - k.y * v.x};
     return o + v * turn.cos - across * turn.sin + k * (dot(k, v) * (1.0f - turn.cos));

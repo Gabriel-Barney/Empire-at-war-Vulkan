@@ -2401,7 +2401,7 @@ void test_cone_turns_with_unit_turret() {
         a.tactical_health = 100.0f;
         a.max_attack_distance = 500.0f;
         a.hardpoints = {0};
-        a.turret_pivot = pivot;
+        a.turret_mount.pivot = pivot;
         const uint32_t ad = push_unit(w.data, a);
         UnitDesc t;
         t.tactical_health = 1000.0f;

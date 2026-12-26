@@ -4091,8 +4091,8 @@ void test_turret_bone_tables() {
     CHECK(hull.has_fire_frame && !hull.on_unit_turret);
     CHECK(turret.has_fire_frame && turret.on_unit_turret);
     CHECK(turret.bone_a.x == 60.0f && turret.bone_a.z == 20.0f);
-    CHECK(unit.turret_pivot.x == 40.0f && unit.turret_pivot.y == 0.0f && unit.turret_pivot.z == 20.0f);
-    CHECK(unit.turret_axis.x == 0.0f && unit.turret_axis.y == 0.0f && unit.turret_axis.z == 1.0f);
+    CHECK(unit.turret_mount.pivot.x == 40.0f && unit.turret_mount.pivot.y == 0.0f && unit.turret_mount.pivot.z == 20.0f);
+    CHECK(unit.turret_mount.axis.x == 0.0f && unit.turret_mount.axis.y == 0.0f && unit.turret_mount.axis.z == 1.0f);
 }
 
 void test_remote_bomb_marker() {

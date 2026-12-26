@@ -368,7 +368,7 @@ private:
         // s78f t04 (LOB_SOLVER §3.6 "Charge-up aim"): the lobbing TURRET's current elevation / yaw (TD +0x4c / +0x50,
         // degrees, relative to the body; spawned at Turret_Rest_Angle, holds the last aim). Saved; hashed in
         // hash_extended for LOBBING_SUPERWEAPON units with a TURRET.
-        float lob_tpitch = 0.0f, lob_tyaw = 0.0f;
+        TurretAngles lob_turret;
         // s78f t03 (TACTICAL_COMBAT §3.1.1 "Targeting states"): TD +0x18 and the target it was computed for (another
         // current target reads as state 1, Set_Target's write). Saved; hashed in hash_extended when non-zero.
         uint8_t tstate = 0;

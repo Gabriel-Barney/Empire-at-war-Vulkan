@@ -1022,17 +1022,17 @@ bool CombatSystem::lob_turret_aim(Unit& u) {
     if (!ud.turret_xy_only && abs_f(pitch) > elev) return false;
     const float sp = ud.turret_rotate_speed;
     if (!(sp > 0.0f)) {
-        u.lob_tpitch = pitch;
-        u.lob_tyaw = yaw;
+        u.lob_turret.pitch = pitch;
+        u.lob_turret.yaw = yaw;
     } else {
-        const float de = pitch - u.lob_tpitch;
-        u.lob_tpitch = abs_f(de) <= sp ? pitch : u.lob_tpitch + (de > 0.0f ? sp : -sp);
-        const float dyaw = wrap_deg(yaw - u.lob_tyaw);
-        const float ny = wrap_deg(abs_f(dyaw) <= sp ? yaw : u.lob_tyaw + (dyaw > 0.0f ? sp : -sp));
-        u.lob_tyaw = std::clamp(ny, -ud.turret_extent, ud.turret_extent);
+        const float de = pitch - u.lob_turret.pitch;
+        u.lob_turret.pitch = abs_f(de) <= sp ? pitch : u.lob_turret.pitch + (de > 0.0f ? sp : -sp);
+        const float dyaw = wrap_deg(yaw - u.lob_turret.yaw);
+        const float ny = wrap_deg(abs_f(dyaw) <= sp ? yaw : u.lob_turret.yaw + (dyaw > 0.0f ? sp : -sp));
+        u.lob_turret.yaw = std::clamp(ny, -ud.turret_extent, ud.turret_extent);
     }
     const auto w = [](float v) { return v < 0.0f ? v + 360.0f : v; };
-    return abs_f(w(u.lob_tpitch) - w(pitch)) <= 0.0001f && abs_f(w(u.lob_tyaw) - w(yaw)) <= 0.0001f;
+    return abs_f(w(u.lob_turret.pitch) - w(pitch)) <= 0.0001f && abs_f(w(u.lob_turret.yaw) - w(yaw)) <= 0.0001f;
 }
 
 void CombatSystem::turret_frame(const Unit& u, const HardpointDesc& hd, Vec3& o, Vec3& x, Vec3& y, Vec3& z) const {
@@ -1073,7 +1073,7 @@ void CombatSystem::turret_slew(const Unit& u, Hardpoint& h, ObjectId& main_cache
     // test (vanilla: HP_Underworld_L3_Station_Main_Cannon). A target's position in the turret frame gives yaw (+ 90:
     // the frame's centre is -y) and pitch, each clamped to its extent when that is in (0, 180), plus the rest angles.
     const HardpointDesc& hd = data_->hardpoints[h.desc];
-    float pitch = hd.turret_rest_pitch, yaw = hd.turret_rest_yaw;
+    float pitch = hd.turret_rest.pitch, yaw = hd.turret_rest.yaw;
     const Unit* t = nullptr;
     const Unit* main = unit(h.target);
     if (hd.manual_target) {
@@ -1101,8 +1101,8 @@ void CombatSystem::turret_slew(const Unit& u, Hardpoint& h, ObjectId& main_cache
         const float ye = hd.turret_rotate_extent, pe = hd.turret_elevate_extent;
         if (ye > 0.0f && ye < 180.0f) ty = std::clamp(ty, -ye, ye);
         if (pe > 0.0f && pe < 180.0f) tp = std::clamp(tp, -pe, pe);
-        yaw = wrap_deg(ty + hd.turret_rest_yaw);
-        pitch = wrap_deg(tp + hd.turret_rest_pitch);
+        yaw = wrap_deg(ty + hd.turret_rest.yaw);
+        pitch = wrap_deg(tp + hd.turret_rest.pitch);
         h.aim_pitch = pitch;
         h.aim_yaw = yaw;
     } else if (hd.manual_target) {

@@ -465,8 +465,8 @@ int32_t BattleCatalog::hardpoint(std::string_view name, BuildState& s) const {
             if (comma == std::string_view::npos) break;
             v.remove_prefix(comma + 1);
         }
-        h.turret_rest_pitch = rest[1];
-        h.turret_rest_yaw = rest[2];
+        h.turret_rest.pitch = rest[1];
+        h.turret_rest.yaw = rest[2];
     }
     const std::string_view proj = tag("FIRE_PROJECTILE_TYPE");
     if (!proj.empty()) {
@@ -717,24 +717,11 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
             u.deployed_turret_elevate_extent = ty.get(t, objects::tags::Deployed_Turret_Elevate_Extent_Degrees);
         u.turret_xy_only = ty.get(t, objects::tags::Turret_XY_Only);
         const std::array<float, 4> r = ty.get(t, objects::tags::Turret_Rest_Angle);
-        u.turret_rest_pitch = r[1];
-        u.turret_rest_yaw = r[2];
+        u.turret_rest.pitch = r[1];
+        u.turret_rest.yaw = r[2];
     }
     if (s.model_mode >= 0) (void)target_bones(t, s.model_mode == 1, u.target_bones);
-    if (const ModelInfo* m = s.model_mode >= 0 ? model_info(t, s.model_mode == 1, false) : nullptr)
-        if (const int32_t b = m->find(ty.get(t, objects::tags::Turret_Bone_Name)); b >= 0) {
-            // ALO model space (nose -Y, left +X, up +Z) -> the combat unit-local frame, as target_bones.
-            float scale = types_->columns().scale_factor[t];
-            if (!(scale > 0.0f)) scale = 1.0f;
-            const auto& p = m->bone_pos[static_cast<size_t>(b)];
-            const auto& r = m->bone_rot[static_cast<size_t>(b)];
-            u.turret_pivot = tactical::Vec3{-p[1] * scale, p[0] * scale, p[2] * scale};
-            const float l2 = r[2] * r[2] + r[5] * r[5] + r[8] * r[8];
-            if (l2 > 1e-12f) {
-                const float inv = 1.0f / dmath::sqrt(l2);
-                u.turret_axis = tactical::Vec3{-r[5] * inv, r[2] * inv, r[8] * inv};
-            }
-        }
+    if (s.model_mode >= 0) (void)turret_mount(t, s.model_mode == 1, u.turret_mount);
     u.transport_landing = ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::TransportLanding);
     // S8 t10 (LOB_SOLVER §5.1): Num_Garrison_Guns and the gun-bone table (battle host with model data only); the model ALT
     // comes from Land_Damage_Thresholds / _Alternates (TACTICAL_GAPS §6.3).
@@ -1371,19 +1358,6 @@ const tactical::movement::AvoidModel* BattleCatalog::avoid_model(uint32_t type, 
 #else
     (void)type, (void)space; return nullptr;
 #endif
-}
-
-int32_t BattleCatalog::ModelInfo::find(std::string_view bone) const {
-    const std::string_view key = ascii_trim(bone);
-    for (size_t i = 0; i < bones.size(); ++i)
-        if (ascii_iequals(bones[i], key)) return static_cast<int32_t>(i);
-    return -1;
-}
-
-bool BattleCatalog::ModelInfo::carries(int32_t root, int32_t bone) const {
-    if (root < 0) return false;
-    while (bone > root) bone = bone_parent[static_cast<size_t>(bone)];  // a parent comes before its children
-    return bone == root;
 }
 
 const BattleCatalog::ModelInfo* BattleCatalog::model_info(uint32_t type, bool space, bool fallback) const {
