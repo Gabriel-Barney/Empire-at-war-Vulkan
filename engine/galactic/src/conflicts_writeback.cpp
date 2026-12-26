@@ -96,15 +96,13 @@ void ConflictManager::retreat_fleets(int32_t player, PlanetIndex planet) {
     }
 }
 
-void ConflictManager::retreat_ground(int32_t player, PlanetIndex planet) {
-    const std::vector<ObjectHandle> units = surface_units(planet, player);
-    if (units.empty()) return;
-    sim_->launch_units(player, planet, units);  // up into orbit (transports)
+void ConflictManager::retreat_ground(int32_t player, PlanetIndex planet, const std::vector<ObjectHandle>& units) {
+    const uint32_t f = sim_->lift_into_new_fleet(player, planet, units);  // up into orbit (transports)
+    if (f == kNoFleet) return;
     const PlanetIndex dest = retreat_destination_ground(player, planet);
     if (dest == kInvalidPlanet || dest == planet) return;  // the player controls the orbit: the units stay up there
-    const uint32_t f = sim_->fleet_containing(units.front());
-    if (f != kNoFleet && !sim_->fleets()[f].moving && sim_->move_fleet(player, f, dest) == RejectReason::None)
-        for (const ObjectHandle u : units) sim_->notify_retreat(u);  // 0x2ba850: signal 0x1b on each unit
+    if (sim_->move_fleet(player, f, dest) == RejectReason::None)
+        for (const ObjectHandle u : sim_->fleets()[f].contents) sim_->notify_retreat(u);  // 0x2ba850: signal 0x1b on each unit
 }
 
 void ConflictManager::wipe_player(int32_t player) {

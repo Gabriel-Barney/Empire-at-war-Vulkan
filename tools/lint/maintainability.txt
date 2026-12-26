@@ -2,16 +2,16 @@
 includers game_app.hpp 19
 includers tactical_battle.hpp 11
 lines engine/apps/headless/main.cpp 1506 # The command parser and mode dispatch share the private headless options.
-lines engine/apps/headless/skirmish_run.cpp 1587 # The skirmish runner owns the fixture through the final AI outcome checks.
-lines engine/apps/sim/src/battle_catalog.cpp 1648 # Table construction and model lookups share the private battle build state.
+lines engine/apps/headless/skirmish_run.cpp 1583 # The skirmish runner owns the fixture through the final AI outcome checks.
+lines engine/apps/sim/src/battle_catalog.cpp 1642 # Table construction and model lookups share the private battle build state.
 lines engine/apps/sim/src/campaign_battles.cpp 2143 # The campaign transition and its save and restore paths share the pending battle.
 lines engine/lua/src/vm_persist.cpp 1643 # Heap traversal and reconstruction must agree on object IDs and record order.
-lines engine/shaderxlat/src/translate.cpp 1701 # The opcode emitters share register and control flow state for one shader.
-lines engine/ui/src/galactic_hud.cpp 2360 # Panel construction and input routing share the same per-frame control layout.
-lines engine/ui/src/gui_dialog.cpp 2010 # Control input and drawing share the dialog geometry and scroll state.
-lines engine/ui/src/tactical_hud.cpp 2083 # Command buttons, panels and fleet tabs are built from the same tactical frame.
+lines engine/shaderxlat/src/translate.cpp 1657 # The opcode emitters share register and control flow state for one shader.
+lines engine/ui/src/galactic_hud.cpp 2288 # Panel construction and input routing share the same per-frame control layout.
+lines engine/ui/src/gui_dialog.cpp 1970 # Control input and drawing share the dialog geometry and scroll state.
+lines engine/ui/src/tactical_hud.cpp 1982 # Command buttons, panels and fleet tabs are built from the same tactical frame.
 members AbilitySystem 28
-members App 48
+members App 47
 members BattleAi 52
 members CampaignBattles 45
 members CombatSystem 76
@@ -19,13 +19,13 @@ members ConflictManager 29
 members GalacticAiWorld::Impl 78
 members GalacticSim 39
 members GalacticSimTokenResolver 23
-members MovementSystem 57
+members MovementSystem 56
 members StoryModel 28
 members StorySession 57
 members TacticalAiWorld::Impl 70
 members TacticalBattle 58
 members ai::PlayerAi 14
-members engine/apps/game/app/game_render.hpp BattleView 65
+members engine/apps/game/app/game_render.hpp BattleView 64
 members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioHost 69
 members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioStats 60
 members engine/apps/game/include/alamo/game/game_session.hpp GameSession 65
@@ -36,7 +36,7 @@ members engine/galactic/include/alamo/galactic/special_data.hpp SpecialAbilityDe
 members engine/render/include/alamo/render/sim_snapshot.hpp SnapshotTypeInfo 60
 members engine/render/include/alamo/render/world.hpp WorldRenderer 100
 members engine/render/particles/include/alamo/render/particles/particle_data.hpp EmitterDef 61
-members engine/render/src/renderer_core.hpp RendererCore 110
+members engine/render/src/renderer_core.hpp RendererCore 109
 members engine/shaderxlat/src/translate.cpp Emitter 61
 members engine/tactical/abilities/include/alamo/tactical/abilities/ability_data.hpp SpecialAbilityDesc 151
 members engine/tactical/abilities/include/alamo/tactical/abilities/ability_system.hpp AbilitySystem::Obj 77
@@ -48,8 +48,8 @@ members engine/tactical/movement/include/alamo/tactical/movement/constants.hpp M
 members engine/tactical/movement/include/alamo/tactical/movement/movement_system/unit.inl Unit 137
 members engine/tactical/movement/include/alamo/tactical/movement/unit_params.hpp UnitDesc 88
 members engine/ui/include/alamo/ui/camera.hpp TacticalCameraController 63
-members engine/ui/include/alamo/ui/galactic_hud.hpp GalacticHud 127
+members engine/ui/include/alamo/ui/galactic_hud.hpp GalacticHud 126
 members engine/ui/include/alamo/ui/hud_components.hpp CommandBarComponent 81
-members engine/ui/include/alamo/ui/tactical_hud.hpp TacticalHud 83
+members engine/ui/include/alamo/ui/tactical_hud.hpp TacticalHud 79
 members engine/ui/include/alamo/ui/tactical_hud.hpp TacticalHudFrame 65
 members tactical::PlayerAi 27

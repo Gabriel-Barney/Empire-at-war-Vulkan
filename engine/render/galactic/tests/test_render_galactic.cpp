@@ -1832,6 +1832,16 @@ static void test_panel_snapshot_determinism(const render::GalacticWorld& w) {
     snap_c.panels = panels_c;
     CHECK(snap_c.digest() != digest_with_panels);
 
+    // A story-link banner asks only while it waits for Begin; once answered it is up without a question.
+    ctx.linked_banner.up = ctx.linked_banner.pending = true;
+    ctx.linked_banner.planet = 0;
+    render::GalacticPanelSnapshot banner;
+    CHECK(render::capture_galactic_panel_snapshot(session->host(), ctx, banner));
+    CHECK(banner.advisor.linked_banner_up && banner.advisor.prompt.pending && banner.advisor.prompt.linked && banner.advisor.prompt.planet == 0);
+    ctx.linked_banner.pending = false;
+    CHECK(render::capture_galactic_panel_snapshot(session->host(), ctx, banner));
+    CHECK(banner.advisor.linked_banner_up && !banner.advisor.prompt.pending);
+
     // Destroy the source session completely; snap_a and its panels remain valid and digest-identical.
     session.reset();
     CHECK(snap_a.panels->digest() == panels_b->digest());

@@ -2234,7 +2234,7 @@ void test_garrison_respawn_counter() {
 // ($ <refund>) "; the button at the object's projected point, as wide as its text; a left click sends TacticalSell
 // {object}; none without an open offer.
 void test_tactical_sell_button() {
-    CHECK2(tactical_sell_text(U"Sell", U"Turret", 150) == U" Sell Turret ($ 150) ");
+    CHECK2(sell_button_text(U"Sell", U"Turret", 150) == U" Sell Turret ($ 150) ");
     const std::string xml =
         "<CommandBarComponents><CommandBarComponent Name=\"tactical_sell\"><Type>TextButton</Type>"
         "<Icon_Texture_Name>i_sa_blank_button.tga</Icon_Texture_Name><Mouse_Over_Texture_Name>i_sa_blank_button_over.tga"
@@ -2285,7 +2285,7 @@ void test_tactical_sell_button() {
     // the caption (no text database: the key itself) measured in the component's font
     HudTextStyle st;
     st.font = fonts.component_font("EmpireAtWar-Medium", 6.0f, FontUse::Text, hud.canvas().font_height());
-    const float text_w = measure_text_block(fonts, hud.canvas(), tactical_sell_text(U"TEXT_BUTTON_SELL", U"Turret", 150), 0.0f, st).width;
+    const float text_w = measure_text_block(fonts, hud.canvas(), sell_button_text(U"TEXT_BUTTON_SELL", U"Turret", 150), 0.0f, st).width;
     CHECK2(hud.stats().sell_button && hb);
     if (hb) {
         std::printf("tactical sell button: centre (%.1f, %.1f), %.1f x %.1f (text %.1f wide)\n", 0.5f * (hb->min.x + hb->max.x),

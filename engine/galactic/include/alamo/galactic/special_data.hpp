@@ -226,6 +226,8 @@ struct TypeSpecial {
     bool destroy_when_prereq = false;    // Destroy_When_Used_As_Corruption_Prereq (T +0xE4)
     bool generic_hero = false;           // Is_Generic_Hero (T +0x14), own or first member's
     bool named_hero = false;             // Is_Named_Hero (T +0x13), own or first member's
+    enum class Sellable : uint8_t { Default, Always, Never };
+    Sellable sellable = Sellable::Default;  // Is_Sellable (T +0x2948): GalacticSim::sell_offer
     uint32_t prev_level_base = 0xFFFFFFFFu;  // Prev_Level_Base (T +0x8B0)
     uint32_t text_crc = 0;               // special_name_crc(Text_ID) (T +0x120 [M]): fallback income source tag
     std::vector<CorruptionChoiceDef> corruption;  // planets: non-empty slots, slot order

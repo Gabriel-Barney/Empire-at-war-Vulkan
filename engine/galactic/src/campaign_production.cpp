@@ -553,27 +553,47 @@ void GalacticSim::set_paid_cost(ObjectHandle object, float credits) {
     }
 }
 
+int32_t GalacticSim::sell_refund(ObjectHandle object) const {
+    const float paid = paid_cost(object);
+    if (paid > 1.0f) return static_cast<int32_t>(paid / 2.0f + 0.5f);  // 0x22f9c0: (int)(x + 0.5f), in float
+    if (paid > 0.0f) return 0;
+    // [port] the type is the object's own (0x3973b0 derives it from behaviours 4 / 5 / 0x16 [M]; tier 1 for the
+    // shipped structures, whose derived type is their own).
+    const uint32_t t = static_cast<uint32_t>(store_->type(object));
+    return t < rules_->types.size() ? rules_->types[t].build_cost / 2 : 0;  // cdq / sar: halving toward zero
+}
+
+std::optional<GalacticSim::SellOffer> GalacticSim::sell_offer(int32_t player, ObjectHandle object, PlanetIndex planet) const {
+    if (!store_->alive(object) || store_->owner(object) != player) return std::nullopt;
+    const auto type = static_cast<uint32_t>(store_->type(object));
+    if (type >= rules_->types.size()) return std::nullopt;
+    using Sellable = TypeSpecial::Sellable;
+    const auto sellable = [this](uint32_t i) { return rules_->special.type(i).sellable; };
+    const auto kept = [&](uint32_t i) {
+        return sellable(i) == Sellable::Never || (sellable(i) == Sellable::Default && rules_->types[i].named_hero);
+    };
+    const TypeInfo& t = rules_->types[type];
+    if (kept(type) || (t.super && sellable(type) == Sellable::Default)) return std::nullopt;
+    for (const uint32_t m : company_members(object))
+        if (m < rules_->types.size() && kept(m)) return std::nullopt;
+    SellOffer offer{sell_refund(object)};
+    if (valid_planet(planet) && (is_ground_structure_type(t) || is_orbital_structure_type(t)))  // 0x401a20
+        for (const auto& q : planets_[planet].queue)
+            for (const BuildEntry& e : q)
+                for (const auto& any_of : rules_->types[e.type].required_special_groups)
+                    offer.in_production = offer.in_production || std::find(any_of.begin(), any_of.end(), type) != any_of.end();
+    return offer;
+}
+
 // #191: GalacticSellEventClass::Execute 0x5327a0 [H] (docs/re/GALACTIC_SELL.md).
 RejectReason GalacticSim::sell(int32_t player, ObjectHandle object) {
     if (!store_->alive(object)) return RejectReason::InvalidUnit;
-    const float paid = paid_cost(object);
-    const uint32_t t = static_cast<uint32_t>(store_->type(object));
-    // [port] the type is the object's own (0x3973b0 derives it from behaviours 4 / 5 / 0x16 [M]; tier 1 for the
-    // shipped structures, whose derived type is their own).
-    const int32_t build_cost = t < rules_->types.size() ? rules_->types[t].build_cost : 0;
-    int32_t refund = build_cost / 2;  // cdq / sar: halving toward zero
+    const int32_t refund = sell_refund(object);
     // Retail removes the carried objects (TRANSPORT contents) and the attached ones (+0xC0), then the object, through
     // 0x391310 (not the death handler). [port] destroy_object: a fleet's members go with it; the port's galactic objects
     // carry and attach nothing else (a company is one object) (tier 1). Whether 0x391310 raises the score's destroyed
     // signal and ObjectDestroyed as destroy_object does was not traced [L] (tier 2: the end-of-game statistics).
     destroy_object(object);
-    if (paid > 1.0f) {
-        const float half = paid / 2.0f;  // 0x22f9c0: (int)(x + 0.5f), (int)(x - 0.5f) below 0, in float
-        refund = static_cast<int32_t>(0.0f <= half ? half + 0.5f : half - 0.5f);
-    }
-    else if (paid > 0.0f) {
-        refund = 0;
-    }
     if (refund > 0 && valid_player(player)) add_credits(player, static_cast<float>(refund), false);  // Add_Credits(P, r, 0)
     return RejectReason::None;
 }

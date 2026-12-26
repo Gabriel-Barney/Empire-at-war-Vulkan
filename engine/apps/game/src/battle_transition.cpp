@@ -1,5 +1,6 @@
 #include "alamo/game/battle_transition.hpp"
 
+#include <algorithm>
 #include <utility>
 
 #include "alamo/ui/load_screen.hpp"
@@ -8,6 +9,32 @@ namespace alamo::game {
 
 bool BattleTransition::vote_due(double now) const {
     return choosing_ && !prompt.linked && prompt.vote_deadline > 0.0 && now >= prompt.vote_deadline;
+}
+
+bool BattleTransition::prompt_due(const render::GalacticAdvisorPromptSnap& advisor) {
+    const auto& p = advisor.prompt;
+    if (choosing_ && !(prompt.linked ? advisor.linked_banner_up : p.pending)) choosing_ = false;
+    const Conflict now{p.linked, p.land, p.planet, p.attacker, p.defender, advisor.conflict_log.size()};
+    if (!p.pending || answered_ != now) answered_.reset();
+    if (choosing_ || !p.pending || answered_) return false;
+    offered_ = now;
+    return true;
+}
+
+void BattleTransition::answer_sent(RequestId request) {
+    answered_ = offered_;
+    answer_request_ = request;
+}
+
+void BattleTransition::on_ack(const AdmissionAck& ack) {
+    if (ack.refused() && ack.id == answer_request_) answered_.reset();
+}
+
+std::span<const galactic::ConflictLogEntry> BattleTransition::new_results(
+    const std::vector<galactic::ConflictLogEntry>& log) {
+    const size_t from = std::min(log_seen_.value_or(log.size()), log.size());
+    log_seen_ = log.size();
+    return std::span(log).subspan(from);
 }
 
 BattleTransition::Choice BattleTransition::answer(bool automatic) {

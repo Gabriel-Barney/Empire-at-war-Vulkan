@@ -246,7 +246,14 @@ struct GalacticSpecialAbility {
     std::string text_key;       // MasterTextFile key (the kind's TEXT_ABILITY_SLOT_*)
     std::string icon;           // icon over the frame ("" = Icon_Alternate_Texture_Name[faction]: the faction symbol)
 };
+// #1840: the sell button of an own unit or structure (docs/re/GALACTIC_SELL.md).
+struct GalacticSellOffer {
+    std::u32string name;         // the type's name
+    int32_t refund = 0;
+    bool in_production = false;  // disabled, with TEXT_PRODUCTION_IN_PROGRESS01: a queued item needs the structure
+};
 struct GalacticProviders {
+    std::function<std::optional<GalacticSellOffer>(uint32_t object)> sell_offer;  // nullopt: it cannot be sold
     // An empty drag uses the current selection. A map button can drag several fleets as one.
     std::function<bool(std::span<const uint32_t> drag, uint32_t planet)> fleet_destination;
     // #1821: whether the dragged map fleet may land on (or invade) the planet it orbits; unset = never. While it may, the
@@ -399,6 +406,7 @@ struct GalacticHudFrame {
     // (empty unless the local player sees them, PlanetInfo::SpecialStructures 0x50c300) and that visibility.
     int32_t structure_slots = -1;
     std::span<const std::string> structure_icons;
+    std::span<const uint32_t> structure_objects;  // their object ids, as structure_icons
     bool structures_seen = true;
     // #1083 (0x3e3a20 -> 0x3095c0 [H]): the land garrison standing on the close-up board, Pad_00..09. Shown while the
     // organiser is, only when `garrison_shown` (host: the surface is accessible, 0x375220, and the local player sees the
@@ -657,6 +665,8 @@ struct GalacticHudStats {
     bool battle_prompt = false, battle_prompt_shell = false;  // §1 banner drawn / on its shell bones
     uint32_t battle_graphs = 0, screen_text_lines = 0;
     bool advisor_movie = false;  // Movie_galactic drew the advisor loop this frame
+    bool sell_button = false;                          // #1840 g_ground_sell drawn
+    bool pause_banner = false;                         // Game Paused banner drawn
     bool organize_shown = false;                       // §4 organiser shell active this build
     bool planet_map = false, map_picture = false;      // the planet map drawn / its land-map picture resolved
     uint32_t map_pads = 0, map_stacks = 0, map_shields = 0;
@@ -751,8 +761,7 @@ public:
     void write_fleet_order(ByteWriter& w) const;
     bool read_fleet_order(ByteReader& r);
     void cancel_drag() {
-        press_component_ = -1;
-        press_stack_ = {};
+        press_ = {};
         drag_ = {};
     }
     // A draggable pad of the last build (cursor CAN_GRAB).
@@ -778,6 +787,8 @@ public:
         int32_t price = -1;
     };
     bool pad_subject(int32_t component, PadSubject& out) const;
+    // The sell button is open for the structure of this Planet_structure_NN: the sell cursor (0x2f5c80).
+    bool over_sale(int32_t component) const;
     // A selected group's move click targets the fleet slot. Other right presses on map stacks reach the world.
     bool takes_button(int32_t component, Button b) const;
     static constexpr int32_t kDragThresholdPx = 4;
@@ -929,6 +940,21 @@ private:
         GalacticDropTarget target() const { return {GalacticDropTarget::Kind::Slot, fleet, enemy, false, planet, slot}; }
     };
     std::vector<StackHit> stack_hits_;
+    // #1840 g_ground_sell: opened by a right click on an own unit's or structure's pad, closed by the sale, by the end of
+    // the offer and by the cursor going away.
+    struct SellPopup {
+        int32_t component = -1;
+        uint32_t object = 0;      // 0: closed
+        std::optional<Vec2f> at;  // its centre, set by the first build
+        bool enabled = false;     // drawn, and the offer may be taken
+        std::vector<uint32_t> structures;  // GalacticHudFrame::structure_objects
+        void open(uint32_t id) { object = id, at.reset(), enabled = false; }
+        void close() { open(0); }
+    };
+    SellPopup sell_;
+    uint32_t sell_target(int32_t component) const;  // the object a right click on this pad offers for sale, 0 none
+    bool sell_click(const ButtonClick& k, std::vector<commands::EventData>& out);
+    void build_sell(const GalacticHudFrame& f);
     struct WeatherHit {
         Vec2f min{}, max{};  // canvas
         uint32_t planet = 0;
@@ -937,11 +963,14 @@ private:
     std::vector<WeatherHit> corruption_hits_;  // #724 the status-row corruption icons of the last build
     const StackHit* stack_at(int32_t component, float px, float py) const;  // pixel position
     StackHit pane_hit(const PadSlot& pad) const;
-    StackHit press_stack_;
     // drag and drop
     GalacticDrag drag_;
-    int32_t press_component_ = -1;
-    Vec2f press_px_{};
+    struct Press {  // the left button's press, a drag once the cursor has moved
+        int32_t component = -1;
+        Vec2f px{};
+        StackHit stack;
+    };
+    Press press_;
     std::vector<GalacticPlanetScreen> planet_px_;
     // Fleet slots: the sim's state (GalacticPlanetStack::slot = galactic::FleetState::slot); the HUD keeps none of its own.
     bool slots_shown_ = false;

@@ -2328,6 +2328,42 @@ void test_galactic_sell() {
     for (const auto& [id, credits] : u.sim.paid_costs()) CHECK(id != sb1_id);
 }
 
+// #1840 (0x2e8fb0 [H]): which objects the sell button offers, and for how much.
+void test_sell_offer() {
+    using Sellable = TypeSpecial::Sellable;
+    World w({{pEmpire, rA, tSB1}, {pEmpire, rA, tBarracks}, {pEmpire, rA, tCorvette}, {pUnder, rE, tCorvette}});
+    GalacticRules& r = w.rules;
+    r.types[tFrigate].required_special_groups = {{tBarracks}};
+    GalacticSim& s = w.sim;
+    const ObjectHandle ship = w.fl(w.fleet(rA, pEmpire)).contents[0], barracks = w.planet(rA).structures[0];
+    const auto offer = [&](ObjectHandle h) { return s.sell_offer(pEmpire, h, rA); };
+    CHECK(offer(ship) && offer(ship)->refund == r.types[tCorvette].build_cost / 2 && !offer(ship)->in_production);
+    s.set_paid_cost(ship, 701.0f);
+    CHECK(offer(ship) && offer(ship)->refund == 351);
+    const float before = s.credits(pEmpire);
+    CHECK(s.sell(pEmpire, w.fl(w.fleet(rE, pUnder)).contents[0]) == RejectReason::None);  // the executor asks no owner
+    CHECK(s.credits(pEmpire) == before + static_cast<float>(r.types[tCorvette].build_cost / 2));
+    TypeInfo& t = r.types[tCorvette];
+    r.special.types.resize(r.types.size());
+    Sellable& sellable = r.special.types[tCorvette].sellable;
+    sellable = Sellable::Never;
+    CHECK(!offer(ship));
+    sellable = Sellable::Default;
+    t.named_hero = true;
+    CHECK(!offer(ship));
+    sellable = Sellable::Always;
+    t.super = true;
+    CHECK(offer(ship));
+    sellable = Sellable::Default;
+    t.named_hero = false;
+    CHECK(!offer(ship));
+    t.super = false;
+    CHECK(offer(ship) && !s.sell_offer(pUnder, ship, rA));  // another player's
+    CHECK(offer(barracks) && !offer(barracks)->in_production);
+    CHECK(s.enqueue(pEmpire, rA, tFrigate) == RejectReason::None);
+    CHECK(offer(barracks) && offer(barracks)->in_production && offer(ship) && !offer(ship)->in_production);
+}
+
 // the XML-to-setup step of the campaign rule fields (read_campaign_rule_fields), from a hand-built
 // campaign definition: value shapes, pair order, land / space matching, unresolved names dropped, last bool wins.
 void test_campaign_rule_fields_parse() {
@@ -2976,12 +3012,21 @@ void test_fleet_slots() {
         // No request: its own slot, the first of 1, 2, 0 the owner does not hold (fb 0, fC 1 -> 2), no merge.
         CHECK(w.fl(f0).alive && w.fl(f0).planet == rB && w.fl(f0).slot == 2 && w.fl(fb).contents.size() == 1 &&
               s.fleets_at(rB, pEmpire).size() == 3);
+        // #1838, #1840: back to A's slot 0, where the second fleet joins the first; then one of its ships is sold.
+        for (const uint32_t f : {fb, fC}) {
+            CHECK(fm(kFleetSlot, pb, id(w.fl(f).object), none, pa, 0) == RejectReason::None);
+            CHECK(s.move_fleet(pEmpire, f, rA) == RejectReason::None);
+            w.run(200);
+        }
+        CHECK(w.fl(fb).slot == 0 && w.fl(fb).contents.size() == 3 && !w.fl(fC).alive);
+        CHECK(s.execute(static_cast<uint8_t>(pEmpire), commands::ev::galactic_sell(id(m[2]))) == RejectReason::None);
+        CHECK(!w.store.alive(m[2]) && w.fl(fb).contents.size() == 2);
     };
     std::vector<uint64_t> ta, tb, tc;
     std::vector<StartingForce> forces = {{pEmpire, rA, tSB1}, {pEmpire, rA, tFrigate}, {pEmpire, rA, tFrigate}, {pEmpire, rA, tFrigate},
                                          {pEmpire, rA, tFrigate}, {pEmpire, rB, tCorvette}, {pUnder, rE, tCorvette}};
-    // #1521: the map HUD sends the requested slot and then the move, with another slot still free.
-    for (const uint32_t slot : {1u, 2u}) {
+    // #1521, #1838: the map HUD sends the requested slot and then the move, with another slot still free.
+    for (const uint32_t slot : {0u, 1u, 2u}) {
         for (const bool occupied : {false, true}) {
             World w(forces);
             auto& s = w.sim;
@@ -2991,8 +3036,8 @@ void test_fleet_slots() {
             const uint32_t src = w.fleet(rA, pEmpire), dst = w.fleet(rB, pEmpire);
             const uint32_t fleet = id(w.fl(src).object);
             const auto ships = w.fl(src).contents;
-            if (occupied)
-                CHECK(send(fleet_management_event(kFleetSlot, pb, id(w.fl(dst).object), none, none, slot)) == RejectReason::None);
+            const uint32_t resident = occupied ? slot : slot == 1 ? 2u : 1u;
+            CHECK(send(fleet_management_event(kFleetSlot, pb, id(w.fl(dst).object), none, none, resident)) == RejectReason::None);
             CHECK(send(fleet_management_event(kFleetSlot, pa, fleet, none, pb, slot)) == RejectReason::None);
             CHECK(send(commands::ev::move_object_to_object(fleet, pb)) == RejectReason::None);
             w.run(200);
@@ -3974,6 +4019,7 @@ int main(int argc, char** argv) {
         test_starbase_orbit_fleets();  // #433
         test_magic_spawn_fleet_flag();  // #456
         test_galactic_sell();           // #191
+        test_sell_offer();              // #1840
         test_campaign_rule_fields_parse();
         test_special_case_production();
         test_corruption_level_override();
