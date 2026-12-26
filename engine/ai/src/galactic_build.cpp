@@ -3,6 +3,8 @@
 // (every > 30 frames per planet queue: re-check, claim one, bid, start the least-slack task) produces them.
 // Produced objects are claimed on the producing planet; failures dispatch Production_Failed; there is no
 // time-out. [port] / [M] mark the stand-ins (listed in legacy docs/PHASE4.md A2 open items).
+#include <optional>
+
 #include "galactic_ai_impl.hpp"
 #include "alamo/core/frames.hpp"
 
@@ -411,10 +413,16 @@ void GalacticAiWorld::Impl::market_planet(PlanetIndex p) {
         if (owner < 0 || static_cast<size_t>(owner) >= players.size()) return;
         const uint32_t f = players[static_cast<size_t>(owner)].faction;
         if (f < rules.factions.size() && rules.factions[f].is_neutral) return;
+        std::optional<gal::GalacticSim::QueryScan> scan;
+        const auto ensure_scan = [&] {
+            if (!scan) scan.emplace(sim);
+        };
         for (uint32_t qi = 0; qi < 2; ++qi) {
             PlanetBuildQueue& Q = planet_queues[pi][qi];
+            scan.reset();
             cancel_ended_production(p, qi, owner);  // 0x53ba60, every service, before the market period test
             if (now - Q.last_run <= kMarketPeriod) continue;
+            ensure_scan();
             Q.last_run = now;
             // A finished or dropped production whose task is gone frees the queue.
             if (Q.current < 0 && Q.current_queue_id >= 0) {
@@ -455,10 +463,14 @@ void GalacticAiWorld::Impl::market_planet(PlanetIndex p) {
                     Q.tasks.erase(std::remove(Q.tasks.begin(), Q.tasks.end(), id), Q.tasks.end());
                     continue;
                 }
+                ensure_scan();
                 const float ft = funds_time(b);
                 if (b.bid < 0.0) {
                     if (buildable_here(b)) queue_time += queue_term(b, ft);
-                    else fail_build(b, "not buildable here");  // Production_Failed 0x5fdd90
+                    else {
+                        scan.reset();
+                        fail_build(b, "not buildable here");  // Production_Failed 0x5fdd90
+                    }
                     continue;
                 }
                 // mcx4 t05 (MCX4_T11_T12_RE_ANSWERS C1) [H read]: the reservation timer 0x695780 started at the claim
@@ -486,6 +498,7 @@ void GalacticAiWorld::Impl::market_planet(PlanetIndex p) {
             for (const int32_t id : pending_builds) {
                 BuildTask& b = builds[id];
                 if (b.bid_planet != p || b.queue != qi || b.player != owner || b.state != BuildState::Queued || !b.charged) continue;
+                ensure_scan();
                 Q.tasks.push_back(id);
                 b.claimed = now;  // 0x695a10: the reservation timer starts
                 queue_time += queue_term(b, funds_time(b));
@@ -498,6 +511,7 @@ void GalacticAiWorld::Impl::market_planet(PlanetIndex p) {
             for (const int32_t id : pending_builds) {
                 BuildTask& b = builds[id];
                 if (b.queue != qi || b.player != owner || b.bid < 0.0 || b.state != BuildState::Queued || !b.charged) continue;
+                ensure_scan();
                 const auto refuse = [&b, p] {
                     if (b.bid_planet == p) {
                         b.bid_planet = kInvalidPlanet;
@@ -548,6 +562,7 @@ void GalacticAiWorld::Impl::market_planet(PlanetIndex p) {
             for (const int32_t id : Q.tasks) {
                 BuildTask& b = builds[id];
                 if (b.state != BuildState::Queued) continue;
+                ensure_scan();
                 if (!(payg || funds_time(b) <= 0.0f) || !buildable_here(b)) continue;
                 const Goal* g = b.tf >= 0 ? goal_of_plan(b.player, b.plan) : nullptr;
                 const double slack = g ? static_cast<double>(g->eta) - static_cast<double>(now - g->created) / kAiFps -
@@ -569,6 +584,7 @@ void GalacticAiWorld::Impl::market_planet(PlanetIndex p) {
             cmd::EventData ev(cmd::EventType::Production);
             ev.set("type_index", b.type);
             ev.set("location", static_cast<uint32_t>(store.id(ps.object)));
+            scan.reset();
             if (order(owner, ev, "build " + type_name(b.type) + " at " + planet_name(p)) != cmd::RejectReason::None) {
                 fail_build(b, "production refused");
                 continue;

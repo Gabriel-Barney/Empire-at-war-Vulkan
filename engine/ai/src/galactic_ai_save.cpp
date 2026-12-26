@@ -362,6 +362,68 @@ void GalacticSimTokenResolver::build_crc_digest(const CacheKey& k, Entry& e) {
     e.crc_ready = true;
 }
 
+void GalacticSimTokenResolver::rebuild_shard_chunks(CacheShard& sh) {
+    constexpr uint16_t kTargetChunkSize = 128;
+    // limit: dynamic: resplits cache shard digest chunks on growth
+    constexpr size_t kMaxChunkSize = 512;
+    if (sh.chunks_valid) {
+        if (!sh.any_chunk_dirty) return;
+        bool need_resplit = false;
+        const size_t nchunks = sh.chunks.size();
+        for (size_t ci = 0; ci < nchunks; ++ci) {
+            CacheShard::DigestChunk& ch = sh.chunks[ci];
+            if (ch.valid) continue;
+            const LeafCache::iterator end_it = (ci + 1 < nchunks) ? sh.chunks[ci + 1].first : sh.entries.end();
+            ch.digests.clear();
+            uint16_t slot = 0;
+            for (LeafCache::iterator it = ch.first; it != end_it; ++it) {
+                if (!it->second.crc_ready) build_crc_digest(it->first, it->second);
+                it->second.chunk_idx = static_cast<uint32_t>(ci);
+                it->second.slot_idx = slot;
+                ch.digests.push_back(it->second.crc_digest);
+                if (ch.digests.size() > kMaxChunkSize || slot == 0xFFFFu) {
+                    need_resplit = true;
+                    break;
+                }
+                ++slot;
+            }
+            if (need_resplit) break;
+            ch.valid = true;
+        }
+        if (!need_resplit) {
+            sh.any_chunk_dirty = false;
+            return;
+        }
+        sh.chunks_valid = false;
+    }
+    sh.chunks.clear();
+    if (!sh.entries.empty()) {
+        sh.chunks.reserve((sh.entries.size() + kTargetChunkSize - 1u) / kTargetChunkSize);
+        uint32_t ci = 0;
+        uint16_t slot = 0;
+        for (LeafCache::iterator it = sh.entries.begin(); it != sh.entries.end(); ++it) {
+            if (slot == 0) {
+                CacheShard::DigestChunk ch;
+                ch.first = it;
+                ch.digests.reserve(kTargetChunkSize);
+                ch.valid = true;
+                sh.chunks.push_back(std::move(ch));
+            }
+            if (!it->second.crc_ready) build_crc_digest(it->first, it->second);
+            it->second.chunk_idx = ci;
+            it->second.slot_idx = slot;
+            sh.chunks[ci].digests.push_back(it->second.crc_digest);
+            ++slot;
+            if (slot == kTargetChunkSize) {
+                slot = 0;
+                ++ci;
+            }
+        }
+    }
+    sh.chunks_valid = true;
+    sh.any_chunk_dirty = false;
+}
+
 void GalacticSimTokenResolver::prepare_hash(const ParallelFor& pf, bool rebuild_dense) const {
     // The entries stored since the last call, gathered across shards; their digests are then built on the fan-out
     // without holding any mutex (a nested fan-out must not hold a mutex: job_system.hpp DEADLOCK RULE). Callers run
@@ -386,29 +448,18 @@ void GalacticSimTokenResolver::prepare_hash(const ParallelFor& pf, bool rebuild_
             for (uint32_t i = b; i < e; ++i) build_crc_digest(*d[i].first, *d[i].second);
         });
         for (const auto& [kp, ep] : dirty) {
-            CacheShard& sh = cache_.shards[shard_of(kp->leaf_hash)];
-            if (sh.crc_digests_valid && ep->dense_index < sh.crc_digests.size()) sh.crc_digests[ep->dense_index] = ep->crc_digest;
+            cache_.shards[shard_of(kp->leaf_hash)].patch_digest(*ep);
         }
     }
     if (!rebuild_dense) return;
     std::vector<size_t> invalid_shards;
     for (size_t s = 0; s < kCacheShards; ++s) {
         const CacheShard& sh = cache_.shards[s];
-        if (!sh.crc_digests_valid || sh.crc_digests.size() != sh.entries.size()) invalid_shards.push_back(s);
+        if (!sh.chunks_valid || sh.any_chunk_dirty) invalid_shards.push_back(s);
     }
     if (!invalid_shards.empty()) {
         pf(static_cast<uint32_t>(invalid_shards.size()), 1, [this, &invalid_shards](uint32_t b, uint32_t e) {
-            for (uint32_t i = b; i < e; ++i) {
-                CacheShard& sh = cache_.shards[invalid_shards[i]];
-                sh.crc_digests.resize(sh.entries.size());
-                uint32_t idx = 0;
-                for (auto& [k, ent] : sh.entries) {
-                    if (!ent.crc_ready) build_crc_digest(k, ent);
-                    ent.dense_index = idx;
-                    sh.crc_digests[idx++] = ent.crc_digest;
-                }
-                sh.crc_digests_valid = true;
-            }
+            for (uint32_t i = b; i < e; ++i) rebuild_shard_chunks(cache_.shards[invalid_shards[i]]);
         });
     }
 }
@@ -437,28 +488,18 @@ void GalacticSimTokenResolver::visit_saved(W& w) const {
         total += sh.entries.size();
     }
     w.u32(static_cast<uint32_t>(total));
-    if constexpr (kEntryDigests) {  // #152: per-shard dense digest caches in exact CacheLess order (top-6-bit leaf_hash)
+    if constexpr (kEntryDigests) {  // #152: per-shard chunked digest caches in exact CacheLess order (top-6-bit leaf_hash)
         for (CacheShard& sh : cache_.shards) {
             std::lock_guard<std::mutex> lock(sh.mu);
             if (!sh.dirty.empty()) {
                 for (const auto& [kp, ep] : sh.dirty) {
                     if (!ep->crc_ready) build_crc_digest(*kp, *ep);
-                    if (sh.crc_digests_valid && ep->dense_index < sh.crc_digests.size())
-                        sh.crc_digests[ep->dense_index] = ep->crc_digest;
+                    sh.patch_digest(*ep);
                 }
                 sh.dirty.clear();
             }
-            if (!sh.crc_digests_valid || sh.crc_digests.size() != sh.entries.size()) {
-                sh.crc_digests.resize(sh.entries.size());
-                uint32_t idx = 0;
-                for (auto& [k, e] : sh.entries) {
-                    if (!e.crc_ready) build_crc_digest(k, e);
-                    e.dense_index = idx;
-                    sh.crc_digests[idx++] = e.crc_digest;
-                }
-                sh.crc_digests_valid = true;
-            }
-            w.u64_span(sh.crc_digests);
+            if (!sh.chunks_valid || sh.any_chunk_dirty) rebuild_shard_chunks(sh);
+            for (const CacheShard::DigestChunk& ch : sh.chunks) w.u64_span(ch.digests);
         }
     } else {
         for (CacheShard& sh : cache_.shards) {
@@ -598,8 +639,7 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
     for (size_t s = 0; s < kCacheShards; ++s) {
         CacheShard& sh = cache_.shards[s];
         sh.entries.swap(entries[s]);
-        sh.crc_digests.clear();
-        sh.crc_digests_valid = false;
+        sh.reset_chunks();
         sh.dirty.clear();
         sh.dirty.reserve(sh.entries.size());
         for (auto& [k, e] : sh.entries) sh.dirty.emplace_back(&k, &e);

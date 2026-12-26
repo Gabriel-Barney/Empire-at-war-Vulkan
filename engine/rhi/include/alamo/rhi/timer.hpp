@@ -39,7 +39,7 @@ public:
     GpuTimer& operator=(const GpuTimer&) = delete;
 
     // False (and the timer stays inert: scopes are no-ops) when the graphics queue has no timestamps.
-    bool init(Context& ctx, uint32_t frames_in_flight, uint32_t max_scopes = 64);
+    bool init(Context& ctx, uint32_t frames_in_flight, uint32_t max_scopes = 512);
     void shutdown();
     bool enabled() const { return !slots_.empty(); }
 
