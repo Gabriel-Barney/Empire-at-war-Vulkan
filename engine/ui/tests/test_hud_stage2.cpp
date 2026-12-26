@@ -83,6 +83,10 @@ const char* kStage2Xml = R"(<?xml version="1.0"?>
     <Icon_Alternate_Texture_Name>i_special_border_full.tga i_special_border_left.tga i_special_border_center.tga i_special_border_right.tga</Icon_Alternate_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="tqueue00"><Type>TextButton</Type><No_Hidden_Collision>True</No_Hidden_Collision><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
     <Build_Texture_Name>i_button_build.tga</Build_Texture_Name><Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size></CommandBarComponent>
+  <CommandBarComponent Name="tqueue05"><Type>TextButton</Type><No_Hidden_Collision>True</No_Hidden_Collision><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
+    <Build_Texture_Name>i_button_build.tga</Build_Texture_Name><Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size><Text_Offset>-3 -20</Text_Offset></CommandBarComponent>
+  <CommandBarComponent Name="tqueue06"><Type>TextButton</Type><No_Hidden_Collision>True</No_Hidden_Collision><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
+    <Build_Texture_Name>i_button_build.tga</Build_Texture_Name><Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size></CommandBarComponent>
   <CommandBarComponent Name="Build_00"><Type>TextButton</Type><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
     <Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>7</Font_Point_Size><Text_Offset2>0 -20</Text_Offset2>
     <Tooltip_Text>TEXT_PRODUCTION_QUEUE_FULL TEXT_PRODUCTION_POP_CAP_REACHED TEXT_PRODUCTION_INSUFFICIENT_FUNDS</Tooltip_Text></CommandBarComponent>
@@ -1395,30 +1399,14 @@ void test_buttons() {
                 "<Tool_Tip_Small_Font_Size>6</Tool_Tip_Small_Font_Size></GameConstants>"));
             const HudConstants hs = hud_constants_from(gs.root());
             CHECK2(hs.fonts.tooltip_small_face == "Tahoma" && near2(hs.fonts.tooltip_small_size, 6.0f));
-            {  // #1249 the simple object tooltip's lines (0x39d8f0) and panel (0x3b1b50)
-                ObjectTooltipInfo oi;
-                oi.name = U"AT-AT Walker";
-                oi.health = 0.756f;
-                const std::vector<std::u32string> in = {U"Stormtrooper", U"Scout", U"Stormtrooper"};
-                oi.contents = group_tooltip_contents(in);
-                CHECK2(oi.contents.size() == 2 && oi.contents[0].count == 2 && oi.contents[1].name == U"Scout");
-                ObjectTooltipWords ow;
-                std::vector<ObjectTooltipLine> ol = object_tooltip_lines(oi, ow);
-                CHECK2(ol.size() == 3 && ol[0].text == U"AT-AT Walker - 75%" && !ol[0].small &&
-                       ol[1].text == U"Contains: Stormtrooper x 2" && ol[1].small && ol[2].text == U"Contains: Scout");
-                oi.flagship = true;
-                oi.health = 1.5f;
-                CHECK2(object_tooltip_lines(oi, ow)[0].text == U"AT-AT Walker - 100% - Flagship");
-                oi.hardpoint = true;
-                CHECK2(object_tooltip_lines(oi, ow).size() == 1);  // a hard point: no contents
-                const float w[2] = {100.0f, 60.0f}, oth[2] = {14.0f, 10.0f};
-                const ObjectTooltipLayout ly = layout_object_tooltip(w, oth, true, 10.0f, 1000.0f, 800.0f, 50.0f, 60.0f);
+            {  // #1249 the hard-point tooltip's line (0x39d8f0) and panel (0x3b1b50)
+                CHECK2(hardpoint_tooltip_text(U"Hangar", 0.756f) == U"Hangar - 75%" && hardpoint_tooltip_text(U"Hangar", 1.5f) == U"Hangar - 100%");
+                const ObjectTooltipLayout ly = layout_object_tooltip(120.0f, 14.0f, 10.0f, 1000.0f, 800.0f, 50.0f, 60.0f);
                 CHECK2(near2(ly.pad_x, 3.5f) && near2(ly.pad_y, 2.8f) && near2(ly.x, 50.0f) && near2(ly.y, 92.0f));
-                CHECK2(near2(ly.bar_width, 100.0f) && near2(ly.bar_height, 4.0f) && near2(ly.width, 107.0f) &&
-                       near2(ly.height, 34.0f + 5.6f) && near2(ly.line_top[1], 92.0f + 2.8f + 14.0f));
-                CHECK2(near2(ly.bar_y, 92.0f + 2.8f + 24.0f + 3.0f));
-                const ObjectTooltipLayout edge = layout_object_tooltip(w, oth, false, 10.0f, 1000.0f, 800.0f, 990.0f, 790.0f);
-                CHECK2(near2(edge.x + edge.width, 980.0f) && near2(edge.y + edge.height, 784.0f));  // kept inside 0.98
+                CHECK2(near2(ly.bar_width, 100.0f) && near2(ly.bar_height, 4.0f) && near2(ly.width, 127.0f) && near2(ly.height, 24.0f + 5.6f));
+                CHECK2(near2(ly.text_y, 92.0f + 2.8f) && near2(ly.bar_y, 92.0f + 2.8f + 14.0f + 3.0f));
+                const ObjectTooltipLayout edge = layout_object_tooltip(60.0f, 14.0f, 10.0f, 1000.0f, 800.0f, 990.0f, 790.0f);
+                CHECK2(near2(edge.width, 107.0f) && near2(edge.x + edge.width, 980.0f) && near2(edge.y + edge.height, 784.0f));  // the bar, kept inside 0.98
             }
             // ledger: verifies GameConstants.Text_Reveal_Rate
             CHECK2(near2(h0.text_reveal_rate, 120.0f));  // Text_Reveal_Rate (FoC 120)
@@ -2608,8 +2596,8 @@ void test_build_option_row() {
     for (size_t i = 0; i < options.size(); ++i) {
         options[i].type_index = static_cast<uint16_t>(100 + i);
         options[i].cost = static_cast<int32_t>(10 * i);
-        options[i].tooltip_key = "NAME";
     }
+    options[0].icon = "i_icon_unit.tga";
     options[1].block = HudBuildOption::Block::Funds;
     TacticalHudFrame f;
     f.world.view = top_view2(1024, 768);
@@ -2660,8 +2648,27 @@ void test_build_option_row() {
     CHECK2(has_quad(HudList::Alpha, slot, atlas.find("i_button_hologram.tga")) && !has_quad(HudList::Alpha, slot, atlas.find("i_button_build.tga")));
     CHECK2(has_quad(HudList::Text, {slot.x, slot.y - 16.0f}, nullptr) && !has_quad(HudList::Text, {slot.x, slot.y + 16.0f}, nullptr));
     CHECK2(bought("s_select_00") == 100 && bought("s_select_23") == 123 && click("s_select_24").second.empty());
-    CHECK2(state("s_select_00")->text2 == U"0" && state("s_select_00")->tooltip_key == "NAME" && state("s_select_00")->tooltip_index == 0);
-    CHECK2(state("s_select_01")->disabled && state("s_select_01")->tooltip_index == 2 && state("s_select_01")->tooltip_key.empty());
+    CHECK2(state("s_select_00")->text2 == U"0" && state("s_select_00")->tooltip_index < 0);  // its text is the pop-up's
+    CHECK2(state("s_select_01")->disabled && state("s_select_01")->tooltip_index == 2);
+    const auto subject = hud.build_subject(t.find("s_select_01"));
+    CHECK2(subject && subject->type_index == 101 && subject->cost == 10 && subject->row && !hud.build_subject(t.find("Build_00")));
+    // The icon keeps its picture's own size, and the cursor over an option changes nothing.
+    const auto pad_quads = [&] {
+        std::vector<HudQuad> out;
+        for (uint32_t layer = 0; layer < kHudLayers; ++layer)
+            for (const HudList list : {HudList::Alpha, HudList::Additive})
+                for (const HudQuad& q : hud.draw_list().items(layer, list))
+                    if (near2(0.5f * (q.min.x + q.max.x), slot.x, 2.0f) && near2(0.5f * (q.min.y + q.max.y), slot.y, 2.0f)) out.push_back(q);
+        return out;
+    };
+    const std::vector<HudQuad> still = pad_quads();
+    CHECK2(still.size() == 2 && near2(still[1].max.x - still[1].min.x, 30.0f));
+    RoutedInput over;
+    over.hover_component = t.find("s_select_00");
+    std::vector<commands::EventData> none;
+    hud.update_input(over, false, false, 1.0, none);
+    hud.build(f, units, types);
+    CHECK2(hud.buttons().visual(static_cast<uint32_t>(over.hover_component)) == ButtonVisual::MouseOver && pad_quads().size() == 2);
     CHECK2(click("s_select_01").second.empty() && !state("Build_00")->text2.size());
 
     // The first two places stay free for the weapon switch, in land and in space.
@@ -2689,7 +2696,7 @@ void test_build_option_row() {
     f.builder = commands::kNoObject;
     f.build_options = {};
     hud.build(f, units, types);
-    CHECK2(hud.stats().panel_slots == 1 && !state("s_select_00")->disabled && state("s_select_00")->tooltip_key.empty());
+    CHECK2(hud.stats().panel_slots == 1 && !state("s_select_00")->disabled && !hud.build_subject(t.find("s_select_00")));
     const auto [cmds, acts] = click("s_select_00");
     CHECK2(acts.empty() && cmds.size() == 1 && cmds[0].type() == commands::EventType::Select);
 }
@@ -2971,13 +2978,10 @@ void test_tactical_stage2() {
         }
     };
     fr.providers.build_queue = [](std::vector<HudQueueEntry>& out) {
-        HudQueueEntry e;
-        e.type_index = 33;
-        e.location = 900;
-        e.progress = 0.4f;
-        e.count = 2;
-        e.index = 1;
-        out.push_back(e);
+        // Two builders' units, then an upgrade: each queue has its own places, `index` counts the builder's orders.
+        out.push_back({.type_index = 31, .progress = 0.4f, .location = 901});
+        out.push_back({.type_index = 32, .progress = 0.9f, .location = 900, .cost = 60});
+        out.push_back({.type_index = 33, .progress = 0.1f, .location = 900, .queue = 1, .index = 1});
     };
     fr.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
         HudReinforcement r;
@@ -2992,17 +2996,25 @@ void test_tactical_stage2() {
     CHECK2(hud.toggle_reinforce_list(true) == TacticalHud::ReinforceListToggle::Opened);  // #463: the list shown
     hud.build(fr, units, types);
     const TacticalHudStats& st = hud.stats();
-    CHECK2(st.panel_slots == 2 && st.ability_buttons == 2 && st.queue_entries == 1 && st.reinforcements == 1 && st.radar_events == 1);
-    {  // a build-queue stack reads its bare count; the reinforcement pad's L"x%d" (#1483) is not the queue's
-        const ButtonRuntime* q0 = hud.buttons().find_state(static_cast<uint32_t>(t.find("tqueue00")));
-        CHECK2(q0 && q0->text == U"2" && q0->build_fill == 100.0f);  // it waits: no dial over it
+    CHECK2(st.panel_slots == 2 && st.ability_buttons == 2 && st.queue_entries == 3 && st.reinforcements == 1 && st.radar_events == 1);
+    {  // 0x31a940: units from tqueue05, upgrades from tqueue00. The head of each has the dial and the percentage, under the icon.
+        const auto queue_state = [&](const char* name) { return hud.buttons().find_state(static_cast<uint32_t>(t.find(name))); };
+        const ButtonRuntime *units0 = queue_state("tqueue05"), *units1 = queue_state("tqueue06"), *upgrade = queue_state("tqueue00");
+        CHECK2(units0 && units0->text == U"40%" && near2(units0->build_fill, 40.0f));
+        CHECK2(units1 && units1->text.empty() && units1->build_fill == 100.0f);  // it waits: no dial over it
+        CHECK2(upgrade && upgrade->text == U"10%");
+        const Vec2f at = hud.layout().placement(static_cast<uint32_t>(t.find("tqueue05"))).center;
+        float text_y = 1.0e9f;
+        for (uint32_t layer = 0; layer < kHudLayers; ++layer)
+            for (const HudQuad& quad : hud.draw_list().items(layer, HudList::Text))
+                if (std::fabs(quad.min.x - at.x) < 15.0f && std::fabs(quad.min.y - at.y) < 40.0f) text_y = 0.5f * (quad.min.y + quad.max.y);
+        CHECK2(near2(text_y, at.y - 20.0f, 3.0f));
+        const auto subject = hud.build_subject(t.find("tqueue06"));
+        CHECK2(subject && subject->type_index == 32 && subject->cost == 60 && !subject->row);
         ButtonRuntime building;
-        HudQueueEntry e;
-        e.progress = 0.189f;
-        show_queue_progress(building, e);
+        show_queue_progress(building, {.progress = 0.189f}, true);
         CHECK2(building.text == U"18%" && near2(building.build_fill, 18.9f));
-        e.index = 1;
-        show_queue_progress(building, e);
+        show_queue_progress(building, {.progress = 0.189f}, false);
         CHECK2(building.text.empty() && building.build_fill == 100.0f);
     }
     CHECK2(st.buttons >= 2);  // b_retreat, b_option_t (b_hidden_t stays hidden)
@@ -3246,13 +3258,13 @@ void test_tactical_stage2() {
         auto [cmds, acts] = click("tqueue00", Button::Left);
         CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::TacticalCancel &&
                acts[0].as<hud_act::TacticalCancel>()->location == 900 && acts[0].as<hud_act::TacticalCancel>()->type_index == 33 &&
-               acts[0].as<hud_act::TacticalCancel>()->queue == 0 && acts[0].as<hud_act::TacticalCancel>()->index == 1);
+               acts[0].as<hud_act::TacticalCancel>()->queue == 1 && acts[0].as<hud_act::TacticalCancel>()->index == 1);
         CHECK2(std::count(cancel_sfx.begin(), cancel_sfx.end(), std::string("GUI_Cancel_SFX")) == 1);
         hud.set_sfx_hook({});
     }
     {  // Tactical buy buttons: Build_00 enabled (cost text2), Build_01 blocked by funds (disabled, tooltip index 2).
-        const HudBuildOption opts[2] = {{41, "i_button_hologram.tga", 1200, 0, HudBuildOption::Block::None, {}},
-                                        {42, "i_button_hologram.tga", 3500, 2, HudBuildOption::Block::Funds, {}}};
+        const HudBuildOption opts[2] = {{41, "i_button_hologram.tga", 1200, 0, HudBuildOption::Block::None},
+                                        {42, "i_button_hologram.tga", 3500, 2, HudBuildOption::Block::Funds}};
         TacticalHudFrame f3 = fr;
         f3.builder = 777;
         f3.build_options = opts;
@@ -3262,8 +3274,8 @@ void test_tactical_stage2() {
         CHECK2(hud.stats().build_options == 2);
         const ButtonRuntime* b0 = hud.buttons().find_state(static_cast<uint32_t>(t.find("Build_00")));
         const ButtonRuntime* b1 = hud.buttons().find_state(static_cast<uint32_t>(t.find("Build_01")));
-        CHECK2(b0 && b1 && b0->text2 == U"1200" && !b0->disabled && b0->tooltip_index == -1 && b0->tooltip_key.empty() &&
-               b1->disabled && b1->tooltip_index == 2 && b1->text == U"2" && b1->tooltip_key.empty());  // index 0 + key
+        CHECK2(b0 && b1 && b0->text2 == U"1200" && !b0->disabled && b0->tooltip_index == -1 &&
+               b1->disabled && b1->tooltip_index == 2 && b1->text == U"2");
         auto buy_click = [&](const char* name, Button b) {
             const int32_t ci = t.find(name);
             Vec2f c{-1e9f, -1e9f};

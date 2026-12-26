@@ -143,6 +143,7 @@ std::span<const tactical::hangar::BuildOrder> LiveBattleReadView::production_que
     if (!b_->production_enabled()) return {};
     return b_->production()->queue(player);
 }
+int32_t LiveBattleReadView::tactical_price(objects::TypeIndex type) const { return b_->tactical_price(type); }
 
 bool LiveBattleReadView::bombing_run_available(int32_t player) const { return b_->bombing_run_available(player); }
 float LiveBattleReadView::bombing_run_cooldown_fraction(int32_t player) const { return b_->bombing_run_cooldown_fraction(player); }

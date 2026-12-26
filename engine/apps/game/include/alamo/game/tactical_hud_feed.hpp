@@ -61,6 +61,9 @@ struct TacticalBuildList {
 };
 struct TacticalHudView;
 TacticalBuildList tactical_build_list(const sim::BattleReadView& battle, const objects::ObjectStore& store, const TacticalHudView& v);
+// The player's orders at every builder, in queue order.
+std::vector<ui::HudQueueEntry> tactical_build_queue(const sim::BattleReadView& battle, int32_t player,
+                                                    std::span<const ui::HudTypeInfo> hud_types);
 // Puts `list`, which must outlive the frame, into `frame`. False: a build pad behind the camera, whose ring is not shown.
 bool show_build_list(const TacticalBuildList& list, ui::TacticalHudFrame& frame);
 

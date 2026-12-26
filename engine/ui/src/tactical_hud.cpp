@@ -859,8 +859,7 @@ void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const Hu
         tooltip_.clear();
     } else {
         if (!frame.object_tooltip.empty()) {  // #1249 under a component tooltip (drawn after it)
-            draw_object_tooltip(dl_, kObjectTooltipLayer, *fonts_, canvas_, frame.object_tooltip, frame.object_tooltip_bar,
-                                frame.object_tooltip_health, frame.cursor_px);
+            draw_object_tooltip(dl_, kObjectTooltipLayer, *fonts_, canvas_, frame.object_tooltip, frame.object_tooltip_health, frame.cursor_px);
             stats_.object_tooltip = true;
         }
         stats_.tooltip = draw_tooltip(frame.time, frame.cursor_px, frame.faction_alt);
@@ -1109,7 +1108,8 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
     }
 }
 
-// The pad (Blank_Texture_Name per faction) of a place in the selection panel, with its rollover glow.
+// The pad (Blank_Texture_Name per faction) of a place in the selection panel. It has no rollover look: the component has no
+// Mouse_Over_Texture_Name, and 0x34e280 draws Lower_Effect_Texture_Name only where the code asks for it [H].
 TacticalHud::SlotRect TacticalHud::draw_slot_pad(int32_t component, int32_t faction_alt, Rgba8 tint) {
     const auto ci = static_cast<uint32_t>(component);
     const ComponentPlacement& p = layout_.placement(ci);
@@ -1121,23 +1121,21 @@ TacticalHud::SlotRect TacticalHud::draw_slot_pad(int32_t component, int32_t fact
     if (p.size.x <= 0)
         if (const AtlasEntry* e = pad ? atlas_->find(*pad) : nullptr)
             size = {static_cast<float>(e->width) * c.scale, static_cast<float>(e->height) * c.scale};
-    const ButtonVisual vis = buttons_.visual(ci);
-    if ((vis == ButtonVisual::MouseOver || vis == ButtonVisual::Pressed) && !c.lower_effect_texture.empty())
-        add_atlas_quad(dl_, layer, HudList::Additive, *atlas_, c.lower_effect_texture[0], p.center, {}, c.scale, Rgba8{});
     if (!pad || !add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, *pad, p.center, size, 1.0f, tint))
         frame_rect(dl_, layer, p.center, size, kPanelBack, kPanelEdge);
     return {p.center, size, layer};
 }
 
+// The icon at its picture's own size x Scale (0x34e280 [H]). [port] A larger picture is fitted to the pad.
 void TacticalHud::draw_slot_icon(int32_t component, const SlotRect& at, const std::string& icon, Rgba8 tint) {
-    if (icon.empty() ||
-        !add_atlas_quad(dl_, at.layer, HudList::Alpha, *atlas_, icon, at.center, {at.size.x - 6.0f, at.size.y - 6.0f}, 1.0f, tint))
+    const float scale = (*table_)[static_cast<size_t>(component)].scale;
+    if (const AtlasEntry* e = atlas_->find(icon)) {
+        const Vec2f size{std::min(static_cast<float>(e->width) * scale, at.size.x), std::min(static_cast<float>(e->height) * scale, at.size.y)};
+        add_atlas_quad(dl_, at.layer, HudList::Alpha, *atlas_, icon, at.center, size, 1.0f, tint);
+    } else {
         add_atlas_quad(dl_, at.layer, HudList::Alpha, *atlas_, {}, at.center, {}, 1.0f, Rgba8{90, 110, 140, 255},
                        {at.size.x - 10.0f, at.size.y - 10.0f});
-    const ButtonVisual vis = buttons_.visual(static_cast<uint32_t>(component));
-    if (vis == ButtonVisual::MouseOver || vis == ButtonVisual::Pressed)
-        frame_rect(dl_, at.layer, at.center, at.size, Rgba8{255, 255, 255, vis == ButtonVisual::Pressed ? uint8_t{60} : uint8_t{30}},
-                   Rgba8{220, 230, 255, 255});
+    }
 }
 
 void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudTypeInfo> types) {

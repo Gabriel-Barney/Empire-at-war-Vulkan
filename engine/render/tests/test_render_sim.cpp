@@ -820,6 +820,24 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
     std::printf("  snapshot fill: digest %016" PRIx64 " (separate calls %016" PRIx64 "), presentation %016" PRIx64 " (%016" PRIx64 ")\n",
                 snap.digest(), ref.digest(), presentation_digest(snap), presentation_digest(ref));
 
+    {  // #1841, 0x53ddc0: without fog an enemy's cloaked ship is still not drawn, an own one is.
+        const int32_t owner = o1->owner, enemy = owner + 1;
+        v.fog_on = false;
+        v.unit(id[1]).stealthed = true;
+        v.enemies.emplace_back(owner, enemy);
+        for (const int32_t player : {owner, enemy}) {
+            in.local_player = player;
+            render::SimSnapshot clear;
+            CHECK(render::fill_snapshot(s.host(), &v, in, clear) && !clear.fog);
+            const render::SnapshotObject* cloaked = clear.find(id[1]);
+            CHECK(cloaked && ((cloaked->flags & render::kSnapFogHidden) != 0) == (player == enemy));
+        }
+        in.local_player = 0;
+        v.enemies.pop_back();
+        v.unit(id[1]).stealthed = false;
+        v.fog_on = true;
+    }
+
     {  // The next battle's tables can get a freed battle's address and size: the types follow the names, not the address.
         std::vector<tactical::combat::ProjectileDesc>& descs = v.combat_tables.projectiles;
         descs.resize(1);

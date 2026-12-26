@@ -241,15 +241,32 @@ TacticalBuildList tactical_build_list(const sim::BattleReadView& battle, const o
             e.cost = o.cost;
             e.queued = o.queued;
             e.block = static_cast<ui::HudBuildOption::Block>(o.block);
-            // a buyable option's tooltip = the type's name text (Text_ID) [port: the original's unit tooltip also draws the
-            // price / icon rows of tooltip_price / tooltip_icon]
-            if (v.types && type < v.types->size())
-                e.tooltip_key = std::string(ascii_trim(v.types->get_string(static_cast<objects::TypeIndex>(o.type), "Text_ID")));
             list.options.push_back(std::move(e));
         }
         if (!pad) break;
     }
     return list;
+}
+
+std::vector<ui::HudQueueEntry> tactical_build_queue(const sim::BattleReadView& battle, int32_t player,
+                                                    std::span<const ui::HudTypeInfo> hud_types) {
+    std::vector<ui::HudQueueEntry> queue;
+    if (!battle.production_enabled()) return queue;
+    const auto orders = battle.production_queue(player);
+    for (size_t i = 0; i < orders.size(); ++i) {
+        const tactical::hangar::BuildOrder& o = orders[i];
+        if (o.type < 0) continue;
+        const auto type = static_cast<size_t>(o.type);
+        ui::HudQueueEntry& e = queue.emplace_back();
+        e.type_index = static_cast<uint16_t>(o.type);
+        if (type < hud_types.size()) e.icon = hud_types[type].icon_name;
+        e.progress = o.built_fraction();
+        e.location = static_cast<uint32_t>(o.builder);
+        e.queue = o.queue;
+        e.index = static_cast<uint8_t>(std::ranges::count(orders.first(i), o.builder, &tactical::hangar::BuildOrder::builder));
+        e.cost = battle.tactical_price(static_cast<objects::TypeIndex>(o.type));
+    }
+    return queue;
 }
 
 bool show_build_list(const TacticalBuildList& list, ui::TacticalHudFrame& frame) {
@@ -540,22 +557,7 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
     // Build queue: the local player's skirmish station production orders (queue order); index = the order's position
     // among the player's orders at its builder (the Production cancel index).
     hf.providers.build_queue = [b, me, htypes](std::vector<ui::HudQueueEntry>& out) {
-        if (!b || !b->production_enabled()) return;
-        const auto orders = b->production_queue(me);
-        for (size_t i = 0; i < orders.size(); ++i) {
-            const tactical::hangar::BuildOrder& o = orders[i];
-            if (o.type < 0) continue;
-            uint8_t index = 0;
-            for (size_t k = 0; k < i; ++k)
-                if (orders[k].builder == o.builder) ++index;
-            ui::HudQueueEntry e;
-            e.type_index = static_cast<uint16_t>(o.type);
-            e.icon = static_cast<size_t>(o.type) < htypes.size() ? htypes[static_cast<size_t>(o.type)].icon_name : std::string();
-            e.progress = o.total_frames > 0 ? 1.0f - static_cast<float>(o.frames_left) / static_cast<float>(o.total_frames) : 0.0f;
-            e.location = static_cast<uint32_t>(o.builder);
-            e.index = index;
-            out.push_back(std::move(e));
-        }
+        if (b) out = tactical_build_queue(*b, me, htypes);
     };
     // HUD_GAPS §5: order buttons from the local player's own selected units; story / Lua Lock_Controls disables all.
     hf.order_buttons = order_buttons(b, v);

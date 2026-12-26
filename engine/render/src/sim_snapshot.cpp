@@ -1167,19 +1167,18 @@ void apply_battle_jamming(const sim::BattleReadView& battle, int32_t local_playe
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
 void apply_battle_fog(const sim::BattleReadView& battle, int32_t local_player, SimSnapshot& snap) {
-    // #1240 (0x42e610 [H]): a build pad hidden from the local player by its Hides_When_Built_On /
-    // Visible_To_Enemies_When_Empty, with or without fog.
-    if (!battle.has_fog()) {
-        snap.fog.reset();
-        apply_fog_hidden(snap, [&](const SnapshotObject& o) { return battle.pad_hidden(local_player, o.id); });
-        return;
-    }
-    snap.fog = fog_frame_input(battle.fog_render_view(local_player));
+    const bool fog = battle.has_fog();
+    if (fog) snap.fog = fog_frame_input(battle.fog_render_view(local_player));
+    else snap.fog.reset();
     const uint32_t frame = battle.frame();
     apply_fog_hidden(snap, [&](const SnapshotObject& o) {
-        if (battle.fog_object_hidden(local_player, o.id, false) || battle.pad_hidden(local_player, o.id)) return true;
-        // HideWhenFogged also hides enemy objects that are stealthed (FOG_OF_WAR §5.4, ABILITIES_HARDPOINTS §3.7).
-        return o.owner != local_player && !battle.fog_allied(local_player, o.owner) && battle.is_stealthed(o.id, frame);
+        if (fog && battle.fog_object_hidden(local_player, o.id, false)) return true;
+        // #1240 (0x42e610 [H]): a build pad hidden from the local player by its Hides_When_Built_On /
+        // Visible_To_Enemies_When_Empty, with or without fog.
+        if (battle.pad_hidden(local_player, o.id)) return true;
+        // An enemy's stealthed object, with or without fog (0x53ddc0 [H]; FOG_OF_WAR §5.4, ABILITIES_HARDPOINTS §3.7).
+        if (o.owner == local_player || !battle.is_stealthed(o.id, frame)) return false;
+        return fog ? !battle.fog_allied(local_player, o.owner) : battle.is_enemy(local_player, o.owner);
     });
 }
 

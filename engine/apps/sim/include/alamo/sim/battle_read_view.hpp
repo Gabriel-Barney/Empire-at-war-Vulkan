@@ -173,6 +173,7 @@ public:
     virtual std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore& st, int32_t player,
                                                                ObjectId builder) const = 0;
     virtual std::span<const tactical::hangar::BuildOrder> production_queue(int32_t player) const = 0;  // queue order
+    virtual int32_t tactical_price(objects::TypeIndex type) const = 0;
 
     // --- special weapons ---
     virtual bool bombing_run_available(int32_t player) const = 0;
@@ -414,6 +415,7 @@ public:
     std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore& st, int32_t player,
                                                        ObjectId builder) const override;
     std::span<const tactical::hangar::BuildOrder> production_queue(int32_t player) const override;
+    int32_t tactical_price(objects::TypeIndex type) const override;
     bool bombing_run_available(int32_t player) const override;
     float bombing_run_cooldown_fraction(int32_t player) const override;
     bool bombardment_shown(int32_t player) const override;

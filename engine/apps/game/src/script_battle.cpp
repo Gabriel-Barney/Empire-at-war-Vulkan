@@ -817,6 +817,22 @@ void add_builder_row_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_shot("game_builder_row.png"));
     s.push_back(step_click_hud("s_select_00"));
     s.push_back(step_wait("the option is in production", [](AppProbe& a) { return a.ui().tactical_hud.stats().queue_entries > 0; }, 600));
+    // The cursor stays on the option: its info card, and the queue, in the picture.
+    auto shown = std::make_shared<uint64_t>(0);
+    s.push_back({"the option's info card", [shown](AppProbe& a, ui::InputFrame& f) {
+                     const int32_t option = a.ui().components.find("s_select_00");
+                     if (option < 0) return false;
+                     const ui::Vec2f at = a.ui().tactical_hud.layout().placement(static_cast<uint32_t>(option)).center;
+                     const ui::Vec2f px = a.ui().tactical_hud.canvas().canvas_to_pixel(at.x, at.y);
+                     f.mouse_x = static_cast<int32_t>(px.x);
+                     f.mouse_y = static_cast<int32_t>(px.y);
+                     f.mouse_inside = true;
+                     if (*shown == 0) *shown = a.encyclopedia_shown() + 1;
+                     if (a.encyclopedia_shown() < *shown + 30) return false;  // past the fade
+                     if (!a.options().png_dir.empty()) a.control().shot_path = a.options().png_dir + "/game_builder_card.png";
+                     return true;
+                 },
+                 1200});
 }
 
 }  // namespace alamo_game_app::script

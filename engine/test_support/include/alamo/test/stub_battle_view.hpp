@@ -115,6 +115,7 @@ public:
     bool groups_on = false;
     std::map<ObjectId, commands::RejectReason> reinforce_refusals;
     bool production_on = false;
+    int32_t production_price = 0;
     ObjectId tsw = objects::kNoObjectId;
     int32_t tsw_state_value = -1;
     uint32_t frame_value = 0;
@@ -290,6 +291,7 @@ public:
     std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore&, int32_t, ObjectId builder) const override {
         return u(builder) ? u(builder)->build_options : std::vector<BuildOptionInfo>{};
     }
+    int32_t tactical_price(objects::TypeIndex) const override { return production_price; }
     std::span<const tactical::hangar::BuildOrder> production_queue(int32_t p) const override {
         const auto it = players.find(p);
         return it == players.end() ? std::span<const tactical::hangar::BuildOrder>{}

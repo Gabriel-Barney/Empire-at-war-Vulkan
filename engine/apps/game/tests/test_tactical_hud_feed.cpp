@@ -388,8 +388,9 @@ void fleet_groups_and_queue() {
     CHECK(pad.size() == 3);
     // the build queue provider: queue order, index = position among the builder's orders, built fraction
     s.view.production_on = true;
+    s.view.production_price = 60;
     me.production = {{.builder = 40, .type = 2, .total_frames = 100, .frames_left = 25},
-                     {.builder = 41, .type = 3, .total_frames = 10, .frames_left = 10},
+                     {.builder = 41, .type = 3, .total_frames = 10, .frames_left = 10, .queue = 1},
                      {.builder = 40, .type = 5}};
     hf = s.frame();
     std::vector<ui::HudQueueEntry> q;
@@ -398,7 +399,7 @@ void fleet_groups_and_queue() {
     CHECK(q.size() == 3);
     if (q.size() == 3)
         CHECK(q[0].location == 40 && q[0].index == 0 && std::fabs(q[0].progress - 0.75f) < 1e-6f && q[1].index == 0 && q[2].index == 1 &&
-              q[2].type_index == 5 && q[2].progress == 0.0f);
+              q[2].type_index == 5 && q[2].progress == 0.0f && q[0].queue == 0 && q[1].queue == 1 && q[0].cost == 60);
 }
 
 // #1483 (the reinforcement list fill 0x316260 [H]): one pad entry per reserve type with the count of its reserves, so a

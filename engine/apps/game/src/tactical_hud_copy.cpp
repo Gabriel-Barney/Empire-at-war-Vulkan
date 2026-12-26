@@ -190,7 +190,7 @@ size_t full_data_bytes(const FullData& f) {
     for (const ui::HudReinforcement& r : f.reinforcements) n += sizeof(ui::HudReinforcement) + r.icon.size();
     for (const ui::HudObjective& o : f.objectives) n += sizeof(ui::HudObjective) + o.text_key.size();
     for (const ui::HudWaypointLine& w : f.waypoints) n += sizeof(ui::HudWaypointLine) + w.points.size() * sizeof(ui::Vec3);
-    for (const ui::HudBuildOption& o : f.build_list.options) n += sizeof(ui::HudBuildOption) + o.icon.size() + o.tooltip_key.size();
+    for (const ui::HudBuildOption& o : f.build_list.options) n += sizeof(ui::HudBuildOption) + o.icon.size();
     for (const ui::HudQueueEntry& q : f.build_queue) n += sizeof(ui::HudQueueEntry) + q.icon.size();
     return n;
 }
@@ -696,25 +696,8 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     }
 
     f.build_list = {};
-    f.build_queue.clear();
-    if (store && b.production_enabled()) {
-        f.build_list = tactical_build_list(b, *store, view);
-        const auto orders = b.production_queue(d.me);
-        for (size_t i = 0; i < orders.size(); ++i) {
-            const tactical::hangar::BuildOrder& o = orders[i];
-            if (o.type < 0) continue;
-            uint8_t index = 0;
-            for (size_t k = 0; k < i; ++k)
-                if (orders[k].builder == o.builder) ++index;
-            ui::HudQueueEntry e;
-            e.type_index = static_cast<uint16_t>(o.type);
-            e.icon = static_cast<size_t>(o.type) < view.hud_types.size() ? view.hud_types[static_cast<size_t>(o.type)].icon_name : std::string();
-            e.progress = o.total_frames > 0 ? 1.0f - static_cast<float>(o.frames_left) / static_cast<float>(o.total_frames) : 0.0f;
-            e.location = static_cast<uint32_t>(o.builder);
-            e.index = index;
-            f.build_queue.push_back(std::move(e));
-        }
-    }
+    if (store && b.production_enabled()) f.build_list = tactical_build_list(b, *store, view);
+    f.build_queue = tactical_build_queue(b, d.me, view.hud_types);
     return true;
 }
 

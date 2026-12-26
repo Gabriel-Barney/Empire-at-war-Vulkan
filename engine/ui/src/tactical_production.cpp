@@ -1,6 +1,7 @@
 #include "alamo/ui/tactical_hud.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <string>
 
@@ -9,8 +10,7 @@
 
 namespace alamo::ui {
 
-void show_queue_progress(ButtonRuntime& button, const HudQueueEntry& entry) {
-    const bool building = entry.index == 0;
+void show_queue_progress(ButtonRuntime& button, const HudQueueEntry& entry, bool building) {
     button.build_fill = building ? std::clamp(entry.progress, 0.0f, 1.0f) * 100.0f : 100.0f;
     button.text.clear();
     if (building) button.text = ascii32(std::to_string(static_cast<int32_t>(button.build_fill)) + "%");
@@ -22,47 +22,56 @@ void TacticalHud::build_queue(const TacticalHudFrame& f) {
     if (!f.providers.build_queue) return;
     std::vector<HudQueueEntry> entries;
     f.providers.build_queue(entries);
-    for (size_t i = 0; i < entries.size() && i < queue_component_.size(); ++i) {
-        const int32_t ci = queue_component_[i];
+    // 0x31a940 [H]: Tactical_Units fills tqueue05..09 from the bar's middle, Tactical_Upgrades tqueue00..04 from its left end.
+    // A place is the entry's position in the player's whole queue. `index` counts only its own builder's, for the cancel.
+    std::array<size_t, 2> queued{};
+    for (const HudQueueEntry& e : entries) {
+        if (e.queue >= queued.size()) continue;
+        const size_t place = queued[e.queue]++;
+        if (place >= kTacticalQueuePlaces) continue;
+        const int32_t ci = queue_component_[place + (e.queue == 0 ? kTacticalQueuePlaces : 0)];
         if (ci < 0) continue;
         const ComponentPlacement& p = layout_.placement(static_cast<uint32_t>(ci));
         if (!p.placed) continue;
-        const HudQueueEntry& e = entries[i];
         ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(ci));
         r.hidden = false;
         r.icon_override = e.icon;
-        show_queue_progress(r, e);
+        show_queue_progress(r, e, place == 0);
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
         const Vec2f size = buttons_.draw(dl_, *atlas_, fonts_, canvas_, static_cast<uint32_t>(ci), p.center, p.size,
-                                         f.faction_alt, f.time, static_cast<int32_t>(layer_of(c, p)) - c.base_layer);
+                                         f.faction_alt, f.time, static_cast<int32_t>(layer_of(c, p)) - c.base_layer,
+                                         HudButtons::Caption::OffsetYUp);
         hit(ci, layer_of(c, p), p.size.x > 0 ? p.rect_center : p.center, size);
         queue_slots_.push_back({ci, e});
         ++stats_.queue_entries;
     }
 }
 
+std::optional<TacticalHud::BuildSubject> TacticalHud::build_subject(int32_t component) const {
+    for (const BuySlot& b : buy_slots_)
+        if (b.component == component)
+            return BuildSubject{b.option.type_index, b.option.cost, std::ranges::find(slot_component_, component) != slot_component_.end()};
+    for (const QueueSlot& q : queue_slots_)
+        if (q.component == component) return BuildSubject{q.entry.type_index, q.entry.cost, false};
+    return std::nullopt;
+}
+
 void TacticalHud::clear_options() {
-    for (const BuySlot& b : buy_slots_) {
-        ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(b.component));
-        r.disabled = false;
-        r.tooltip_key.clear();
-    }
+    for (const BuySlot& b : buy_slots_) buttons_.state(static_cast<uint32_t>(b.component)).disabled = false;
     buy_slots_.clear();
 }
 
-// Cost (text2), enabled state and tooltip of an option: Tooltip_Text[0..2] (queue full / pop cap / funds) or none when
-// blocked, else the type's own text.
+// Cost (text2), enabled state and tooltip of an option: Tooltip_Text[0..2] says why it is blocked (queue full / pop cap /
+// funds). The type's own card is the encyclopedia pop-up (build_subject).
 void TacticalHud::set_option(ButtonRuntime& r, const HudBuildOption& o) const {
     r.disabled = o.block != HudBuildOption::Block::None;
     r.text2 = o.cost >= 0 ? ascii32(std::to_string(o.cost)) : std::u32string();
     switch (o.block) {
-        case HudBuildOption::Block::None: r.tooltip_index = o.tooltip_key.empty() ? -1 : 0; break;
         case HudBuildOption::Block::QueueFull: r.tooltip_index = 0; break;
         case HudBuildOption::Block::PopCap: r.tooltip_index = 1; break;
         case HudBuildOption::Block::Funds: r.tooltip_index = 2; break;
         default: r.tooltip_index = -1; break;
     }
-    r.tooltip_key = o.block == HudBuildOption::Block::None ? o.tooltip_key : std::string();
 }
 
 // #1841, 0x31b590 and 0x309af0 [H]: the options of a builder that is not a build pad take the unit portraits' places, up to
