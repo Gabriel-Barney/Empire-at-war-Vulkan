@@ -9,6 +9,7 @@
 //   * with ALAMO_FOC_DATA: the shipped factions start from their Space_ / Land_Skirmish_AI_Default_Forces and the shipped
 //     campaigns' AI_Player_Control pairs are read, as retail.
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -750,8 +751,9 @@ void test_ai_planet_battle_entry(const game::GameData& m, std::string_view name,
 }
 
 // The mod's land battle script asks the galaxy which heroes are in orbit and adds their companies to the reserves: Ackbar
-// brings Wedge's Rogue team. It asks for the human player too, who has a galactic AI by the campaign's type SandboxHuman.
-void test_orbit_hero_brings_company(const game::GameData& m) {
+// (`in_orbit`) brings Wedge's Rogue team, which lands and takes an order as any other. It asks for the human player too, who
+// has a galactic AI by the campaign's type SandboxHuman.
+void test_orbit_hero_brings_company(const game::GameData& m, bool in_orbit) {
     jobs::JobSystem js(jobs::JobSystemConfig{2});
     game::GameSession s(m, js, tr_campaign());
     if (!start_tr_campaign(s)) return;
@@ -760,23 +762,84 @@ void test_orbit_hero_brings_company(const game::GameData& m) {
     const PlanetIndex at = planet_named(g, "Duro");
     const objects::TypeIndex ackbar = m.types.resolve_name("Ackbar_Home_One"), rogues = m.types.resolve_name("Wedge_Antilles_Rogue_Team");
     CHECK(ackbar != objects::kNone && rogues != objects::kNone);
-    if (at == kInvalidPlanet) return;
+    if (at == kInvalidPlanet || rogues == objects::kNone) return;
     const auto fleet = std::find_if(g.fleets().begin(), g.fleets().end(), [&](const galactic::FleetState& f) {
         return f.alive && f.owner == me &&
                std::any_of(f.contents.begin(), f.contents.end(), [&](objects::ObjectHandle h) { return g.store().type(h) == ackbar; });
     });
     CHECK(fleet != g.fleets().end());
     if (fleet == g.fleets().end()) return;
-    const objects::ObjectHandle fleet_object = fleet->object;
+    const objects::ObjectHandle ship =
+        *std::find_if(fleet->contents.begin(), fleet->contents.end(), [&](objects::ObjectHandle h) { return g.store().type(h) == ackbar; });
     clear_orbit(g, at);
-    CHECK(g.move_fleet_direct(me, static_cast<uint32_t>(fleet - g.fleets().begin()), at) == commands::RejectReason::None);
-    for (int i = 0; i < 6000 && g.planet_of(fleet_object) != at; ++i) s.tick();
+    if (in_orbit) {
+        CHECK(g.move_fleet_direct(me, static_cast<uint32_t>(fleet - g.fleets().begin()), at) == commands::RejectReason::None);
+        for (int i = 0; i < 6000 && g.planet_of(ship) != at; ++i) s.tick();
+    }
+    CHECK((g.planet_of(ship) == at) == in_orbit);
     attack_surface(s, g, me, at);
     CHECK(fight_at(s, at));
     if (!s.in_battle()) return;
     for (int i = 0; i < 300; ++i) s.tick();
-    const auto reserves = sim::LiveBattleReadView(*s.battle()).reserves(me);
-    CHECK(std::count_if(reserves.begin(), reserves.end(), [&](const auto& r) { return r.type == rogues; }) == 1);
+    const auto waiting = [&] {
+        std::vector<objects::ObjectId> out;
+        for (const auto& r : sim::LiveBattleReadView(*s.battle()).reserves(me))
+            if (r.type == rogues) out.push_back(r.galactic_id);
+        return out;
+    };
+    const std::vector<objects::ObjectId> team = waiting();
+    CHECK(team.size() == (in_orbit ? 1u : 0u));
+    if (team.size() != 1) return;
+
+    const sim::TacticalMode& mode = *s.host().modes().top_tactical();
+    const objects::ObjectStore& battle = mode.primary();
+    std::set<uint32_t> members;
+    for (const auto& [type, count] : m.crules.type(rogues).members) members.insert(type);
+    const auto landed = [&] {
+        std::vector<objects::ObjectId> out;
+        for (const objects::ObjectHandle h : battle.all_objects())
+            if (battle.alive(h) && battle.owner(h) == me && members.count(static_cast<uint32_t>(battle.type(h))) &&
+                s.battle()->movement().has_unit(battle.id(h)))
+                out.push_back(battle.id(h));
+        return out;
+    };
+    CHECK(!members.empty() && landed().empty());
+    // The first valid drop point around the player's objects (his reinforcement points are among them).
+    const auto drop_point = [&]() -> std::optional<Vec3> {
+        for (const objects::ObjectHandle h : battle.all_objects()) {
+            if (!battle.alive(h) || battle.owner(h) != me) continue;
+            const Vec3 c = battle.position(h);
+            for (float dx = -400.0f; dx <= 400.0f; dx += 50.0f)
+                for (float dy = -400.0f; dy <= 400.0f; dy += 50.0f)
+                    if (s.battle()->reinforce_point_ok(mode, me, team[0], c.x + dx, c.y + dy)) return Vec3{c.x + dx, c.y + dy, c.z};
+        }
+        return std::nullopt;
+    };
+    const std::optional<Vec3> drop = drop_point();
+    CHECK(drop.has_value());
+    if (!drop) return;
+    CHECK(s.submit(commands::EventData(commands::EventType::Reinforce).set("unit", static_cast<uint32_t>(team[0])).set_f("x", drop->x).set_f("y", drop->y)).ok());
+    for (int i = 0; i < 1800 && s.in_battle() && landed().size() < members.size(); ++i) s.tick();
+    CHECK(s.in_battle());
+    if (!s.in_battle()) return;
+    CHECK(waiting().empty());
+    for (int i = 0; i < 300 && s.in_battle(); ++i) s.tick();  // out of the landing craft
+    const std::vector<objects::ObjectId> units = landed();
+    CHECK(!units.empty());
+    if (units.empty() || !s.in_battle()) return;
+    const Vec3 before = battle.position(battle.find(units[0]));
+    commands::EventData move(commands::EventType::MoveToPositionFacing);
+    move.set_f("x", before.x + 200.0f).set_f("y", before.y).set_f("angle", 0.0f).set_ids("units", {static_cast<uint32_t>(units[0])});
+    CHECK(s.submit(std::move(move)).ok());
+    float moved = 0.0f;
+    for (int i = 0; i < 300; ++i) {
+        s.tick();
+        if (!s.in_battle() || !battle.alive(battle.find(units[0]))) break;
+        const Vec3 p = battle.position(battle.find(units[0]));
+        moved = std::max(moved, std::abs(p.x - before.x) + std::abs(p.y - before.y));
+    }
+    std::printf("TR Rogue team: %zu units landed, the first moved %.0f\n", units.size(), static_cast<double>(moved));
+    CHECK(moved > 50.0f);
 }
 
 void test_ai_planets(const game::GameData& m) {
@@ -876,7 +939,7 @@ void test_shipped_data_and_tr() {
     CHECK(game::load_game_data(foc, {"MODPATH=" + tr}, m, &err));
     if (!err.empty()) std::printf("TR load: %s\n", err.c_str());
     test_ai_planets(m);
-    test_orbit_hero_brings_company(m);
+    for (const bool in_orbit : {true, false}) test_orbit_hero_brings_company(m, in_orbit);
     test_menu_flybys(m);
 #ifdef ALAMO_GAME_HAVE_AUDIO
     test_fire_audio(m);
