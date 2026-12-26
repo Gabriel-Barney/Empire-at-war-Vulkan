@@ -161,6 +161,29 @@ void test_encyclopedia_fade_anchor() {
             CHECK(near(rim[0].max.x - body[1].max.x, 4.0f) && rim[0].color.r == 17 && rim[0].color.a == 255);
             CHECK(near(body[0].max.x - body[1].max.x, 0.5f) && body[1].color.a == 128);
         }
+        // #1841 (0x2eb890 [H]): the price ends Text_Offset further right; a unit without a population number starts at the left.
+        ComponentTable price = env.table;
+        const auto price_doc = data::XmlDocument::parse(std::string_view(R"(<CommandBarComponents>
+          <CommandBarComponent Name="encyclopedia_back"><Type>TextButton</Type><Size>340 14</Size><Base_Layer>9</Base_Layer></CommandBarComponent>
+          <CommandBarComponent Name="encyclopedia_cost_text"><Type>TextButton</Type><Text_Offset>82 0</Text_Offset>
+            <Right_Justified>True</Right_Justified></CommandBarComponent></CommandBarComponents>)"), "price.xml");
+        price.parse(price_doc.root());
+        EncyclopediaPanel wide;
+        wide.init(price, env.atlas, env.fonts);
+        wide.update(-1, 9, 0.0);
+        wide.update(-1, 9, 2.0);
+        const auto text_span = [&](int32_t population) {
+            EncyclopediaEntry of = e;
+            of.population = population;
+            HudDrawList out;
+            wide.build(out, cv, of, layout);
+            Vec2f span{1.0e9f, -1.0e9f};
+            for (const HudQuad& q : out.items(9, HudList::Text)) span = {std::min(span.x, q.min.x - at.x), std::max(span.y, q.max.x - at.x)};
+            return span;
+        };
+        const Vec2f bare = text_span(0);
+        CHECK(bare.x > 55.0f && bare.x < 60.0f && bare.y > 330.0f && bare.y <= 336.0f);
+        CHECK(std::fabs(text_span(3).x - 11.0f) < 5.0f);  // the population number
         // The cursor plays no part: the same frame twice is identical.
         HudDrawList dl2;
         enc.build(dl2, cv, e, layout);

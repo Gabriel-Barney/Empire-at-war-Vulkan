@@ -272,7 +272,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                                       : encyclopedia_entry(data_, ui_.text, ui_.hud_types, shown_type, skirmish_battle);
     // #1137: a build pad's pop-up shows the pad's price (the planet price, #1124), not Build_Cost_Credits. 0x2f15d0 takes a
     // price only for a type on offer or in a queue: a unit's own pop-up has none [H].
-    if (!weather && shown_price > 0) e.cost = ui::utf8_to_utf32(std::to_string(shown_price));
+    if (!weather && shown_price > 0) e.cost = ui::utf8_to_utf32("$ " + std::to_string(shown_price));  // the font's credit sign, 0x2eb890
     else if (shown < kEncyTypeKey) e.cost.clear();
     if ((shown & 0xF0000000u) == kEncyOptionKey) {  // 0x2e0c20 [H]: an option in the row has no class line and no abilities
         e.unit_class.clear();

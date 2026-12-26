@@ -233,8 +233,11 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     // word wider than its column splits (wrap_text).
     constexpr float kColumnGap = 6.0f;  // [port] canvas units between the columns
     const float cost_w = e.cost.empty() ? 0.0f : measure_text_block(fonts, cv, e.cost, 0.0f, ks).width;
-    const float cost_right = std::min(cfg_.enc_cost_x, width - pad.x);
-    const float name_wrap = std::max((cost_w > 0.0f ? cost_right - cost_w - kColumnGap : width - pad.x) - cfg_.enc_name_x, 1.0f);
+    const float cost_right = std::min(cfg_.enc_cost_x + (cst ? cst->text_offset.x : 0.0f), width - pad.x);
+    // 0x2eb890 [H]: without a population number the icon and the name take its place at the left.
+    const float no_population = ie && e.population <= 0 && e.representative_icon.empty() ? cfg_.enc_population_x : 0.0f;
+    const float name_x = cfg_.enc_name_x - no_population;
+    const float name_wrap = std::max((cost_w > 0.0f ? cost_right - cost_w - kColumnGap : width - pad.x) - name_x, 1.0f);
     const TextBlock nb = measure_text_block(fonts, cv, e.header, name_wrap, hs);
     const float band_h = std::max(kEncBandH, nb.height + 2.0f);  // [port] a long name wraps and the band grows (QA U4)
     // Class + ability icons under the band, right of the unit icon.
@@ -242,7 +245,7 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     const float ability_size = kEncAbilityBase * (ico && ico->has_size && ico->size.y > 0 ? ico->size.y : 0.66f);
     const float ability_right = std::max(kEncAbilityRight, width - 2.0f);  // #1486: track wider mod encyclopedia_back
     const float ability_left = ability_right - static_cast<float>(ability_n) * kEncAbilityStep + (kEncAbilityStep - ability_size);
-    const float class_wrap = std::max((ability_n > 0 ? ability_left - kColumnGap : width - pad.x) - cfg_.enc_name_x, 1.0f);
+    const float class_wrap = std::max((ability_n > 0 ? ability_left - kColumnGap : width - pad.x) - name_x, 1.0f);
     const TextBlock cb = measure_text_block(fonts, cv, e.unit_class, class_wrap, ts);
     const bool unit_head = ie || !e.unit_class.empty() || ability_n > 0;
     const float head_h = unit_head ? std::max({band_h + kEncHeadH - kEncBandH, band_h + cfg_.enc_class_y + cb.height + 3.0f,
@@ -348,7 +351,7 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, "e_line.tga",
                        {tl.x + kEncLineX + 0.5f * kEncLineW, tl.y - head_h + 0.5f * kEncLineH}, {kEncLineW, kEncLineH}, 1.0f, Rgba8{});
     if (ie) {
-        const Vec2f at{tl.x + cfg_.enc_icon_x, y + cfg_.enc_icon_y};
+        const Vec2f at{tl.x + cfg_.enc_icon_x - no_population, y + cfg_.enc_icon_y};
         const Vec2f stack = fleet ? Vec2f{36.0f, 45.0f} : icon_size;
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, e.icon, at, stack, 1.0f, e.icon_tint);
         if (fleet)
@@ -361,10 +364,10 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         ps.align = TextAlign::Center;
         add_text(dl, layer, HudList::Text, fonts, cv, utf8_to_utf32(std::to_string(e.population)), {tl.x + cfg_.enc_population_x, y}, ps);
     }
-    add_text_block(dl, layer, HudList::Text, fonts, cv, e.header, {tl.x + cfg_.enc_name_x, y + 0.5f * nb.height}, name_wrap, hs);
+    add_text_block(dl, layer, HudList::Text, fonts, cv, e.header, {tl.x + name_x, y + 0.5f * nb.height}, name_wrap, hs);
     if (!e.cost.empty()) add_text(dl, layer, HudList::Text, fonts, cv, e.cost, {tl.x + cost_right, y}, ks);
     if (!e.unit_class.empty())
-        add_text_block(dl, layer, HudList::Text, fonts, cv, e.unit_class, {tl.x + cfg_.enc_name_x, tl.y - band_h - cfg_.enc_class_y}, class_wrap, ts);
+        add_text_block(dl, layer, HudList::Text, fonts, cv, e.unit_class, {tl.x + name_x, tl.y - band_h - cfg_.enc_class_y}, class_wrap, ts);
     for (size_t i = 0; i < ability_n; ++i)
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, e.abilities[i],
                        {tl.x + ability_left + static_cast<float>(i) * kEncAbilityStep + 0.5f * ability_size,
