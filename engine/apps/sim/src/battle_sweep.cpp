@@ -709,8 +709,8 @@ private:
 
     // A group of the own type took no damage, or a weapon does not fire at it (a bomb at fighters): the plain targets in
     // turn, until every weapon fired and one took damage. They stand beside the group: a fresh one faces +x, and has to turn
-    // or aim its turret to fire, as in play. The members' abilities are switched off
-    // first (locked S-foils hold fire); a group the target killed is fielded again, up to twice.
+    // or aim its turret to fire, as in play. Each round fields the group anew: the fights before may have cost it members or
+    // hard points, and an ability it has on can hold its fire (locked S-foils). A group the target killed gets two more.
     void attack_plain(uint32_t type, bool company, SweepResult& r) {
         if (!battle() || !mode()) return;
         for (const auto& [target, target_company] : lim_.plain_targets) {
@@ -718,18 +718,11 @@ private:
             for (int32_t round = 0; round < 3 && died; ++round) {
                 remove(targets_);
                 targets_.clear();
-                std::vector<ObjectId> live = living(group_);
-                if (live.empty()) {
-                    live = spawn(type, company, base(), player_);
-                    group_.insert(group_.end(), live.begin(), live.end());
-                }
+                remove(group_);
+                std::vector<ObjectId> live = spawn(type, company, base(), player_);
+                group_.insert(group_.end(), live.begin(), live.end());
                 arrive(live, r);
                 if (live.empty() || !battle() || !mode()) return;
-                for (const auto& [ability, index] : ability_index_) {
-                    commands::EventData off(commands::EventType::SetUnitAbilityMode);
-                    off.set("ability", ability).set("on", 0).set_ids("units", std::vector<uint32_t>(live.begin(), live.end()));
-                    battle()->handle_command(*mode(), player_, off, rng());
-                }
                 const Vec3 c = centroid(live);
                 targets_ = spawn(target, target_company, place({c.x, c.y + reach(), c.z}), enemy_);
                 if (targets_.empty()) break;

@@ -927,12 +927,13 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    are missing;
 3. while a weapon has not fired (a hardpoint whose fire cone faces another way), moves the target group behind the
    group, then to its left and right, with a new target group when the last one is dead;
-4. when a weapon still has not fired or the group dealt no damage, switches the abilities off (locked S-foils hold
-   fire) and attacks a plain target beside it instead, so that it has to turn or aim: the toughest type of the kind that
-   every shot can hit and hurt (`Collidable_By_Projectile_Living`, `Is_Valid_Target`, not `Immune_To_Damage`) and that is no hero and has no ability, one
-   that does not fly and then one that does (shots pass through a group whose own type is not collidable, some types
-   ward them off, and a bomb does not fire at fighters); a group the target kills is fielded again, up to twice. A type
-   that passes only here is listed in the audit's `plain_target` figure: its pass says less;
+4. when a weapon still has not fired or the group dealt no damage, fields the group anew (the fight before may have cost
+   it members, and locked S-foils hold their fire) and attacks a plain target beside it instead, so that it has to turn
+   or aim: the toughest type of the kind that every shot can hit and hurt (`Collidable_By_Projectile_Living`,
+   `Is_Valid_Target`, not `Immune_To_Damage`) and that is no hero and has no ability, one that does not fly and then one
+   that does (shots pass through a group whose own type is not collidable, some types ward them off, and a bomb does not
+   fire at fighters); a group the target kills gets two more tries. A type that passes only here is listed in the audit's
+   `plain_target` figure: its pass says less;
 5. waits (up to 1800 frames) for an ability that lets a member take no damage to run out, deals every member and target
    damage it cannot survive (a survivor with `Redirect_Damage_To_Teammates`, which passed that hit on, once more), then removes
    every live unit of both sides (what the group spawned or left behind included).
@@ -1026,7 +1027,8 @@ today's when there is none), where `run_audit.py --setup` reads it. `--sweep syn
 sweep reads with half its bonus and duration, fails `ability_effect` and `ability_duration`; `SWP_Ghost_Corvette` (not
 collidable), `SWP_Warded_Corvette` (`INVULNERABILITY`), `SWP_Assignment` (`galactic`) and `SWP_Squadron` pass (ctest `alamo_headless_sweep`, which also crashes a sweep on
 purpose with `--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
-switches on, or one that fires at a target class neither the mirror group nor the plain targets are, fails `fired` without a fault.
+switches on, one that fires at a target class neither the mirror group nor the plain targets are, or one the target beside the group is
+outside the arc of (the nose guns of the Executors, about 2000 units ahead of the hull's middle), fails `fired` without a fault.
 
 **Scripted objects.** `--sweep-scripts` (`sweep.py --scripts`) sweeps the scripted object types instead of the unit
 groups (#1858, `alamo/sim/battle_script_sweep.hpp`). The load report runs each script's main chunk alone, with no
