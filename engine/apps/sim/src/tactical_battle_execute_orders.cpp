@@ -382,17 +382,20 @@ void TacticalBattle::plan_space_attack(TacticalMode& mode, std::span<const objec
             attack_target_unseen(st, *u, target, hidden, stealthed);
             if (hidden || stealthed) continue;
         }
-        const Vec3 tp = st.position(t->h);
+        const int32_t hardpoint = combat_->space_goal_hardpoint(id);  // #1837: the range and the stop are measured to it
+        Vec3 tp = st.position(t->h);
+        if (tactical::Vec3 at; combat_->hardpoint_world(target, hardpoint, at)) tp = {at.x, at.y, tp.z};
         const float reach = combat_->attack_range(id);
         if (reach <= 0.0f && plan == SpaceAttackPlan::HumanFollow) continue;
         const auto coverage = [&](tactical::Vec3 from) {
-            if (reach > 0.0f) return combat_->space_attack_hit_from(id, from, target);
+            if (reach > 0.0f) return combat_->space_attack_hit_from(id, from, target, hardpoint);
             // Untyped targeting range: keep the direct order's distance fallback on follow.
             const float dx = tp.x - from.x, dy = tp.y - from.y;
             const float radius = std::max(u->range, 100.0f);
             return dx * dx + dy * dy <= radius * radius ? tc::CanHit::Yes : tc::CanHit::OutOfMaxRange;
         };
-        const auto hit = !follow && reach > 0.0f ? combat_->can_hit(id, target) : coverage(combat_->can_hit_origin(id));
+        const tactical::Vec3 origin = combat_->can_hit_origin(id);
+        const auto hit = !follow && reach > 0.0f ? combat_->can_hit_from(id, origin, target, nullptr, hardpoint) : coverage(origin);
         const bool moving = follow && view.has_goal && !movement_->turning_in_place(id);
         bool covered = hit == tc::CanHit::Yes || hit == tc::CanHit::LineBlocked;
         // A turn in place leaves the old destination in view.goal. Inside
@@ -407,7 +410,7 @@ void TacticalBattle::plan_space_attack(TacticalMode& mode, std::span<const objec
             continue;
         }
         if (follow && hit != tc::CanHit::OutOfMaxRange && hit != tc::CanHit::InsideMinRange) continue;
-        const auto point = space_attack_point(mode, *u, target, tp, reach);
+        const auto point = space_attack_point(mode, *u, target, tp, reach, hardpoint);
         if (!attack_move && order.units.empty()) order.destination = point;
         order.units.push_back(id);
         if (attack_move || ships.size() > 1) order.attack_points.emplace(id, point);
@@ -415,14 +418,15 @@ void TacticalBattle::plan_space_attack(TacticalMode& mode, std::span<const objec
     if (!order.units.empty()) movement_->move(order, rng, frame_);
 }
 
-mv::V2 TacticalBattle::space_attack_point(TacticalMode& mode, const Unit& u, objects::ObjectId target, Vec3 tp, float reach) {
+mv::V2 TacticalBattle::space_attack_point(TacticalMode& mode, const Unit& u, objects::ObjectId target, Vec3 tp, float reach,
+                                          int32_t hardpoint) {
     const auto& bb = mode.bounds();
     const Vec3 up = mode.primary().position(u.h);
     const float dx = tp.x - up.x, dy = tp.y - up.y, d = dmath::sqrt(dx * dx + dy * dy);
     // #1776: 0x5d31e0 offsets the attack point before the zero-radius free-spot
     // search (0x59caa0). Approximate the predicted target with its current position.
     if (reach > 0.0f) {
-        const float offset = combat_->space_attack_offset(u.id, target, reach);
+        const float offset = combat_->space_attack_offset(u.id, target, reach, hardpoint);
         tp.x -= d > 0.0f ? dx * (offset / d) : offset;
         if (d > 0.0f) tp.y -= dy * (offset / d);
     }
