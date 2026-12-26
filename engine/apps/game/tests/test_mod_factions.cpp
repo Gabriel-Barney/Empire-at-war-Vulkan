@@ -695,12 +695,17 @@ void attack_surface(game::GameSession& s, galactic::GalacticSim& g, int32_t me, 
     CHECK(s.submit(std::move(invade)).ok());
 }
 
-// Plays until a battle starts; true when it is the one at `at`.
-bool fight_at(game::GameSession& s, PlanetIndex at) {
+// Plays until a battle starts.
+void play_to_battle(game::GameSession& s) {
     for (int i = 0; i < 3000 && !s.in_battle(); ++i) {
         if (s.battle_choice_pending()) (void)s.choose_battle(galactic::BattleChoice::Fight);
         s.tick();
     }
+}
+
+// Plays until a battle starts; true when it is the one at `at`.
+bool fight_at(game::GameSession& s, PlanetIndex at) {
+    play_to_battle(s);
     return s.in_battle() && s.battles()->conflicts().active_request().info.planet == at;
 }
 
@@ -780,6 +785,51 @@ void test_ai_planets(const game::GameData& m) {
         for (const bool space : {true, false}) test_ai_planet_battle_entry(m, planet, space);
 }
 
+// #2178: every player's plots hear of every battle. In the base game a story campaign's first mission still gets its own
+// plots (`mission`), an attack in a sandbox campaign (no `mission`) none, and nothing goes wrong in a script.
+void test_base_campaign_battle(const game::GameData& d, const char* campaign, const char* faction, std::string_view mission) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::SessionSpec spec = tr_campaign();
+    spec.campaign = campaign;
+    spec.faction = faction;
+    game::GameSession s(d, js, spec);
+    CHECK(s.start());
+    if (!s.started()) return;
+    galactic::GalacticSim& g = *s.host().galactic_mode()->sim();
+    if (mission.empty()) {
+        const auto enemy = std::find_if(g.planets().begin(), g.planets().end(), [&](const galactic::PlanetState& p) {
+            return p.is_planet && p.owner != s.local_player() && p.owner >= 0 && p.owner != g.neutral_player() && p.starbase_level > 0;
+        });
+        CHECK(enemy != g.planets().end());
+        if (enemy == g.planets().end()) return;
+        attack_orbit(g, s.local_player(), static_cast<PlanetIndex>(enemy - g.planets().begin()));
+    }
+    play_to_battle(s);
+    CHECK(s.in_battle());
+    if (!s.in_battle()) return;
+    const sim::StorySession& story = *s.host().story();
+    std::printf("%s: first battle's plots '%s'\n", campaign, story.tactical_plots_file().c_str());
+    CHECK(story.tactical_plots_file() == mission);
+    for (int i = 0; i < 300 && s.in_battle(); ++i) s.tick();
+    for (const std::string& m : story.lua_messages()) std::printf("  story: %s\n", m.c_str());
+    CHECK(story.lua_messages().empty());
+}
+
+void test_base_campaign_battles(const game::GameData& foc) {
+    test_base_campaign_battle(foc, "Sandbox_Equal_Footing_Empire", "Empire", "");
+    test_base_campaign_battle(foc, "Full_Story_Campaign_Underworld", "Underworld", "Story_Plots_Underworld_M01_LAND.xml");
+    const char* eaw = std::getenv("ALAMO_EAW_DATA");
+    if (!eaw || !fs::exists(fs::path(eaw) / "Data")) {
+        std::printf("base game story campaigns: skipped (ALAMO_EAW_DATA not set)\n");
+        return;
+    }
+    game::GameData base;
+    std::string err;
+    CHECK(game::load_game_data(eaw, {}, base, &err));
+    test_base_campaign_battle(base, "Full_Story_Campaign_Rebel", "Rebel", "Story_Plots_Rebel_ActI_M01_SPACE.xml");
+    test_base_campaign_battle(base, "Full_Story_Campaign_Empire", "Empire", "Story_Plots_Empire_ActI_M02_LAND.xml");
+}
+
 // The buy list on the shipped data (SKIRMISH_SETUP §2.7 "What the filter gives on shipped data") and, when the mod is
 // installed next to the Steam FoC (or ALAMO_TR_DATA), on Thrawn's Revenge with and without the [port interim rule]; the mod's
 // flybys, fire sounds, AI planets and orbit heroes on the same load.
@@ -792,6 +842,7 @@ void test_shipped_data_and_tr() {
     game::GameData d;
     std::string err;
     CHECK(game::load_game_data(foc, {}, d, &err));
+    test_base_campaign_battles(d);
     auto count = [&](const game::GameData& g, const char* f, bool land, bool heroes, bool mp) { return buy_names(g, f, land, heroes, mp).size(); };
     for (const char* f : {"Empire", "Rebel", "Underworld"}) {
         const Names sp = buy_names(d, f, false), ld = buy_names(d, f, true);

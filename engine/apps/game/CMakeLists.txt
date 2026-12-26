@@ -496,7 +496,7 @@ endif()
 add_executable(alamo_game_mod_faction_tests tests/test_mod_factions.cpp)
 target_link_libraries(alamo_game_mod_faction_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
 add_test(NAME alamo_game_mod_faction_tests COMMAND alamo_game_mod_faction_tests)
-set_tests_properties(alamo_game_mod_faction_tests PROPERTIES TIMEOUT 300)
+set_tests_properties(alamo_game_mod_faction_tests PROPERTIES TIMEOUT 600)  # 160 s alone with the game data
 alamo_asan_test_limits(alamo_game_mod_faction_tests TIMEOUT 1800)  # #2127: 536 s with the game data
 
 function(alamo_game_add_exe)
