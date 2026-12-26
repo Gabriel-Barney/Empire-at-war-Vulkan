@@ -507,8 +507,9 @@ bool pipeline_desc_from_translated(const materials::PsoKey& k, const materials::
     return true;
 }
 
-void cmd_set_dynamic_state(const rhi::DeviceFns& fn, VkCommandBuffer cmd, const materials::DynamicState& d,
+void cmd_set_dynamic_state(const rhi::Context& ctx, VkCommandBuffer cmd, const materials::DynamicState& d,
                            rhi::Format depth_format) {
+    const rhi::DeviceFns& fn = ctx.vkd();
     fn.vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, d.stencil_ref & 0xFFu);
     fn.vkCmdSetStencilCompareMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, d.stencil_read_mask & 0xFFu);
     fn.vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, d.stencil_write_mask & 0xFFu);
@@ -516,8 +517,7 @@ void cmd_set_dynamic_state(const rhi::DeviceFns& fn, VkCommandBuffer cmd, const 
     const float bc[4] = {static_cast<float>((c >> 16) & 0xFF) / 255.0f, static_cast<float>((c >> 8) & 0xFF) / 255.0f,
                          static_cast<float>(c & 0xFF) / 255.0f, static_cast<float>((c >> 24) & 0xFF) / 255.0f};
     fn.vkCmdSetBlendConstants(cmd, bc);
-    const rhi::DepthBias db = rhi::depth_bias_from_d3d9(d.depth_bias, d.slope_scaled_depth_bias, depth_format);
-    fn.vkCmdSetDepthBias(cmd, db.constant_factor, db.clamp, db.slope_factor);
+    rhi::cmd_set_d3d9_depth_bias(fn, cmd, d.depth_bias, d.slope_scaled_depth_bias, depth_format, ctx.caps().depth_bias_unit);
 }
 
 std::filesystem::path default_pipeline_cache_dir() {

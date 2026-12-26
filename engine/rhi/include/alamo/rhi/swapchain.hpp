@@ -1,9 +1,10 @@
 // Win32 surface + swapchain with resize / out-of-date handling. Requires a Context created with
 // ContextDesc::presentation = true. One render-finished semaphore per swapchain image (indexed by
 // the acquired image) so a semaphore is never re-signalled while a present may still wait on it.
-// On recreate the old semaphores are not destroyed right away (the presentation engine may still
-// wait on them after vkDeviceWaitIdle): they are retired until every new image has been acquired
-// once. A failed build leaves no swapchain (valid() false), never a partial one.
+// On recreate the presentation engine may still wait on the old semaphores after vkDeviceWaitIdle. With
+// DeviceCaps::swapchain_maintenance1 every present signals a fence: recreate waits for those, then destroys the
+// semaphores. Without it they are retired until every new image has been acquired once.
+// A failed build leaves no swapchain (valid() false), never a partial one.
 //
 // [port] Exclusive full screen (SwapchainDesc::exclusive_fullscreen): when the device enabled VK_EXT_full_screen_exclusive
 // (DeviceCaps::full_screen_exclusive) and the surface supports it on the window's monitor, the swapchain is created
@@ -87,6 +88,7 @@ public:
     VkImage image(uint32_t i) const { return images_[i]; }
     VkImageView view(uint32_t i) const { return views_[i]; }
     VkSemaphore render_finished(uint32_t i) const { return render_finished_[i]; }
+    size_t retired_semaphores() const { return retired_semaphores_.size(); }  // of replaced swapchains, not yet destroyed
     VkPresentModeKHR present_mode() const { return present_mode_; }
     // True when the surface offers `mode` (as of the last build; Fifo always). Mailbox / Immediate fall back otherwise.
     bool supports(PresentMode mode) const;
@@ -96,8 +98,10 @@ private:
     bool build(uint32_t width, uint32_t height);
     bool exclusive_supported() const;  // the surface supports application-controlled exclusive mode on the window's monitor
     void release_exclusive();
-    void destroy_images();   // views destroyed, render-finished semaphores retired
+    void destroy_images();   // views destroyed, render-finished semaphores too or retired
     void destroy_retired();
+    VkFence take_present_fence();  // unsignalled; null when none could be created
+    bool presents_finished();      // waits for present_fences_; false when they cannot tell
 
     Context* ctx_ = nullptr;
     SwapchainDesc desc_{};
@@ -117,6 +121,8 @@ private:
     // (one per image of the current swapchain) or at shutdown (see swapchain.cpp).
     std::vector<VkSemaphore> retired_semaphores_;
     uint32_t retire_acquires_left_ = 0;
+    std::vector<VkFence> present_fences_;  // of this swapchain's presents, oldest first (DeviceCaps::swapchain_maintenance1)
+    std::vector<VkFence> retired_fences_;  // of presents that did not finish in time; destroyed with retired_semaphores_
     mutable std::shared_mutex swapchain_mu_;  // shared during vkWaitForPresent2KHR; unique around destroy/rebuild/shutdown
     bool present_id2_active_ = false;
     bool present_wait2_active_ = false;

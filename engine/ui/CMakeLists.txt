@@ -64,6 +64,7 @@ add_library(alamo_ui_hud STATIC
   src/menu_benchmark.cpp
   src/load_screen.cpp
   src/galactic_hud.cpp
+  src/galactic_drop.cpp
   src/galactic_fleet_order.cpp
   src/galactic_hud_map.cpp
   src/galactic_screen_text.cpp

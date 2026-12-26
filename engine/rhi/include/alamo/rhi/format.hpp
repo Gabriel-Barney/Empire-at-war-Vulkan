@@ -103,18 +103,31 @@ enum class Swizzle : uint8_t {
 };
 VkComponentMapping component_mapping(Swizzle s);
 
-// D3D9 depth bias -> vkCmdSetDepthBias factors. D3DRS_DEPTHBIAS is an offset in normalized depth
-// units; Vulkan's constant factor is in units of the format's minimum resolvable difference r:
-//   UNORM D16 / D24: r = 2^-16 / 2^-24 (exact).
-//   Float D32: r = 2^(e - 23) with e the exponent of the primitive's max depth. We use the value for
+// What the constant factor of a depth bias counts. Without VK_EXT_depth_bias_control it is always the default here.
+struct DepthBiasUnit {
+    VkDepthBiasRepresentationEXT representation = VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORMAT_EXT;
+    bool exact = false;  // the driver may not scale the unit (it may use up to twice the stated one otherwise)
+};
+// The unit closest to D3D9 among those the device supports.
+DepthBiasUnit pick_depth_bias_unit(const VkPhysicalDeviceDepthBiasControlFeaturesEXT& features);
+
+// D3D9 depth bias -> Vulkan depth bias factors. D3DRS_DEPTHBIAS is an offset in normalized depth units; Vulkan's
+// constant factor counts a unit r:
+//   FLOAT: r = 1, so the D3D9 value as it is.
+//   UNORM D16 / D24: r = 2^-16 / 2^-24. FORCE_UNORM gives D32 the same constant r = 2^-24.
+//   Float D32 by default: r = 2^(e - 23) with e the exponent of the primitive's max depth. We use the value for
 //   depths in [0.5, 1) (r = 2^-24), where nearly all of a perspective depth range lies; nearer
-//   geometry gets a proportionally smaller offset. (VK_EXT_depth_bias_control could make it exact.)
+//   geometry gets a proportionally smaller offset.
 // SLOPESCALEDEPTHBIAS maps 1:1 to the slope factor.
 struct DepthBias {
     float constant_factor = 0.0f;
     float slope_factor = 0.0f;
     float clamp = 0.0f;
 };
-DepthBias depth_bias_from_d3d9(float d3d_bias, float d3d_slope_scale, Format depth_format);
+DepthBias depth_bias_from_d3d9(float d3d_bias, float d3d_slope_scale, Format depth_format, DepthBiasUnit unit = {});
+// Sets the dynamic depth bias to a D3D9 one; `unit` is DeviceCaps::depth_bias_unit (vkCmdSetDepthBias, used when
+// VK_EXT_depth_bias_control is not enabled, knows only the default unit).
+void cmd_set_d3d9_depth_bias(const DeviceFns& fn, VkCommandBuffer cmd, float d3d_bias, float d3d_slope_scale, Format depth_format,
+                             DepthBiasUnit unit);
 
 }  // namespace alamo::rhi

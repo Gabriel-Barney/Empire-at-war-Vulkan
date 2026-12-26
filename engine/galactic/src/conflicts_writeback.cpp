@@ -31,7 +31,7 @@ PlanetIndex ConflictManager::nearest_planet(PlanetIndex from, PlanetIndex exclud
     };
     const auto ground_owner = [&](const PlanetState& p) {
         for (ObjectHandle s : p.structures)
-            if (store.alive(s)) return store.owner(s);
+            if (sim_->is_live_ground_structure(s)) return store.owner(s);
         return kNoPlayer;
     };
     PlanetIndex best = kInvalidPlanet;
@@ -128,7 +128,7 @@ void ConflictManager::land_survivors(int32_t attacker, PlanetIndex planet, const
     const auto& store = sim_->store();
     const PlanetState& p = sim_->planets()[planet];
     for (ObjectHandle s : p.structures)
-        if (store.alive(s) && sim_->is_hostile(store.owner(s), attacker)) return;
+        if (sim_->is_live_ground_structure(s) && sim_->is_hostile(store.owner(s), attacker)) return;
     for (ObjectHandle s : p.surface)
         if (store.alive(s) && sim_->is_hostile(store.owner(s), attacker)) return;
     std::vector<ObjectHandle> alive;

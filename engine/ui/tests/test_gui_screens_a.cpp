@@ -44,12 +44,12 @@ void test_screens() {
     be.countdown = 9.2f;
     CHECK(gs.show_battle_end(be));
     GuiDialog* bd = env.gui.find(dlg::kBattleEnd);
-    if (bd) {  // QA U2 / U3: names wrap in a box as tall as the icon; without heroes the rows sit right under the header
+    if (bd) {  // #1818: keep both columns below the divider even without hero portraits.
         const size_t icon0 = static_cast<size_t>(bd->find("IDC_YOUR_UNIT0")), name0 = static_cast<size_t>(bd->find("IDC_YOUR_UNIT_NAME0"));
-        const GuiRect ir = bd->control_rect(icon0), nr = bd->control_rect(name0);
-        CHECK((*bd)[name0].fit_lines == 2 && std::abs(nr.max.y - ir.max.y) < 0.01f && std::abs(nr.height() - ir.height()) < 0.01f);
-        const float top = bd->origin().y - static_cast<float>((*bd)[icon0].def->y);
-        CHECK(std::abs(ir.max.y - (top + kBattleEndRowsUp)) < 0.01f);
+        for (const size_t c : {icon0, name0})  // both exactly where the template puts them
+            CHECK(std::abs(bd->control_rect(c).max.y - (bd->origin().y - static_cast<float>((*bd)[c].def->y))) < 0.01f);
+        CHECK((*bd)[name0].fit_lines == 2);
+        CHECK(bd->get("IDC_YOUR_SCROLLBAR")->offset.y == 0.0f);
     }
     {
         BattleEndInfo raw = be;
@@ -58,12 +58,13 @@ void test_screens() {
         CHECK(gs.show_battle_end(raw));
         GuiDialog* rd = env.gui.find(dlg::kBattleEnd);
         CHECK(rd && rd->get("IDC_BATTLE_END_PLANET_STATIC")->text.empty() && rd->get("IDC_YOUR_UNIT0")->offset.y == 0.0f &&
-              rd->get("IDC_ENEMY_UNIT0")->offset.y == kBattleEndRowsUp);
+              rd->get("IDC_ENEMY_UNIT0")->offset.y == 0.0f);
         CHECK(gs.show_battle_end(be));
     }
     CHECK(bd && bd->get("IDC_TITLE_STATIC")->text == U"Victory!" && bd->get("IDC_YOUR_UNIT_NAME0")->text == U"TIE A" &&
-          bd->get("IDC_YOUR_UNIT_NAME1")->text == U"TIE B x2" && bd->get("IDC_ENEMY_UNIT_NAME0")->text == U"X-Wing x4" &&
-          bd->get("IDC_YOUR_UNIT_NAME0")->fit_keep_tail == 0 && bd->get("IDC_YOUR_UNIT_NAME1")->fit_keep_tail == 3 &&  // t47
+          bd->get("IDC_YOUR_UNIT_NAME1")->text == U"TIE B" && bd->get("IDC_ENEMY_UNIT_NAME0")->text == U"X-Wing" &&
+          bd->get("IDC_YOUR_UNIT0")->text.empty() && bd->get("IDC_YOUR_UNIT1")->text == U"x2" &&  // the count is on the icon
+          bd->get("IDC_ENEMY_UNIT0")->text == U"x4" &&
           bd->get("IDC_YOUR_UNIT0")->image == "i_button_tie.tga" && !bd->get("IDC_LAND_INVADE_BUTTON")->visible &&
           bd->get("IDC_COUNTDOWN_TIMER")->text == U"10" && bd->get("IDC_STATIC_BOUNTY")->text == U"1500" &&
           bd->get("IDC_YOUR_SCROLLBAR")->visible);
@@ -101,7 +102,7 @@ void test_screens() {
 
     // Playtest 2 t13: auto-resolve results figures. Battle time from seconds (TEXT_BATTLE_TIME without a number is followed by
     // hh:mm:ss; a pattern with %02d takes the parts), bounty through TEXT_SUMMARY_BOUNTY_COLLECTED, loss values and
-    // efficiencies in their own controls where the template has them (yours) and appended to the loss header where not (enemy).
+    // efficiencies only in their own controls. Both headings keep their localized text.
     {
         BattleEndInfo ar;
         ar.victory = true;
@@ -117,13 +118,13 @@ void test_screens() {
         CHECK(d && d->get("IDC_TIME_STATIC")->text == U"Battle Time: 01:02:05" && d->get("IDC_STATIC_BOUNTY")->text == U"80");
         CHECK(d->get("IDC_YOUR_LOSS_VAL_STATIC")->text == U"$ 200" && d->get("IDC_EFFICIENCY_STATIC")->text == U"71%");
         CHECK(d->get("IDC_STATIC_LOSS1")->text == U"TEXT_YOUR_LOSSES");  // yours: own controls, header untouched
-        CHECK(d->get("IDC_STATIC_LOSS2")->text == U"TEXT_ENEMY_LOSSES   $ 500   29%");
+        CHECK(d->get("IDC_STATIC_LOSS2")->text == U"TEXT_ENEMY_LOSSES");
         env.text.add("TEXT_BATTLE_TIME", u"Time %02d:%02d:%02d");
         env.text.add("TEXT_SUMMARY_BOUNTY_COLLECTED", u"Salvage collected: $ %d");
-        CHECK(gs.show_battle_end(ar));  // shown again without closing: the appended header text is replaced, not stacked
+        CHECK(gs.show_battle_end(ar));
         d = env.gui.find(dlg::kBattleEnd);
         CHECK(d->get("IDC_TIME_STATIC")->text == U"Time 01:02:05" && d->get("IDC_STATIC_BOUNTY")->text == U"Salvage collected: $ 80");
-        CHECK(d->get("IDC_STATIC_LOSS2")->text == U"TEXT_ENEMY_LOSSES   $ 500   29%");
+        CHECK(d->get("IDC_STATIC_LOSS2")->text == U"TEXT_ENEMY_LOSSES");
         ar.battle_seconds = 59;
         ar.time = U"explicit";  // an explicit time text wins
         CHECK(gs.show_battle_end(ar) && env.gui.find(dlg::kBattleEnd)->get("IDC_TIME_STATIC")->text == U"explicit");
@@ -132,6 +133,7 @@ void test_screens() {
         CHECK(gs.show_battle_end(plain));
         d = env.gui.find(dlg::kBattleEnd);
         CHECK(!d->get("IDC_STATIC_BOUNTY")->visible && d->get("IDC_STATIC_LOSS2")->text == U"TEXT_ENEMY_LOSSES");
+        CHECK(!d->get("IDC_YOUR_LOSS_VAL_STATIC")->visible && !d->get("IDC_EFFICIENCY_STATIC")->visible);
         gs.close_all();
     }
     CHECK(acts.size() == 2 && acts[0].kind == ScreenAction::Kind::SaveReplay && acts[1].kind == ScreenAction::Kind::BattleEndContinue);

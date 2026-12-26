@@ -89,6 +89,158 @@ CameraTuning tactical360_tuning(bool chord_orbit = false) {
 }
 
 // ---- Step 1: Baseline regression suite protecting Current Controls ----
+TacticalCameraConstants tr_space_camera() {
+    auto c = space_mode_defaults();
+    c.pitch_default = 32;
+    c.distance_min = 100;
+    c.distance_max = 2900;
+    c.fov_min = 25;
+    c.fov_default = c.fov_max = 60;
+    c.fov_per_mouse_unit = 2;
+    c.overview_distance = 4000;
+    c.overview_distance2 = 5000;
+    return c;
+}
+
+// Eiattu 6, TR 3.5.1.3 at 2560x1440. Reconstruct the stationary cruiser's bow
+// relative to the map click from its screen position at the wide and close endpoints.
+float bow_x(const TacticalCameraController& cam) {
+    float x = 0, y = 0;
+    CHECK(project(make_view(cam.params(16.0f / 9.0f), 2560, 1440), {240, 380, -240}, x, y));
+    return x;
+}
+
+void test_space_pan_response() {
+    const auto c = tr_space_camera();
+    const Bindings keys;
+    for (int hz : {60, 120, 240}) {
+        const auto pan_pixels = [&](float zoom_in, float zoom_out, bool windowed) {
+            CameraTuning tuning;
+            tuning.windowed = windowed;
+            TacticalCameraController cam(c, UiConstants{}.tactical, tuning);
+            cam.set_bounds({-5000, -5000, 5000, 5000});
+            cam.set_distance(c.distance_max);
+            cam.zoom(zoom_in);
+            cam.zoom(-zoom_out);
+            settle(cam);
+            const float start = bow_x(cam);
+            FrameDriver drv(2560, 1440);
+            InputState in;
+            const float dt = 1.0f / static_cast<float>(hz);
+            for (int i = 0; i < hz; ++i) {
+                drv.step(dt);
+                drv.key(vk::key('D'), i < hz / 4);  // 250 ms, then coast to rest
+                in.update(drv.f);
+                cam.update(in, keys, dt);
+            }
+            return start - bow_x(cam);
+        };
+        // Allow for frame timing and the reconstructed depth. The middle-distance sample
+        // used the midpoint key speed, the windowed samples used maximum speed.
+        CHECK(nearf(pan_pixels(8, 0, true), 108, 10));   // 100, 44 degrees
+        CHECK(nearf(pan_pixels(2, 0, false), 265, 30));  // 1900, 56 degrees
+        CHECK(nearf(pan_pixels(8, 6, true), 391, 30));   // 2900, 56 degrees
+        CHECK(nearf(pan_pixels(8, 8, true), 372, 30));   // 2900, 60 degrees
+    }
+}
+
+// A wider player FOV must neither slow panning on screen (#1816) nor be narrowed by the overview (#1817), in either mode.
+void test_space_fov_override() {
+    const auto c = tr_space_camera();
+    for (const CameraTuning& tuning : {CameraTuning{}, tactical360_tuning()}) {
+        for (float distance : {100.0f, 1900.0f, 2900.0f}) {
+            const auto pan_pixels = [&](float override_deg) {
+                TacticalCameraController cam(c, UiConstants{}.tactical, tuning);
+                cam.set_bounds({-5000, -5000, 5000, 5000});
+                cam.set_fov_override(override_deg);
+                cam.set_distance(distance);
+                const float start = bow_x(cam);
+                InputState in;
+                FrameDriver drv(2560, 1440);
+                drv.step();
+                drv.key(vk::key('D'), true);
+                in.update(drv.f);
+                cam.update(in, Bindings{}, drv.f.dt);
+                return start - bow_x(cam);
+            };
+            CHECK(nearf(pan_pixels(90), pan_pixels(0), 0.1f));
+        }
+    }
+
+    // FoC's land camera keeps its default FOV at every zoom step; so does the scale.
+    for (const CameraTuning& tuning : {CameraTuning{}, tactical360_tuning()}) {
+        TacticalCameraController land(land_mode_defaults(), UiConstants{}.tactical, tuning);
+        land.set_distance(170);
+        const float data_speed = land.scroll_speed();
+        land.set_fov_override(90);
+        CHECK(nearf(land.scroll_speed() / data_speed, 1.0f / std::tan(27.5f * kDegToRad), 0.001f));
+    }
+
+    // Current Controls: both overview levels keep the 90 degrees, and pan at their own distance.
+    TacticalCameraController classic(c);
+    classic.set_distance(c.distance_max);
+    const float normal_speed = classic.scroll_speed();
+    classic.toggle_overview();
+    CHECK(nearf(classic.scroll_speed() / normal_speed, c.overview_distance / c.distance_max, 0.001f));
+    classic.set_fov_override(90);
+    settle(classic);
+    CHECK(nearf(classic.fov_deg(), 90));
+    classic.toggle_overview();
+    settle(classic);
+    CHECK(nearf(classic.fov_deg(), 90));
+
+    // The overview FOVs of 60 and 70 must not narrow a 90-degree view during zoom-out.
+    for (float step : {1.0f, 0.25f}) {
+        TacticalCameraController cam(c, UiConstants{}.tactical, tactical360_tuning());
+        cam.set_fov_override(90);
+        cam.set_distance(c.distance_max);
+        float x = bow_x(cam);
+        for (float out = 0; out < 5; out += step) {
+            cam.zoom(-step);
+            for (int frame = 0; frame < 12; ++frame) {
+                cam.step(step / 60);
+                const float next = bow_x(cam);
+                CHECK(next <= x + 0.01f);
+                x = next;
+            }
+        }
+        settle(cam);
+        CHECK(nearf(cam.fov_deg(), 90) && cam.overview_level() == 2);
+    }
+}
+
+void test_space_zoom_transition() {
+    const auto c = tr_space_camera();
+    for (float step : {1.0f, 0.25f}) {
+        TacticalCameraController cam(c);
+        cam.zoom(20);
+        settle(cam);
+        for (float out = 0; out < 18; out += step) {
+            cam.zoom(-step);
+            cam.step(0.08f * step);
+        }
+        CHECK(cam.overview_level() == 0);  // distance capped after six steps, FOV still widening
+        settle(cam);
+        CHECK(nearf(cam.fov_deg(), c.fov_max));
+        CHECK(nearf(bow_x(cam), 1397, 5));
+        for (int i = 1; i < c.overview_clicks; ++i) cam.zoom(-1);
+        CHECK(cam.overview_level() == 0);
+        cam.zoom(-1);
+        CHECK(cam.overview_level() == 1);
+    }
+
+    // The lockout itself (0x2ce520): 26 logic frames from the last notch below the maximum distance.
+    for (const bool waited : {false, true}) {
+        TacticalCameraController cam(c);
+        cam.set_distance(2400);
+        cam.zoom(-1);
+        const int frames = waited ? 27 : 25;
+        for (int i = 0; i < frames; ++i) cam.step(1.0f / 30);
+        for (int i = 0; i < c.overview_clicks; ++i) cam.zoom(-1);
+        CHECK(cam.overview_level() == (waited ? 1 : 0));
+    }
+}
+
 void test_current_controls_baseline() {
     const Bindings keys;
 
@@ -1581,6 +1733,9 @@ void test_configurable_bindings() {
 }  // namespace
 
 int main() {
+    test_space_pan_response();
+    test_space_fov_override();
+    test_space_zoom_transition();
     test_current_controls_baseline();
     test_tactical360_pose_and_pan();
     test_tactical360_zoom_focus_and_scripts();

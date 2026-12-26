@@ -423,8 +423,10 @@ public:
     uint32_t fleet_in_slot(PlanetIndex planet, int32_t owner, int32_t slot) const;
     // True while no slot was ever chosen by a command: slots are then only auto-assigned and not hashed (see hash_slots).
     bool slot_state_default() const { return !slot_choices_; }
-    // Ground base level (planet data +0x130) [M]: the live ground-family (0x5F) structures on the surface; orbital
-    // structures do not count.
+    // PlanetState::structures holds the ground and the orbital family; these see completed ground buildings only.
+    bool is_live_ground_structure(ObjectHandle h) const;
+    int32_t ground_structure_count(PlanetIndex planet) const;
+    // Ground base level (planet data +0x130) [M]: the ground structure count, at most 5.
     int32_t ground_base_level(PlanetIndex planet) const;
     // STRATEGIC_GAPS §1.3 step 18: the planet's ground (orbital) family structures on the surface - none without a ground
     // base level (a starbase) - plus the queued items of that family in both queues, every player's.
@@ -606,6 +608,11 @@ public:
     // unit's type and its Company_Units [port: a company is one galactic object]; R <= 0 -> the launch planet's influence
     // set only, else every planet within R (squared 3-D distance <=, planet row order).
     void launch_reveal(PlanetIndex planet, ObjectHandle unit);
+    // The route of a player's order from `source`: refused for a story-restricted or unreachable destination.
+    RejectReason order_path(int32_t player, PlanetIndex source, PlanetIndex destination, std::vector<PlanetIndex>& path);
+    bool surface_defended(PlanetIndex planet, int32_t player) const;  // hostile ground forces: landing needs a battle
+    bool invasion_disabled(PlanetIndex planet) const;                 // the story locks out invasion orders here
+    void emit_units_landed(int32_t player, PlanetIndex planet, size_t count);  // the last `count` surface units
     // Surface test 0x375220 (STRATEGIC_GAPS 1.3 step 24) [H]: the type's Planet_Surface_Accessible, false once the planet
     // is destroyed (planet data +0x2C8). Every retail caller goes through it (land, invade, auto-land, AI token, build).
     bool surface_accessible(PlanetIndex planet) const {

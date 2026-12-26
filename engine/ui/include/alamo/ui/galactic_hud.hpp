@@ -84,7 +84,8 @@ struct GalacticPlanetStack {
     // A press on an own fleet's button (enemy = false, g_planet_fleet Drag_And_Drop) that moves > 4 px drags the fleet
     // (GalacticDrag fleet_index = kMapFleetIndex, planet = its planet): drop on another planet -> MoveObjectToObject
     // {fleet, planet}; on an organiser fleet pad -> FleetManagement merge; on the land pad -> land (only at the selected
-    // planet). Land-forces entries are click-only.
+    // planet); on its own planet or the land-forces button there -> land or invade (#1821). The own land-forces entry drags the whole
+    // garrison (#1822; `fleet` is then the planet's id).
     uint32_t fleet = 0;
     // #1477 / #1478 (0x2efb40 counts every fleet in a slot, 0x3f9370): the local player's other slot-0 fleets at this
     // planet, drawn in this one button with `fleet`. A click selects them all; a drag first merges them into `fleet`
@@ -248,6 +249,9 @@ struct GalacticSpecialAbility {
 struct GalacticProviders {
     // An empty drag uses the current selection. A map button can drag several fleets as one.
     std::function<bool(std::span<const uint32_t> drag, uint32_t planet)> fleet_destination;
+    // #1821: whether the dragged map fleet may land on (or invade) the planet it orbits; unset = never. While it may, the
+    // planet's g_planet_land_forces button takes the drop, also when no garrison shows (0x3ec380).
+    std::function<bool(std::span<const uint32_t> drag, uint32_t planet)> land_destination;
     std::function<void(uint32_t planet, std::vector<GalacticBuildOption>& out)> build_options;
     std::function<void(std::vector<HudQueueEntry>& out)> build_queue;
     // Organiser (legacy docs/re/UI.md §7): every fleet in orbit at the planet that the local player may see (own, allied, or visible and
@@ -349,8 +353,8 @@ struct GalacticPlanetMap {
 struct GalacticOrganiserDrag {
     bool from_fleet = false;  // a fleet header or a fleet's unit; false: a land unit
     uint32_t fleet = 0;       // the source fleet (0: a land unit)
-    uint32_t unit = 0;        // the dragged unit (0: the whole fleet)
-    uint32_t planet = 0;      // a map fleet's planet; 0: an organiser pad (at the selected planet)
+    uint32_t unit = 0;        // the dragged unit (0: the whole fleet or garrison)
+    uint32_t planet = 0;      // a map fleet's or garrison's planet; 0: an organiser pad (at the selected planet)
     // #763 (0x3d0790 [H]): a Ctrl drop of a Stackable pad moves every unit of its stack. The merge, launch and land rows
     // and the fleet-slot rows onto an own fleet then send their command once per unit here, in stack order; empty =
     // `unit` alone. [port] The detach, move and new-fleet slot rows keep the one unit (retail's per-unit detach, op 4's
@@ -452,6 +456,9 @@ struct GalacticHudFrame {
 //   fleet header -> a planet in the world           MoveObjectToObject {fleet, planet} (not its own planet)
 //   fleet unit -> a planet                          MoveObjectToObject {unit, planet} (the sim splits it off)
 //   fleet unit -> empty space                       FleetManagement detach {target = selected planet, unit} (new fleet)
+//   map fleet -> its planet or the land-forces      FleetManagement land {target = that planet, fleet} (#1821: the sim turns
+//     button on it                                  a landing on a defended foreign surface into the invasion)
+//   map garrison -> another planet                  FleetManagement op 6 {target = its planet, a = that planet, b = 2} (#1822)
 // Same-fleet drops and land units dropped in the world do nothing. A drop swallows the click of that release.
 // Fleet-slot drops (playtest 3, base 40.jpg; the slot ovals of GalacticHudFrame::show_fleet_slots, one g_planet_fleet
 // instance per slot; [inferred] drop semantics - the specs give the slots, not the drop rules):
@@ -466,6 +473,7 @@ struct GalacticHudFrame {
 //                                                merges into the fleet in it); unit (fleet or land): op 6 {target =
 //                                                its planet, unit, a = destination, b = slot}
 //   another planet's enemy slot                 as above without the slot choice
+//   a map garrison (#1822, 0x3d5530)            as a land unit, with unit = kNoObject: every unit of the planet's garrison
 //   own slot, enemy slot at the same planet     nothing
 // The slots live in the sim (playtest 3 t07, galactic FleetState::slot): a drop only issues the commands below and the
 // host feeds the resulting slot back through GalacticPlanetStack::slot. Slot choices ride in the payload: op 8 {slot}
@@ -486,9 +494,9 @@ inline constexpr int32_t kMapOrbitIndex = 4, kMapUnitPadIndex = 5, kMapBuildPadI
 struct GalacticDrag {
     bool active = false;
     int32_t component = -1;      // dragged pad
-    int32_t fleet_index = -1;    // 0..2 organiser fleet, -1 land forces, kMapFleetIndex = a g_planet_fleet map button
+    int32_t fleet_index = -1;    // 0..2 organiser fleet, -1 land forces (unit 0: a map garrison), kMapFleetIndex = a g_planet_fleet map button
     uint32_t fleet = 0;          // source fleet object (0: land unit)
-    uint32_t planet = 0;         // map button: the fleet's planet (drops on it do nothing); 0 = organiser / land pads
+    uint32_t planet = 0;         // map button: the fleet's or garrison's planet (drops on it do nothing); 0 = organiser / land pads
     uint32_t unit = 0;           // dragged unit (0: the whole fleet)
     bool no_lead = false;        // #515: the dragged unit may not be a fleet lead (GalacticFleetSlot::no_lead)
     std::string icon;
@@ -497,6 +505,7 @@ struct GalacticDrag {
     int32_t over_planet = -1;    // index into the frame's planets (GalacticHudFrame::planets) under the cursor, -1 none
     bool over_fleet = false;     // over another fleet's pad
     bool valid = false;          // a drop here does something
+    bool landing = false;        // map fleet: it may land on `planet` (GalacticProviders::land_destination)
     int32_t over_slot = -1;      // fleet slot 0..2 under the cursor (g_planet_fleet instance), -1 none
     uint32_t over_slot_planet = 0, over_slot_fleet = 0;  // that slot's planet / fleet (0 = empty slot)
     int32_t layers = 0;          // map fleet: pancake layers drawn under the dragged icon (Drag_Back)
@@ -780,7 +789,7 @@ private:
     bool drop(std::vector<commands::EventData>* out, std::vector<HudAction>* actions = nullptr);
     int32_t planet_at(float px, float py) const;
     void build_labels(const GalacticHudFrame& f);
-    void build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uint8_t alpha, Vec2f cursor, bool destination);
+    void build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uint8_t alpha, Vec2f cursor, bool destination, bool landing);
     // #723 the dragged pad's ghost (docs/re/COMMAND_BAR_DRAG.md "Ghosting"): `count` = the pad's stack count.
     void ghost_dragged_pad(int32_t component, int32_t count, ButtonRuntime& r);
     void build_bar(const GalacticHudFrame& f);
