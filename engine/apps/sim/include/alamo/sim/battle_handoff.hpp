@@ -31,9 +31,9 @@ struct BattleStartInputs {
 
 // #1818 (0x3639d0, 0x485b50 [H]): the results screen of a campaign battle opens on the galactic mode and reads the table
 // that only galactic deaths fill. So it lists the companies, ships and stations the battle cost, not single soldiers or a
-// carrier's fighters. Read before the battle is written back, while the lost units still exist.
-std::vector<BattleHostState::RemovalRecord> galactic_losses(const galactic::GalacticSim& galaxy, PlanetIndex planet,
-                                                            const galactic::BattleResult& result);
+// carrier's fighters. Read before the battle is written back, while the lost units still exist. Without a galaxy (null: a
+// skirmish, a map battle) the battle's own units.
+std::vector<BattleHostState::RemovalRecord> battle_losses(const TacticalBattle& battle, const GalacticMode* galaxy);
 
 // The conflict info is consumed before pop releases the owning battle.
 struct BattleOutcome {

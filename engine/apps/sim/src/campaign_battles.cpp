@@ -1009,11 +1009,8 @@ void CampaignBattles::hook(SimHost& host) {
 
 void CampaignBattles::settle_battle(SimHost& host) {
     log_.push_back(battle_->summary());
-    const GalacticMode* galaxy = direct_ || opt_.battle.skirmish ? nullptr : host.galactic_mode();
-    BattleOutcome outcome{battle_->result(),
-                          galaxy ? galactic_losses(*galaxy->sim(), battle_->request().info.planet, battle_->result()) : battle_->unit_losses(),
-                          battle_->request().info, battle_->frame(),
-                          battle_->stats().bounty_by_player, ar_requested_};
+    BattleOutcome outcome{battle_->result(), battle_losses(*battle_, direct_ || opt_.battle.skirmish ? nullptr : host.galactic_mode()),
+                          battle_->request().info, battle_->frame(), battle_->stats().bounty_by_player, ar_requested_};
     ar_requested_ = false;
     bool corruption_battle = false;
     BattleEndActions actions;

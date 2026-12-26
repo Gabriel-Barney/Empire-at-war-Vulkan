@@ -68,6 +68,9 @@ Both tactical battle end (`0x878e2`) and galactic auto-resolve end (`0x88050`, r
     battle ends here: `0x3639d0` gives the result to the parent mode, ends the battle mode, then opens the dialog with the
     parent mode. So the lists hold lost companies, ships and stations, not single soldiers or a carrier's squadrons. A
     company that keeps survivors is not listed.
+  - [port] `battle_losses` lists what the battle itself destroyed. Not modelled: units that the write-back removes from a
+    non-playable loser (`0x2a6710`) and a fleet squadron left below its refill threshold (`0x2b4660`), which retail counts
+    too; and ground buildings that fall to a winning attacker, which retail leaves out (`0x4b7350`) [M].
   - **Tactical mode** (no parent mode, a skirmish): `TacticalKillStatsTable`, filled by `Tactical_Unit_Destroyed_Event`. A team
     container sends that event when its last member leaves (`0x4058c0`). [port] Not modelled: a skirmish lists the units.
   - Retail TR captures, 2026-12-26: a lost infantry company is one row with the company's name. No capture shows a battle in

@@ -121,18 +121,18 @@ void BattleStartInputs::bind_galaxy(TacticalBattle& battle) {
     battle.set_fog_globals(fog.active, fog.render);  // fog: the original's global flag survives battles
 }
 
-std::vector<BattleHostState::RemovalRecord> galactic_losses(const galactic::GalacticSim& galaxy, PlanetIndex planet,
-                                                            const galactic::BattleResult& result) {
+std::vector<BattleHostState::RemovalRecord> battle_losses(const TacticalBattle& battle, const GalacticMode* galaxy) {
+    if (!galaxy) return battle.unit_losses();
     std::vector<BattleHostState::RemovalRecord> out;
-    const objects::ObjectStore& store = galaxy.store();
+    const galactic::BattleResult& result = battle.result();
+    const objects::ObjectStore& store = galaxy->sim()->store();
     const auto add = [&](objects::ObjectHandle h) {
         if (!store.alive(h)) return;
         const uint32_t type = store.type(h);
         out.push_back({store.owner(h), type, type, false});
     };
     for (const objects::ObjectHandle h : result.destroyed) add(h);
-    const objects::ObjectHandle station = galaxy.planets()[planet].starbase;
-    if (result.starbase_destroyed && std::find(result.destroyed.begin(), result.destroyed.end(), station) == result.destroyed.end()) add(station);
+    if (result.starbase_destroyed) add(galaxy->sim()->planets()[battle.request().info.planet].starbase);
     return out;
 }
 
