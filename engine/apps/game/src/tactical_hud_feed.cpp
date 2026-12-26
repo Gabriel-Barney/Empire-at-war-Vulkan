@@ -54,7 +54,7 @@ ui::HudBombingRunButton bombing_run_button(bool controls_locked, bool available,
 // the local player's weapon (its Special_Weapon_Index, a station 2), < 0 = none, which draws `faction_icon`. Never
 // hidden; ready = readiness >= 1, allowed and controls not locked. With no weapon, not allowed or locked it is disabled
 // with a full dial; a weapon at readiness 0 also shows a full dial. [L] the tooltip: the icon, or 4 when not allowed
-// (retail's rule 0x2e32f0 is not traced).
+// (retail's rule, in 0x2e32f0, is not traced for this button).
 ui::HudBombingRunButton space_weapon_button(int32_t icon, int32_t faction_icon, bool allowed, bool controls_locked, float readiness) {
     ui::HudBombingRunButton b;
     b.present = true;

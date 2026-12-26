@@ -1039,6 +1039,11 @@ void selected_builder() {
         const Shown a{inline_frame.builder, inline_frame.build_options.size(), inline_frame.has_build_anchor, s.feed.buy_bar_behind_camera()};
         const Shown b{own_frame.builder, own_frame.build_options.size(), own_frame.has_build_anchor, reader.buy_bar_behind_camera()};
         CHECK(a == b);
+        // The builder deselected on the screen, before the simulation published it.
+        ui::HudUnit deselected;
+        deselected.id = inline_frame.builder;
+        reader.fill_full(copy, s.consts, {}, std::span(&deselected, 1), own_frame);
+        CHECK(own_frame.builder == commands::kNoObject && own_frame.build_options.empty());
         return a;
     };
     const auto p = static_cast<uint32_t>(pad), q = static_cast<uint32_t>(station);

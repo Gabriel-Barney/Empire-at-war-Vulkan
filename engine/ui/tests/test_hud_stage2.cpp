@@ -2574,7 +2574,6 @@ void test_upgrade_sidebar_draw() {
     CHECK2(hud.stats().sidebar_slots == 0);
 }
 
-// Drag-select box (Playtest 3): drawn from the drag threshold on, over exactly the bounds box_select uses on release.
 // #1841: the options of a builder that is not a build pad take the unit portraits' places s_select_NN, as many as
 // Tactical_Command_Bar_Buildable_Row_Count allows.
 void test_build_option_row() {
@@ -2679,6 +2678,7 @@ void test_build_option_row() {
     CHECK2(acts.empty() && cmds.size() == 1 && cmds[0].type() == commands::EventType::Select);
 }
 
+// Drag-select box (Playtest 3): drawn from the drag threshold on, over exactly the bounds box_select uses on release.
 void test_drag_box() {
     ComponentTable t;
     const data::XmlDocument doc = data::XmlDocument::parse(std::string_view("<CommandBarComponents></CommandBarComponents>"), "e.xml");
@@ -3246,7 +3246,7 @@ void test_tactical_stage2() {
         CHECK2(hud.stats().build_options == 2);
         const ButtonRuntime* b0 = hud.buttons().find_state(static_cast<uint32_t>(t.find("Build_00")));
         const ButtonRuntime* b1 = hud.buttons().find_state(static_cast<uint32_t>(t.find("Build_01")));
-        CHECK2(b0 && b1 && b0->text2 == U"1200" && !b0->disabled && b0->tooltip_index == 0 && b0->tooltip_key.empty() &&
+        CHECK2(b0 && b1 && b0->text2 == U"1200" && !b0->disabled && b0->tooltip_index == -1 && b0->tooltip_key.empty() &&
                b1->disabled && b1->tooltip_index == 2 && b1->text == U"2" && b1->tooltip_key.empty());  // index 0 + key
         auto buy_click = [&](const char* name, Button b) {
             const int32_t ci = t.find(name);

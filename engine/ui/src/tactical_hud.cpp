@@ -1108,7 +1108,7 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
 }
 
 // The pad (Blank_Texture_Name per faction) of a place in the selection panel, with its rollover glow.
-TacticalHud::SlotRect TacticalHud::draw_slot_pad(int32_t component, int32_t faction_alt) {
+TacticalHud::SlotRect TacticalHud::draw_slot_pad(int32_t component, int32_t faction_alt, Rgba8 tint) {
     const auto ci = static_cast<uint32_t>(component);
     const ComponentPlacement& p = layout_.placement(ci);
     const CommandBarComponent& c = (*table_)[ci];
@@ -1122,7 +1122,7 @@ TacticalHud::SlotRect TacticalHud::draw_slot_pad(int32_t component, int32_t fact
     const ButtonVisual vis = buttons_.visual(ci);
     if ((vis == ButtonVisual::MouseOver || vis == ButtonVisual::Pressed) && !c.lower_effect_texture.empty())
         add_atlas_quad(dl_, layer, HudList::Additive, *atlas_, c.lower_effect_texture[0], p.center, {}, c.scale, Rgba8{});
-    if (!pad || !add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, *pad, p.center, size, 1.0f, Rgba8{}))
+    if (!pad || !add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, *pad, p.center, size, 1.0f, tint))
         frame_rect(dl_, layer, p.center, size, kPanelBack, kPanelEdge);
     return {p.center, size, layer};
 }
@@ -1156,7 +1156,7 @@ void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudType
         const HudTypeInfo& t = g.type < types.size() ? types[g.type] : kNoType;
         // Pad, portrait (type Icon_Name), count text, health / shield bars.
         if (slot_rects_.size() <= s) slot_rects_.resize(s + 1);
-        const SlotRect at = slot_rects_[s] = draw_slot_pad(ci, f.faction_alt);
+        const SlotRect at = slot_rects_[s] = draw_slot_pad(ci, f.faction_alt, Rgba8{});
         const Vec2f size = at.size;
         const uint32_t layer = at.layer;
         buttons_.state(static_cast<uint32_t>(ci)).tooltip_text = g.name;  // [port] #157 a named ship's portrait: its name

@@ -56,7 +56,7 @@ void TacticalHud::set_option(ButtonRuntime& r, const HudBuildOption& o) const {
     r.disabled = o.block != HudBuildOption::Block::None;
     r.text2 = o.cost >= 0 ? ascii32(std::to_string(o.cost)) : std::u32string();
     switch (o.block) {
-        case HudBuildOption::Block::None:
+        case HudBuildOption::Block::None: r.tooltip_index = o.tooltip_key.empty() ? -1 : 0; break;
         case HudBuildOption::Block::QueueFull: r.tooltip_index = 0; break;
         case HudBuildOption::Block::PopCap: r.tooltip_index = 1; break;
         case HudBuildOption::Block::Funds: r.tooltip_index = 2; break;
@@ -67,7 +67,8 @@ void TacticalHud::set_option(ButtonRuntime& r, const HudBuildOption& o) const {
 
 // #1841, 0x31b590 and 0x309af0 [H]: the options of a builder that is not a build pad take the unit portraits' places, up to
 // Tactical_Command_Bar_Buildable_Row_Count. The first two places stay free while the land or space weapon switch shows
-// (pb_switch, sl_switch). A blocked option is greyed. [port] retail shows a structure's garrisoned units instead (0x31b590,
+// (pb_switch, sl_switch). A blocked option is greyed, but not its price when only the credits are short. No queued count: the
+// queue shows it. [port] retail shows a structure's garrisoned units instead (0x31b590,
 // garrison state 7); here its options win.
 void TacticalHud::build_option_row(const TacticalHudFrame& f) {
     builder_ = f.builder;
@@ -83,12 +84,13 @@ void TacticalHud::build_option_row(const TacticalHudFrame& f) {
         r.tooltip_text.clear();
         set_option(r, o);
         const Rgba8 tint = r.disabled ? Rgba8{128, 128, 128, 255} : Rgba8{};
-        const SlotRect at = draw_slot_pad(ci, f.faction_alt);
+        const SlotRect at = draw_slot_pad(ci, f.faction_alt, tint);
         draw_slot_icon(ci, at, o.icon, tint);
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
         HudTextStyle st;
         st.font = fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());
-        st.color = {tint.r, tint.g, tint.b, 200};
+        const uint8_t price = o.block == HudBuildOption::Block::Funds ? uint8_t{255} : tint.r;
+        st.color = {price, price, price, 200};
         st.outline = c.text_outline;
         st.align = TextAlign::Center;
         add_text(dl_, at.layer, HudList::Text, *fonts_, canvas_, r.text2,
