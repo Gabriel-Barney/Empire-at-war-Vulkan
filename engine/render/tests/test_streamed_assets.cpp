@@ -51,6 +51,9 @@
 #ifdef ALAMO_STREAM_TEST_HAVE_PARTICLES
 #include "alamo/render/particles/particle_data.hpp"
 #endif
+#ifdef ALAMO_STREAM_TEST_HAVE_GALACTIC
+#include "alamo/render/galactic/galactic_view.hpp"
+#endif
 
 using namespace alamo;
 namespace fs = std::filesystem;
@@ -1328,6 +1331,44 @@ void test_renderer_core_scene_generation() {
 
 }  // namespace
 
+// ------------------------------------------------------------------ Test 8: the galaxy outlives a battle (#2152)
+void test_galactic_models_after_retirement([[maybe_unused]] const fs::path& base_dir) {
+#ifdef ALAMO_STREAM_TEST_HAVE_GALACTIC
+    const FixturePaths fix = build_stream_fixture(base_dir, "galaxy_after_battle");
+    auto vfs_ptr = open_fixture_vfs(fix);
+    CHECK(vfs_ptr != nullptr);
+    if (!vfs_ptr) return;
+    assets::AssetCache ac(*vfs_ptr);
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    RecordingBackend backend(std::this_thread::get_id());
+    render::ModelStreamer streamer(backend, ac, js);
+    render::Renderer renderer;  // no device: streamed models go through the backend
+    const std::string planet = "REINF_SHIP.ALO";
+    const auto draw = [&](render::GalacticModels& m) {
+        (void)m.model(planet);
+        m.update();
+        return m.model(planet);
+    };
+    render::GalacticModels galaxy(renderer, &streamer, &ac, vfs_ptr.get()), portraits(renderer, &streamer, &ac, vfs_ptr.get());
+    CHECK(draw(galaxy) != nullptr && draw(portraits) != nullptr);
+    CHECK(draw(galaxy) == draw(portraits));  // one upload serves both
+    for (int battle = 0; battle < 2; ++battle) {
+        streamer.retire_generation();  // BattleView::stop
+        CHECK(!portraits.model_failed(planet));  // a portrait gives up for good on a failed model
+        CHECK(draw(galaxy) != nullptr && draw(portraits) != nullptr);
+        CHECK(galaxy.requested() == 1 && galaxy.ready() == 1 && galaxy.failed() == 0 && galaxy.all_finished());
+    }
+    // a model that really is missing still fails
+    (void)galaxy.model("NO_SUCH_PLANET.ALO");
+    CHECK(galaxy.model_failed("NO_SUCH_PLANET.ALO"));
+    galaxy.destroy();
+    portraits.destroy();
+    streamer.destroy_all();
+#else
+    std::printf("SKIP galaxy after a battle: alamo_render_galactic not configured\n");
+#endif
+}
+
 int main() {
     const fs::path base = fs::temp_directory_path() / "alamo_render_streamed_assets_tests";
     std::error_code ec;
@@ -1341,6 +1382,7 @@ int main() {
     test_particle_library_retire_generation(base);
     test_scene_anim_retire_generation();
     test_renderer_core_scene_generation();
+    test_galactic_models_after_retirement(base);
 
     fs::remove_all(base, ec);
     std::printf(g_fail ? "alamo_render_streamed_assets_tests: %d failure(s)\n"
