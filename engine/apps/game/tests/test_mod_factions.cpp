@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -863,12 +864,21 @@ void test_space_battle_plots(const game::GameData& m) {
     if (!s.in_battle()) return;
     const sim::StorySession& story = *s.host().story();
     const size_t before = story.lua_messages().size();
-    std::set<std::string> files;
+    std::map<std::string, std::string> files;  // file -> the faction it runs for
     for (const sim::TacticalPlots& f : story.tactical_plots()) {
-        std::printf("TR space battle: player %d runs %s\n", f.player, f.file.c_str());
-        files.insert(ascii_upper(f.file.substr(f.file.find_last_of('\\') + 1)));
+        const std::string faction = ascii_upper(g.rules().factions[g.players()[static_cast<size_t>(f.player)].faction].name);
+        std::printf("TR space battle: %s runs %s\n", faction.c_str(), f.file.c_str());
+        files[ascii_upper(f.file.substr(f.file.find_last_of('\\') + 1))] = faction;
     }
-    CHECK(files.count("STORY_PLOTS_GENERIC_SPACE_REBEL.XML") == 1 && files.count("STORY_PLOTS_TACTICAL_UNIVERSAL_SPACE.XML") == 1 && files.size() > 2);
+    const std::string own = "STORY_PLOTS_GENERIC_SPACE_";
+    size_t factions = 0;
+    for (const auto& [file, faction] : files) {
+        if (!file.starts_with(own)) continue;
+        ++factions;
+        // the campaign gives the neutral forces' plots the Underworld's file
+        CHECK(file == own + (faction == "INDEPENDENT_FORCES" ? "UNDERWORLD" : faction) + ".XML");
+    }
+    CHECK(files.count(own + "REBEL.XML") == 1 && factions > 2 && files["STORY_PLOTS_TACTICAL_UNIVERSAL_SPACE.XML"] == "INDEPENDENT_FORCES");
     for (int i = 0; i < 600 && s.in_battle(); ++i) s.tick();
     for (size_t i = before; i < story.lua_messages().size(); ++i) std::printf("  story: %s\n", story.lua_messages()[i].c_str());
     CHECK(s.in_battle() && story.lua_messages().size() == before);
@@ -903,8 +913,10 @@ void test_base_campaign_battle(const game::GameData& d, const char* campaign, co
     CHECK(s.in_battle());
     if (!s.in_battle()) return;
     const sim::StorySession& story = *s.host().story();
-    std::printf("%s: first battle's plots '%s'\n", campaign, story.tactical_plots_file().c_str());
-    CHECK(story.tactical_plots_file() == mission);
+    std::vector<sim::TacticalPlots> own;
+    if (!mission.empty()) own.push_back({s.local_player(), std::string(mission)});
+    for (const sim::TacticalPlots& f : story.tactical_plots()) std::printf("%s: first battle: player %d runs %s\n", campaign, f.player, f.file.c_str());
+    CHECK(std::ranges::equal(story.tactical_plots(), own));
     for (int i = 0; i < 300 && s.in_battle(); ++i) s.tick();
     for (const std::string& m : story.lua_messages()) std::printf("  story: %s\n", m.c_str());
     CHECK(story.lua_messages().empty());

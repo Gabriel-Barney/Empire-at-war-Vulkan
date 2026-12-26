@@ -1359,6 +1359,17 @@ size_t StoryTable::fired_total() const {
     return n;
 }
 
+void StoryTable::dispatch(std::string_view type_in, const StoryNotification& n, const Served& served) {
+    const std::string type = dispatched_type(type_in);
+    if (type.empty()) return;
+    for_each_plot([&](const PlotRef& r) {
+        StoryModel& m = *models_[r.set];
+        const size_t before = m.fired().size();
+        m.dispatch_in(r.plot, type, n);
+        served(r, std::span<const StoryFired>(m.fired()).subspan(before));
+    });
+}
+
 uint32_t StoryTable::trigger_event_by_name(std::string_view name) {
     const size_t before = fired_total();
     for_each_plot([&](const PlotRef& r) {
@@ -1385,11 +1396,11 @@ void StoryTable::set_event_enabled(std::string_view name, bool enabled) {
     }
 }
 
-uint32_t StoryModel::poll(std::string_view type_in, const std::function<bool(const StoryEventDef&)>& match) {
+uint32_t StoryModel::poll(std::string_view type_in, const std::function<bool(const StoryEventDef&)>& match, int32_t player) {
     const std::string type = ascii_upper(ascii_trim(type_in));
     const size_t before = fired_.size();
     for_each_plot([&](uint32_t p) {
-        if (!plots_[p].active) return;
+        if (!plots_[p].active || (player >= 0 && player_of(p) != player)) return;
         const std::vector<uint32_t>& ref = walk_of(p, type);
         if (ref.empty()) return;
         const std::vector<uint32_t> walk = ref;

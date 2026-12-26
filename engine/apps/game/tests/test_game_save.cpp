@@ -31,6 +31,8 @@
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/lua/players.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/test/support.hpp"
 
@@ -480,6 +482,8 @@ std::string save_check(const game::GameData& data, jobs::JobSystem& js, const ch
         CHECK(b != nullptr);
         if (b) {
             CHECK(b->in_battle() == battle);
+            if (battle && spec.kind == game::SessionKind::Campaign)  // #2178: the battle's scripts reach the galaxy after a load too
+                CHECK(b->host().story() && b->host().story()->player_world()->tactical_galactic());
             for (uint64_t i = 0; i < after; ++i) {
                 b->tick();
                 if (i == 0 && chk.point == SavePoint::MapPending) CHECK(b->in_battle());  // the file held the pending battle

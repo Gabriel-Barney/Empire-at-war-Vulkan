@@ -393,8 +393,9 @@ public:
     uint32_t trigger_event_by_name(std::string_view name);
     // Host poll of a self-evaluated type (legacy docs/re/STORY.md 1.3 / 4.1 steps 4-5: UNIT_PROXIMITY, CHECK_DESTROYED; L1/S4
     // wave 2a): walks the active plots and events in table order like dispatch and fires every armed, unfired,
-    // enabled event of `type` whose definition `match` accepts. Returns the number fired (cascades included).
-    uint32_t poll(std::string_view type, const std::function<bool(const StoryEventDef&)>& match);
+    // enabled event of `type` whose definition `match` accepts. `player` >= 0: only that player's plots, as the original
+    // sends UNIT_PROXIMITY (0x3271d0 [H]). Returns the number fired (cascades included).
+    uint32_t poll(std::string_view type, const std::function<bool(const StoryEventDef&)>& match, int32_t player = -1);
 
     // ---- Lua script delivery ----
     // Story_Event_Trigger(name) is called synchronously at Fire in `vm` (nullptr: queued instead).
@@ -632,6 +633,10 @@ public:
     uint32_t set_of(const StoryModel* m) const;  // UINT32_MAX when not in the table
     const std::vector<PlotRef>& order() const { return order_; }  // the table's plots, table order
     PlotRef find_plot(std::string_view name) const;
+    // Dispatches a game notification of `type` to every active plot; served(plot, fired) gets what each one's dispatch fired
+    // in its own model (cascades included).
+    using Served = std::function<void(const PlotRef&, std::span<const StoryFired>)>;
+    void dispatch(std::string_view type, const StoryNotification& n, const Served& served);
     // Return the number of events fired (cascades included, every model).
     uint32_t trigger_event_by_name(std::string_view name);
     uint32_t story_event(std::string_view name, std::string_view object_type = {}, bool has_object = false);

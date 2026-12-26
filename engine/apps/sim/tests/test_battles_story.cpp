@@ -605,7 +605,7 @@ void test_linked_map_objects(const Data& d) {
 // (logged, nothing) and ends with VICTORY Underworld (Param2 1: 1 s, silent) at 12 s, past the 300-frame time limit, which
 // does not run while the monitor is held. The tactical script calls Resume_Hyperspace_In after 20 services: the P9 = 2
 // reinforcement hold is up at the start (TacticalBattle::arrival_held) and cleared by the script. The neutral player's plot
-// names plots for the battle too: the linked battle keeps its own.
+// names plots for the battle too: they run beside the linked battle's own, which load last.
 struct StoryRewardRun {
     bool started = false, held_at_start = false, hold_at_start = false, resumed = false, ended = false;
     int32_t hold = -1;
@@ -614,6 +614,7 @@ struct StoryRewardRun {
     int32_t declared_player = -2;
     bool silent = false;
     std::string summary, log;
+    std::vector<TacticalPlots> plots;
 };
 StoryRewardRun run_story_rewards(const Data& d) {
     StoryRewardRun out;
@@ -631,6 +632,9 @@ StoryRewardRun run_story_rewards(const Data& d) {
     write_file(x / "Story_VOther.xml",
                "<Story><Event Name=\"Other\"><Event_Type>STORY_SPACE_TACTICAL</Event_Type>"
                "<Event_Param1>Story_Plots_VOther_Tac.xml</Event_Param1></Event></Story>\n");
+    write_file(x / "Story_Plots_VOther_Tac.xml", "<Story_Mode_Plots><Active_Plot>Story_VOther_Tac.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(x / "Story_VOther_Tac.xml",
+               "<Story><Event Name=\"Other_Start\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1></Event></Story>\n");
     write_file(x / "Story_Plots_VTac.xml",
                "<Story_Mode_Plots><Lua_Script>Story_VTac</Lua_Script><Active_Plot>Story_VTac.xml</Active_Plot></Story_Mode_Plots>\n");
     write_file(x / "Story_VTac.xml",
@@ -686,6 +690,8 @@ StoryRewardRun run_story_rewards(const Data& d) {
             out.started = true;
             out.held_at_start = b->arrival_held();
             out.hold_at_start = battles.linked_presentation().hyperspace_hold;
+            const auto plots = host.story()->tactical_plots();
+            out.plots.assign(plots.begin(), plots.end());
         }
         if (out.hold < 0 && b->victory_hold() > 0) out.hold = b->victory_hold();
         if (!out.resumed && !battles.linked_presentation().hyperspace_hold) {
@@ -1019,6 +1025,7 @@ void test_story_victory_rewards(const Data& d) {
     CHECK(r.win_frame > 300 && r.ended && r.end_frame == r.win_frame + 30);
     CHECK(r.summary.find("winner Underworld, victory 16, retreated Empire") != std::string::npos);
     CHECK(r.log.find("Unable to find faction Nobody to force victory") != std::string::npos);
+    CHECK(r.plots == std::vector<TacticalPlots>({{2, "Story_Plots_VOther_Tac.xml"}, {0, "Story_Plots_VTac.xml"}}));
     test_arrival_hold();
     test_scripted_arrival(0);
     test_scripted_arrival(4);

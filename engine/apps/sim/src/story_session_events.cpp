@@ -195,20 +195,18 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
         n.location = b->kind;
         // Wave 2b (legacy docs/re/SCRIPT_GAPS.md §4.1): single player only; Param2 planets or no battle planet; Param1 = the plots
         // file for the plot's player. Every active plot gets the event, also those of a player who does not fight, and every
-        // file named loads (0x32e5f0, 0x455710 [H]).
-        for (size_t si = 0; si < sets_.size() && !s.multiplayer; ++si) {
-            Set& set = *sets_[si];
-            const size_t before = set.model.fired().size();
-            set.model.dispatch(type, n);
-            const auto& fired = set.model.fired();
-            for (size_t i = before; i < fired.size(); ++i) {
-                if (fired[i].event_type != type) continue;
-                const auto& ep = set.model.plot(fired[i].plot).events[fired[i].event].event_params;
-                const std::string_view file = ep.empty() ? std::string_view() : ascii_trim(ep[0].text);
-                if (!file.empty()) plots.push_back({set.player, std::string(file)});
-            }
-            collect(si, via);
-        }
+        // file named loads, in the order of the plot table all players share (0x32e5f0, 0x455710 [H]).
+        if (!s.multiplayer)
+            lua_->table.dispatch(type, n, [&](const lua::StoryTable::PlotRef& r, std::span<const lua::StoryFired> fired) {
+                const Set& set = *sets_[r.set];
+                for (const lua::StoryFired& f : fired) {
+                    if (f.event_type != type) continue;
+                    const auto& ep = set.model.plot(f.plot).events[f.event].event_params;
+                    const std::string_view file = ep.empty() ? std::string_view() : ascii_trim(ep[0].text);
+                    if (!file.empty()) plots.push_back({set.player, std::string(file)});
+                }
+                collect(r.set, via);
+            });
         // A LINK_TACTICAL reward for this planet and kind (Param1 planet, Param2 SPACE / LAND / GROUND, Param7 plots). A
         // battle that is not marked as the story's takes one only when nothing else names plots [port].
         if (s.plots_file.empty() && (s.request->linked || plots.empty()))
@@ -882,9 +880,9 @@ void StorySession::poll_tactical() {
     // A copy: a fired event's reward / Story_Event_Trigger may create or destroy objects.
     const auto span = st->all_objects();
     const std::vector<objects::ObjectHandle> all(span.begin(), span.end());
-    // UNIT_PROXIMITY (0x455480 / 0x452030): every local-player object without PROJECTILE is a candidate (Param1
-    // empty: any; else its type must be listed); for each Param2 TYPE name (no hint lookup), every live object of
-    // that type: fire when the 3D distance is strictly below Param3.
+    // UNIT_PROXIMITY (0x455480 / 0x452030), in the local player's plots only (0x3271d0): every local-player object
+    // without PROJECTILE is a candidate (Param1 empty: any; else its type must be listed); for each Param2 TYPE name (no
+    // hint lookup), every live object of that type: fire when the 3D distance is strictly below Param3.
     s.model.poll("STORY_UNIT_PROXIMITY", [&](const lua::StoryEventDef& d) {
         const std::string_view units = param(d, 0), targets = param(d, 1);
         const double range = std::atof(std::string(param(d, 2)).c_str());
@@ -898,7 +896,7 @@ void StorySession::poll_tactical() {
                     return true;
         }
         return false;
-    });
+    }, local);
     collect_set(s, s.number, "poll");
     // CHECK_DESTROYED (vf2 0x463c90 / vf3 0x453ce0): Param1 = ONE faction name -> the first player of that faction
     // (unknown: never fires); Param2 = DESTROY_ALL 1 / DESTROY_ALL_UNITS 2 / DESTROY_ALL_STRUCTURES 3 /

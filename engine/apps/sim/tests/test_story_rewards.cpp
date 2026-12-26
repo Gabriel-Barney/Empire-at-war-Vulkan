@@ -770,8 +770,18 @@ static void test_mcx6_tactical_edits() {
     remove_all_long(root, ec);
 }
 
+static objects::ObjectHandle spawn_at(objects::ObjectStore& st, objects::TypeIndex type, int32_t owner, Vec3 p) {
+    objects::SpawnParams sp;
+    sp.type = type;
+    sp.owner = owner;
+    sp.position = p;
+    sp.facing = {1.0f, 0.0f, 0.0f};
+    return st.create(sp);
+}
+
 // #2179: a battle runs the plots of every file named (0x32e5f0, 0x455710 [H]), each for the player whose galactic plot named
-// it, then its own mission's for the local player (0x3b81b0 [H]). A plot file two of them list runs once, for the later one.
+// it, then its own mission's for the local player (0x4d7820 [H]). They load in the order of the galactic plot table, in which
+// Gal_Zann.xml comes before Gal_E.xml. A plot file two of them list runs once, for the later one.
 static void test_battle_plots_of_every_player() {
     std::unique_ptr<DirectoryProvider> files;
     TypesWorld w;
@@ -789,10 +799,11 @@ static void test_battle_plots_of_every_player() {
         plots("Tac_" + who, "<Active_Plot>Tac_" + who + ".xml</Active_Plot><Lua_Script>Shared</Lua_Script><Active_Plot>Shared.xml</Active_Plot>");
         plot("Tac_" + who, ev("Pay", "CREDITS", {pay}) +
                                " <Event Name=\"Friend\"><Event_Type>STORY_REINFORCE</Event_Type><Event_Param1>Any_Ship</Event_Param1></Event>\n"
-                               " <Event Name=\"Heard\"><Event_Type>STORY_SPEECH_DONE</Event_Type><Event_Param1>LINE</Event_Param1></Event>\n");
+                               " <Event Name=\"Heard\"><Event_Type>STORY_SPEECH_DONE</Event_Type><Event_Param1>LINE</Event_Param1></Event>\n"
+                               " <Event Name=\"Near\"><Event_Type>STORY_UNIT_PROXIMITY</Event_Type><Event_Param1>Sim_Mothma</Event_Param1><Event_Param2>Sim_Dummy</Event_Param2><Event_Param3>100</Event_Param3></Event>\n");
     };
     own("E", "10");
-    own("U", "20");
+    own("Zann", "20");
     plot("Shared", ev("Pay", "CREDITS", {"100"}));
     plots("Mission", "<Active_Plot>Mission.xml</Active_Plot>");
     plot("Mission", ev("Pay", "CREDITS", {"1000"}));
@@ -805,7 +816,7 @@ static void test_battle_plots_of_every_player() {
     const GalacticRules rules_keep = rules();
     StoryStart st;
     st.files = files.get();
-    st.plot_sets = {{pEmpire, "Story_Plots_Gal_E.xml"}, {pUnder, "Story_Plots_Gal_U.xml"}};
+    st.plot_sets = {{pEmpire, "Story_Plots_Gal_E.xml"}, {pUnder, "Story_Plots_Gal_Zann.xml"}};
     BattleRequest req;
     req.info.kind = ConflictKind::Space;
     req.info.planet = rA;
@@ -834,7 +845,7 @@ static void test_battle_plots_of_every_player() {
         s.tactical_model()->trigger_event_by_name("Pay");
         return std::pair{g.credits(pEmpire) - e, g.credits(pUnder) - u};
     };
-    const std::vector<TacticalPlots> named{{pEmpire, "Story_Plots_Tac_E.xml"}, {pUnder, "Story_Plots_Tac_U.xml"}};
+    const std::vector<TacticalPlots> named{{pUnder, "Story_Plots_Tac_Zann.xml"}, {pEmpire, "Story_Plots_Tac_E.xml"}};
     const auto running = [](const StorySession& s) { return std::vector<TacticalPlots>(s.tactical_plots().begin(), s.tactical_plots().end()); };
     SimHost host(w.types, js, cfg);
     StorySession* ss = start(host);
@@ -842,7 +853,7 @@ static void test_battle_plots_of_every_player() {
     CHECK(begin(host, *ss, false) && ss->tactical_model());
     if (!ss->tactical_model()) return;
     CHECK(running(*ss) == named && ss->tactical_player() == pEmpire);
-    CHECK(pay(host, *ss) == std::pair(10.0f, 120.0f));  // the shared plot is the Underworld's
+    CHECK(pay(host, *ss) == std::pair(110.0f, 20.0f));  // the shared plot is the Empire's
     lua::StoryNotification reinforced;
     reinforced.name = "Any_Ship";
     reinforced.has_object = true;
@@ -854,13 +865,21 @@ static void test_battle_plots_of_every_player() {
     spoken.name = "LINE";
     spoken.tactical = true;
     ss->notify_ui(spoken);
+    objects::ObjectStore& field = host.modes().top_tactical()->primary();
+    for (const auto& [type, owner] : {std::pair{"Sim_Mothma", pEmpire}, std::pair{"Sim_Mothma", pUnder}, std::pair{"Sim_Dummy", pNeutral}})
+        CHECK(spawn_at(field, w.types.resolve_name(type), owner, {}));
     ss->service(host.frame(), 1.0, false);
     size_t heard = 0;
-    for (const lua::StoryFired& f : ss->tactical_model()->fired()) heard += f.event_name == "Heard" ? 1 : 0;
+    std::vector<std::string> near;
+    for (const lua::StoryFired& f : ss->tactical_model()->fired()) {
+        heard += f.event_name == "Heard" ? 1 : 0;
+        if (f.event_name == "Near") near.push_back(f.plot_name);
+    }
     CHECK(heard == 2);
+    CHECK(near == std::vector<std::string>{"Tac_E.xml"});  // the local player's plots only (0x3271d0)
     size_t shared_scripts = 0;
     for (const std::string& line : {ss->log_text()})
-        shared_scripts += line.find("Story_Plots_Tac_U.xml (4 plots, 1 scripts)") != std::string::npos ? 1 : 0;
+        shared_scripts += line.find("Story_Plots_Tac_E.xml (4 plots, 1 scripts)") != std::string::npos ? 1 : 0;
     CHECK(shared_scripts == 1);
     ss->end_battle(pEmpire, host.frame());
     CHECK(host.end_game_mode());
@@ -879,7 +898,7 @@ static void test_battle_plots_of_every_player() {
     CHECK(s2->read(pass1) && begin(host2, *s2, true) && s2->read(pass2));  // pass 1, the battle rebuilt, pass 2
     s2->hash(loaded);
     CHECK(running(*s2) == with_mission && saved.digest() == loaded.digest());
-    CHECK(pay(host, *ss) == std::pair(1010.0f, 120.0f) && pay(host2, *s2) == std::pair(1010.0f, 120.0f));
+    CHECK(pay(host, *ss) == std::pair(1110.0f, 20.0f) && pay(host2, *s2) == std::pair(1110.0f, 20.0f));
     std::error_code ec;
     remove_all_long(root, ec);
 }
@@ -1075,15 +1094,6 @@ static void test_story_records_151() {
         changed([](auto& x) { x.fired_seen = 12; }, false);
     }
     std::printf("  story records: definition edit and plot set field lists ok\n");
-}
-
-static objects::ObjectHandle spawn_at(objects::ObjectStore& st, objects::TypeIndex type, int32_t owner, Vec3 p) {
-    objects::SpawnParams sp;
-    sp.type = type;
-    sp.owner = owner;
-    sp.position = p;
-    sp.facing = {1.0f, 0.0f, 0.0f};
-    return st.create(sp);
 }
 
 // mcx4 t09 (legacy docs/re/MCX4_GAL2_RE_ANSWERS.md Q5): the sandbox plot's spawner objectives in a campaign land battle. At story

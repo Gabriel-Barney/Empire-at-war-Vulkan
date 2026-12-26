@@ -94,13 +94,13 @@
 //     routing; STORY_SPACE_TACTICAL / STORY_LAND_TACTICAL dispatched at once to every player's galactic
 //     plot set (legacy docs/re/STORY.md 4.1: these types are never queued; Param2 planet, StartTactical [inferred]); then the
 //     tactical plot set is loaded (one StoryModel + one LuaVm per scripted plot, on the battle's store and
-//     ObjectBridge) from every file named, in the original's order (0x3b81b0 / 0x4d7820 [H]): Param1 of each
+//     ObjectBridge) from every file named, in the original's order (land 0x3b81b0, space 0x4d7820 [H]): Param1 of each
 //     STORY_*_TACTICAL event that fired, for that plot's player, then the battle's own mission for the local
 //     player: the explicit file, or the Param7 plots of a LINK_TACTICAL reward recorded for that planet and kind
 //     (linked_tactical()). A plot file named again replaces the earlier plot.
 //   service() also runs the tactical T9 while a battle is attached, after the galactic one: queued
 //     notify_tactical() notifications (routed to the tactical plot set: "the running mode's story manager"),
-//     STORY_ELAPSED, per plot Lua + timers + FLAG, UNIT_PROXIMITY poll (local-player objects), CHECK_DESTROYED
+//     STORY_ELAPSED, per plot Lua + timers + FLAG, UNIT_PROXIMITY poll (local-player objects and plots), CHECK_DESTROYED
 //     poll, OBJECTIVE_TIMEOUT (legacy docs/re/STORY.md 4.1 steps 2-5). Tactical story time = (float)(frame - begin frame) x
 //     (float)seconds_per_frame, StoryModel::t9_seconds [port].
 //   end_battle (battle host, before the pop): STORY_VICTORY (Param1 = winner faction names) to the tactical
