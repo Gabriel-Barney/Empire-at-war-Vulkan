@@ -458,6 +458,8 @@ void test_slot_isolation_nested_waits_and_zero_worker() {
         cv.wait(lk, [&] { return release_render_gate; });
     }
     sim_thread.join();
+    // Only the foreground waits above must leave the background jobs alone. This last wait may run what is left of its own (#2160).
+    const auto bg_on_fg_waits = bg_ran_on_fg_waiter.load();
     render_pool.wait(bg_counter);
 
     CHECK(sim_sum.load() == 16);
@@ -465,7 +467,7 @@ void test_slot_isolation_nested_waits_and_zero_worker() {
     CHECK(bg_completed.load() == 8);
     CHECK(sim_ran_on_render_thread.load() == 0);
     CHECK(render_ran_on_sim_thread.load() == 0);
-    CHECK(bg_ran_on_fg_waiter.load() == 0);
+    CHECK(bg_on_fg_waits == 0);
 
     // Separate zero-worker correctness run (serial jobs + synchronous background).
     jobs::JobSystem zero_js(jobs::JobSystemConfig{0});
