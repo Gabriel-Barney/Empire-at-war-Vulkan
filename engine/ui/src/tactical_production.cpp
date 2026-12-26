@@ -57,6 +57,36 @@ std::optional<TacticalHud::BuildSubject> TacticalHud::build_subject(int32_t comp
     return std::nullopt;
 }
 
+// The pad (Blank_Texture_Name per faction) of a place in the selection panel. It has no rollover look: the component has no
+// Mouse_Over_Texture_Name, and 0x34e280 draws Lower_Effect_Texture_Name only where the code asks for it [H].
+TacticalHud::SlotRect TacticalHud::draw_slot_pad(int32_t component, int32_t faction_alt, Rgba8 tint) {
+    const auto ci = static_cast<uint32_t>(component);
+    const ComponentPlacement& p = layout_.placement(ci);
+    const CommandBarComponent& c = (*table_)[ci];
+    const uint32_t layer = layer_of(c, p);
+    const std::string* pad =
+        c.blank_texture.empty() ? nullptr : &c.blank_texture[std::min<size_t>(static_cast<size_t>(faction_alt), c.blank_texture.size() - 1)];
+    Vec2f size = p.size.x > 0 ? p.size : Vec2f{40, 40};
+    if (p.size.x <= 0)
+        if (const AtlasEntry* e = pad ? atlas_->find(*pad) : nullptr)
+            size = {static_cast<float>(e->width) * c.scale, static_cast<float>(e->height) * c.scale};
+    if (!pad || !add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, *pad, p.center, size, 1.0f, tint))
+        frame_rect(dl_, layer, p.center, size, kPanelBack, kPanelEdge);
+    return {p.center, size, layer};
+}
+
+// The icon at its picture's own size x Scale (0x34e280 [H]). [port] A larger picture is fitted to the pad.
+void TacticalHud::draw_slot_icon(int32_t component, const SlotRect& at, const std::string& icon, Rgba8 tint) {
+    const float scale = (*table_)[static_cast<size_t>(component)].scale;
+    if (const AtlasEntry* e = atlas_->find(icon)) {
+        const Vec2f size{std::min(static_cast<float>(e->width) * scale, at.size.x), std::min(static_cast<float>(e->height) * scale, at.size.y)};
+        add_atlas_quad(dl_, at.layer, HudList::Alpha, *atlas_, icon, at.center, size, 1.0f, tint);
+    } else {
+        add_atlas_quad(dl_, at.layer, HudList::Alpha, *atlas_, {}, at.center, {}, 1.0f, Rgba8{90, 110, 140, 255},
+                       {at.size.x - 10.0f, at.size.y - 10.0f});
+    }
+}
+
 void TacticalHud::clear_options() {
     for (const BuySlot& b : buy_slots_) buttons_.state(static_cast<uint32_t>(b.component)).disabled = false;
     buy_slots_.clear();

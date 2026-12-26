@@ -506,8 +506,8 @@ void visit(Ar& ar, R& c) {
 }
 
 // ---- ConflictLogEntry (log order): the CRC reads the tick, planet, outcome and losses; the galactic frame, kind, sides,
-// random draw count and map are saved only. #1150: attacker_bounty / defender_bounty (the battle-end dialog's salvage,
-// read as the entry is made) are neither saved nor hashed.
+// random draw count and map are saved only. #1150, #2156: attacker_bounty / defender_bounty and losses (the battle-end
+// dialog's salvage and lists, read as the entry is made) are neither saved nor hashed.
 inline constexpr size_t kConflictLogBytes = 54;  // lower bound: empty map
 template <class Ar, Of<ConflictLogEntry> R>
 void visit(Ar& ar, R& e) {

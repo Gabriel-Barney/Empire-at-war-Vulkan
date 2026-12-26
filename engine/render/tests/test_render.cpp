@@ -487,35 +487,49 @@ void test_bombard_flash() {
 }
 
 // #66 FrameEffectAlpha (0x25fb10 / 0x25fb30 / 0x181c50): a request captures the frame it is made in; the next frames
-// draw the capture with alpha 1 - t / 0.25 at t = 0.1, 0.2; at t = 0.3 the fade is over.
+// draw the capture with alpha 1 - t / 0.25. t grows by 0.025 per retail frame, 60 of them a second: 10 frames or 1/6 s.
 void test_frame_fade() {
     render::FrameFade f;
-    render::FrameFade::Step s = f.frame();
+    constexpr float kFrame = 1.0f / 60, kSlow = 1.0f / 15;  // t += 0.025 and 0.1
+    render::FrameFade::Step s = f.frame(kSlow);
     CHECK(s.alpha == 0.0f && !s.capture && !f.active());  // nothing requested
     f.request();
-    s = f.frame();
+    s = f.frame(kSlow);
     CHECK(s.capture && s.alpha == 0.0f && f.active() && !f.pending());
-    s = f.frame();
+    s = f.frame(kSlow);
     CHECK(!s.capture && std::fabs(s.alpha - 0.6f) < 1e-4f);
-    s = f.frame();
+    s = f.frame(kSlow);
     CHECK(!s.capture && std::fabs(s.alpha - 0.2f) < 1e-4f);
-    s = f.frame();
+    s = f.frame(kSlow);
     CHECK(!s.capture && s.alpha == 0.0f && !f.active());
     // a request while a fade runs: that frame's step first, then the capture restarts the fade
     f.request();
-    (void)f.frame();
+    (void)f.frame(kSlow);
     f.request();
-    s = f.frame();
+    s = f.frame(kSlow);
     CHECK(s.capture && std::fabs(s.alpha - 0.6f) < 1e-4f);
-    s = f.frame();
+    s = f.frame(kSlow);
     CHECK(std::fabs(s.alpha - 0.6f) < 1e-4f);
     // a failed copy (0x181c20 false) does not start the fade
     f.reset();
     f.request();
-    s = f.frame();
+    s = f.frame(kSlow);
     f.capture_failed();
-    s = f.frame();
+    s = f.frame(kSlow);
     CHECK(s.alpha == 0.0f && !f.active());
+    // The same length at every frame rate.
+    for (const int hz : {60, 240}) {
+        f.reset();
+        f.request();
+        (void)f.frame(kFrame);
+        int frames = 0;
+        for (float last = 1.0f; f.active(); ++frames) {
+            s = f.frame(1.0f / static_cast<float>(hz));
+            CHECK(s.alpha < last);
+            last = s.alpha;
+        }
+        CHECK(std::abs(frames - hz / 6) <= 1);
+    }
 }
 
 // Planet spin (legacy docs/re/SPACE_AND_OPEN.md D.7 4): the planets' _IDLE_00 clip turns bone Hoth +360 deg about local Z over

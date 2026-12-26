@@ -323,8 +323,8 @@ ScriptStep step_key(std::string name, uint16_t key) {
             100};
 }
 
-// Pause (the Pause hotkey, slot 153 -> pause_event in the command stream): once the entry drained no tick runs while
-// rendering continues; then resume. Checks the sim frame stands still for 20 frames. `shot` (not empty): a PNG of the
+// Pause (the Pause hotkey, slot 153 -> pause_event in the command stream): once the entry drained the battle, or on the map
+// the galaxy (#2149), stands still while rendering continues; then resume. Checks 20 frames. `shot` (not empty): a PNG of the
 // paused frame (the pause banner / shell, #319 t04).
 void add_pause_steps(std::vector<ScriptStep>& s, std::string shot) {
     s.push_back(step_key("pause key", ui::vk::kPause));
@@ -333,10 +333,11 @@ void add_pause_steps(std::vector<ScriptStep>& s, std::string shot) {
     auto frame0 = std::make_shared<uint64_t>(0);
     auto n = std::make_shared<int>(0);
     s.push_back({"sim stands still while paused", [frame0, n](AppProbe& a, ui::InputFrame&) {
-                     if (*n == 0) *frame0 = a.session()->host().frame();
+                     const uint64_t now = a.game_clock();
+                     if (*n == 0) *frame0 = now;
                      if (++*n < 20) return false;
-                     if (a.session()->host().frame() != *frame0) {
-                         std::fprintf(stderr, "script: the sim ticked while paused (%" PRIu64 " -> %" PRIu64 ")\n", *frame0, a.session()->host().frame());
+                     if (now != *frame0) {
+                         std::fprintf(stderr, "script: the game ran while paused (%" PRIu64 " -> %" PRIu64 ")\n", *frame0, now);
                          a.control().failed = true;
                      }
                      return true;

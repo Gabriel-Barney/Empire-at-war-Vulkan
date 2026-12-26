@@ -1,6 +1,8 @@
 #include "script_steps.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
 
 namespace alamo_game_app::script {
 

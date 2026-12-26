@@ -15,8 +15,6 @@ ArSummary summarize_auto_resolve(std::span<const ArUnitRecord> units, int32_t lo
     ArSummary s;
     for (const ArUnitRecord& u : units) {  // list order
         const int side = u.owner == local_player ? 0 : 1;
-        ++s.units_total;
-        if (!u.destroyed) continue;
         ++s.units_lost[side];
         if (u.cost <= 0) continue;  // types costing 0 are neither valued nor counted (GALACTIC_DIALOGS 3.1, 0x8a0e6)
         s.loss_value[side] += u.cost;
