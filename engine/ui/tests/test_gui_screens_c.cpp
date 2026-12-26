@@ -934,6 +934,7 @@ void test_anim_hack_drag() {
         };
         const auto land_at = [&](size_t pi) { return at_planet(pi, 0.0f, 5.0f); };
         bool valid = false;
+        uint32_t icons = 0;  // buttons drawn at the planets during the drag
         const auto drag_from = [&](int32_t component, Vec2f from, Vec2f to) {
             std::vector<commands::EventData> out;
             lh.build(g);
@@ -950,6 +951,7 @@ void test_anim_hack_drag() {
             r.hover_component = -1;
             lh.update_input(r, false, false, 8.1, out);
             lh.build(g);  // the drop targets of this drag
+            icons = lh.stats().stack_icons;
             r.hover_component = lh.hit_test(r.world.mouse_x, r.world.mouse_y);
             lh.update_input(r, false, false, 8.2, out);
             valid = lh.drag().active && lh.drag().valid;
@@ -960,7 +962,7 @@ void test_anim_hack_drag() {
             lh.build(g);
             return out;
         };
-        // A defended enemy surface (its garrison button) and an undefended one (no garrison: the empty disc of the drag).
+        // A defended enemy surface (its garrison button) and an undefended one (nothing is drawn on the planet).
         for (const bool defended : {true, false}) {
             two[0].stacks = {fleet};
             if (defended) two[0].stacks.push_back(garrison);
@@ -970,6 +972,7 @@ void test_anim_hack_drag() {
             asked.clear();
             const auto o1 = drag_from(lpf, slot_at(0, 1), p);
             CHECK(valid && o1.size() == 1 && o1[0] == fleet_management_event(commands::kFleetLand, 100, 960, kNone));
+            CHECK(icons == (defended ? 1u : 0u));  // the dragged fleet left its slot
             // The planet itself takes the drop too, beside the button (live retail 2026-12-25: that is where players drop).
             const Vec2f body = at_planet(0, 0.0f, -20.0f);
             CHECK(lh.hit_test(static_cast<int32_t>(body.x), static_cast<int32_t>(body.y)) < 0);

@@ -250,7 +250,7 @@ struct GalacticProviders {
     // An empty drag uses the current selection. A map button can drag several fleets as one.
     std::function<bool(std::span<const uint32_t> drag, uint32_t planet)> fleet_destination;
     // #1821: whether the dragged map fleet may land on (or invade) the planet it orbits; unset = never. While it may, the
-    // planet's g_planet_land_forces button takes the drop, drawn as the empty disc when no garrison shows (0x3ec380).
+    // planet's g_planet_land_forces button takes the drop, also when no garrison shows (0x3ec380).
     std::function<bool(std::span<const uint32_t> drag, uint32_t planet)> land_destination;
     std::function<void(uint32_t planet, std::vector<GalacticBuildOption>& out)> build_options;
     std::function<void(std::vector<HudQueueEntry>& out)> build_queue;

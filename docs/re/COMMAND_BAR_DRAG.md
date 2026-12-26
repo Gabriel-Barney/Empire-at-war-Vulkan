@@ -178,10 +178,10 @@ drop only stores a raid target. The landing needs an accessible surface (`0x3752
 - Otherwise the dropped fleet's units land, each by FleetManagement op 2 and op 5, while the surface has room. Op 5's
   executor `0x4f3bd0` tests no owner.
 
-While a fleet is dragged its planet shows the button as an empty disc when no garrison is visible (`0x3ec380`), if the
-surface is accessible and the fleet carries land units. The button sits on the planet itself (Offset y 5). Live retail
-(Thrawn's Revenge 3.5.1, 2026-12-25): a fleet dropped on the enemy planet it orbits opened the invasion prompt; dropped
-beside the planet it did nothing.
+While a fleet is dragged its planet has the button also when no garrison is visible (`0x3ec380`), if the surface is
+accessible and the fleet carries land units. The button sits on the planet itself (Offset y 5). Live retail (Thrawn's
+Revenge 3.5.1, 2026-12-25): no disc covers an enemy planet without a visible garrison during the drag; a fleet dropped on
+that planet opened the invasion prompt; dropped beside it, it did nothing.
 
 **The button onto a fleet slot (`0x3d5530` -> `0x3d51f0`).** Every land unit of the planet launches (op 4 each). On the same
 planet they join the own fleet in the slot (op 0 each) or become one new fleet there; `ENABLE_FLEET_COMBINE` 0 refuses both.

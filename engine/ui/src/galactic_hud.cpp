@@ -345,6 +345,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
         const Rgba8 white = with_alpha(Rgba8{}, alpha);
         float bottom = c.y - 14.0f;  // [port] stack art missing: a 28-unit button
         Vec2f hit_size{28.0f, 28.0f};
+        const bool blank = st.land && layers == 0;  // #1821: live retail leaves the planet uncovered under a dragged fleet
         if (const std::string* b = pick(cc.blank_texture, layers)) {
             const AtlasEntry* e = atlas_->find(*b);
             if (e) {
@@ -352,7 +353,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
                 hit_size = {static_cast<float>(e->width) * scale, static_cast<float>(e->height) * scale};
             }
             // §1.4 secondary colour = owner faction colour [M: on the stack texture]; the icon and badges stay white.
-            add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *b, c, {}, scale, with_alpha(Rgba8{st.owner_color.r, st.owner_color.g, st.owner_color.b, 255}, alpha));
+            if (!blank) add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *b, c, {}, scale, with_alpha(Rgba8{st.owner_color.r, st.owner_color.g, st.owner_color.b, 255}, alpha));
         }
         const char* badge = st.stealth ? kStealthBadge : st.raid ? kRaidBadge : nullptr;
         if (badge) add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, badge, Vec2f{c.x + cc.lower_effect_offset.x, c.y - cc.lower_effect_offset.y}, {}, scale, white);
@@ -367,7 +368,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
         if (st.selected || hover)
             if (const std::string* mo = pick(cc.mouse_over_texture, 0)) add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *mo, c, {}, scale, white);
         if (hover) ++stats_.slot_highlights;
-        ++stats_.stack_icons;
+        if (!blank) ++stats_.stack_icons;
         // [port: Gabriel 2026-12-04] #157: a named fleet's name under its button (g_planet_name's font, owner colour).
         if (!st.name.empty() && alpha > 0)
             if (const int32_t lf = font_of(name_); lf >= 0) {
@@ -436,12 +437,11 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
     if (planet_land_ >= 0) {
         const CommandBarComponent& lc = (*table_)[static_cast<size_t>(planet_land_)];
         const auto st = std::find_if(p.stacks.begin(), p.stacks.end(), [](const GalacticPlanetStack& s) { return s.land; });
-        GalacticPlanetStack disc;  // no garrison to see: the empty disc a landing drops on (0x3ec380)
-        disc.land = true;
-        disc.count = 0;
-        disc.owner_color = empty_slot_color_;
+        GalacticPlanetStack none;  // no garrison to see: a landing still drops here (0x3ec380)
+        none.land = true;
+        none.count = 0;
         if (st != p.stacks.end() || landing)  // one land-forces button per planet
-            draw(st != p.stacks.end() ? *st : disc, planet_land_, {at.x, at.y + (lc.offset.y != 0.0f ? lc.offset.y : 5.0f)}, -1);
+            draw(st != p.stacks.end() ? *st : none, planet_land_, {at.x, at.y + (lc.offset.y != 0.0f ? lc.offset.y : 5.0f)}, -1);
     }
 }
 
