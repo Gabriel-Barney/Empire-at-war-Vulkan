@@ -2417,6 +2417,7 @@ void test_team_hack_bribe(bool bribe) {
             changed = true;
             change_frame = b->frame();
             credits_at_change = gs->credits(0);
+            CHECK(b->unit_bribed(victim) == bribe && b->unit_hud_status(victim).bribed == bribe);
             // The container (store + record) and every live member (store + combat), whatever their distance.
             CHECK(st.owner(st.find(team_id)) == 0 && b->container_owner(team_id) == 0);
             for (const auto id : members)

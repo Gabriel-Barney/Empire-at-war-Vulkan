@@ -172,8 +172,10 @@ public:
         std::vector<std::string> bones;       // upper-cased bone names
         std::vector<std::array<float, 3>> bone_pos;  // bind-world translation per bone
         std::vector<std::array<float, 9>> bone_rot;  // bind-world 3x3 part per bone (row-major)
+        std::vector<int32_t> bone_parent;            // parent bone, -1 the root
         int32_t max_alt = -1;  // highest _ALT<n> index of the mesh names (0x12dca0), -1 none
         int32_t find(std::string_view bone) const;  // -1 when absent
+        bool carries(int32_t root, int32_t bone) const;  // `bone` is `root` or below it; false when either is absent
     };
     // `space`: Space_Model_Name else Land_Model_Name; `fallback`: then the other mode's field, then Galactic_Model_Name.
     const ModelInfo* model_info(uint32_t type, bool space, bool fallback = false) const;
@@ -209,6 +211,8 @@ public:
     // unit-local frame x Scale_Factor. True with an empty list when the type has no Target_Bones; false without model
     // data (`out` cleared). build_battle (with a mode) stores them in UnitDesc::target_bones.
     bool target_bones(uint32_t type, bool space, std::vector<tactical::Vec3>& out) const;
+    // The type's Turret_Bone_Name on that model, in the same frame. False, `out` untouched, without the bone.
+    bool turret_mount(uint32_t type, bool space, tactical::combat::TurretMount& out) const;
     // s78n t20 batch 2 (FIGHTER_FLYING §7.4 item 1, type +0x2390 / +0x2398 resolved at the type model load 0x375380): the
     // type's Garrison_Bone_Names, as target_bones (list order, names missing on the model dropped, unit-local x
     // Scale_Factor). True with an empty list when the type names none; false without model data (`out` cleared).

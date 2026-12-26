@@ -25,22 +25,18 @@ float ms(uint32_t ns) { return static_cast<float>(ns) / 1e6f; }
 
 double safe_num(double v) { return std::isfinite(v) ? v : 0.0; }
 
-// Nearest-rank percentile (the profiler report's rule).
-float pct(std::vector<float> v, double p) {
-    if (v.empty()) return 0.0f;
-    std::sort(v.begin(), v.end());
-    const size_t i = std::min(v.size() - 1, static_cast<size_t>(p * static_cast<double>(v.size())));
-    return v[i];
+// Nearest-rank percentile over a sorted span (the profiler report's rule).
+float pct_sorted(std::span<const float> sorted, double p) {
+    if (sorted.empty()) return 0.0f;
+    const size_t i = std::min(sorted.size() - 1, static_cast<size_t>(p * static_cast<double>(sorted.size())));
+    return sorted[i];
 }
 
 std::u32string ascii32(std::string_view s) {
     std::u32string o;
+    o.reserve(s.size());
     for (const char ch : s) o.push_back(static_cast<char32_t>(static_cast<unsigned char>(ch)));
     return o;
-}
-
-float text_px(ui::FontCache& fonts, int32_t font, std::string_view text) {
-    return static_cast<float>(fonts.measure(font, ascii32(text)));
 }
 
 // Pixel rectangle (top-left origin) as a HUD quad on the overlay's layer.
@@ -130,22 +126,28 @@ std::string format_one_frame_section(const std::vector<FrameTimes>& frames, cons
         static_cast<unsigned long long>(settled_hitches), static_cast<unsigned long long>(streaming_frames));
 
     out += "phase (ms)          mean      p50      p99      max\n";
+    std::vector<float> v;
+    v.reserve(frames.size());
     auto row = [&](const char* name, float FrameTimes::*m) {
-        std::vector<float> v;
-        v.reserve(frames.size());
+        v.clear();
         double sum = 0;
         for (const FrameTimes& f : frames) {
             v.push_back(f.*m);
             sum += static_cast<double>(f.*m);
         }
-        add("%-14s %9.3f %8.3f %8.3f %8.3f\n", name, sum / static_cast<double>(v.size()),
-            static_cast<double>(pct(v, 0.50)), static_cast<double>(pct(v, 0.99)), static_cast<double>(pct(v, 1.0)));
+        std::sort(v.begin(), v.end());
+        add("%-15s %8.3f %8.3f %8.3f %8.3f\n", name, sum / static_cast<double>(v.size()),
+            static_cast<double>(pct_sorted(v, 0.50)), static_cast<double>(pct_sorted(v, 0.99)),
+            static_cast<double>(pct_sorted(v, 1.0)));
     };
     row("frame", &FrameTimes::frame);
     row("input", &FrameTimes::input);
     row("sim", &FrameTimes::sim);
     row("snapshot", &FrameTimes::snapshot);
+    row("story", &FrameTimes::story);
     row("pre_frame", &FrameTimes::pre_frame);
+    row("record_acquires", &FrameTimes::record_acquires);
+    row("ui_upload", &FrameTimes::ui_upload);
     row("prepare", &FrameTimes::prepare);
     row("world_render", &FrameTimes::world_render);
     row("  wr.cull", &FrameTimes::render_cull);
@@ -155,7 +157,9 @@ std::string format_one_frame_section(const std::vector<FrameTimes>& frames, cons
     row("  wr.post", &FrameTimes::render_post);
     row("hud_feed", &FrameTimes::hud_feed);
     row("hud_build", &FrameTimes::hud_build);
+    row("gui_build", &FrameTimes::gui_build);
     row("hud_record", &FrameTimes::hud_record);
+    row("submit", &FrameTimes::submit);
     row("render", &FrameTimes::render);
     row("audio", &FrameTimes::audio);
     row("wait", &FrameTimes::wait);
@@ -174,11 +178,13 @@ std::string format_one_frame_section(const std::vector<FrameTimes>& frames, cons
         }
         if (!scopes.empty()) {
             out += "gpu pass (ms)     frames     mean      p50      p99      max\n";
-            for (const auto& [name, vals] : scopes) {
+            for (auto& [name, vals] : scopes) {
                 double sum = 0;
-                for (float v : vals) sum += static_cast<double>(v);
+                for (float val : vals) sum += static_cast<double>(val);
+                std::sort(vals.begin(), vals.end());
                 add("%-14s %9zu %8.3f %8.3f %8.3f %8.3f\n", name.c_str(), vals.size(), sum / static_cast<double>(vals.size()),
-                    static_cast<double>(pct(vals, 0.50)), static_cast<double>(pct(vals, 0.99)), static_cast<double>(pct(vals, 1.0)));
+                    static_cast<double>(pct_sorted(vals, 0.50)), static_cast<double>(pct_sorted(vals, 0.99)),
+                    static_cast<double>(pct_sorted(vals, 1.0)));
             }
         }
     }
@@ -200,12 +206,17 @@ std::string format_one_frame_section(const std::vector<FrameTimes>& frames, cons
                 {"input", f.input},
                 {"sim_logic", std::max(0.0f, f.sim - f.snapshot)},
                 {"snapshot", f.snapshot},
+                {"story", f.story},
                 {"pre_frame", f.pre_frame},
+                {"record_acquires", f.record_acquires},
+                {"ui_upload", f.ui_upload},
                 {"prepare", f.prepare},
                 {"world_render", f.world_render},
                 {"hud_feed", f.hud_feed},
                 {"hud_build", f.hud_build},
+                {"gui_build", f.gui_build},
                 {"hud_record", f.hud_record},
+                {"submit", f.submit},
                 {"audio", f.audio},
                 {"wait_acq", f.wait_acquire},
                 {"wait_pres", f.wait_present},
@@ -252,9 +263,10 @@ void FrameOverlay::set_shown(bool on, bool keep_profiler) {
         seen_ = cur.closed_ticks;
     }
     shown_ = on;
+    build_cache_.valid = false;
 }
 
-void FrameOverlay::begin_capture(double now_s) {
+void FrameOverlay::begin_capture(double now_s, uint64_t start_frame) {
     if (!profile::enabled()) {
         profile::start(kCaptureRingTicks);
         started_profiler_ = true;
@@ -271,9 +283,11 @@ void FrameOverlay::begin_capture(double now_s) {
     capture_start_s_ = now_s;
     capture_session_ = cur.session;
     capture_start_tick_ = cur.closed_ticks;
+    capture_start_frame_ = start_frame;
     capture_frames_.clear();
     capture_gpu_.clear();
     status_.clear();
+    build_cache_.valid = false;
 }
 
 FrameOverlay::CaptureData FrameOverlay::end_capture(double now_s, bool keep_profiler) {
@@ -286,6 +300,7 @@ FrameOverlay::CaptureData FrameOverlay::end_capture(double now_s, bool keep_prof
     capture_frames_.clear();
     capture_gpu_.clear();
     capturing_ = false;
+    build_cache_.valid = false;
     if (!shown_ && started_profiler_ && !keep_profiler) {
         profile::stop();
         started_profiler_ = false;
@@ -296,6 +311,7 @@ FrameOverlay::CaptureData FrameOverlay::end_capture(double now_s, bool keep_prof
 void FrameOverlay::set_status(std::string msg, double until_s) {
     status_ = std::move(msg);
     status_until_ = until_s;
+    build_cache_.valid = false;
 }
 
 void FrameOverlay::set_gpu_init(bool on, uint32_t slots) {
@@ -322,15 +338,16 @@ void FrameOverlay::record_gpu_slot(uint32_t slot, const std::vector<GpuScopeSamp
         }
     gpu_.last_scopes = scopes;
     gpu_.last_frame_ms = frame_ms;
+    const bool in_capture = capturing_ && meta.frame_index >= capture_start_frame_;
     if (frame_ms >= 0.0f) {
         patch_gpu_frame(frames_, meta.frame_index, frame_ms);
         if (log_) patch_gpu_frame(log_frames_, meta.frame_index, frame_ms);
-        if (capturing_) patch_gpu_frame(capture_frames_, meta.frame_index, frame_ms);
+        if (in_capture) patch_gpu_frame(capture_frames_, meta.frame_index, frame_ms);
     }
-    if (log_ || capturing_) {
+    if (log_ || in_capture) {
         GpuFrameRecord rec{meta.frame_index, meta.start_ns, meta.mode, scopes};
         if (log_) log_gpu_.push_back(rec);
-        if (capturing_) capture_gpu_.push_back(std::move(rec));
+        if (in_capture) capture_gpu_.push_back(std::move(rec));
     }
 }
 
@@ -390,137 +407,184 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
         } else {
             std::snprintf(badge, sizeof badge, "%s", status_.c_str());
         }
-        const PixelRect box = place_overlay(anchor_, view_w, view_h, text_px(fonts, st.font, badge) + 2.0f * pad, lh + 2.0f * pad, hud);
+        const std::u32string badge32 = ascii32(badge);
+        const PixelRect box = place_overlay(anchor_, view_w, view_h,
+                                            static_cast<float>(fonts.measure(st.font, badge32)) + 2.0f * pad, lh + 2.0f * pad, hud);
         const ui::Rgba8 bg = capturing_ ? ui::Rgba8{95, 16, 16, 210} : ui::Rgba8{18, 62, 28, 210};
         rect(dl, c, box.x0, box.y0, box.x1, box.y1, bg);
-        ui::add_text(dl, ui::kHudLayers - 1, ui::HudList::Text, fonts, c, ascii32(badge),
+        ui::add_text(dl, ui::kHudLayers - 1, ui::HudList::Text, fonts, c, badge32,
                      c.pixel_to_canvas(box.x0 + pad, box.y0 + pad + 0.5f * lh), st);
         return;
     }
 
-    struct Row {
-        std::string text;
-        ui::Rgba8 color;
-    };
-    std::vector<Row> rows;
-    const auto line = [&](const char* text, ui::Rgba8 col = {235, 235, 235, 255}) { rows.push_back({text, col}); };
-    char buf[256];
+    constexpr double kOverlayRefreshS = 0.10;  // 10 Hz refresh for percentiles, formatted text rows, and history graph
+    const bool status_visible = !status_.empty() && now_s <= status_until_;
+    const profile::Mode cur_mode_val = frames_.empty() ? profile::Mode::Menu : frames_.back().mode;
+    const bool need_refresh = !build_cache_.valid || build_cache_.screen_width != c.screen_width ||
+                              build_cache_.screen_height != c.screen_height || build_cache_.font_height != c.font_height() ||
+                              build_cache_.font != st.font || build_cache_.line_height != lh ||
+                              build_cache_.anchor != anchor_ || build_cache_.capturing != capturing_ ||
+                              build_cache_.status_visible != status_visible ||
+                              build_cache_.mode != cur_mode_val || now_s < build_cache_.built_s ||
+                              (now_s - build_cache_.built_s) >= kOverlayRefreshS;
+    if (need_refresh) {
+        build_cache_.rows.clear();
+        const auto line = [&](const char* text, ui::Rgba8 col = {235, 235, 235, 255}) {
+            build_cache_.rows.push_back({ascii32(text), col});
+        };
+        char buf[256];
 
-    // Mode + live capture status.
-    const char* cur_mode = frames_.empty() ? "menu/load" : profile::mode_name(frames_.back().mode);
-    if (capturing_) {
-        std::snprintf(buf, sizeof buf, "mode [%s]  |  REC %.1fs (%zuf)  Shift+F11: stop", cur_mode,
-                      std::max(0.0, now_s - capture_start_s_), capture_frames_.size());
-        line(buf, {255, 110, 100, 255});
-    } else if (!status_.empty() && now_s <= status_until_) {
-        std::snprintf(buf, sizeof buf, "mode [%s]  |  %s", cur_mode, status_.c_str());
-        line(buf, {120, 240, 140, 255});
-    } else {
-        std::snprintf(buf, sizeof buf, "mode [%s]  |  F11: hide   Ctrl: move   Shift: capture", cur_mode);
-        line(buf, {195, 220, 255, 255});
-    }
-
-    const FpsStats rate = window_.stats();
-    if (rate.frames == 0)
-        std::snprintf(buf, sizeof buf, "fps  waiting for the scene to settle");
-    else
-        std::snprintf(buf, sizeof buf, "fps %.0f  avg %.1f  min %.1f  max %.1f  1%% low %.1f  (%.0f s)", rate.current, rate.average, rate.min,
-                      rate.max, rate.low1, rate.seconds);
-    line(buf, {255, 225, 130, 255});
-
-    // Sim ticks.
-    std::vector<float> tv;
-    const TickSummary* worst = nullptr;
-    for (const TickSummary& t : ticks_) {
-        tv.push_back(ms(t.total_ns));
-        if (!worst || t.total_ns > worst->total_ns) worst = &t;
-    }
-    if (!profile::enabled()) std::snprintf(buf, sizeof buf, "sim tick: profiler off");
-    else if (tv.empty()) std::snprintf(buf, sizeof buf, "sim tick: no ticks yet");
-    else
-        std::snprintf(buf, sizeof buf, "sim tick ms  last %.2f  p50 %.2f  p99 %.2f  max %.2f  (%zu)", static_cast<double>(tv.back()),
-                      static_cast<double>(pct(tv, 0.50)), static_cast<double>(pct(tv, 0.99)), static_cast<double>(pct(tv, 1.0)), tv.size());
-    line(buf);
-    if (worst && worst->worst != profile::kNoZone)
-        std::snprintf(buf, sizeof buf, "worst tick %llu: %.2f ms, zone %s %.2f ms", static_cast<unsigned long long>(worst->frame),
-                      static_cast<double>(ms(worst->total_ns)), profile::zone_name(worst->worst), static_cast<double>(ms(worst->worst_ns)));
-    else
-        std::snprintf(buf, sizeof buf, "worst tick: -");
-    line(buf);
-
-    // Host frame times + phase means.
-    std::vector<float> fv;
-    FrameTimes mean;
-    for (const FrameTimes& f : frames_) {
-        fv.push_back(f.frame);
-        mean.input += f.input;
-        mean.sim += f.sim;
-        mean.snapshot += f.snapshot;
-        mean.prepare += f.prepare;
-        mean.world_render += f.world_render;
-        mean.hud_feed += f.hud_feed + f.hud_build + f.hud_record;
-        mean.render += f.render;
-        mean.wait += f.wait;
-    }
-    const float nf = frames_.empty() ? 1.0f : static_cast<float>(frames_.size());
-    if (gpu_.last_frame_ms >= 0.0f)
-        std::snprintf(buf, sizeof buf, "frame ms  p50 %.2f  p99 %.2f  max %.2f  |  gpu %.2f ms", static_cast<double>(pct(fv, 0.50)),
-                      static_cast<double>(pct(fv, 0.99)), static_cast<double>(pct(fv, 1.0)), static_cast<double>(gpu_.last_frame_ms));
-    else
-        std::snprintf(buf, sizeof buf, "frame ms  p50 %.2f  p99 %.2f  max %.2f", static_cast<double>(pct(fv, 0.50)),
-                      static_cast<double>(pct(fv, 0.99)), static_cast<double>(pct(fv, 1.0)));
-    line(buf);
-    std::snprintf(buf, sizeof buf, "mean  in %.1f  sim %.1f(sn %.1f)  prep %.1f  wr %.1f  hud %.1f  wt %.1f",
-                  static_cast<double>(mean.input / nf), static_cast<double>(mean.sim / nf), static_cast<double>(mean.snapshot / nf),
-                  static_cast<double>(mean.prepare / nf), static_cast<double>(mean.world_render / nf),
-                  static_cast<double>(mean.hud_feed / nf), static_cast<double>(mean.wait / nf));
-    line(buf);
-
-    // GPU passes.
-    if (gpu_.on && !gpu_.last_scopes.empty()) {
-        std::string gline = "gpu ms";
-        for (const GpuScopeSample& s : gpu_.last_scopes) {
-            if (s.name == "frame" || s.nested()) continue;
-            char seg[48];
-            std::snprintf(seg, sizeof seg, "  %s %.2f", s.name.c_str(), static_cast<double>(s.ms));
-            if (gline.size() + std::strlen(seg) >= 72) break;
-            gline += seg;
+        // Mode + live capture status.
+        const char* cur_mode = frames_.empty() ? "menu/load" : profile::mode_name(cur_mode_val);
+        if (capturing_) {
+            std::snprintf(buf, sizeof buf, "mode [%s]  |  REC %.1fs (%zuf)  Shift+F11: stop", cur_mode,
+                          std::max(0.0, now_s - capture_start_s_), capture_frames_.size());
+            line(buf, {255, 110, 100, 255});
+        } else if (status_visible) {
+            std::snprintf(buf, sizeof buf, "mode [%s]  |  %s", cur_mode, status_.c_str());
+            line(buf, {120, 240, 140, 255});
+        } else {
+            std::snprintf(buf, sizeof buf, "mode [%s]  |  F11: hide   Ctrl: move   Shift: capture", cur_mode);
+            line(buf, {195, 220, 255, 255});
         }
-        line(gline.c_str(), {150, 225, 255, 255});
-    }
 
-    // Scene / streaming context row.
-    if (!frames_.empty()) {
-        const FrameTimes& last = frames_.back();
-        if (!last.settled || last.pending_pso || last.pending_assets)
-            std::snprintf(buf, sizeof buf, "scene  draws %u/%u  inst %u  units %u  fx %u  STREAM(pso %u, a %u)", last.draws,
-                          last.draw_calls, last.instances, last.units, last.particles, last.pending_pso, last.pending_assets);
+        const FpsStats rate = window_.stats();
+        if (rate.frames == 0)
+            std::snprintf(buf, sizeof buf, "fps  waiting for the scene to settle");
         else
-            std::snprintf(buf, sizeof buf, "scene  draws %u/%u  inst %u  units %u  fx %u  settled", last.draws, last.draw_calls,
-                          last.instances, last.units, last.particles);
+            std::snprintf(buf, sizeof buf, "fps %.0f  avg %.1f  min %.1f  max %.1f  1%% low %.1f  (%.0f s)", rate.current,
+                          rate.average, rate.min, rate.max, rate.low1, rate.seconds);
+        line(buf, {255, 225, 130, 255});
+
+        // Sim ticks.
+        std::vector<float> tv;
+        tv.reserve(ticks_.size());
+        const TickSummary* worst = nullptr;
+        for (const TickSummary& t : ticks_) {
+            tv.push_back(ms(t.total_ns));
+            if (!worst || t.total_ns > worst->total_ns) worst = &t;
+        }
+        if (!profile::enabled()) std::snprintf(buf, sizeof buf, "sim tick: profiler off");
+        else if (tv.empty()) std::snprintf(buf, sizeof buf, "sim tick: no ticks yet");
+        else {
+            const float last_tick_ms = tv.back();
+            std::sort(tv.begin(), tv.end());
+            std::snprintf(buf, sizeof buf, "sim tick ms  last %.2f  p50 %.2f  p99 %.2f  max %.2f  (%zu)",
+                          static_cast<double>(last_tick_ms), static_cast<double>(pct_sorted(tv, 0.50)),
+                          static_cast<double>(pct_sorted(tv, 0.99)), static_cast<double>(pct_sorted(tv, 1.0)), tv.size());
+        }
         line(buf);
-    } else {
-        line("scene: -");
+        if (worst && worst->worst != profile::kNoZone)
+            std::snprintf(buf, sizeof buf, "worst tick %llu: %.2f ms, zone %s %.2f ms",
+                          static_cast<unsigned long long>(worst->frame), static_cast<double>(ms(worst->total_ns)),
+                          profile::zone_name(worst->worst), static_cast<double>(ms(worst->worst_ns)));
+        else
+            std::snprintf(buf, sizeof buf, "worst tick: -");
+        line(buf);
+
+        // Host frame times + phase means.
+        std::vector<float> fv;
+        fv.reserve(frames_.size());
+        FrameTimes mean;
+        for (const FrameTimes& f : frames_) {
+            fv.push_back(f.frame);
+            mean.input += f.input;
+            mean.sim += f.sim;
+            mean.snapshot += f.snapshot;
+            mean.prepare += f.prepare;
+            mean.world_render += f.world_render;
+            mean.hud_feed += f.hud_feed + f.hud_build + f.hud_record;
+            mean.render += f.render;
+            mean.wait += f.wait;
+        }
+        std::sort(fv.begin(), fv.end());
+        const float nf = frames_.empty() ? 1.0f : static_cast<float>(frames_.size());
+        if (gpu_.last_frame_ms >= 0.0f)
+            std::snprintf(buf, sizeof buf, "frame ms  p50 %.2f  p99 %.2f  max %.2f  |  gpu %.2f ms",
+                          static_cast<double>(pct_sorted(fv, 0.50)), static_cast<double>(pct_sorted(fv, 0.99)),
+                          static_cast<double>(pct_sorted(fv, 1.0)), static_cast<double>(gpu_.last_frame_ms));
+        else
+            std::snprintf(buf, sizeof buf, "frame ms  p50 %.2f  p99 %.2f  max %.2f",
+                          static_cast<double>(pct_sorted(fv, 0.50)), static_cast<double>(pct_sorted(fv, 0.99)),
+                          static_cast<double>(pct_sorted(fv, 1.0)));
+        line(buf);
+        std::snprintf(buf, sizeof buf, "mean  in %.1f  sim %.1f(sn %.1f)  prep %.1f  wr %.1f  hud %.1f  wt %.1f",
+                      static_cast<double>(mean.input / nf), static_cast<double>(mean.sim / nf),
+                      static_cast<double>(mean.snapshot / nf), static_cast<double>(mean.prepare / nf),
+                      static_cast<double>(mean.world_render / nf), static_cast<double>(mean.hud_feed / nf),
+                      static_cast<double>(mean.wait / nf));
+        line(buf);
+
+        // GPU passes.
+        if (gpu_.on && !gpu_.last_scopes.empty()) {
+            std::string gline = "gpu ms";
+            for (const GpuScopeSample& s : gpu_.last_scopes) {
+                if (s.name == "frame" || s.nested()) continue;
+                char seg[48];
+                std::snprintf(seg, sizeof seg, "  %s %.2f", s.name.c_str(), static_cast<double>(s.ms));
+                if (gline.size() + std::strlen(seg) >= 72) break;
+                gline += seg;
+            }
+            line(gline.c_str(), {150, 225, 255, 255});
+        }
+
+        // Scene / streaming context row.
+        if (!frames_.empty()) {
+            const FrameTimes& last = frames_.back();
+            if (!last.settled || last.pending_pso || last.pending_assets)
+                std::snprintf(buf, sizeof buf, "scene  draws %u/%u  inst %u  units %u  fx %u  STREAM(pso %u, a %u)",
+                              last.draws, last.draw_calls, last.instances, last.units, last.particles, last.pending_pso,
+                              last.pending_assets);
+            else
+                std::snprintf(buf, sizeof buf, "scene  draws %u/%u  inst %u  units %u  fx %u  settled", last.draws,
+                              last.draw_calls, last.instances, last.units, last.particles);
+            line(buf);
+        } else {
+            line("scene: -");
+        }
+
+        // The panel: as wide as a full row of digits, so changing figures do not resize it, and wider for a longer row.
+        float w = static_cast<float>(kRowDigits) * static_cast<float>(fonts.measure(st.font, U"0"));
+        for (const BuildRow& r : build_cache_.rows) w = std::max(w, static_cast<float>(fonts.measure(st.font, r.text32)));
+        w += 2.0f * pad;
+        build_cache_.panel_w = w;
+        const float gw_cols = w - 2.0f * pad;
+        build_cache_.history = window_.graph(static_cast<size_t>(gw_cols));
+        const float peak = build_cache_.history.empty()
+                               ? 0.0f
+                               : *std::max_element(build_cache_.history.begin(), build_cache_.history.end());
+        std::snprintf(buf, sizeof buf, "frame ms, last %.0f s  max %.1f", FrameWindow::kWindowMs / 1000.0,
+                      static_cast<double>(peak));
+        build_cache_.history_label32 = ascii32(buf);
+
+        build_cache_.built_s = now_s;
+        build_cache_.screen_width = c.screen_width;
+        build_cache_.screen_height = c.screen_height;
+        build_cache_.font_height = c.font_height();
+        build_cache_.font = st.font;
+        build_cache_.line_height = lh;
+        build_cache_.anchor = anchor_;
+        build_cache_.capturing = capturing_;
+        build_cache_.status_visible = status_visible;
+        build_cache_.mode = cur_mode_val;
+        build_cache_.valid = true;
     }
 
-    // The panel: as wide as a full row of digits, so changing figures do not resize it, and wider for a longer row.
-    float w = static_cast<float>(kRowDigits) * text_px(fonts, st.font, "0");
-    for (const Row& r : rows) w = std::max(w, text_px(fonts, st.font, r.text));
-    w += 2.0f * pad;
+    const float w = build_cache_.panel_w;
     const float unit = lh / 14.0f, gap = 4.0f * unit;
     const float rate_h = 72.0f * unit, tick_h = 48.0f * unit, frame_h = 40.0f * unit;
-    const float h = 2.0f * pad + static_cast<float>(rows.size()) * lh + rate_h + tick_h + frame_h + 2.0f * gap;
+    const float h = 2.0f * pad + static_cast<float>(build_cache_.rows.size()) * lh + rate_h + tick_h + frame_h + 2.0f * gap;
     const PixelRect box = place_overlay(anchor_, view_w, view_h, w, h, hud);
     rect(dl, c, box.x0, box.y0, box.x1, box.y1, {0, 0, 0, 178});
     const float gx = box.x0 + pad, gw = w - 2.0f * pad;
-    const auto text_at = [&](const std::string& text, float y, ui::Rgba8 col) {
+    const auto text_at = [&](std::u32string_view text32, float y, ui::Rgba8 col) {
         ui::HudTextStyle row_st = st;
         row_st.color = col;
-        ui::add_text(dl, ui::kHudLayers - 1, ui::HudList::Text, fonts, c, ascii32(text), c.pixel_to_canvas(gx, y + 0.5f * lh), row_st);
+        ui::add_text(dl, ui::kHudLayers - 1, ui::HudList::Text, fonts, c, text32, c.pixel_to_canvas(gx, y + 0.5f * lh), row_st);
     };
     float y = box.y0 + pad;
-    for (const Row& r : rows) {
-        text_at(r.text, y, r.color);
+    for (const BuildRow& r : build_cache_.rows) {
+        text_at(r.text32, y, r.color);
         y += lh;
     }
 
@@ -534,7 +598,7 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
     const auto budget_color = [](float v) {
         return v < kBudgetP99Ms ? ui::Rgba8{80, 220, 100, 230} : v < kBudgetTickMs ? ui::Rgba8{240, 200, 60, 230} : ui::Rgba8{240, 70, 60, 240};
     };
-    const std::vector<float> history = window_.graph(static_cast<size_t>(gw));
+    const std::vector<float>& history = build_cache_.history;
     const float line_h = std::max(1.0f, std::round(1.5f * unit));
     for (size_t i = 0, end = 0; i < history.size(); i = end) {  // equal neighbours share one quad
         for (end = i + 1; end < history.size() && history[end] == history[i];) ++end;
@@ -578,9 +642,7 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
     budget_lines(ry, rate_h);
     budget_lines(ty, tick_h);
     budget_lines(fy, frame_h);
-    const float peak = history.empty() ? 0.0f : *std::max_element(history.begin(), history.end());
-    std::snprintf(buf, sizeof buf, "frame ms, last %.0f s  max %.1f", FrameWindow::kWindowMs / 1000.0, static_cast<double>(peak));
-    text_at(buf, ry, {235, 235, 235, 255});
+    text_at(build_cache_.history_label32, ry, {235, 235, 235, 255});
 }
 
 std::string FrameOverlay::format_frame_report(const std::vector<FrameTimes>& frames, const std::vector<GpuFrameRecord>& gpu,
@@ -711,22 +773,44 @@ std::string FrameOverlay::format_chrome_trace(const std::vector<FrameTimes>& fra
             const double sn_d = std::min(safe_num(static_cast<double>(f.snapshot)) * 1000.0, sim_d);
             if (sn_d > 1.0) emit_x(1, "snapshot", "cpu", sim_s + (sim_d - sn_d), sn_d);
         }
+        child("story", f.story);
         const auto [ren_s, ren_d] = child("render", f.render);
         if (ren_d > 1.0) {
             double rcur = ren_s;
             const double rend = ren_s + ren_d;
-            auto rsub = [&](const char* name, float ms_val) {
+            auto rsub = [&](const char* name, float ms_val) -> std::pair<double, double> {
                 const double d = std::min(std::max(0.0, safe_num(static_cast<double>(ms_val)) * 1000.0), std::max(0.0, rend - rcur));
-                if (d > 1.0) emit_x(1, name, "render", rcur, d);
+                const double s = rcur;
+                if (d > 1.0) emit_x(1, name, "render", s, d);
                 rcur += d;
+                return {s, d};
             };
             rsub("pre_frame", f.pre_frame);
             rsub("wait_acquire", f.wait_acquire);
+            rsub("record_acquires", f.record_acquires);
+            rsub("ui_upload", f.ui_upload);
             rsub("prepare", f.prepare);
-            rsub("world_render", f.world_render);
+            const auto [wr_s, wr_d] = rsub("world_render", f.world_render);
+            if (wr_d > 1.0) {
+                double wcur = wr_s;
+                const double wend = wr_s + wr_d;
+                auto wsub = [&](const char* name, float ms_val) {
+                    const double d =
+                        std::min(std::max(0.0, safe_num(static_cast<double>(ms_val)) * 1000.0), std::max(0.0, wend - wcur));
+                    if (d > 1.0) emit_x(1, name, "render", wcur, d);
+                    wcur += d;
+                };
+                wsub("wr.cull", f.render_cull);
+                wsub("wr.sort", f.render_sort);
+                wsub("wr.fill", f.render_fill);
+                wsub("wr.record", f.render_record);
+                wsub("wr.post", f.render_post);
+            }
             rsub("hud_feed", f.hud_feed);
             rsub("hud_build", f.hud_build);
+            rsub("gui_build", f.gui_build);
             rsub("hud_record", f.hud_record);
+            rsub("submit", f.submit);
             rsub("wait_present", f.wait_present);
         }
         child("audio", f.audio);
@@ -794,7 +878,8 @@ std::string FrameOverlay::format_chrome_trace(const std::vector<FrameTimes>& fra
         std::string args = "{\"frame\":" + std::to_string(g.frame_index) + ",\"mode\":\"" + profile::mode_name(g.mode) + "\"";
         for (const GpuScopeSample& s : g.scopes) {
             char sb[128];
-            std::snprintf(sb, sizeof sb, ",%s:%.3f", json_escape(s.name).c_str(), safe_num(static_cast<double>(s.ms)));
+            const std::string_view key = (s.name == "frame") ? std::string_view("gpu_frame_ms") : std::string_view(s.name);
+            std::snprintf(sb, sizeof sb, ",%s:%.3f", json_escape(key).c_str(), safe_num(static_cast<double>(s.ms)));
             args += sb;
         }
         args += "}";

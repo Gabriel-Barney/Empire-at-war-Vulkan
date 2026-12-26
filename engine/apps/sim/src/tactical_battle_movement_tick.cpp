@@ -266,7 +266,7 @@ void TacticalBattle::feed_attack_targets(const objects::ObjectStore& store) {
         for (uint32_t i = b; i < e; ++i) {
             const Unit& u = units_[i];
             if (!u.alive || u.retreated || !u.movable || !movement_->has_unit(u.id)) continue;
-            const mv::LocomotorKind k = movement_->view(u.id).locomotor;
+            const mv::LocomotorKind k = movement_->locomotor_of(u.id);
             if (k == mv::LocomotorKind::Fighter && space_) {
                 feed_fighter_target(u, store);  // FIGHTER_FLYING §4.3: the formation attack target (no point target)
                 continue;

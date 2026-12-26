@@ -85,8 +85,9 @@ public:
     // [kHudPageRadar, kHudPageFontBase).
     bool set_dynamic_page(uint16_t page, uint32_t width, uint32_t height, std::span<const uint8_t> rgba, uint64_t generation);
     // P4 image pages [kHudPageImageBase, kHudPageCount): stand-alone GUI textures (dialog backgrounds, planet / weather
-    // icons, splash). Uploaded at once (Uploader::finish); a replaced image is destroyed only after every frame slot
-    // has recorded again, so frames in flight keep reading the old one. clear = back to white.
+    // icons, splash, movies). Staged on the CPU and uploaded in the next record() command buffer (zero GPU drains); a
+    // replaced image is destroyed only after every frame slot has recorded again, so frames in flight keep reading the
+    // old one. clear = back to white.
     bool set_image_page(uint16_t page, const assets::TextureAsset& tex);
     bool set_image_rgba(uint16_t page, uint32_t width, uint32_t height, std::span<const uint8_t> rgba);
     void clear_image_page(uint16_t page);
@@ -123,8 +124,21 @@ private:
         rhi::ImageState state = rhi::ImageState::Undefined;
     };
     std::array<DynamicPage, kHudPageFontBase - kHudPageRadar> dynamic_{};
-    bool replace_image(uint16_t page, rhi::Image img);
-    std::array<rhi::Image, kHudImagePages> images_{};
+    struct PendingMip {
+        uint32_t mip = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        VkDeviceSize offset = 0;
+    };
+    struct ImagePageSlot {
+        rhi::Image image;
+        rhi::ImageState state = rhi::ImageState::Undefined;
+        rhi::Swizzle swizzle = rhi::Swizzle::Identity;
+        std::vector<uint8_t> pending_bytes;
+        std::vector<PendingMip> pending_mips;
+        bool dirty = false;
+    };
+    std::array<ImagePageSlot, kHudImagePages> images_{};
     struct Retired {
         rhi::Image image;
         uint64_t serial = 0;  // record() count when retired

@@ -873,6 +873,7 @@ private:
     // from_save: the battle came back with a save taken during it (the Mission load dialogs, legacy docs/re/UI.md §5.1).
     void begin_battle(bool from_save = false);
     void start_battle_view() override;
+    void preload_battle_assets();
     void stop_battle_view() override;
     bool reveal_battle() override { return flow_.on(ScreenEvent::LoadScreenDone); }
     void end_battle();

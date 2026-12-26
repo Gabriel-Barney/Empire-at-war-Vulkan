@@ -188,6 +188,15 @@ public:
     // SpaceFogOfWar grid texture repeats across the FOW box (the FXO's stage-1 transform scales FOW_TEX_U / V by 200).
     static constexpr float kSpaceFowGridRepeats = 200.0f;
     bool space() const { return options_.space; }
+    // True when bucket 7 has water surface patches or static water-plane tracks to draw in the main scene.
+    bool has_water_pass() const {
+        if (options_.space || !resident_) return false;
+        if (water_on_) return true;
+        if (!options_.decorations || !deco_vb_ || !deco_visible_) return false;
+        for (const DecoDraw& d : deco_static_)
+            if (d.type == terrain::DecorationType::WaterTrack) return true;
+        return false;
+    }
     void shutdown();  // GPU idle
     // (Re)creates the water / sky-cube targets in the renderer's current colour format (init, and
     // Renderer::set_color_format with the GPU idle). False on allocation failure.

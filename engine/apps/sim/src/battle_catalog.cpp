@@ -465,8 +465,8 @@ int32_t BattleCatalog::hardpoint(std::string_view name, BuildState& s) const {
             if (comma == std::string_view::npos) break;
             v.remove_prefix(comma + 1);
         }
-        h.turret_rest_pitch = rest[1];
-        h.turret_rest_yaw = rest[2];
+        h.turret_rest.pitch = rest[1];
+        h.turret_rest.yaw = rest[2];
     }
     const std::string_view proj = tag("FIRE_PROJECTILE_TYPE");
     if (!proj.empty()) {
@@ -717,10 +717,11 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
             u.deployed_turret_elevate_extent = ty.get(t, objects::tags::Deployed_Turret_Elevate_Extent_Degrees);
         u.turret_xy_only = ty.get(t, objects::tags::Turret_XY_Only);
         const std::array<float, 4> r = ty.get(t, objects::tags::Turret_Rest_Angle);
-        u.turret_rest_pitch = r[1];
-        u.turret_rest_yaw = r[2];
+        u.turret_rest.pitch = r[1];
+        u.turret_rest.yaw = r[2];
     }
     if (s.model_mode >= 0) (void)target_bones(t, s.model_mode == 1, u.target_bones);
+    if (s.model_mode >= 0) (void)turret_mount(t, s.model_mode == 1, u.turret_mount);
     u.transport_landing = ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::TransportLanding);
     // S8 t10 (LOB_SOLVER §5.1): Num_Garrison_Guns and the gun-bone table (battle host with model data only); the model ALT
     // comes from Land_Damage_Thresholds / _Alternates (TACTICAL_GAPS §6.3).
@@ -1304,6 +1305,7 @@ std::unique_ptr<BattleCatalog::ModelInfo> info_from_sim_model(const assets::SimM
     info->bones.reserve(m.skeleton.size());
     info->bone_pos.reserve(m.skeleton.size());
     info->bone_rot.reserve(m.skeleton.size());
+    info->bone_parent = m.skeleton.parents;
     for (size_t b = 0; b < m.skeleton.size(); ++b) {
         info->bones.push_back(ascii_upper(m.skeleton.names[b]));
         const assets::Mat3x4& w = m.skeleton.bind_world[b];
@@ -1356,13 +1358,6 @@ const tactical::movement::AvoidModel* BattleCatalog::avoid_model(uint32_t type, 
 #else
     (void)type, (void)space; return nullptr;
 #endif
-}
-
-int32_t BattleCatalog::ModelInfo::find(std::string_view bone) const {
-    const std::string_view key = ascii_trim(bone);
-    for (size_t i = 0; i < bones.size(); ++i)
-        if (ascii_iequals(bones[i], key)) return static_cast<int32_t>(i);
-    return -1;
 }
 
 const BattleCatalog::ModelInfo* BattleCatalog::model_info(uint32_t type, bool space, bool fallback) const {
@@ -1596,6 +1591,7 @@ int32_t BattleCatalog::hardpoint_on_model(int32_t base, uint32_t unit_type, Buil
     };
     h.has_fire_frame = frame(ba, h.fire_x, h.fire_y, h.fire_z);
     h.has_attach_frame = frame(at >= 0 ? at : ba, h.attach_x, h.attach_y, h.attach_z);
+    h.on_unit_turret = m->carries(m->find(types_->get(unit_type, objects::tags::Turret_Bone_Name)), h.turret && at >= 0 ? at : ba);
     const int32_t idx = static_cast<int32_t>(s.d->hardpoints.size());
     s.d->hardpoints.push_back(std::move(h));
     s.full->hardpoint_effects.push_back(s.full->hardpoint_effects[static_cast<size_t>(base)]);

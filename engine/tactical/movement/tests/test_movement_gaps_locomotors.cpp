@@ -945,6 +945,7 @@ void test_multi_locomotor() {
     sys.move(j2, rng, f);
     sys.coordinator_update(f, f, rng);  // the orders' and the swap's compositions draw here, not in flight
     UnitView v = sys.view(1);
+    CHECK(sys.locomotor_of(1) == LocomotorKind::Jetpack && sys.locomotor_of(2) == LocomotorKind::Default);
     CHECK(v.locomotor == LocomotorKind::Jetpack && v.secondary_locomotor && v.has_goal && v.loco_state == LocoState::None &&
           v.max_speed == 2.5f * mult);
     CHECK(sys.view(2).locomotor == LocomotorKind::Default && !sys.view(2).secondary_locomotor &&
@@ -979,6 +980,7 @@ void test_multi_locomotor() {
     CHECK(layer_ok && others_walk && rng.draws() == draws0);  // no synced draws
     CHECK(max_z >= 70.0f - 1e-3f && max_speed > 1.5f * walk_speed);  // Hover_Offset over the plateau; Alternate_Max_Speed
     v = sys.view(1);
+    CHECK(sys.locomotor_of(1) == LocomotorKind::Default);
     CHECK(!v.secondary_locomotor && v.max_speed == walk_speed && v.arrived && !v.airborne && v.z == 40.0f &&
           distance(v.pos, j.destination) < 1.0f && self_clear(1) == 0.0f);
     std::printf("multi-locomotor: jetpack %zu states, back on WALK at frame %u, max z %.2f, max speed %.2f (walk %.2f)\n",

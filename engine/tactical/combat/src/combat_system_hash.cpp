@@ -153,8 +153,8 @@ void CombatSystem::hash_extended(StateHasher& h) const {
         }
         if (desc_of(u).lobbing_superweapon && desc_of(u).turret) {  // the lobbing turret's angles
             h.u8(0x3B);
-            h.f32(u.lob_tpitch);
-            h.f32(u.lob_tyaw);
+            h.f32(u.lob_turret.pitch);
+            h.f32(u.lob_turret.yaw);
         }
         if (u.tstate != 0) {  // targeting state TD +0x18 and its target (format unchanged at 0)
             h.u8(0x18);

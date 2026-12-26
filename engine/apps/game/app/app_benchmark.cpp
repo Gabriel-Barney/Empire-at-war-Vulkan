@@ -147,6 +147,7 @@ bool App::bench_start() {
         }
         if (!bview_.space()) build_radar_terrain();
         if (!opt_.bench_reduced) {
+            preload_battle_assets();
             const auto& si = tb->start_info();
             ui_.set_faction(si.local_faction, data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
             std::string_view prefix;
