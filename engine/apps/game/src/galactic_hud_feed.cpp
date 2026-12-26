@@ -555,8 +555,7 @@ struct SlotRoutes {
         for (auto& origin : origins) {
             origin.mobile = render::galactic_can_jump(origin.unit_types, rules);
             const bool hidden = !origin.unit_types.empty() && origin.all_hidden;
-            auto& request = origin.path;
-            request.allow_unknown_or_neutral = request.allow_enemy_owned = request.skip_danger_check = hidden;
+            origin.path = galactic::PathRequest::for_player_order(origin.path.source, kInvalidPlanet, hidden);
         }
     }
 
@@ -571,7 +570,7 @@ struct SlotRoutes {
             if (request.source == target) continue;
             if (!origin.mobile || snap.advisor.story_gates.has(target, galactic::StoryGates::kRestricted)) return false;
             request.destination = target;
-            if (!galactic::find_fleet_path(snap.actions.graph, snap.actions.drag_player_view, request, scratch, path)) return false;
+            if (!galactic::find_fleet_path(snap.actions.graph, snap.actions.player_view, request, scratch, path)) return false;
         }
         return true;
     }
