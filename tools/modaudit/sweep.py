@@ -491,7 +491,7 @@ def selftest(exe: str | None, out: str | None) -> int:
         turbo = next(x for x in got["findings"] if x["name"] == "SWP_Misread_Turbo_Corvette")
         assert turbo["failed"] == ["ability_effect:TURBO/SPEED", "ability_duration:TURBO"], turbo
         assert "SPEED (measured 1.5, data 0.75)" in turbo["text"] and "TURBO (measured 59, data 30)" in turbo["text"], turbo
-        assert got["figures"]["types"] == 8, got
+        assert got["figures"]["types"] == 12, got
         # #1865: the killed first run wrote no run coverage; its resume wrote what it ran (SWP_Dud_Frigate, after the crash)
         assert not os.path.exists(coverage_path(path, 0)), path
         resumed = load_coverage(coverage_path(path, 1))

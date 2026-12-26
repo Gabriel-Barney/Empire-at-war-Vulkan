@@ -5,7 +5,9 @@
 #    "unarmed", "untargetable" and skips those checks, SWP_Misread_Corvette (its Max_Speed read at half, #1866) fails
 #    "speed", SWP_Misread_Turbo_Corvette (its TURBO's bonus and duration read at half, #1867) fails "ability_effect" and
 #    "ability_duration"; the other types fail nothing, so every measured value of theirs (SWP_Turbo_Corvette's TURBO
-#    included) is within its data.
+#    included) is within its data. Shots pass through SWP_Ghost_Corvette, which deals its damage to the plain SWP_Frigate;
+#    SWP_Warded_Corvette dies once its INVULNERABILITY has run out; SWP_Assignment (no space behaviour, not selectable) is
+#    "galactic" and its refused DEFEND no failure; SWP_Squadron fields its two ships.
 # 3. A run that ends while SWP_Corvette is fielded (--sweep-exit-at, as a crash) and its --sweep-resume give a document
 #    with SWP_Corvette failed "crash" and the types after it swept.
 # 4. #1858: the scripted-object sweep (--sweep-scripts) at 0 and 4 workers writes the same document; the planted
@@ -64,7 +66,8 @@ endfunction()
 set(_expected "SWP_Frigate=" "SWP_Corvette=" "SWP_Dud_Frigate=fired:SWP_Dud_Frigate/HP_SWP_Dud,damage"
               "SWP_Misread_Corvette=speed" "SWP_Turbo_Corvette="
               "SWP_Misread_Turbo_Corvette=ability_effect:TURBO/SPEED,ability_duration:TURBO"
-              "SWP_Stalled_Frigate=moved,stuck" "SWP_Spawner_Dummy=")
+              "SWP_Stalled_Frigate=moved,stuck" "SWP_Spawner_Dummy="
+              "SWP_Ghost_Corvette=" "SWP_Warded_Corvette=" "SWP_Assignment=" "SWP_Squadron=")
 foreach(_pair ${_expected})
   string(FIND "${_pair}" "=" _eq)
   string(SUBSTRING "${_pair}" 0 ${_eq} _type)
@@ -77,7 +80,8 @@ foreach(_pair ${_expected})
 endforeach()
 
 foreach(_want "SWP_Spawner_Dummy|classes|self_destruct,unarmed,untargetable" "SWP_Spawner_Dummy|skipped|moved,stuck,fired,damage,destroyed"
-              "SWP_Stalled_Frigate|classes|" "SWP_Stalled_Frigate|skipped|")
+              "SWP_Stalled_Frigate|classes|" "SWP_Stalled_Frigate|skipped|"
+              "SWP_Assignment|classes|unarmed,galactic" "SWP_Assignment|skipped|fired,damage,ability")
   string(REPLACE "|" ";" _parts "${_want}")
   list(GET _parts 0 _type)
   list(GET _parts 1 _key)
@@ -87,6 +91,30 @@ foreach(_want "SWP_Spawner_Dummy|classes|self_destruct,unarmed,untargetable" "SW
     list(GET _parts 2 _value)
   endif()
   list_of("${_doc0}" ${_type} ${_key} _got)
+  if(NOT _got STREQUAL _value)
+    message(FATAL_ERROR "${_type}: ${_key} '${_got}', expected '${_value}'")
+  endif()
+endforeach()
+
+# The value `key` of `type` in the sweep document; "missing" when the document does not list it.
+function(value_of type key out)
+  string(JSON _n LENGTH "${_doc0}" types)
+  math(EXPR _last "${_n} - 1")
+  set(_value "missing")
+  foreach(_i RANGE ${_last})
+    string(JSON _t GET "${_doc0}" types ${_i} type)
+    if(_t STREQUAL type)
+      string(JSON _value GET "${_doc0}" types ${_i} ${key})
+    endif()
+  endforeach()
+  set(${out} "${_value}" PARENT_SCOPE)
+endfunction()
+foreach(_want "SWP_Ghost_Corvette|plain_target|SWP_Frigate" "SWP_Corvette|plain_target|" "SWP_Squadron|fielded|2")
+  string(REPLACE "|" ";" _parts "${_want}")
+  list(GET _parts 0 _type)
+  list(GET _parts 1 _key)
+  list(GET _parts 2 _value)
+  value_of(${_type} ${_key} _got)
   if(NOT _got STREQUAL _value)
     message(FATAL_ERROR "${_type}: ${_key} '${_got}', expected '${_value}'")
   endif()
