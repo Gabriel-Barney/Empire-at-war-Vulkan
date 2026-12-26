@@ -4989,7 +4989,7 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             out.stale_refused = !b->read_part(TacticalBattle::SavePart::State, rs);
             out.stale_refused = out.stale_refused && warnings.size() == 1 && warnings[0].find("battle.state") != std::string::npos &&
                                 warnings[0].find("save version 34;") != std::string::npos &&
-                                warnings[0].find("reads only version 36") != std::string::npos;
+                                warnings[0].find("reads only version 37") != std::string::npos;
             // #961: the module parts read only version 3 (1 and 2 were read before): each part stamped with them is refused
             // before anything is read, and the warning names the part's chunk and the version.
             out.parts_old_refused = true;
@@ -5150,6 +5150,118 @@ void test_flagship_contents() {
     g_temp_prefix = prefix;
 }
 
+// #2147 (0x2bd500, 0x2a00b0, 0x2bf2d0 [H]): the Underworld fleet that attacks S10_B carries three companies of two troopers
+// and an ace with a ship of his own. Its cap is 2, so two companies start and the third waits in the reserve. Each flies as
+// one ferry (no population at the start) and the ace's ship (2). The first company loses both ships: it is gone and a
+// loss. The second loses its ferry: only the ace is left of it. The third is called in and lives.
+namespace {
+std::string ferry_types(std::string t) {
+    const std::string dmg = "<Projectile_Damage>150</Projectile_Damage>";  // nobody dies but by the test
+    if (const size_t q = t.find(dmg); q != std::string::npos) t.replace(q, dmg.size(), "<Projectile_Damage>0</Projectile_Damage>");
+    if (const size_t p = t.find("</S10>"); p != std::string::npos)
+        t.insert(p, " <TransportUnit Name=\"S10_Ferry\"><Variant_Of_Existing_Type>S10_Corvette</Variant_Of_Existing_Type>"
+                    "<Behavior>SELECTABLE, TRANSPORT</Behavior><CategoryMask>Transport</CategoryMask><Population_Value>0</Population_Value></TransportUnit>\n"
+                    " <SpaceUnit Name=\"S10_Ace_Ship\"><Variant_Of_Existing_Type>S10_Corvette</Variant_Of_Existing_Type>"
+                    "<Population_Value>2</Population_Value></SpaceUnit>\n"
+                    " <GroundInfantry Name=\"S10_Ace\"><Variant_Of_Existing_Type>S10_Trooper</Variant_Of_Existing_Type>"
+                    "<Unique_Space_Unit>S10_Ace_Ship</Unique_Space_Unit></GroundInfantry>\n"
+                    " <GroundCompany Name=\"S10_Riders\"><Company_Units>S10_Trooper, S10_Trooper, S10_Ace</Company_Units>"
+                    "<Company_Transport_Unit>S10_Ferry</Company_Transport_Unit><Hyperspace>Yes</Hyperspace>"
+                    "<Hyperspace_Speed>1.5</Hyperspace_Speed><Population_Value>3</Population_Value></GroundCompany>\n");
+    return t;
+}
+}  // namespace
+
+void test_companies_fly_as_transports() {
+    const char* prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_tests_ferry";
+    {
+        auto d = make_data({}, {.types = ferry_types});
+        const uint32_t ferry = type_of(*d, "S10_Ferry"), ship = type_of(*d, "S10_Ace_Ship"), ace = type_of(*d, "S10_Ace"),
+                       trooper = type_of(*d, "S10_Trooper"), riders = type_of(*d, "S10_Riders");
+        d->crules.factions[d->rules.find_faction("Underworld")].space_unit_cap = 2.0f;
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        SimConfig cfg = campaign_sim_config();
+        SimHost host(d->types, js, cfg);
+        galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
+        CHECK(gs != nullptr);
+        if (!gs) return;
+        CampaignBattleOptions opt;
+        opt.conflict.human_choice = galactic::BattleChoice::Fight;
+        opt.battle.max_frames = 600;
+        CampaignBattles battles(host, d->crules, *d->catalog, load_space_b, opt);
+        std::vector<std::string> diag;
+        CHECK(battles.attach(&diag));
+        std::vector<objects::ObjectHandle> company;
+        for (int i = 0; i < 3; ++i) company.push_back(gs->spawn_unit(1, 2, riders));
+        CHECK(gs->launch_units(1, 2, company) == commands::RejectReason::None);
+        const std::vector<uint32_t> fleet = gs->fleets_at(2, 1);
+        CHECK(fleet.size() == 1 && gs->move_fleet(1, fleet.front(), 1) == commands::RejectReason::None);
+        const auto ships_of = [&](TacticalMode& tm, objects::ObjectHandle c) {  // {ferry, ace's ship}, null when missing
+            std::array<objects::ObjectHandle, 2> out{};
+            const objects::ObjectStore& st = tm.primary();
+            for (const objects::ObjectHandle o : st.all_objects())
+                if (st.alive(o) && st.parent_mode_id(o) == gs->store().id(c)) {
+                    const auto t = static_cast<uint32_t>(st.type(o));
+                    CHECK(t == ferry || t == ship);
+                    out[t == ferry ? 0 : 1] = o;
+                }
+            return out;
+        };
+        bool fought = false, back = false, killed = false;
+        for (uint64_t t = 0; t < 30000 && !back; ++t) {
+            host.tick_once();
+            back = fought && host.modes().depth() == 1;
+            TacticalBattle* b = battles.battle();
+            TacticalMode* tm = host.tactical();
+            if (back || !b || !tm || b->frame() < 1) continue;
+            const objects::ObjectStore& st = tm->primary();
+            if (!fought) {
+                fought = true;
+                for (const objects::ObjectHandle o : st.all_objects())
+                    CHECK(static_cast<uint32_t>(st.type(o)) != trooper && static_cast<uint32_t>(st.type(o)) != ace);
+                for (size_t i = 0; i < 2; ++i) CHECK(st.alive(ships_of(*tm, company[i])[0]) && st.alive(ships_of(*tm, company[i])[1]));
+                CHECK(!st.alive(ships_of(*tm, company[2])[0]));
+                float ships = 0.0f;  // the plain ships' share of the cap: 2
+                for (const objects::ObjectHandle o : st.all_objects())
+                    if (st.alive(o) && st.owner(o) == 1 && static_cast<uint32_t>(st.type(o)) != ferry && static_cast<uint32_t>(st.type(o)) < d->crules.types.size())
+                        ships += static_cast<float>(d->crules.type(static_cast<uint32_t>(st.type(o))).population);
+                CHECK(ships == 6.0f && b->population_used(1) == ships);
+                size_t waiting = 0;
+                for (const TacticalBattle::Reserve& r : b->reserves(1))
+                    if (r.type == riders) {
+                        ++waiting;
+                        CHECK(r.population == 3.0f && r.units == 2);
+                    }
+                CHECK(waiting == 1);
+                SimRng rng(1u);
+                CHECK(b->order_reinforce(*tm, 1, gs->store().id(company[2]), 1000.0f, 1000.0f, rng, true) == commands::RejectReason::None);
+                CHECK(st.alive(ships_of(*tm, company[2])[0]) && st.alive(ships_of(*tm, company[2])[1]));
+                CHECK(b->population_used(1) == 8.0f);
+            }
+            if (!killed && b->frame() >= 20) {
+                killed = true;
+                const auto first = ships_of(*tm, company[0]), second = ships_of(*tm, company[1]);
+                std::vector<objects::ObjectId> ids;
+                for (const objects::ObjectHandle o : {first[0], first[1], second[0]}) ids.push_back(st.id(o));
+                for (const objects::ObjectId id : ids) TacticalBattleTestAccess::kill(*b, *tm, id);
+            }
+        }
+        CHECK(fought && killed && back);
+        CHECK(!gs->store().alive(company[0]) && gs->store().alive(company[1]) && gs->store().alive(company[2]));
+        const std::vector<uint32_t>* left = gs->company_survivors(company[1]);
+        CHECK(left && *left == std::vector<uint32_t>{ace});
+        CHECK(!gs->company_survivors(company[2]));
+        size_t losses = 0;
+        for (const BattleHostState::RemovalRecord& r : battles.last_battle_losses()) {
+            CHECK(r.object_type != ferry);
+            losses += r.object_type == riders ? 1u : 0u;
+        }
+        CHECK(losses == 1);
+    }
+    g_temp_prefix = prefix;
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_tests";
@@ -5207,6 +5319,8 @@ int main(int argc, char** argv) {
     test_galactic_upgrade_spawns();
     std::printf("#754: Attach_To_Flagship_During_Space_Battle fleet contents ride in the fleet lead (flag off / on)\n");
     test_flagship_contents();
+    std::printf("#2147: ground companies fly in a space battle as transports\n");
+    test_companies_fly_as_transports();
     std::printf("corruption upgrade spawns (#68)\n");
     test_corruption_upgrade_spawns();
     std::printf("human orders + order queue (integration fixes, [port: Gabriel])\n");

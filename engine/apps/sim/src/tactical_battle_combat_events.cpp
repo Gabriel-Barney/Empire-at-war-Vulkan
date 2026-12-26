@@ -216,6 +216,7 @@ void TacticalBattle::release_contents(TacticalMode& mode, SimRng& rng) {
         add_participant(g, c.owner, owner_side(c.owner), false, false, false);
         if (parts_.size() == before) continue;  // the galactic unit is gone
         const auto pi = static_cast<uint32_t>(before);
+        parts_[pi].released = true;
         contained_[i].participant = pi;
         const size_t n = spawn_types(parts_[pi]).size();
         deployment_.drop_pos.assign(n, c.at);
@@ -238,7 +239,7 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
         // movement, damage tracking, [the death effects], the container.
         remove_unit(mode, *u, RemovalCause::Death, [&] {
             // battle host: object removal record (death)
-            bt_.record_removal({store.owner(u->h), u->type, u->container != kNoContainer ? teams_.containers[u->container].type : u->type, false});
+            bt_.record_removal({store.owner(u->h), u->type, recorded_type(*u), false});
             at = store.position(u->h);
             face = store.facing(u->h);
             owner = store.owner(u->h);

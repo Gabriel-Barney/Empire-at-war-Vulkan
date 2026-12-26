@@ -49,11 +49,18 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
     if (!P.begin_deploy(range)) return;
     const objects::GameObjectTypes& types = catalog_->types();
     const uint8_t side = P.side;
-    const bool team = !rules_->type(P.type).members.empty();
+    const bool flies = flies_as_transport(P), team = !flies && !rules_->type(P.type).members.empty();
     if (P.unplaced) return;  // §3.2 step 4: no free marker -> not spawned (the galactic structure is untouched)
     // 1. member objects (each consumes an id), movement.
     const size_t first = units_.size();
     std::vector<uint32_t> members_types = spawn_types(P);
+    if (flies && (P.reserve || !P.built)) {
+        // #2147 [H]: in the reserve the company's own population counts; its ships then count with theirs (0x2bf2d0), and a
+        // transport that starts the battle with none (0x2a00b0).
+        P.pop = 0.0f;
+        for (const uint32_t t : members_types)
+            if (P.reserve || t != rules_->type(P.type).space_transport) P.pop += participant_pop(rules_->type(t));
+    }
     if (P.other_type >= 0) members_types.assign(P.spots.size(), static_cast<uint32_t>(P.other_type));  // §3.2 step 3
     size_t spot = 0;
     const size_t mk_end = std::min(members_types.size(), static_cast<size_t>(member_first) + member_count);
