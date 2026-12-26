@@ -67,9 +67,9 @@ void TacticalHud::set_option(ButtonRuntime& r, const HudBuildOption& o) const {
 
 // #1841, 0x31b590 and 0x309af0 [H]: the options of a builder that is not a build pad take the unit portraits' places, up to
 // Tactical_Command_Bar_Buildable_Row_Count. The first two places stay free while the land or space weapon switch shows
-// (pb_switch, sl_switch). A blocked option is greyed, but not its price when only the credits are short. No queued count: the
-// queue shows it. [port] retail shows a structure's garrisoned units instead (0x31b590,
-// garrison state 7); here its options win.
+// (pb_switch, sl_switch). A blocked option is greyed, but not its price when only the credits are short. There is no queued
+// count: the queue shows it. [port] retail shows a structure's garrisoned units instead (0x31b590, garrison state 7); here
+// its options win.
 void TacticalHud::build_option_row(const TacticalHudFrame& f) {
     builder_ = f.builder;
     const size_t places = std::min(slot_component_.size(), static_cast<size_t>(std::max(0, constants_.tactical_build_buttons)));
@@ -84,7 +84,7 @@ void TacticalHud::build_option_row(const TacticalHudFrame& f) {
         r.tooltip_text.clear();
         set_option(r, o);
         const Rgba8 tint = r.disabled ? Rgba8{128, 128, 128, 255} : Rgba8{};
-        const SlotRect at = draw_slot_pad(ci, f.faction_alt, tint);
+        const SlotRect at = draw_slot_pad(ci, 0, tint);  // the pad is not the faction's: its index is the build tab (HUD +0x21ac)
         draw_slot_icon(ci, at, o.icon, tint);
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
         HudTextStyle st;
@@ -94,7 +94,7 @@ void TacticalHud::build_option_row(const TacticalHudFrame& f) {
         st.outline = c.text_outline;
         st.align = TextAlign::Center;
         add_text(dl_, at.layer, HudList::Text, *fonts_, canvas_, r.text2,
-                 {at.center.x + c.text_offset2.x, at.center.y - c.text_offset2.y}, st);
+                 {at.center.x + c.text_offset2.x, at.center.y + c.text_offset2.y}, st);
         hit(ci, at.layer, at.center, at.size);
         buy_slots_.push_back({ci, o});
         ++stats_.build_options;

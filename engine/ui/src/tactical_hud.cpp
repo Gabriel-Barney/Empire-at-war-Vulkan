@@ -783,11 +783,13 @@ void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const Hu
     build_skeleton(frame);
     build_radar(frame, units, types);
     clear_options();
-    if (!frame.has_build_anchor && frame.builder != commands::kNoObject && frame.builder != 0 && !frame.build_options.empty())
-        build_option_row(frame);
+    const bool option_row =
+        !frame.has_build_anchor && frame.builder != commands::kNoObject && frame.builder != 0 && !frame.build_options.empty();
+    if (option_row) build_option_row(frame);
     else build_panel(frame, types);
     build_fleet_tabs(frame);
-    build_abilities(frame);
+    // 0x2e77c0 hides the ability buttons and 0x31b590 returns before it shows any when the options take the row [H].
+    build_abilities(frame, option_row ? std::span<const SelectedGroup>{} : std::span<const SelectedGroup>(groups_));
     build_queue(frame);
     build_reinforcements(frame);
     build_buy_buttons(frame);
@@ -1212,12 +1214,12 @@ void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudType
     }
 }
 
-void TacticalHud::build_abilities(const TacticalHudFrame& f) {
+void TacticalHud::build_abilities(const TacticalHudFrame& f, std::span<const SelectedGroup> groups) {
     ability_slots_.clear();
     for (int32_t ci : special_button_)
         if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).hidden = true;
     // [port] abilities of the selection (selection_ability_buttons): one button per distinct ability type.
-    for (HudAbilityButton& b : selection_ability_buttons(groups_, f.providers, special_button_.size())) {
+    for (HudAbilityButton& b : selection_ability_buttons(groups, f.providers, special_button_.size())) {
         AbilitySlot s;
         static_cast<HudAbilityButton&>(s) = std::move(b);
         ability_slots_.push_back(std::move(s));

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "../app/battle_capture.hpp"
 #include "../app/battle_overlays.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_observers.hpp"
@@ -409,8 +410,62 @@ static void health_bar_follows_hardpoints() {
     CHECK(shows(drawn(1.0f), hull, 1.0f, 1.0f));
 }
 
+// #1841: an own cloaked ship is drawn, clicked, boxed and shown in the command bar like any other; an enemy's is not there.
+static void test_cloaked_ship_is_no_wreck() {
+    constexpr uint32_t kOwn = 7, kEnemy = 8;
+    test::StubBattleView battle;
+    battle.fog_on = true;
+    battle.enemies.push_back({0, 1});
+    render::SimSnapshot snap;
+    game::PublishedPickView picks;
+    picks.space = true;
+    picks.local_player = 0;
+    picks.hostile_players = {1};
+    for (const uint32_t id : {kOwn, kEnemy}) {
+        const auto oid = static_cast<objects::ObjectId>(id);
+        battle.unit(oid).stealthed = true;
+        battle.looks[oid].stealth_applied = true;
+        render::SnapshotObject& o = snap.objects.emplace_back();
+        o.id = oid;
+        o.owner = id == kOwn ? 0 : 1;
+        o.position = {id == kOwn ? 0.0f : 300.0f, 0.0f, 0.0f};
+        o.fade = 1.0f;
+        o.flags = render::kSnapDrawable;
+        game::PublishedPickObject& p = picks.objects.emplace_back();
+        p.id = id;
+        p.owner = o.owner;
+        p.alive = p.active = p.selectable = true;
+        p.enemy_to_local = id == kEnemy;
+        p.stealthed = true;
+        p.pick_radius = 40.0f;
+    }
+    render::apply_battle_state(battle, snap);
+    render::apply_battle_fog(battle, 0, snap);
+    const auto poses = game::displayed_poses_from_objects(snap.objects);
+    CHECK(poses.size() == 2 && poses[0].visible && !poses[1].visible);
+
+    ui::CameraParams cp;
+    cp.eye = {0.0f, -2000.0f, 0.0f};
+    cp.zfar = 10000.0f;
+    const ui::View view = ui::make_view(cp, 800, 600);
+    const auto click = [&](float x) {
+        return game::pick_displayed_world(picks, poses, view, {{x, -2000.0f, 0.0f}, {0.0f, 4000.0f, 0.0f}, 1.0f});
+    };
+    CHECK(click(0.0f) && click(0.0f)->id == kOwn && !click(300.0f));
+    CHECK(game::box_select_displayed(picks, poses, view, {0, 0, 800, 600}) == std::vector<uint32_t>{kOwn});
+
+    render::InterpolatedFrame frame;
+    frame.objects = snap.objects;
+    std::vector<ui::HudUnit> units;
+    const std::vector<uint32_t> selection = {kOwn};
+    ui::hud_units_from_frame(frame, selection, {}, 0, {}, units);
+    const auto portraits = ui::group_selection(units);
+    CHECK(portraits.size() == 1 && portraits[0].ids == selection);
+}
+
 int main() {
     health_bar_follows_hardpoints();
+    test_cloaked_ship_is_no_wreck();
     game::BattleOverlays state;
     game::TacticalTargeting picks;
     test::StubBattleView battle;

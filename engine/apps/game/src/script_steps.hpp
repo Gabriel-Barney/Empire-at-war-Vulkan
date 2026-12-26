@@ -94,6 +94,9 @@ ScriptStep step_voice_playtest(uint32_t frames);
 ScriptStep step_reinforce();
 ScriptStep step_reinforce_hover(std::string file);
 ScriptStep step_ability_pick();
+// ALAMO_SMOKE_BUILDER_ROW=1 with a custom campaign that opens in a battle (#1841; --smoke campaign, or dedicated for the
+// simulation's own thread): a builder clicked in the world, its options in the command bar row, the first one bought.
+void add_builder_row_steps(std::vector<ScriptStep>& s);
 ScriptStep step_zoom_light(std::string file);
 ScriptStep step_fleet_slots(std::string sel_file, std::string drag_file);
 ScriptStep step_galactic_invade(std::shared_ptr<bool> skip);

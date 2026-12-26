@@ -776,4 +776,47 @@ ScriptStep step_ability_pick() {
             600};
 }
 
+void add_builder_row_steps(std::vector<ScriptStep>& s) {
+    struct State {
+        std::set<objects::ObjectId> tried;
+        int waited = 0;
+        int32_t x = 0, y = 0;
+        ClickState click{4};  // idle: no unit chosen
+    };
+    auto st = std::make_shared<State>();
+    // Every local unit on the screen is tried until one shows options: which of them builds is the mod's business.
+    s.push_back({"a builder selected by a click", [st](AppProbe& a, ui::InputFrame& f) {
+                     if (st->click.phase <= 3) {
+                         click_at(st->click, f, st->x, st->y, ui::Button::Left);
+                         st->waited = 0;
+                         return false;
+                     }
+                     if (const ui::TacticalHudStats& shown = a.ui().tactical_hud.stats(); shown.build_options > 0) {
+                         std::printf("script: builder row - click %zu: %zu selected, %u options, %u portraits\n", st->tried.size(),
+                                     a.selection().size(), shown.build_options, shown.panel_slots);
+                         return true;
+                     }
+                     if (++st->waited < 30) return false;
+                     const ui::View v = ui::make_view(a.battle_params(), a.width(), a.height());
+                     for (const DrawnUnit& o : a.drawn_units()) {
+                         float x = 0, y = 0;
+                         if (o.owner != a.local_player() || st->tried.contains(o.id) || !ui::project(v, {o.position.x, o.position.y, o.position.z}, x, y))
+                             continue;
+                         if (x < 40 || y < 10 || x > static_cast<float>(a.width()) - 40 || y > static_cast<float>(a.height()) * 0.7f) continue;
+                         st->tried.insert(o.id);
+                         st->x = static_cast<int32_t>(x), st->y = static_cast<int32_t>(y);
+                         st->click = {};
+                         return false;
+                     }
+                     if (st->waited < 600) return false;  // the campaign's script may still create them
+                     std::printf("script: builder row - none of %zu local units on the screen shows options\n", st->tried.size());
+                     a.control().failed = true;
+                     return true;
+                 },
+                 6000});
+    s.push_back(step_shot("game_builder_row.png"));
+    s.push_back(step_click_hud("s_select_00"));
+    s.push_back(step_wait("the option is in production", [](AppProbe& a) { return a.ui().tactical_hud.stats().queue_entries > 0; }, 600));
+}
+
 }  // namespace alamo_game_app::script

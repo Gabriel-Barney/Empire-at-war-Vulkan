@@ -395,7 +395,7 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
             }
             po.contained = battle->contained_by(oid) != objects::kNoObjectId;
             if (local_player >= 0 && battle->has_fog()) po.fog_hidden = battle->fog_object_hidden(local_player, oid, false);
-            po.stealthed = battle->ability_active(oid, tactical::abilities::kStealth);
+            po.stealthed = battle->is_stealthed(oid, battle->frame());  // 0x39b140: any cloak, but not one just detected
             const objects::ObjectId team = battle->container_of(oid);
             if (team != objects::kNoObjectId && team != tactical::abilities::kNoObject) po.squad_container = team;
             po.has_movement = battle->has_movement(oid);

@@ -2582,9 +2582,11 @@ void test_build_option_row() {
         char name[16];
         std::snprintf(name, sizeof name, "s_select_%02d", i);
         xml += std::string("<CommandBarComponent Name=\"") + name + "\"><Type>TextButton</Type><Text_Offset2>0 -16</Text_Offset2>"
+               "<Blank_Texture_Name>i_button_hologram.tga i_button_build.tga</Blank_Texture_Name><Font_Name>EmpireAtWar-Medium</Font_Name>"
                "<Tooltip_Text>QUEUE_FULL POP_CAP FUNDS</Tooltip_Text></CommandBarComponent>";
     }
     xml += "<CommandBarComponent Name=\"Build_00\"><Type>TextButton</Type></CommandBarComponent>"
+           "<CommandBarComponent Name=\"special_button_00\"><Type>TextButton</Type></CommandBarComponent>"
            "<CommandBarComponent Name=\"sl_switch\"><Type>TextButton</Type><Hidden>True</Hidden></CommandBarComponent>"
            "</CommandBarComponents>";
     const data::XmlDocument doc = data::XmlDocument::parse(xml, "row.xml");
@@ -2611,6 +2613,8 @@ void test_build_option_row() {
     options[1].block = HudBuildOption::Block::Funds;
     TacticalHudFrame f;
     f.world.view = top_view2(1024, 768);
+    f.faction_alt = 1;
+    f.providers.abilities = [](const SelectedGroup&, std::vector<HudAbility>& out) { out.emplace_back(); };
     const auto state = [&](const char* name) { return hud.buttons().find_state(static_cast<uint32_t>(t.find(name))); };
     const auto click = [&](const char* name) {
         const int32_t ci = t.find(name);
@@ -2635,14 +2639,26 @@ void test_build_option_row() {
         return cmds.empty() && buy && buy->builder == 777 ? static_cast<int32_t>(buy->type_index) : -1;
     };
     hud.build(f, units, types);
-    CHECK2(hud.stats().panel_slots == 1 && hud.stats().build_options == 0);
+    CHECK2(hud.stats().panel_slots == 1 && hud.stats().build_options == 0 && hud.stats().ability_buttons == 1);
     CHECK2(state("s_select_00")->tooltip_index < 0);  // a portrait is not "queue full"
 
     // A builder selected with units: its options, no portraits.
     f.builder = 777;
     f.build_options = options;
     hud.build(f, units, types);
-    CHECK2(hud.stats().panel_slots == 0 && hud.stats().build_options == 24);
+    CHECK2(hud.stats().panel_slots == 0 && hud.stats().build_options == 24 && hud.stats().ability_buttons == 0);
+    // Retail (seen in a mod's instant action): the price is at the pad's lower middle, and the Empire has the first pad too.
+    const auto has_quad = [&](HudList list, Vec2f at, const AtlasEntry* art) {
+        for (uint32_t layer = 0; layer < 16; ++layer)
+            for (const HudQuad& q : hud.draw_list().items(layer, list))
+                if (near2(0.5f * (q.min.x + q.max.x), at.x, 8.0f) && near2(0.5f * (q.min.y + q.max.y), at.y, 2.0f) &&
+                    (!art || near2(q.uv0.y * 256.0f, static_cast<float>(art->y), 1.0f)))
+                    return true;
+        return false;
+    };
+    const Vec2f slot = hud.layout().placement(static_cast<uint32_t>(t.find("s_select_00"))).center;
+    CHECK2(has_quad(HudList::Alpha, slot, atlas.find("i_button_hologram.tga")) && !has_quad(HudList::Alpha, slot, atlas.find("i_button_build.tga")));
+    CHECK2(has_quad(HudList::Text, {slot.x, slot.y - 16.0f}, nullptr) && !has_quad(HudList::Text, {slot.x, slot.y + 16.0f}, nullptr));
     CHECK2(bought("s_select_00") == 100 && bought("s_select_23") == 123 && click("s_select_24").second.empty());
     CHECK2(state("s_select_00")->text2 == U"0" && state("s_select_00")->tooltip_key == "NAME" && state("s_select_00")->tooltip_index == 0);
     CHECK2(state("s_select_01")->disabled && state("s_select_01")->tooltip_index == 2 && state("s_select_01")->tooltip_key.empty());

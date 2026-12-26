@@ -385,7 +385,9 @@ void test_published_pick_view_and_displayed_pose_1916() {
     battle.fog_on = true;
     battle.enemies.push_back({0, 1});
     battle.unit(mode.primary().id(h_enemy_fog)).fog_hidden = true;
-    battle.unit(mode.primary().id(h_enemy_stealth)).active.insert(tactical::abilities::kStealth);
+    battle.unit(mode.primary().id(h_enemy_stealth)).stealthed = true;
+    battle.unit(mode.primary().id(h_own)).stealthed = true;  // #1841: a cloak hides nothing from its owner
+    battle.unit(mode.primary().id(h_enemy_vis)).active.insert(tactical::abilities::kStealth);  // cloaked, but just detected
     // Squad container linking id_own and id_sq2.
     battle.unit(mode.primary().id(h_own)).container = 999;
     battle.unit(mode.primary().id(h_squad2)).container = 999;
@@ -500,7 +502,7 @@ void test_published_hardpoint_bars_1839() {
         u.hardpoints[1].disabled = true;
     }
     battle.unit(ship[2]).fog_hidden = true;
-    battle.unit(ship[3]).active.insert(tactical::abilities::kStealth);
+    battle.unit(ship[3]).stealthed = true;
 
     const auto publish = [&](uint64_t tick) { return game::capture_pick_view(mode, &battle, types, {}, 0, {}, tick, 1, 1); };
     game::BattleObservers observers;
