@@ -26,7 +26,7 @@ namespace {
 int usage() {
     std::fprintf(stderr,
                  "usage: alamo_session_run [--game DIR] [MODPATH=..] (--campaign NAME [--faction F] | --skirmish MAP --human F --ai F [--units-human T[*N],..] [--units-ai T[*N],..])\n"
-                 "                         [--ticks N] [--seed S] [--difficulty 0..2] [--workers N] [--no-galactic-ai] [--no-tactical-ai] [--trace-galactic]\n");
+                 "                         [--ticks N] [--seed S] [--difficulty 0..2] [--workers N] [--no-galactic-ai] [--no-tactical-ai] [--trace-galactic] [--structures]\n");
     return 2;
 }
 
@@ -58,6 +58,28 @@ void print_galaxy(const game::GameData& d, const game::GameSession& s, bool list
             for (const objects::ObjectHandle h : pl.surface)
                 if (g->store().alive(h) && g->store().owner(h) == static_cast<int32_t>(p)) names += " [" + d.rules.types[g->store().type(h)].name + "]";
         if (!names.empty()) std::printf("    units:%s\n", names.c_str());
+    }
+}
+
+// One line per owned planet: structures|planet|faction|human|max starbase level|ground slots|starbase|orbital structures|ground structures.
+void print_structures(const game::GameData& d, const game::GameSession& s) {
+    const galactic::GalacticSim* g = s.galaxy();
+    if (!g) return;
+    const auto type_name = [&](uint32_t t) { return t < d.rules.types.size() ? d.rules.types[t].name : std::string(); };
+    std::printf("day %d\n", g->galactic_day());
+    for (PlanetIndex p = 0; p < g->planets().size(); ++p) {
+        const galactic::PlanetState& ps = g->planets()[p];
+        if (!ps.is_planet || ps.owner < 0) continue;
+        const galactic::PlayerState& owner = g->players()[static_cast<size_t>(ps.owner)];
+        const galactic::TypeInfo& type = d.rules.types[g->store().type(ps.object)];
+        std::string orbit, ground;
+        for (const objects::ObjectHandle h : ps.structures) {
+            if (!g->store().alive(h)) continue;
+            std::string& list = g->is_live_ground_structure(h) ? ground : orbit;
+            list += (list.empty() ? "" : ",") + type_name(g->store().type(h));
+        }
+        std::printf("structures|%s|%s|%d|%d|%d|%s|%s|%s\n", g->map().planets.name[p].c_str(), faction_name(d, owner.faction).c_str(), owner.human ? 1 : 0,
+                    type.max_space_base, type.ground_structure_slots, type_name(g->starbase_type(p)).c_str(), orbit.c_str(), ground.c_str());
     }
 }
 
@@ -119,7 +141,7 @@ int main(int argc, char** argv) {
     uint64_t ticks = 1800;
     int32_t workers = 2;
     bool skirmish = false;
-    bool trace_galactic = false;
+    bool trace_galactic = false, structures = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
@@ -151,6 +173,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-galactic-ai") spec.galactic_ai = false;
         else if (a == "--no-tactical-ai") spec.tactical_ai = false;
         else if (a == "--trace-galactic") trace_galactic = spec.ai_decision_log = true;
+        else if (a == "--structures") structures = true;
         else if (a.find('=') != std::string::npos) args.push_back(a);
         else return usage();
     }
@@ -201,6 +224,7 @@ int main(int argc, char** argv) {
                 " rejected %" PRIu64 "\n",
                 s.ticks(), battle_ticks, battles, s.galactic_ai_orders(), s.host().commands_applied(), s.host().commands_rejected());
     print_galaxy(data, s, false);
+    if (structures) print_structures(data, s);
     if (const sim::ObjectScriptHost* os = s.host().object_scripts()) {  // object-script diagnostics
         const sim::ObjectScriptHost::Stats& st = os->stats();
         std::printf("object scripts: %" PRIu64 " attached, %" PRIu64 " load failures, %" PRIu64 " pumps, %" PRIu64

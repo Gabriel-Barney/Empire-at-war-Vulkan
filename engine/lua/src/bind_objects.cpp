@@ -63,7 +63,7 @@ std::vector<ObjectHandle> contents_of(Call& c, ObjectHandle h) {
     std::vector<ObjectHandle> out;
     if (b && b->contents_of) {
         for (const ObjectHandle m : b->contents_of(h))
-            if (st->alive(m)) out.push_back(m);
+            if (st->alive(m) && detail::script_visible(*st, m)) out.push_back(m);
         return out;
     }
     for (const ObjectHandle m : detail::script_objects(*st))

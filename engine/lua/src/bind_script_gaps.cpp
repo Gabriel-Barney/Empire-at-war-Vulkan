@@ -36,7 +36,7 @@ constexpr char kMarkupKey[] = "alamo.markup";            // {next = n, [handle] 
 constexpr char kMarkupHostKey[] = "alamo.markup.host";   // light userdata: ScriptMarkupHost*
 
 // Behaviour type ids (legacy docs/re/OBJECT_RUNTIME.md §4.3, behaviors.cpp; the tests check them against the name table).
-constexpr objects::BehaviorTypeId kBehSpecialWeapon = 0x2F, kBehLobbing = 0x37, kBehStarBase = 0x5C,
+constexpr objects::BehaviorTypeId kBehSpecialWeapon = 0x2F, kBehLobbing = 0x37,
                                   kBehWeaponSource = 0x63, kBehDestroyAfterFire = 0x67;
 
 // ---------------------------------------------------------------- small helpers
@@ -143,7 +143,7 @@ int m_fire_special_weapon(Call& c) {
     objects::ObjectStore* st = store(c);
     const ObjectHandle self = self_object(c);
     const bool sw = st->has_behavior(self, kBehSpecialWeapon), lob = st->has_behavior(self, kBehLobbing),
-               station = st->has_behavior(self, kBehStarBase);
+               station = st->has_behavior(self, objects::beh::DummyStarBase);
     if (!sw && !lob && !station) return c.script_error_stop("%s -- object %s is not a special weapon", kName, object_name(c, self).c_str());
     ObjectHandle target;
     const TargetArg ta = target_arg(c, 1, target);

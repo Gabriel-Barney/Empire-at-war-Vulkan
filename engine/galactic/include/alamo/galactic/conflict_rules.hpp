@@ -23,6 +23,7 @@ struct ConflictTypeInfo {
     // such a unit always goes to the space battle's start force.
     bool super_weapon = false;
     bool prevents_story_autoresolve = false;  // Prevents_Story_Campaign_Autoresolve (MCX4_T09_RE_ANSWERS Q5)
+    bool combatant = true;  // STARSHIP_COMBATANT behaviour (interface 0x13), implicit for what has health or power (#2157)
     std::vector<std::pair<uint8_t, float>> strength_bonus;  // Unit_Strength_* pairs of <Abilities> (Q9; ArCombatant)
     // mcx4 t05 (MCX4_RE_ANSWERS_TACTICAL §9 / §13): Respawn_Whole_Team_When_Killed (type +0x16) on a company member: its
     // death kills the whole company (the TRANSPORT branch of 0x48eb10), which then respawns. `company`: the type lists
