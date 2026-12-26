@@ -21,9 +21,8 @@ bool company_team_lost(const ConflictRules& rules, uint32_t company_type, std::s
     return false;
 }
 
-// `space`: [port] the space-only rule that a TRANSPORT combatant fires no own shot (0x60d2a0) is not modelled (the port has
-// no transport objects; tier 1: no combatant it would apply to exists), so the battle kind no longer changes the
-// combatant.
+// `space`: [port] the space-only rule that a TRANSPORT combatant fires no own shot (0x60d2a0) lives in make_ar_cargo (the
+// port has no transport objects), so the battle kind no longer changes the combatant.
 ArCombatant make_ar_combatant(const GalacticRules& galactic, const ConflictRules& rules, uint32_t t, int32_t owner,
                               [[maybe_unused]] bool space, int32_t tech, const std::vector<uint32_t>* survivors) {
     const auto& ti = galactic.types;
@@ -121,8 +120,9 @@ ArCombatant make_ar_planet(const GalacticRules& galactic, const ConflictRules& r
     return c;
 }
 
-ArCombatant make_ar_passenger(const GalacticRules& galactic, const ConflictRules& rules, uint32_t company, int32_t owner,
-                              int32_t tech) {
+AutoResolveInput::Cargo make_ar_cargo(const GalacticRules& galactic, const ConflictRules& rules, uint32_t company, int32_t owner,
+                                      int32_t tech) {
+    AutoResolveInput::Cargo cargo{owner, rules.type(company).hero};
     uint32_t fights = company;
     for (const auto& member : rules.type(company).members)
         if (const uint32_t unique = rules.type(member.first).unique_space_unit; unique < galactic.types.size()) {
@@ -131,8 +131,10 @@ ArCombatant make_ar_passenger(const GalacticRules& galactic, const ConflictRules
         }
     ArCombatant c = make_ar_combatant(galactic, rules, fights, owner, true, tech);
     const uint32_t transport = galactic.types[company].company_transport;
-    if (transport < galactic.types.size() && c.pieces.front().power < galactic.types[transport].ai_combat_power) return {};
-    return c;
+    if (transport < galactic.types.size() && c.pieces.front().power < galactic.types[transport].ai_combat_power) return cargo;
+    cargo.ground_shot = fights == company && c.spawned.empty();
+    cargo.stand_in = std::move(c);
+    return cargo;
 }
 
 ArCombatant ConflictManager::combatant_of(ObjectHandle h, bool space) const {
@@ -195,12 +197,9 @@ void ConflictManager::auto_setup(const ConflictInfo& head, bool from_tactical) {
         }
         for (int32_t p : {head.defender, head.attacker})
             for (ObjectHandle h : orbit_cargo(head.planet, p)) {
-                AutoResolveInput::Cargo cg;
-                cg.owner = p;
                 const auto company = static_cast<uint32_t>(sim_->store().type(h));
-                cg.hero = rules_->type(company).hero;
-                if (!from_tactical) cg.stand_in = make_ar_passenger(sim_->rules(), *rules_, company, p, tech_of(p));
-                ar_in_.cargo.push_back(cg);
+                if (from_tactical) ar_in_.cargo.push_back({p, rules_->type(company).hero});
+                else ar_in_.cargo.push_back(make_ar_cargo(sim_->rules(), *rules_, company, p, tech_of(p)));
                 ar_cargo_.push_back(h);
             }
     } else {
@@ -282,8 +281,9 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
         }
         if (!r.survives[i]) {
             const int32_t owner = ar_in_.combatants[i].owner;
-            // #2156 (0x60a140 -> 0x3fe750 [H]): a winner's base goes without a loss record.
-            if (!is_starbase || owner == r.loser) record_loss(owner, h);
+            // #2156 (0x60a140 -> 0x3fe750 [H]): from the map a winner's base goes without a loss record. Inside a battle
+            // the base is a unit like the others.
+            if (!is_starbase || owner == r.loser || ar_in_.from_tactical) record_loss(owner, h);
             if (is_starbase) {
                 sim_->replace_starbase(planet, kNoIndex);
                 if (owner == r.loser) clear_structures(owner);
@@ -299,7 +299,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
     }
     // Loss records (BT §4.4 "Loss records for carried units", 0x60da50): a destroyed transport records one entry
     // per carried unit and none for its hull. The port has no transport objects (auto_resolve.hpp: each carried
-    // ground unit is its own one-unit transport, ar_cargo_), and no space combatant carries cargo, so the
+    // ground unit is its own one-unit transport, ar_cargo_), and no entry of `combatants` carries cargo, so the
     // survival-roll kills above count 1 each and every cargo unit killed by the transport roll counts 1 here.
     for (size_t i = 0; i < ar_cargo_.size(); ++i)
         if (!r.cargo_survives[i]) {

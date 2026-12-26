@@ -71,7 +71,7 @@ namespace {
 constexpr uint32_t kGalacticSaveVersion = 19;
 // ConflictManager versions: v2: BattleRequest::linked; v3: BattleRequest::sandbox (q6); v4: ArCombatant::strength_bonus;
 // v5: ArCombatant::spawned / shot (#193); v6: ArCombatant::planet (#558); v7: BattleForces::flagship_contents (#758: per
-// force, the units then their flagships); v8: AutoResolveInput::Cargo::stand_in (#2151). Only the current version is read.
+// force, the units then their flagships); v8: AutoResolveInput::Cargo::stand_in / ground_shot (#2151). Only the current version is read.
 constexpr uint32_t kConflictSaveVersion = 8;
 
 using records::get_handle;
@@ -708,6 +708,7 @@ void ConflictManager::write(ByteWriter& w) const {
     for (const AutoResolveInput::Cargo& c : ar_in_.cargo) {
         w.i32(c.owner).boolean(c.hero);
         put_combatant(c.stand_in);  // v8 (#2151)
+        w.boolean(c.ground_shot);
     }
     put_handles(w, st, ar_objects_);
     put_handles(w, st, ar_cargo_);
@@ -860,12 +861,13 @@ bool ConflictManager::read(ByteReader& r) {
         s.playable = r.boolean();
     }
     uint32_t ncargo = 0;
-    if (!r.count(ncargo, 22)) return false;
+    if (!r.count(ncargo, 23)) return false;
     in.cargo.resize(ncargo);
     for (AutoResolveInput::Cargo& c : in.cargo) {
         c.owner = r.i32();
         c.hero = r.boolean();
         if (!get_combatant(c.stand_in)) return false;
+        c.ground_shot = r.boolean();
     }
     std::vector<ObjectHandle> ar_objects, ar_cargo;
     if (!r.ok() || !get_handles(r, st, ar_objects) || !get_handles(r, st, ar_cargo)) return false;

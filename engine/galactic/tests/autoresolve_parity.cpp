@@ -196,7 +196,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
             for (int k = 0; k < u.count; ++k)
-                in.cargo.push_back({u.player, crules.type(t).hero, make_ar_passenger(rules, crules, t, u.player, kTech)});
+                in.cargo.push_back(make_ar_cargo(rules, crules, t, u.player, kTech));
         }
         if (!b.starbase.empty()) {
             uint32_t t = rules.find_type(b.starbase);

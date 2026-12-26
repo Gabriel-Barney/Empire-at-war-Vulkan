@@ -312,7 +312,7 @@ void test_auto_resolve_rules() {
         in.space = true;
         in.attacker = 1;
         in.combatants = {unit(0, 500.0f, kCatCapital), unit(1, 500.0f, kCatCapital)};
-        in.cargo = {{1, false, unit(1, 100.0f, kCatInfantry, "Inf")}, {1, false, {}}};
+        in.cargo = {{1, false, unit(1, 100.0f, kCatInfantry, "Inf"), true}, {1, false}};
         SimRng rng(17u);
         const AutoResolveResult r = auto_resolve(in, ct, k, rng);
         CHECK(r.vec[1][1] == 600.0 && r.vec[1][4] == 100.0 && r.vec[0][1] == 500.0);
@@ -321,7 +321,12 @@ void test_auto_resolve_rules() {
         CHECK(r.rem[0][1] == 0.0 && r.rem[1][1] == 100.0 && r.rem[1][4] == 100.0);
         CHECK(r.strength[1] == 200.0 && r.strength[0] == 0.0 && r.winner == 1);
         CHECK(r.cargo_survives[0] == 1 && r.cargo_survives[1] == 1);
-        // It fires at a target it has a contrast against.
+        // A hero in a fighter of his own (Unique_Space_Unit) is no ground company: his lost shot costs the space total.
+        in.cargo[0].ground_shot = false;
+        const AutoResolveResult hero = auto_resolve(in, ct, k, rng);
+        CHECK(hero.rem[0][1] == -100.0);
+        in.cargo[0].ground_shot = true;
+        // The company fires at a target it has a contrast against.
         in.combatants = {unit(0, 500.0f, kCatStructure, "Wall"), unit(1, 500.0f, kCatCapital)};
         const AutoResolveResult s = auto_resolve(in, ct, k, rng);
         CHECK(s.rem[0][5] == 400.0);
@@ -334,7 +339,7 @@ void test_auto_resolve_rules() {
                 hard.from_tactical = from_tactical;
                 hard.attacker = 1;
                 hard.combatants = {unit(0, 100.0f, kCatCapital), unit(1, 500.0f, kCatCapital)};
-                if (carries) hard.cargo = {{1, false, {}}};
+                if (carries) hard.cargo = {{1, false}};
                 AutoResolveConstants strict = k;
                 strict.attrition_allowance = 10.0f;
                 const AutoResolveResult h = auto_resolve(hard, ct, strict, rng);
@@ -1667,6 +1672,17 @@ void test_passengers_auto_resolve() {
         for (int n = 0; n < 2000 && w.cm->log().empty(); ++n) w.sim.update();
         const auto& log = w.cm->log();
         CHECK(log.size() == 1 && log.front().winner == (kind == Case::StrongTransport ? pEmpire : pUnder));
+        // Conflict save v8: the stand-ins of the last auto-resolve come back as they were written.
+        ByteWriter galaxy, conflicts, again;
+        w.sim.write(galaxy);
+        w.cm->write(conflicts);
+        World w2({{pEmpire, rB, tFrigate}, {pUnder, rC, tCorvette}, {pUnder, rC, tCorvette}, {pUnder, rC, tInfantry}}, false);
+        w2.store = w.store;  // ObjectStore::read stand-in (test_save.cpp)
+        w2.ids.set_next(w.ids.next());
+        ByteReader galaxy_in(galaxy.bytes()), conflicts_in(conflicts.bytes());
+        CHECK(w2.sim.read(galaxy_in) && w2.cm->read(conflicts_in));
+        w2.cm->write(again);
+        CHECK(again.bytes() == conflicts.bytes());
     }
 }
 
@@ -1709,6 +1725,14 @@ void test_auto_resolve_loss_list() {
         const auto& log = w.cm->log();
         CHECK(log.size() == 1 && log.front().defender_losses == 2 && log.front().attacker_losses == 0);
         CHECK(!log.empty() && log.front().losses == (human ? Losses{{pEmpire, tSB1}, {pEmpire, tBarracks}} : Losses{}));
+    }
+    {  // A base that holds is not listed.
+        World w({{pEmpire, rB, tSB1}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tFrigate}, {pUnder, rC, tCorvette}}, true);
+        w.cm->config().human_choice = BattleChoice::AutoResolve;
+        w.arrive_at_b();
+        const auto& log = w.cm->log();
+        CHECK(w.store.alive(w.sim.planets()[rB].starbase));
+        CHECK(log.size() == 1 && log.front().losses == Losses(1, {pUnder, tCorvette}));
     }
     // The defender wins and keeps only its weakest unit, a frigate.
     World w({{pEmpire, rB, tSB1}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tFrigate}, {pUnder, rC, tFrigate}}, true);
@@ -1772,6 +1796,17 @@ void test_p4_resolve_battle() {
     v.sim.set_emit_events(true);
     v.crules.auto_resolve.tactical_multiplier = 0.0f;
     CHECK(v.cm->resolve_battle(so_far2) == winner && v.digest() == w.digest());
+
+    // Inside a battle the base is a unit on the map, not the planet: it is a loss for the winner too (0x60a140; #2156).
+    World b({{pEmpire, rB, tSB1}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tFrigate}, {pUnder, rC, tFrigate}}, true);
+    b.cm->config().human_choice = BattleChoice::Fight;
+    b.cm->start_battle = [](const BattleRequest&) { return true; };
+    b.rules.types[tSB1].ai_combat_power = 1500.0f;
+    b.crules.auto_resolve.tactical_multiplier = 0.0f;  // the winner keeps its weakest unit, a frigate
+    b.arrive_at_b();
+    reported.clear();
+    CHECK(b.cm->resolve_battle(none, [&](int32_t owner, uint32_t type) { reported.emplace_back(owner, type); }) == pEmpire);
+    CHECK(std::count(reported.begin(), reported.end(), std::pair{pEmpire, static_cast<uint32_t>(tSB1)}) == 1);
 }
 
 void test_land_invasion() {

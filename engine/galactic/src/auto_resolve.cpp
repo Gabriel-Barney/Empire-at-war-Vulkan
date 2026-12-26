@@ -271,7 +271,7 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
                 if (strength_table[k] > b) b = strength_table[k] + 1.0f;
         return b;
     };
-    auto fire = [&](const ArPiece& p, std::vector<double>& R, bool land_company = false) {
+    auto fire = [&](const ArPiece& p, std::vector<double>& R, bool ground_shot = false) {
         const float pw = p.power;
         const float b = strength_bonus(p.categories);
         const float pb = b != 0.0f ? b * pw : pw;
@@ -295,7 +295,7 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
             }
         }
         if (best < 0) {
-            if (land_company && in.space) return;  // 0x60ad90 [H]: taken from the land total, which space leaves at 0
+            if (ground_shot && in.space) return;  // 0x60ad90 [H]: taken from the land total, which space leaves at 0
             R[tot] -= static_cast<double>(pb);  // Q9 step 3: the bonus included
             return;
         }
@@ -319,11 +319,10 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
             const ArCombatant& c = in.combatants[i];
             if (side_of[i] == s && !(c.planet && c.pieces.empty())) fire(c.shot, r.rem[1 - s]);
         }
-        // #2151: then the carried companies [port: retail fires in the fleets' order]. A ground company fires itself. A
-        // Unique_Space_Unit with a hangar fires a squadron, like any ship.
+        // #2151: then the carried companies [port: retail fires in the fleets' order].
         for (const AutoResolveInput::Cargo& c : in.cargo)
             if (side_index(c.owner) == s && !c.stand_in.pieces.empty())
-                fire(c.stand_in.shot, r.rem[1 - s], c.stand_in.spawned.empty());
+                fire(c.stand_in.shot, r.rem[1 - s], c.ground_shot);
     }
 
     // ---- winner (0x60c010) ----

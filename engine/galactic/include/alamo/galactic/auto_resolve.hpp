@@ -165,8 +165,12 @@ struct AutoResolveInput {
         int32_t owner = -1;
         bool hero = false;
         // #2151 (0x60c710, 0x60b0d0, 0x60d2a0 [H]): what the carried company adds to the strength and the exchange of
-        // fire. No pieces: its transport stands in for it, and a TRANSPORT neither counts nor fires.
+        // fire. No pieces: its transport stands in for it, and a TRANSPORT neither counts nor fires; or the battle was
+        // resolved from inside, where no transports fight.
         ArCombatant stand_in{};
+        // The stand-in's shot is a ground company's (type with Company_Units, 0x60ad90 [H]): without a target it comes off
+        // the land total, not the space total.
+        bool ground_shot = false;
     };
     std::vector<Cargo> cargo;
 };
