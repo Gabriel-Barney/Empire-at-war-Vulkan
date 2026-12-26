@@ -1,0 +1,35 @@
+# Sorts new issues onto the roadmap (docs/DEVELOPMENT.md "Roadmap"): every open issue with no roadmap:<box> label gets
+# the box of the issue or box name most like it, or a new box in the chart's "New task groups" stage when nothing is
+# (tools/roadmap_flow.py sort). Each run sweeps every unsorted open issue, not only the one that started it, so a run
+# that GitHub drops from the queue (it keeps one pending run per concurrency group) loses nothing.
+name: roadmap-sort
+
+on:
+  issues:
+    types: [opened, reopened]
+  workflow_dispatch:
+
+permissions:
+  issues: write  # labels, comments and the chart issue's body
+
+concurrency:
+  group: roadmap-sort  # one writer to the chart issue at a time
+  cancel-in-progress: false
+
+jobs:
+  sort:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools/roadmap_flow.py
+          sparse-checkout-cone-mode: false
+      # An issue filed with gh and labelled straight after is sorted by its author, not here.
+      - name: Give a just-filed issue's author time to label it
+        if: github.event_name == 'issues'
+        run: sleep 30
+      - name: Sort unsorted open issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/roadmap_flow.py sort

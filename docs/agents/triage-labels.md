@@ -15,7 +15,9 @@ Category roles use GitHub's `bug` and `enhancement` labels. Every triaged issue 
 state label.
 
 Each issue also gets one `roadmap:<box>` label, the box of the roadmap flowchart it belongs to (docs/DEVELOPMENT.md "Roadmap"). An
-issue with no box shows under "Not on the chart" on the roadmap page. Imported issues also carry `imported`.
+issue filed without one is sorted into a box, or a new box in the "New task groups" stage, about half a minute after it
+opens; its comment names the box. At triage, check that box and swap the label if it is wrong. Until then the issue
+shows under "Not on the chart" on the roadmap page. Imported issues also carry `imported`.
 
 `chart-exclude` marks an open issue that is not a unit of work: a status log that never closes (#41), or an index issue
 whose own checklist only repeats its child tickets (#689, #690, #794, #909). It keeps its `roadmap:<box>` label; the roadmap
