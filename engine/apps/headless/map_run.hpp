@@ -26,6 +26,7 @@ struct MapRunOptions {
     bool realtime = false;      // pace at the speed table rate (30 ticks/s) instead of as fast as possible
     bool ai = true;             // AI stand-in controllers (synced RNG, execute_direct)
     bool quiet = false;
+    uint32_t battle_max_frames = 30 * 480;  // --skirmish-ai, no skirmish map: the battle limit [port] (S10: 15 min)
     bool expect_battle_end = false;  // --skirmish-ai: fail unless the battle ends with a winner before the frame limit
     bool expect_combat = false;  // --skirmish-ai: fail unless the AI issues orders and shots are fired
     bool expect_skirmish_base = false;  // --skirmish-ai foc-land (t50): fail unless both sides start with their pre-built base and fight
