@@ -44,7 +44,7 @@ drive `g_special_ability` [H].
   only ever shows the first clone, so there is at most one row per planet.
 - **Refresh.** `0x3ea1b0` refreshes every planet each update, so several planets can show their row at once.
 - **When it shows.** While a `g_planet_fleet` or `g_planet_land_forces` button is dragged (the HUD's grabbed component
-  at +0x2160 [M]), every planet the move is valid to (`0x3f0010`, not read) shows its row:
+  at +0x2160 [M]), every planet the move is valid to (`0x3f0010`, the route search) shows its row:
   - the dragged group is classified against that target planet;
   - the kind is forced to -1 unless the group holds exactly one object or the kind is 6;
   - then the raid override applies.
@@ -74,7 +74,7 @@ drive `g_special_ability` [H].
   - Raid: the planet's owner is an enemy and the fleet passes `ConflictManager::raid_force` (`0x432e20`) [M for
     `0x2e6020`].
   - The planets: the fleet's own planet, and every planet `fleet_drag_route` reaches (the drag lines' path request,
-    `0x3da30`). Retail's `0x3f0010` is not read [M].
+    `0x3da30`), as in retail [H].
   - A drop on the own planet's row activates: SpecialAbility kind 1 with the fleet's id, so the sim's fleet path picks
     the first member with an accepting ability (`0x398670` [M]). A drop on another planet's row is the planet drop's
     `MoveObjectToObject`.

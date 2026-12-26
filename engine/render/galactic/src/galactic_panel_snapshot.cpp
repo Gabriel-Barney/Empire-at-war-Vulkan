@@ -611,8 +611,7 @@ void capture_actions(const galactic::GalacticSim& sim, const GalacticPanelCaptur
     out.graph = sim.graph();
     const int32_t me = ctx.local_player;
     if (me >= 0 && static_cast<size_t>(me) < sim.players().size()) {
-        out.player_view = sim.player_view(me, false);
-        out.drag_player_view = sim.player_view(me, true);
+        out.player_view = sim.player_view(me, true);
     }
 
     const objects::ObjectStore& st = sim.store();
@@ -814,11 +813,7 @@ std::vector<PlanetIndex> galactic_panel_drag_route(const GalacticPanelSnapshot& 
     if (snap.local_player < 0 || target >= snap.planets.planets.size()) return path;
     const GalacticFleetPanelSnap::FleetEntry* fl = snap.fleets.find_fleet(fleet_id);
     if (!fl || fl->moving || fl->planet == kInvalidPlanet || fl->planet == target) return path;
-    galactic::PathRequest req;
-    req.source = fl->planet;
-    req.destination = target;
-    req.allow_unknown_or_neutral = req.allow_enemy_owned = req.skip_danger_check = fl->fleet_hidden;
-    req.always_accept_destination = true;
+    const auto req = galactic::PathRequest::for_player_order(fl->planet, target, fl->fleet_hidden);
     galactic::PathScratch scratch;
     if (!galactic::find_fleet_path(snap.actions.graph, snap.actions.player_view, req, scratch, path)) path.clear();
     return path;

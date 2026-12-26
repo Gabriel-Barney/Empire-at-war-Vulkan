@@ -152,7 +152,7 @@ void CombatSystem::death_spawns(Unit& v, uint32_t frame) {
     SimRng* rng = listener_rng();
     if (!rng) return;  // [port] outside a tick without a bound RNG: no survivors
     // 2. count = synced Get_Int(Minimum, Maximum)
-    const int32_t count = rng->range_int(vd.min_survivors, vd.max_survivors);
+    const int32_t count = rng->range_int(vd.survivor_count.min, vd.survivor_count.max);
     const float total = vd.destruction_survivors.back().second;
     for (int32_t i = 0; i < count; ++i) {
         // 3. two inline synced draws per survivor (0x378cb0): spawn when u >= 1 - total; v in [0, total] picks the first

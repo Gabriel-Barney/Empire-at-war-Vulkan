@@ -663,15 +663,9 @@ std::vector<PlanetIndex> fleet_drag_route(const galactic::GalacticSim& g, int32_
     const galactic::FleetState& fl = *fp;
     const objects::ObjectHandle h = fl.object;
     if (fl.moving || fl.planet == kInvalidPlanet || fl.planet == target) return path;
-    // 0x3da30's request: Path_Request_Init (every flag set), then flags 0..2 = the fleet is hidden, flag 4 = set.
-    const bool hidden = g.hidden(h);
-    galactic::PathRequest req;
-    req.source = fl.planet;
-    req.destination = target;
-    req.allow_unknown_or_neutral = req.allow_enemy_owned = req.skip_danger_check = hidden;
-    req.always_accept_destination = true;
+    const auto req = galactic::PathRequest::for_player_order(fl.planet, target, g.hidden(h));
     galactic::PathScratch scratch;
-    if (!galactic::find_fleet_path(g.graph(), g.player_view(me), req, scratch, path)) path.clear();
+    if (!galactic::find_fleet_path(g.graph(), g.player_view(me, true), req, scratch, path)) path.clear();
     return path;
 }
 

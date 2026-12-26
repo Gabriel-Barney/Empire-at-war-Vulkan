@@ -8,13 +8,13 @@ namespace alamo::galactic {
 
 // ---- fleets -------------------------------------------------------------------------------------------------
 
-RejectReason GalacticSim::order_path(int32_t player, PlanetIndex source, PlanetIndex destination, std::vector<PlanetIndex>& path) {
+RejectReason GalacticSim::order_path(int32_t player, PlanetIndex source, PlanetIndex destination, bool hidden,
+                                     std::vector<PlanetIndex>& path) {
     if (!valid_planet(destination)) return RejectReason::InvalidTarget;
     if (story_.gates.has(destination, StoryGates::kRestricted)) return RejectReason::NotAllowed;  // SET_PLANET_RESTRICTED (STY1)
-    // Player orders path with every request flag set (move mode 5) [M]: the event carries no mode.
-    PathRequest req;
-    req.source = source;
-    req.destination = destination;
+    // The AI chose its hop under its own request and only names the planet here: any route will do.
+    const PathRequest req = players_[static_cast<size_t>(player)].human ? PathRequest::for_player_order(source, destination, hidden)
+                                                                         : PathRequest::for_fleet_move_mode(source, destination, 5);
     const PlayerView view = player_view(player, true);
     return find_fleet_path(graph_, view, req, scratch_, path) ? RejectReason::None : RejectReason::InvalidTarget;
 }
@@ -26,7 +26,7 @@ RejectReason GalacticSim::move_fleet(int32_t player, uint32_t fleet, PlanetIndex
     if (f.owner != player) return RejectReason::NotOwner;
     if (f.moving || f.planet == kInvalidPlanet) return RejectReason::NotAllowed;  // GE 3.1 step 1 [H]
     std::vector<PlanetIndex> path;
-    if (const RejectReason r = order_path(player, f.planet, destination, path); r != RejectReason::None) return r;
+    if (const RejectReason r = order_path(player, f.planet, destination, hidden(f.object), path); r != RejectReason::None) return r;
     return begin_move(fleet, std::move(path));
 }
 

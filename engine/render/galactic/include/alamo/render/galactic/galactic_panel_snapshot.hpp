@@ -394,8 +394,7 @@ struct GalacticActionAvailabilitySnap {
     };
 
     galactic::PlanetGraph graph;
-    galactic::PlayerView player_view;       // sim.player_view(local_player, false)
-    galactic::PlayerView drag_player_view;  // sim.player_view(local_player, true)
+    galactic::PlayerView player_view;  // sim.player_view(local_player, true): the view GalacticSim::order_path uses
     SpecialDialogSnap special_dialog;
 };
 

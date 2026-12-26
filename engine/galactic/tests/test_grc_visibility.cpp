@@ -138,7 +138,8 @@ struct World {
     objects::ObjectStore store{objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids};
     SimRng rng{0x7155u};
     GalacticSim sim{rules, store, rng};
-    explicit World(int32_t human = pEmp) { CHECK(sim.start(make_setup(human))); }
+    explicit World(int32_t human = pEmp) : World(make_setup(human)) {}
+    explicit World(const GalacticSetup& setup) { CHECK(sim.start(setup)); }
     void run(int n) {
         for (int i = 0; i < n; ++i) sim.update();
     }
@@ -608,6 +609,41 @@ void test_player_view_ai_perceived() {
     for (PlanetIndex i = 0; i < 5; ++i) CHECK(rv2.ai_perceived_non_neutral.test(i) == rv.ai_perceived_non_neutral.test(i));
 }
 
+// #2219 / #2220: a player's order passes no planet Is_Planet_Dangerous (0x3f18c0) rejects, unless it is the destination or the
+// fleet is hidden (request 0x3ce870). A - B - C is 120 long, A - D - C 200; E hangs behind C alone.
+void test_player_orders_avoid_enemies() {
+    std::printf("  player orders avoid enemies\n");
+    using Path = std::vector<PlanetIndex>;
+    GalacticSetup setup = make_setup(pReb);  // Rebel local: sees owners and orbits everywhere
+    alamo::test::GalaxySetupBuilder galaxy(setup, "Orders");
+    galaxy.route("A_D", rA, rD);
+    galaxy.route("D_C", rD, rC);
+    setup.planet_auto_reveal = true;
+    setup.forces = {{pReb, rA, tFrigate}, {pReb, rC, tInfantry}, {pReb, rD, tInfantry}, {pEmp, rB, tInfantry}, {pReb, rE, tInfantry}};
+    World w(setup);
+    GalacticSim& s = w.sim;
+    for (const PlanetIndex p : {rA, rB, rC, rD, rE}) s.set_planet_revealed(p, true);
+    const uint32_t fleet = s.fleets_at(rA, pReb).front();
+    const auto order = [&](PlanetIndex to) {
+        Path path;
+        return s.order_path(pReb, rA, to, s.hidden(s.fleets()[fleet].object), path) == RejectReason::None ? path : Path{};
+    };
+    CHECK(order(rC) == Path({rA, rB, rC}));  // an enemy surface alone holds nobody up (0x3ef4c0 flag 3)
+    CHECK(static_cast<bool>(s.spawn_unit(pEmp, rB, tSB)));
+    CHECK(s.player_view(pReb).is_dangerous(rB) && !s.player_view(pReb).is_dangerous(rA));
+    CHECK(order(rC) == Path({rA, rD, rC}) && order(rB) == Path({rA, rB}));
+    CHECK(s.replace_starbase(rB, kNoIndex));
+    const ObjectHandle guard = s.spawn_unit(pEmp, rB, tFrigate);
+    CHECK(order(rC) == Path({rA, rD, rC}));  // an enemy fleet in a visible orbit does the same
+    // The own way is gone: nothing past the enemy, so there is no order and no move target. A hidden fleet slips through.
+    const ObjectHandle second = s.spawn_unit(pEmp, rD, tFrigate);
+    CHECK(static_cast<bool>(guard) && static_cast<bool>(second));
+    CHECK(order(rC).empty() && order(rE).empty() && order(rB) == Path({rA, rB}));
+    CHECK(s.move_fleet(pReb, fleet, rE) == RejectReason::InvalidTarget && !s.fleets()[fleet].moving);
+    s.set_galactic_stealth(s.fleets()[fleet].contents.front(), true);
+    CHECK(order(rE) == Path({rA, rB, rC, rE}));
+}
+
 void test_determinism() {
     std::printf("  determinism\n");
     auto script = [](World& w) {
@@ -710,6 +746,7 @@ int main() {
     test_planet_owner();
     test_player_view();
     test_player_view_ai_perceived();
+    test_player_orders_avoid_enemies();
     test_determinism();
     test_foc();
     if (g_fail) {

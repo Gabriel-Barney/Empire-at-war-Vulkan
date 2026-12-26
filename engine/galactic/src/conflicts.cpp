@@ -148,6 +148,7 @@ bool load_conflict_rules(const FileProvider& provider, const data::GameDatabase&
         i.super_killer = types.get(t, objects::tags::Is_Super_Weapon_Killer);
         i.super_weapon = types.has_behavior(t, objects::BehaviorSet::Space, objects::beh::TacticalSuperWeapon);  // trl2 t07
         i.prevents_story_autoresolve = types.get(t, objects::tags::Prevents_Story_Campaign_Autoresolve);
+        i.combatant = types.has_behavior(t, objects::BehaviorSet::Union, objects::beh::StarshipCombatant);
         i.respawn_whole_team = types.get(t, objects::tags::Respawn_Whole_Team_When_Killed);  // mcx4 t05 (§9 / §13)
         i.company = !types.get(t, objects::tags::Company_Units).empty();
         if (const auto u = types.resolve_name(trimmed(types.get(t, objects::tags::Unique_Space_Unit))); u != objects::kNone)
