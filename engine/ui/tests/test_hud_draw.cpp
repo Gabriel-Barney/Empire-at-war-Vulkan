@@ -71,6 +71,14 @@ void test_cpu() {
             CHECK(same && v.width == w && v.height == h);
         }
     }
+    // The HUD scenes' lights (0x272100 [H]).
+    const render::Lighting hud = ui::ShellDrawer::hud_lighting();
+    const assets::Float3 sun = render::light_direction(0.0f, 0.7853982f), fill = render::light_direction(2.0943951f, -0.1745329f);
+    CHECK(near(hud.sun.intensity, 0.5f) && near(hud.sun.color.y, 1.0f) && near(hud.sun.specular.x, 1.0f) &&
+          near(hud.sun.direction.y, sun.y) && near(hud.sun.direction.z, sun.z));
+    CHECK(near(hud.fill[0].intensity, 1.0f) && near(hud.fill[1].intensity, 1.0f) && near(hud.fill[1].color.x, 0.25f) &&
+          near(hud.fill[0].color.z, 0.5f) && near(hud.fill[0].direction.x, fill.x) && near(hud.fill[0].direction.y, fill.y));
+    CHECK(hud.ambient.x == 0.0f && !hud.fog_enabled && hud.space && hud.environment == "hud");
     // Selection blob model: unit quad with the material's effect and textures.
     terrain::ShadowBlobMaterial mat;
     mat.name = "Selection_Empire_Space";

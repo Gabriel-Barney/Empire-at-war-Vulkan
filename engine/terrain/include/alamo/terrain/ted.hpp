@@ -73,6 +73,9 @@ struct PreviewObject {
 };
 
 // ---------------------------------------------------------------- 0x100: environments (TEE, 5.2)
+// The defaults are the record constructor's (0x271d20 [H]) but for the bloom strength, which is what a TEE record without
+// mini 23 gets (0x273b10 [H]), and the fill colours. [port] Retail fills the lights (00-0D) a record leaves out from
+// unset memory, so there is no value to match (tier 1): the port keeps the constructor's and white fills.
 struct Environment {
     // --- members shared with alamo::render::Environment (same names/defaults) ---
     std::string name;                                             // 14
