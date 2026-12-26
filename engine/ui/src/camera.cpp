@@ -545,7 +545,8 @@ TacticalCameraController::Pose TacticalCameraController::level_pose(int32_t leve
     const float d = two ? c_.overview_distance2 : c_.overview_distance;
     const float p = two ? c_.overview_pitch2 : c_.overview_pitch;
     const float f = two ? c_.overview_fov2 : c_.overview_fov;
-    return {d, p < 0.0f ? n.pitch : clampf(p, -89.0f, 89.0f), f > 0.0f ? f : n.fov};
+    // A player's FOV holds here too: the data's narrower one would magnify the view on the way out (#1817).
+    return {d, p < 0.0f ? n.pitch : clampf(p, -89.0f, 89.0f), f > 0.0f && fov_override_ <= 0.0f ? f : n.fov};
 }
 
 TacticalCameraController::Pose TacticalCameraController::effective_pose() const {
@@ -641,11 +642,21 @@ void TacticalCameraController::zoom(float notches) {
         else overview_click(-notches);
         return;
     }
-    const bool at_max = dist_.target >= c_.distance_max - 1e-3f;
+    // #1817 (0x2ce520 [H]): notches out count towards the overview only once the smoothed distance has arrived, and not
+    // for 26 logic frames after the last notch that still zoomed. A quick roll out therefore stops at the normal view.
+    if (notches < 0.0f) {
+        if (dist_.value < c_.distance_max - 0.5f) {
+            ov_clicks_ = 0.0f;
+            zoom_out_time_ = time_;
+        } else if (time_ - zoom_out_time_ < kOverviewLockout) {
+            ov_clicks_ = 0.0f;
+        } else {
+            overview_click(-notches);
+        }
+    }
     dist_.target = clampf(dist_.target - notches * c_.distance_per_mouse_unit, c_.distance_min, c_.distance_max);
     fov_.target = clampf(fov_.target - notches * c_.fov_per_mouse_unit, c_.fov_min, c_.fov_max);
     if (c_.spline_steps > 0) spl_.target = clampf(spl_.target - notches / static_cast<float>(c_.spline_steps), 0.0f, 1.0f);
-    if (notches < 0.0f && at_max) overview_click(-notches);
 }
 
 void TacticalCameraController::step(float dt) {
@@ -683,7 +694,24 @@ float TacticalCameraController::distance() const { return tactical360() ? dist_.
 float TacticalCameraController::fov_deg() const { return tactical360() ? fov_.value : effective_pose().fov; }
 float TacticalCameraController::scroll_speed() const {
     const float opt = t_.scroll_speed_option > 0.1f ? t_.scroll_speed_option : 0.1f;
-    return s_.key_speed(t_.windowed) * opt * 3e-4f * dist_.value;
+    return s_.key_speed(t_.windowed) * opt * scroll_scale();
+}
+// The distance panning scales with: an overview level replaces the wheel's (0x2cf2f0, 0x2d0820 [H]).
+float TacticalCameraController::pan_distance() const {
+    if (tactical360() || ov_level_ <= 0) return dist_.value;
+    return ov_level_ > 1 ? c_.overview_distance2 : c_.overview_distance;
+}
+// World units / s per speed unit. [port: Gabriel] A player's FOV shows a wider or narrower piece of the world than the data's, so the same world speed
+// looks slower or faster; scaling by the ratio of the two widths keeps the data camera's speed on screen (#1816).
+float TacticalCameraController::scroll_scale() const {
+    float k = 3e-4f * pan_distance();
+    if (fov_override_ > 0.0f) {
+        const float overview_fov = ov_level_ > 1 ? c_.overview_fov2 : c_.overview_fov;
+        float data = tactical360() ? data_fov_360(dist_.value) : ov_level_ > 0 && overview_fov > 0.0f ? overview_fov : fov_.value;
+        if (!(c_.fov_per_mouse_unit > 0.0f)) data = std::max(data, c_.fov_default);  // the wheel leaves this camera's FOV alone
+        if (data > 0.0f && data < 180.0f) k *= std::tan(0.5f * fov_override_ * kDegToRad) / std::tan(0.5f * data * kDegToRad);
+    }
+    return k;
 }
 
 // Mouse camera modes (§3): middle drag pans (Ctrl: rotates), right drag with IDC_RIGHT_BUTTON_SCROLL, both buttons rotate.
@@ -728,7 +756,7 @@ void TacticalCameraController::mouse(const InputState& in) {
     const float mux = 100.0f * fmul * static_cast<float>(dx) / w;
     const float muy = -100.0f * fmul * static_cast<float>(dy) / h;  // mouse up > 0
     if (drag_ == Drag::Pan) {
-        if (t_.absolute_scrolling) pan(0.01f * dist_.value * mux, 0.01f * dist_.value * muy);  // else push-scroll
+        if (t_.absolute_scrolling) pan(0.01f * pan_distance() * mux, 0.01f * pan_distance() * muy);  // else push-scroll
     } else if (drag_ == Drag::Rotate && ov_level_ == 0) {
         const float ppu = t_.free_rotation && c_.pitch_per_mouse_unit == 0.0f ? t_.free_pitch_per_mouse_unit : c_.pitch_per_mouse_unit;
         rotate(mux * c_.yaw_per_mouse_unit, muy * ppu);
@@ -752,7 +780,7 @@ void TacticalCameraController::update(const InputState& in, const Bindings& keys
     if (!scroll_locked_) scroll_target(in, keys, s_, t_, edge, push, db.drag.x0, db.drag.y0, tx, ty);  // SCROLL_LOCK
     scroll_smooth(tx, ty, dt, s_, scroll_vx_, scroll_vy_);
     if (scroll_vx_ != 0.0f || scroll_vy_ != 0.0f) {
-        const float k = 3e-4f * dist_.value * dt;  // world speed = S x 3e-4 x distance
+        const float k = scroll_scale() * dt;
         pan(scroll_vx_ * k, -scroll_vy_ * k);
     }
     // [port: Gabriel] keyboard yaw / pitch / roll

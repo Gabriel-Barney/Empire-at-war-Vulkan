@@ -181,76 +181,29 @@ void GameScreens::fill_battle_end_units(GuiDialog& d) {
             d.show(nn, has);
             if (!has) continue;
             d.set_image(ii, l[k].icon);
-            std::u32string t = l[k].name;
-            const size_t name_size = t.size();
-            if (l[k].count > 1) t += U" x" + num32(l[k].count);
-            const size_t tail = t.size() - name_size;  // t47 [port]: a long name is cut, the count stays
-            d.set_text(nn, std::move(t));
-            if (GuiControl* c = d.get(nn)) c->fit_keep_tail = tail;
+            // #1818 (0x8b840 [H]): the count goes on the icon, "x%d" for two or more, and the name stays bare. Every
+            // control keeps its template place, heroes or not.
+            d.set_text(ii, l[k].count > 1 ? U"x" + num32(l[k].count) : std::u32string());
+            d.set_text(nn, l[k].name);
+            if (GuiControl* name = d.get(nn)) name->fit_lines = 2;
         }
     }
 }
 
-// QA U2 / U3 [port]: the names wrap (never narrowed) in a box as tall as their icon, and a side without a hero row starts
-// its rows right under the loss header (the .rc keeps the space above them for IDC_*_HERO0..4).
-void GameScreens::layout_battle_end_rows(GuiDialog& d, const BattleEndInfo& info) {
-    const char* img[2] = {"IDC_YOUR_UNIT%d", "IDC_ENEMY_UNIT%d"};
-    const char* nam[2] = {"IDC_YOUR_UNIT_NAME%d", "IDC_ENEMY_UNIT_NAME%d"};
-    const char* bars[2] = {"IDC_YOUR_SCROLLBAR", "IDC_ENEMY_SCROLLBAR"};
-    const bool heroes[2] = {!info.your_heroes.empty(), !info.enemy_heroes.empty()};
-    for (int side = 0; side < 2; ++side) {
-        const float up = heroes[side] ? 0.0f : kBattleEndRowsUp;
-        for (int32_t r = 0; r < kLossRows; ++r) {
-            GuiControl* icon = d.get(id_n(img[side], r));
-            GuiControl* name = d.get(id_n(nam[side], r));
-            if (icon) icon->offset.y = up;
-            if (!icon || !name || !icon->def || !name->def || name->def->h <= 0) continue;
-            name->fit_lines = 2;
-            name->offset.y = static_cast<float>(name->def->y - icon->def->y) + up;
-            name->scale.y = static_cast<float>(icon->def->h) / static_cast<float>(name->def->h);
-        }
-        if (GuiControl* b = d.get(bars[side])) b->offset.y = up;
-    }
-}
-
-// The loss values and efficiencies (playtest 2 t13). The shipped GUIDialogs.rc battle-end template has no
-// IDC_*_LOSS_VAL_STATIC / IDC_EFFICIENCY_STATIC controls (the binary's handler looks them up), so when a control is
-// missing the figure is appended to the matching loss header (IDC_STATIC_LOSS1 yours, IDC_STATIC_LOSS2 the enemy's).
 void GameScreens::fill_battle_end_values(GuiDialog& d, const BattleEndInfo& info) {
-    const int64_t value[2] = {info.your_loss_value, info.enemy_loss_value};
-    const int32_t eff[2] = {info.your_efficiency, info.enemy_efficiency};
-    const char* val_id[2] = {"IDC_YOUR_LOSS_VAL_STATIC", "IDC_ENEMY_LOSS_VAL_STATIC"};
-    const char* eff_id[2] = {"IDC_EFFICIENCY_STATIC", "IDC_EFFICIENCY_STATIC2"};
-    const char* head_id[2] = {"IDC_STATIC_LOSS1", "IDC_STATIC_LOSS2"};
-    for (int side = 0; side < 2; ++side) {
-        std::u32string tail;
-        if (value[side] >= 0) {
-            const std::u32string v = U"$ " + num32(value[side]);
-            if (d.get(val_id[side])) {
-                d.show(val_id[side], true);
-                d.set_text(val_id[side], v);
-            } else {
-                tail += U"   " + v;
-            }
-        }
-        if (eff[side] >= 0) {
-            const std::u32string v = num32(eff[side]) + U"%";
-            if (d.get(eff_id[side])) {
-                d.show(eff_id[side], true);
-                d.set_text(eff_id[side], v);
-            } else {
-                tail += U"   " + v;  // bare %, as the missing control shows it; label + figures crossed the divider
-            }
-        }
-        GuiControl* h = d.get(head_id[side]);
-        if (!h) continue;
-        const std::u32string& old_tail = end_tail_[side];
-        if (!old_tail.empty() && h->text.size() >= old_tail.size() &&
-            h->text.compare(h->text.size() - old_tail.size(), old_tail.size(), old_tail) == 0)
-            h->text.resize(h->text.size() - old_tail.size());
-        h->text += tail;
-        end_tail_[side] = tail;
-    }
+    // 0x88fe0 [H] writes these four controls only: a template without them (FoC's, TR's) shows no figures.
+    const auto loss = [&](const char* id, int64_t value) {
+        d.show(id, value >= 0);
+        if (value >= 0) d.set_text(id, U"$ " + num32(value));
+    };
+    const auto efficiency = [&](const char* id, int32_t value) {
+        d.show(id, value >= 0);
+        if (value >= 0) d.set_text(id, num32(value) + U"%");
+    };
+    loss("IDC_YOUR_LOSS_VAL_STATIC", info.your_loss_value);
+    loss("IDC_ENEMY_LOSS_VAL_STATIC", info.enemy_loss_value);
+    efficiency("IDC_EFFICIENCY_STATIC", info.your_efficiency);
+    efficiency("IDC_EFFICIENCY_STATIC2", info.enemy_efficiency);
 }
 
 bool GameScreens::show_battle_end(const BattleEndInfo& info) {
@@ -295,7 +248,6 @@ bool GameScreens::show_battle_end(const BattleEndInfo& info) {
         if (GuiControl* ac = d->get(a)) ac->tint = Rgba8{255, 255, 255, 255};
         d->show(a, true);
     }
-    layout_battle_end_rows(*d, info);
     fill_battle_end_units(*d);
     set_countdown(info.countdown);
     d->set_text("IDC_CONTINUE_BUTTON", info.return_to_galactic ? text("TEXT_BUTTON_RETURN_TO_GALACTIC", U"Return to Galactic Map")

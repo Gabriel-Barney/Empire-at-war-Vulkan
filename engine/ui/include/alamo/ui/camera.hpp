@@ -40,7 +40,7 @@
 //
 // P1 completion (2026-10-27), all [port] (xml_field_tables.md gives the fields, the docs give no behaviour):
 //   * Tactical overview (Tactical_Overview_*): two overview levels above the normal zoom range. Zooming out with the
-//     target distance already at Distance_Max counts notches; Tactical_Overview_Clicks of them within
+//     distance settled at Distance_Max for 26 logic frames (0x2ce520 [H]) counts notches; Tactical_Overview_Clicks of them within
 //     Tactical_Overview_Click_Time seconds go up one level (level 2 only when Distance2 > Distance). The overview pose
 //     is (Tactical_Overview_Distance[2], _Pitch[2] (< 0 = keep the current pitch), _FOV[2]); a zoom-in notch goes
 //     down one level (2 -> 1 -> 0; 0x2ce520 [H], #66). Hotkey slot 76 (Insert) toggles 0 -> 1 -> 2 -> 0 (toggle_overview). Changes blend with
@@ -178,7 +178,9 @@ struct GalacticCameraConstants {
 // to [0, 1]): 1.6 f up to f = 0.25 (0.4), then 0.4 + (f - f^2 / 2 - 0.21875) x 1.6 / 0.75 (1 at f = 1).
 float battle_dolly_curve(float f);
 struct UiConstants {
-    ScrollConstants tactical{2, 4000, 1000, 50, 2.0f};
+    // #1816: retail runs one ramp step per drawn frame (0x2ee40 [H]) for keys and edges, land and space alike, so its
+    // response depends on its frame rate. [port] A fixed 120 steps / s reproduces the retail pans timed in TR space.
+    ScrollConstants tactical{.reference_rate = 120.0f};
     ScrollConstants strategic{2, 400, 80, 50, 2.0f};
     GalacticCameraConstants galactic;
     float minimum_drag_distance = 4.0f, minimum_drag_select_distance = 100.0f;
@@ -413,7 +415,10 @@ private:
     void pan_basis(float& rx, float& ry, float& fx, float& fy) const;
     void pan_360(float right, float forward);
     float auto_pitch_360(float dist) const;
-    float fov_360(float dist) const;
+    float data_fov_360(float dist) const;
+    float fov_360(float dist) const { return fov_override_ > 0.0f ? fov_override_ : data_fov_360(dist); }
+    float pan_distance() const;
+    float scroll_scale() const;
     float normal_fraction_from_distance(float dist) const;
     void update_overview_hysteresis();
     bool raycast_surface(float aspect, uint32_t w, uint32_t h, int32_t px, int32_t py, Vec3& hit) const;
@@ -459,6 +464,8 @@ private:
     float ov_t_ = 1.0f;
     float ov_clicks_ = 0.0f;
     double ov_click_start_ = -1e30;
+    static constexpr double kOverviewLockout = 26.0 / 30.0;  // seconds; retail counts 26 logic frames, which stand still in a pause
+    double zoom_out_time_ = -1e30;  // the last notch out below the maximum distance
     uint32_t ov_changes_ = 0;
     double time_ = 0.0;
     // terrain
