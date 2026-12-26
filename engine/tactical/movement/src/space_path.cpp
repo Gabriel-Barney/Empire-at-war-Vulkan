@@ -1190,26 +1190,72 @@ bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstant
     return true;
 }
 
-V2 find_space_destination(const SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
+V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
                           uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved,
                           float start_radius) {
     const float clear = std::max(radius * k.occupation_radius_coefficient_space, 1.0f);
-    auto is_free = [&](V2 p) {
-        if (!occ.inside_box(p)) return false;
-        for (const ReservedSpot& r : reserved) {
-            const float rr = clear + r.radius;
-            if (length_sq(p - r.pos) < rr * rr) return false;
-        }
-        return !occ.any_point_hit(p, static_cast<float>(now), clear, layer, self, now);
+    float r = (start_radius >= 0.0f ? start_radius : radius) * 1.34f;
+    if (start_radius < 0.0f && r < clear) r = clear;
+    constexpr int kRings = 40;
+    const float reach = std::max(std::fabs(r), std::fabs(r + static_cast<float>(kRings) * k.destination_search_radius_increment_space));
+    // More than the rounding of any position or distance below.
+    const float slack = 1.0f + 1e-5f * (std::fabs(goal.x) + std::fabs(goal.y) + reach);
+    // Every candidate is tested at the same frame, so the entries are fixed circles here, as the reserved spots are. A
+    // ring's candidates are at most its radius from the goal, so only the circles that come that near matter: `blockers`
+    // holds those within `covered`, and the few searches that go further out collect again.
+    struct Blocker {
+        V2 c;
+        float rr = 0.0f;  // a point nearer than this to `c` is taken
     };
+    std::vector<Blocker> blockers;
+    float covered = -1.0f;
+    const auto cover = [&](float ring) {
+        if (ring <= covered) return;
+        covered = 4.0f * (ring + std::fabs(k.destination_search_radius_increment_space));
+        blockers.clear();
+        const auto near_goal = [&](V2 c, float rr) {
+            const float limit = covered + slack + rr;
+            return length_sq(c - goal) <= limit * limit;
+        };
+        for (const ReservedSpot& spot : reserved)
+            if (near_goal(spot.pos, clear + spot.radius)) blockers.push_back({spot.pos, clear + spot.radius});
+        for (const SpaceOccupancy::Circle& c : occ.circles_near(now, goal, covered + slack + clear))
+            if (near_goal(c.c, clear + c.r) && c.id != self && (c.layer == 0 || (c.layer & layer) != 0))
+                blockers.push_back({c.c, clear + c.r});
+    };
+    cover(std::fabs(r));
+    // Neighbouring candidates mostly hit the same entry, so the last one hit is tried first.
+    const auto blocked = [&](V2 p, float inset) {
+        for (size_t i = 0; i < blockers.size(); ++i) {
+            const float rr = blockers[i].rr - inset;
+            if (rr > 0.0f && length_sq(p - blockers[i].c) < rr * rr) {
+                std::swap(blockers[0], blockers[i]);
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto is_free = [&](V2 p) { return occ.inside_box(p) && !blocked(p, 0.0f); };
     if (is_free(goal)) return goal;
     const V2 ad = approach_from - goal;
     const float base = length_sq(ad) > 0.0f ? heading_deg(ad) : 0.0f;
-    float r = (start_radius >= 0.0f ? start_radius : radius) * 1.34f;
-    if (start_radius < 0.0f && r < clear) r = clear;
-    for (int ring = 0; ring < 40; ++ring, r += k.destination_search_radius_increment_space) {
+    // Most candidates lie deep inside the hull at the goal. An estimate of the point (the angle advanced by one rotation per
+    // step instead of the sines below) settles those: it is off by less than `slack`, so what it rejects the point itself
+    // would be rejected for, and every other candidate gets the exact test.
+    const V2 fwd = dir_from_deg(base);
+    for (int ring = 0; ring < kRings; ++ring, r += k.destination_search_radius_increment_space) {
         const uint32_t count = static_cast<uint32_t>(std::floor(kTwoPi * r / clear)) + 1u;
+        cover(std::fabs(r));
+        const double step = dmath::kTwoPi / static_cast<double>(count);
+        const double step_cos = dmath::cos(step), step_sin = dmath::sin(step);
+        double c = 1.0, s = 0.0;  // of the candidate's angle from `base`
         for (uint32_t i = 0; i < count; ++i) {
+            const float ec = static_cast<float>(c), es = static_cast<float>(s);
+            const double turned = c * step_cos - s * step_sin;
+            s = s * step_cos + c * step_sin;
+            c = turned;
+            const V2 estimate = goal + V2{fwd.x * ec - fwd.y * es, fwd.y * ec + fwd.x * es} * (r * (0.5f + 0.25f * (1.0f + ec)));
+            if (blocked(estimate, slack)) continue;
             const float a = 360.0f * static_cast<float>(i) / static_cast<float>(count);
             const float rad = r * (0.5f + 0.25f * (1.0f + dmath::cos(a * kDegToRad)));
             const V2 p = goal + dir_from_deg(base + a) * rad;

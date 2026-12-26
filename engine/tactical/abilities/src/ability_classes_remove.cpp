@@ -262,11 +262,12 @@ void AbilitySystem::heal_pass(Obj& o, const SpecialAbilityDesc& s, uint32_t fram
         float single_f = 0.0f;
         scratch_.clear();
         for (size_t i = 0; i < combat_->unit_count(); ++i) {
+            // the range first: it needs no id lookup, and the tests below are pure, so their order changes nothing
+            if (combat::distance_xy(me, combat_->position_at(i)) > s.heal_range) continue;
             const ObjectId u = combat_->unit_id_at(i);
             // s78n t07 (TACTICAL_GAPS §2.3.1): the candidate is allied (0x39a230: relation 0, `friendly`; not a neutral).
             if (!alive_unit(u) || !friendly(o.owner, combat_->owner(u))) continue;
             if (combat_->flags(u) & (combat::kUnitConverted | combat::kUnitSkipTargeting)) continue;
-            if (combat::distance_xy(me, combat_->position(u)) > s.heal_range) continue;
             if (!(s.applicable_categories == 0 && s.applicable_types.empty()) && !target_filter(s, u)) continue;
             const float f = fraction(u);
             if (!(f < 1.0f)) continue;

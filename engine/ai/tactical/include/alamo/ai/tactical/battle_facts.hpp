@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -263,6 +264,14 @@ public:
     // A2 tactical: TacticalBuild for types without TACTICAL_UNDER_CONSTRUCTION - a builder of the player can build `type`
     // now (0x288b80 + 0x497140).
     bool can_build_now(int32_t player, int32_t type) const { return can_build.get(snapshot(), {player, type}); }
+    // can_build_now of every type in `types` (1 / 0, same order), in one question to a host that can answer them together.
+    std::vector<uint8_t> can_build_each(int32_t player, std::span<const int32_t> types) const {
+        if (!snapshot() && can_build_live_each) return can_build_live_each(player, types);
+        std::vector<uint8_t> out;
+        out.reserve(types.size());
+        for (const int32_t t : types) out.push_back(can_build_now(player, t) ? 1 : 0);
+        return out;
+    }
     // skm1 t03 (AI_TACTICAL §7.4, 0x6e8620): in a skirmish a space TF.Reinforce needs a live DUMMY_STAR_BASE owned by `player`
     // or an ally; false = refused ("AI players cannot reinforce after their starbase has been destroyed", nil).
     bool space_reinforce_base_alive(int32_t player) const { return base_alive.get(snapshot(), player); }
@@ -319,6 +328,7 @@ public:
     FactTable<std::pair<int32_t, int32_t>, bool> in_flight{false};
     FactTable<std::pair<int32_t, int32_t>, std::vector<int32_t>> builders;
     FactTable<std::pair<int32_t, int32_t>, bool> can_build{false};
+    std::function<std::vector<uint8_t>(int32_t player, std::span<const int32_t> types)> can_build_live_each;  // optional
     FactQuery<bool(int32_t)> base_alive{true};
     FactQuery<std::vector<TacticalPad>(int32_t)> pads;
     FactQuery<PadCheck(int32_t, int32_t, int32_t)> pad_check{PadCheck::NotFriendlyOrVisible};

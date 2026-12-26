@@ -281,11 +281,10 @@ void AudioSystem::stop_stream(uint32_t handle) {
     for (auto it = streams_.begin(); it != streams_.end(); ++it) {
         if (it->handle != handle) continue;
         backend_->stop(it->voice);
-        LogEntry le;
-        le.op = LogOp::StreamStop;
-        le.handle = handle;
-        le.voice = it->voice;
-        push(std::move(le));
+        log_event(LogOp::StreamStop, [&](LogEntry& le) {
+            le.handle = handle;
+            le.voice = it->voice;
+        });
         streams_.erase(it);
         return;
     }
@@ -413,12 +412,11 @@ void AudioSystem::update(double dt_seconds) {
 // ---------------------------------------------------------------- SFX: start (§1.2)
 
 void AudioSystem::reject(uint32_t event, std::string_view name, const SfxPlay& p, const char* reason) {
-    LogEntry e;
-    e.op = LogOp::SfxReject;
-    e.event = event == kNoEvent ? std::string(name) : db_->sfx()[event].name;
-    e.owner = p.owner;
-    e.reason = reason;
-    push(std::move(e));
+    log_event(LogOp::SfxReject, [&](LogEntry& e) {
+        e.event = event == kNoEvent ? std::string(name) : db_->sfx()[event].name;
+        e.owner = p.owner;
+        e.reason = reason;
+    });
 }
 
 uint32_t AudioSystem::play_sfx(std::string_view event, const SfxPlay& p) {
@@ -487,13 +485,12 @@ uint32_t AudioSystem::play_sfx(uint32_t event_index, const SfxPlay& p) {
     if (e.kills_previous_object_sfx && p.kind == SfxPlay::Kind::Object && p.owner != 0) {
         for (Instance& in : instances_)
             if (in.state != 0 && in.owner == p.owner) {
-                LogEntry le;
-                le.op = LogOp::SfxStop;
-                le.event = ev(in).name;
-                le.handle = in.handle;
-                le.owner = in.owner;
-                le.reason = "killed_by_new";
-                push(std::move(le));
+                log_event(LogOp::SfxStop, [&](LogEntry& le) {
+                    le.event = ev(in).name;
+                    le.handle = in.handle;
+                    le.owner = in.owner;
+                    le.reason = "killed_by_new";
+                });
                 kill(in, "killed_by_new");
             }
     }
@@ -518,12 +515,11 @@ uint32_t AudioSystem::play_sfx(uint32_t event_index, const SfxPlay& p) {
         if (e.pre_samples.size() == e.samples.size()) c.pre = c.primary;
         if (e.post_samples.size() == e.samples.size()) c.post = c.primary;
     }
-    LogEntry le;
-    le.op = LogOp::SfxStart;
-    le.event = e.name;
-    le.handle = in.handle;
-    le.owner = p.owner;
-    push(std::move(le));
+    log_event(LogOp::SfxStart, [&](LogEntry& le) {
+        le.event = e.name;
+        le.handle = in.handle;
+        le.owner = p.owner;
+    });
     const uint32_t handle = in.handle;
     if (in.is3d()) instances_.push_back(std::move(in));
     else instances_.insert(instances_.begin(), std::move(in));
@@ -542,14 +538,13 @@ void AudioSystem::kill(Instance& in, const char*) {
 void AudioSystem::stop_sfx(uint32_t handle, float fade_seconds) {
     for (Instance& in : instances_) {
         if (in.handle != handle || in.state == 0) continue;
-        LogEntry le;
-        le.op = LogOp::SfxStop;
-        le.event = ev(in).name;
-        le.handle = in.handle;
-        le.voice = in.voice;
-        le.owner = in.owner;
-        le.reason = fade_seconds > 0.0f ? "fade" : "stop";
-        push(std::move(le));
+        log_event(LogOp::SfxStop, [&](LogEntry& le) {
+            le.event = ev(in).name;
+            le.handle = in.handle;
+            le.voice = in.voice;
+            le.owner = in.owner;
+            le.reason = fade_seconds > 0.0f ? "fade" : "stop";
+        });
         if (fade_seconds > 0.0f) {
             if (!in.fading) {
                 in.fading = true;
@@ -577,14 +572,13 @@ void AudioSystem::object_removed(uint64_t owner) {
     // §1.5: death / deletion kill every attached instance at once, fading ones included; never the fade path.
     for (Instance& in : instances_) {
         if (in.state == 0 || in.owner != owner) continue;
-        LogEntry le;
-        le.op = LogOp::SfxStop;
-        le.event = ev(in).name;
-        le.handle = in.handle;
-        le.voice = in.voice;
-        le.owner = in.owner;
-        le.reason = "object_removed";
-        push(std::move(le));
+        log_event(LogOp::SfxStop, [&](LogEntry& le) {
+            le.event = ev(in).name;
+            le.handle = in.handle;
+            le.voice = in.voice;
+            le.owner = in.owner;
+            le.reason = "object_removed";
+        });
         kill(in, "object_removed");
     }
 }
@@ -592,10 +586,9 @@ void AudioSystem::object_removed(uint64_t owner) {
 void AudioSystem::stop_all_sfx() {
     for (Instance& in : instances_)
         if (in.state != 0) kill(in, "stop_all");
-    LogEntry le;
-    le.op = LogOp::SfxStop;
-    le.reason = "stop_all";
-    push(std::move(le));
+    log_event(LogOp::SfxStop, [&](LogEntry& le) {
+        le.reason = "stop_all";
+    });
 }
 
 bool AudioSystem::sfx_live(uint32_t handle) const {
@@ -644,14 +637,13 @@ VoiceParams AudioSystem::voice_params(const Instance& in) const {
 bool AudioSystem::get_voice(Instance& in) {
     const int32_t prio = ev(in).priority;
     auto steal = [&](Instance& victim, const char* why) {
-        LogEntry le;
-        le.op = LogOp::SfxSteal;
-        le.event = ev(victim).name;
-        le.handle = victim.handle;
-        le.voice = victim.voice;
-        le.owner = victim.owner;
-        le.reason = std::string(why) + " by " + ev(in).name;
-        push(std::move(le));
+        log_event(LogOp::SfxSteal, [&](LogEntry& le) {
+            le.event = ev(victim).name;
+            le.handle = victim.handle;
+            le.voice = victim.voice;
+            le.owner = victim.owner;
+            le.reason = std::string(why) + " by " + ev(in).name;
+        });
         backend_->stop(victim.voice);
         victim.voice = 0;  // the victim's wait state sees its voice stopped
     };
@@ -738,41 +730,38 @@ bool AudioSystem::start_stage(Instance& in, int stage) {
     // without taking, stealing or counting a voice (the wait state sees no voice and moves on).
     const SampleRef ref{in.is3d() ? Bus::Sfx3D : Bus::Sfx2D, sample};
     if (!backend_->load(ref)) {
-        LogEntry le;
-        le.op = LogOp::SfxVoice;
-        le.event = ev(in).name;
-        le.sample = sample;
-        le.handle = in.handle;
-        le.owner = in.owner;
-        le.reason = "sample_missing";
-        push(std::move(le));
+        log_event(LogOp::SfxVoice, [&](LogEntry& le) {
+            le.event = ev(in).name;
+            le.sample = sample;
+            le.handle = in.handle;
+            le.owner = in.owner;
+            le.reason = "sample_missing";
+        });
         in.voice = 0;
         return true;
     }
     if (!get_voice(in)) {
-        LogEntry le;
-        le.op = LogOp::SfxNoVoice;
-        le.event = ev(in).name;
-        le.sample = sample;
-        le.handle = in.handle;
-        le.owner = in.owner;
-        push(std::move(le));
+        log_event(LogOp::SfxNoVoice, [&](LogEntry& le) {
+            le.event = ev(in).name;
+            le.sample = sample;
+            le.handle = in.handle;
+            le.owner = in.owner;
+        });
         return false;
     }
     in.voice_loop = stage == 5 && ev(in).play_count == -1;
     in.fade_in_level = in.fade_in_seconds > 0.0f ? 0.0f : 1.0f;
     const VoiceParams vp = voice_params(in);
     const bool ok = backend_->start(in.voice, ref, vp);
-    LogEntry le;
-    le.op = LogOp::SfxVoice;
-    le.event = ev(in).name;
-    le.sample = sample;
-    le.handle = in.handle;
-    le.voice = in.voice;
-    le.owner = in.owner;
-    le.gain = vp.gain;
-    if (!ok) le.reason = "sample_missing";  // stage skipped (the wait sees the voice stopped)
-    push(std::move(le));
+    log_event(LogOp::SfxVoice, [&](LogEntry& le) {
+        le.event = ev(in).name;
+        le.sample = sample;
+        le.handle = in.handle;
+        le.voice = in.voice;
+        le.owner = in.owner;
+        le.gain = vp.gain;
+        if (!ok) le.reason = "sample_missing";  // stage skipped (the wait sees the voice stopped)
+    });
     return true;
 }
 
@@ -795,17 +784,16 @@ void AudioSystem::run_instance(Instance& in, std::vector<std::pair<uint32_t, Sfx
                 in.pitch = rng_->range_int(e.min_pitch, e.max_pitch);
                 in.predelay_ms = rng_->range_int(e.min_predelay, e.max_predelay);
                 in.postdelay_ms = rng_->range_int(e.min_postdelay, e.max_postdelay);
-                LogEntry le;
-                le.op = LogOp::SfxCycle;
-                le.event = e.name;
-                le.handle = in.handle;
-                le.owner = in.owner;
-                le.volume = in.volume;
-                le.pan = in.pan;
-                le.pitch = in.pitch;
-                le.predelay_ms = in.predelay_ms;
-                le.postdelay_ms = in.postdelay_ms;
-                push(std::move(le));
+                log_event(LogOp::SfxCycle, [&](LogEntry& le) {
+                    le.event = e.name;
+                    le.handle = in.handle;
+                    le.owner = in.owner;
+                    le.volume = in.volume;
+                    le.pan = in.pan;
+                    le.pitch = in.pitch;
+                    le.predelay_ms = in.predelay_ms;
+                    le.postdelay_ms = in.postdelay_ms;
+                });
                 if (in.predelay_ms > 0) {
                     in.delay_us = static_cast<int64_t>(in.predelay_ms) * 1000;
                     in.state = 2;
@@ -881,12 +869,11 @@ void AudioSystem::run_instance(Instance& in, std::vector<std::pair<uint32_t, Sfx
                     in.state = 1;
                     continue;
                 }
-                LogEntry le;
-                le.op = LogOp::SfxEnd;
-                le.event = e.name;
-                le.handle = in.handle;
-                le.owner = in.owner;
-                push(std::move(le));
+                log_event(LogOp::SfxEnd, [&](LogEntry& le) {
+                    le.event = e.name;
+                    le.handle = in.handle;
+                    le.owner = in.owner;
+                });
                 // Chain: 2D instances only, and only to a 2D event. A chain override replaces the event's own.
                 const uint32_t chain = in.chain_override != kNoEvent ? in.chain_override : e.chained_index;
                 if (in.type <= 1 && chain != kNoEvent && !db_->sfx()[chain].is_3d) {
@@ -968,11 +955,10 @@ void AudioSystem::update_sfx(int64_t dt_us) {
     instances_.erase(std::remove_if(instances_.begin(), instances_.end(), [](const Instance& i) { return i.state == 0; }),
                      instances_.end());
     for (const auto& [event, cp] : chains) {
-        LogEntry le;
-        le.op = LogOp::SfxChain;
-        le.event = db_->sfx()[event].name;
-        le.owner = cp.owner;
-        push(std::move(le));
+        log_event(LogOp::SfxChain, [&](LogEntry& le) {
+            le.event = db_->sfx()[event].name;
+            le.owner = cp.owner;
+        });
         play_sfx(event, cp);
     }
 }
@@ -982,11 +968,10 @@ void AudioSystem::update_sfx(int64_t dt_us) {
 bool AudioSystem::play_music(std::string_view event, uint8_t mode, bool resume_previous, bool force) {
     const uint32_t idx = db_->find_music(event);
     auto refuse = [&](const char* why) {
-        LogEntry le;
-        le.op = LogOp::MusicRefuse;
-        le.event = std::string(event);
-        le.reason = why;
-        push(std::move(le));
+        log_event(LogOp::MusicRefuse, [&](LogEntry& le) {
+            le.event = std::string(event);
+            le.reason = why;
+        });
         return false;
     };
     if (idx == kNoEvent) return refuse("unknown_event");
@@ -1009,11 +994,10 @@ bool AudioSystem::play_music(std::string_view event, uint8_t mode, bool resume_p
     // A free-RNG draw is made when an event is queued; its value is not used for the file choice.
     const size_t n = db_->music()[idx].files.size();
     if (n > 0) (void)rng_->range_int(0, static_cast<int32_t>(n) - 1);
-    LogEntry le;
-    le.op = LogOp::MusicPlay;
-    le.event = db_->music()[idx].name;
-    le.volume = mode;
-    push(std::move(le));
+    log_event(LogOp::MusicPlay, [&](LogEntry& le) {
+        le.event = db_->music()[idx].name;
+        le.volume = mode;
+    });
     return true;
 }
 
@@ -1026,10 +1010,9 @@ void AudioSystem::stop_all_music() {
     close_stream(music_current_);
     close_stream(music_previous_);
     music_queue_.clear();
-    LogEntry le;
-    le.op = LogOp::MusicStop;
-    le.reason = "stop_all";
-    push(std::move(le));
+    log_event(LogOp::MusicStop, [&](LogEntry& le) {
+        le.reason = "stop_all";
+    });
 }
 
 bool AudioSystem::end_music_mode(uint8_t mode) {
@@ -1037,11 +1020,10 @@ bool AudioSystem::end_music_mode(uint8_t mode) {
     const MusicEntry done = music_queue_.front();
     music_queue_.erase(music_queue_.begin());
     close_stream(music_current_);
-    LogEntry le;
-    le.op = LogOp::MusicStop;
-    le.event = db_->music()[done.event].name;
-    le.reason = "mode_end";
-    push(std::move(le));
+    log_event(LogOp::MusicStop, [&](LogEntry& le) {
+        le.event = db_->music()[done.event].name;
+        le.reason = "mode_end";
+    });
     if (done.prev_event != kNoEvent) play_music(db_->music()[done.prev_event].name, done.prev_mode, false, true);
     return true;
 }
@@ -1082,14 +1064,13 @@ void AudioSystem::start_music_file(MusicEntry& e) {
     vp.gain = bus_gain(AudioBus::Music) * static_cast<float>(m.volume_percent) / 100.0f * s.level;
     vp.loop = s.internal_loop;
     const bool ok = backend_->start(s.voice, SampleRef{Bus::Music, s.file}, vp);
-    LogEntry le;
-    le.op = LogOp::MusicTrack;
-    le.event = m.name;
-    le.sample = s.file;
-    le.voice = s.voice;
-    le.gain = vp.gain;
-    if (!ok) le.reason = "sample_missing";
-    push(std::move(le));
+    log_event(LogOp::MusicTrack, [&](LogEntry& le) {
+        le.event = m.name;
+        le.sample = s.file;
+        le.voice = s.voice;
+        le.gain = vp.gain;
+        if (!ok) le.reason = "sample_missing";
+    });
     ++e.files_played;
     e.state = 2;
 }
@@ -1101,14 +1082,13 @@ bool AudioSystem::restart_music_stream(Stream& s) {
     vp.gain = bus_gain(AudioBus::Music) * static_cast<float>(db_->music()[s.event].volume_percent) / 100.0f * s.level;
     vp.loop = true;
     const bool ok = backend_->start(s.voice, SampleRef{Bus::Music, s.file}, vp);
-    LogEntry le;
-    le.op = LogOp::MusicTrack;
-    le.event = db_->music()[s.event].name;
-    le.sample = s.file;
-    le.voice = s.voice;
-    le.gain = vp.gain;
-    le.reason = ok ? "restart" : "sample_missing";
-    push(std::move(le));
+    log_event(LogOp::MusicTrack, [&](LogEntry& le) {
+        le.event = db_->music()[s.event].name;
+        le.sample = s.file;
+        le.voice = s.voice;
+        le.gain = vp.gain;
+        le.reason = ok ? "restart" : "sample_missing";
+    });
     return ok;
 }
 
@@ -1150,11 +1130,10 @@ void AudioSystem::update_music(int64_t dt_us) {
             const MusicEntry done = e;
             music_queue_.erase(music_queue_.begin());
             close_stream(music_current_);
-            LogEntry le;
-            le.op = LogOp::MusicStop;
-            le.event = m.name;
-            le.reason = "ended";
-            push(std::move(le));
+            log_event(LogOp::MusicStop, [&](LogEntry& le) {
+                le.event = m.name;
+                le.reason = "ended";
+            });
             // §2.2: only an entry queued with resume previous restarts the previous event (mode 14 included).
             if (done.resume_previous && done.prev_event != kNoEvent)
                 play_music(db_->music()[done.prev_event].name, done.prev_mode, false, true);
@@ -1248,12 +1227,11 @@ void AudioSystem::cancel_speech(uint32_t ticket) {
         }
         const std::string name = db_->speech()[it->event].name;
         speech_queue_.erase(it);
-        LogEntry le;
-        le.op = LogOp::SpeechKill;
-        le.event = name;
-        le.handle = ticket;
-        le.reason = "cancel";
-        push(std::move(le));
+        log_event(LogOp::SpeechKill, [&](LogEntry& le) {
+            le.event = name;
+            le.handle = ticket;
+            le.reason = "cancel";
+        });
         for (auto& cb : speech_done_) cb(name, true);
         return;
     }
@@ -1278,11 +1256,10 @@ void AudioSystem::update_speech() {
         if (s.files.empty()) {
             const std::string name = s.name;
             speech_queue_.pop_front();
-            LogEntry le;
-            le.op = LogOp::SpeechEnd;
-            le.event = name;
-            le.reason = "no_files";
-            push(std::move(le));
+            log_event(LogOp::SpeechEnd, [&](LogEntry& le) {
+                le.event = name;
+                le.reason = "no_files";
+            });
             for (auto& cb : speech_done_) cb(name, false);
             return;
         }
@@ -1292,15 +1269,14 @@ void AudioSystem::update_speech() {
         VoiceParams vp;
         vp.gain = bus_gain(AudioBus::Speech) * static_cast<float>(s.volume_percent) / 100.0f;
         const bool ok = backend_->start(speech_voice_, SampleRef{Bus::Speech, file}, vp);
-        LogEntry le;
-        le.op = LogOp::SpeechStart;
-        le.event = s.name;
-        le.sample = file;
-        le.voice = speech_voice_;
-        le.handle = speech_queue_.front().ticket;
-        le.gain = vp.gain;
-        if (!ok) le.reason = "sample_missing";
-        push(std::move(le));
+        log_event(LogOp::SpeechStart, [&](LogEntry& le) {
+            le.event = s.name;
+            le.sample = file;
+            le.voice = speech_voice_;
+            le.handle = speech_queue_.front().ticket;
+            le.gain = vp.gain;
+            if (!ok) le.reason = "sample_missing";
+        });
         for (auto& cb : speech_start_) cb(s, file);
         return;
     }
@@ -1315,11 +1291,10 @@ void AudioSystem::update_speech() {
     const std::string name = s.name;
     const uint32_t ticket = speech_queue_.front().ticket;
     speech_queue_.pop_front();
-    LogEntry le;
-    le.op = LogOp::SpeechEnd;
-    le.event = name;
-    le.handle = ticket;
-    push(std::move(le));
+    log_event(LogOp::SpeechEnd, [&](LogEntry& le) {
+        le.event = name;
+        le.handle = ticket;
+    });
     for (auto& cb : speech_done_) cb(name, false);
     // The next entry starts on the next update.
 }
@@ -1337,13 +1312,12 @@ bool AudioSystem::play_speech_file(std::string_view file) {
     VoiceParams vp;
     vp.gain = bus_gain(AudioBus::Speech);  // volume 1.0
     const bool ok = backend_->start(speech_file_voice_, SampleRef{Bus::Speech, f}, vp);
-    LogEntry le;
-    le.op = LogOp::SpeechStart;
-    le.sample = f;
-    le.voice = speech_file_voice_;
-    le.gain = vp.gain;
-    if (!ok) le.reason = "sample_missing";
-    push(std::move(le));
+    log_event(LogOp::SpeechStart, [&](LogEntry& le) {
+        le.sample = f;
+        le.voice = speech_file_voice_;
+        le.gain = vp.gain;
+        if (!ok) le.reason = "sample_missing";
+    });
     if (!ok) speech_file_voice_ = 0;
     return ok;
 }
@@ -1357,10 +1331,9 @@ void AudioSystem::stop_all_speech() {
     for (const SpeechEntry& q : speech_queue_) killed.push_back(db_->speech()[q.event].name);
     speech_queue_.clear();
     for (const std::string& n : killed) {
-        LogEntry le;
-        le.op = LogOp::SpeechKill;
-        le.event = n;
-        push(std::move(le));
+        log_event(LogOp::SpeechKill, [&](LogEntry& le) {
+            le.event = n;
+        });
         for (auto& cb : speech_done_) cb(n, true);
     }
 }

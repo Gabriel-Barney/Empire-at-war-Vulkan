@@ -1369,3 +1369,23 @@ Outcome of #2001, taken in an unattended run (2026-12-25), pending Gabriel's rev
   and none on land. Leaving them out saved about 0.1 ms and the fighters would vanish.
 - **DX10-header DDS (BC7 and others): still refused**, as retail's D3DX refuses them. Retail ships none; three of the 18
   mods hold 13 between them, which retail shows as missing too.
+
+## CPU work a fleet battle was worth, and what was not
+
+Recommended options of #2002, taken in an unattended run (2026-12-25), pending Gabriel's review. Measured on a 200 v 200 Thrawn's
+Revenge fleet battle and two land battles (Ryzen 7 7800X3D, RX 9070 XT). The table for every item is on the issue.
+
+- **Fleet ticks.** Four searches did the same work over and over: the free spot around a move target, the healing auras, the
+  AI's force sums around a target and its "can I build this" question. The results are bit-identical. Of 900 ticks, about
+  130 were longer than 33.3 ms, the worst 68 ms; now 4 to 6 are, the worst 37 to 40 ms. In the package configuration it is
+  none to two, the worst 33.3 to 34.3 ms, so the target of none is reached only on some runs.
+- **The live game keeps no audio event log** unless `ALAMO_AUDIO_LOG` names a file. Nothing else read it, and it cost
+  1.2 ms of a 4.9 ms audio update in that battle.
+- **No change to land movement.** With 1,080 units its tick is 1.6 ms at the median and 10.2 ms at worst; all of movement
+  takes 0.1 ms, 1.0 ms at worst. Its path scratch, collision contacts and containers have nothing left to give.
+- **No other allocator.** Every heap call on the simulation thread together takes at most 1.2 ms of a 22 ms tick, and a
+  replacement would be a new third-party dependency.
+- **Services stay in one chain.** Combat and movement are half the tick and already use every worker inside; the other 68
+  steps take 6 ms together, none above 1 ms, and the largest also run wide inside.
+- **The autosave at battle start and movie decoding stay on the main thread.** The save takes 13 ms in Forces of Corruption
+  and 25 ms in Thrawn's Revenge, once, before the load screen. A movie frame takes 1.7 ms, 2.3 ms at worst.

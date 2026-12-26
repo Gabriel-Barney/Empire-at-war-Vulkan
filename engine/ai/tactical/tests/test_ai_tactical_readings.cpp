@@ -252,20 +252,40 @@ static void test_attack_position_square() {
 // ---------------------------------------------------------------- the FindTarget force memo
 // begin_force_memo / end_force_memo: inside the scope cell_force answers from the cells' cached (object, term) lists; the
 // results must be the very same floats as the walk, for every exclusion, and the walk must be back after the scope.
-static void test_force_memo_exact() {
+static void test_force_memo_exact(bool fog) {
     PerceptionWorld w = make_world();
     const float xs[] = {600.0f, 615.0f, 590.0f, 640.0f, 605.0f};
     for (int32_t i = 0; i < 5; ++i) {
         w.objects.push_back(make_unit(10 + i, 1, xs[i], 600.0f + 7.0f * static_cast<float>(i)));  // player 1, overlapping
         w.objects.back().health = 0.3f + 0.13f * static_cast<float>(i);
     }
+    for (int k = 0; k < 3; ++k) {  // unit 12 has an entry per weapon hard point: several terms of one id in a cell
+        PerceptionHardPoint hp;
+        hp.type = 5;
+        hp.weapon_range = 40.0f + 10.0f * static_cast<float>(k);
+        hp.power = 17.0f + 5.3f * static_cast<float>(k);
+        w.objects[2].hard_points.push_back(hp);
+    }
     w.objects.push_back(make_unit(20, 0, 620.0f, 610.0f));  // player 0's own unit in the same cells
+    w.objects[1].team_or_hide_when_fogged = fog;
     w.index();
+    auto cfg = land_cfg();
+    if (fog) {  // player 0 sees with fog: unit 11 is hidden from it, and it remembers every cell (the entries count twice)
+        cfg.ai_uses_fog_of_war = true;
+        w.fow_active = true;
+        w.object_fogged = [](int32_t p, int32_t id) { return p == 0 && id == 11; };
+    }
     TacticalPerceptionGrid g;
-    g.init(TacticalMode::Land, w.map, 2, land_cfg());
+    g.init(TacticalMode::Land, w.map, 2, cfg);
     for (int32_t i = 0; i < 5; ++i) CHECK(g.register_object(w, 10 + i, 0));
     CHECK(g.register_object(w, 20, 0));
+    if (fog)
+        for (uint32_t c = 0; c < g.cell_count(); ++c) g.refog(0, c, 1);
     g.service_all(w, 1);
+    const auto centre = static_cast<uint32_t>(g.cell_clamped(605.0f, 605.0f));
+    CHECK(g.fogged_for(11, 0) == fog);
+    CHECK(g.memory_entries(0, centre).empty() == !fog);
+    CHECK(g.entry_count() >= 8);
     std::vector<uint32_t> cells;
     g.rect_cells({500.0f, 500.0f, 750.0f, 750.0f}, cells);
     const int32_t excludes[] = {-1, 10, 12, 14, 20, 99};
@@ -480,7 +500,8 @@ int main() {
     test_unit_ai_stamps();
     test_destroy_memory();
     test_attack_position_square();  // mcx6 t06
-    test_force_memo_exact();
+    test_force_memo_exact(false);
+    test_force_memo_exact(true);
     test_admission();
     test_service_timing();
     test_exclusion_ranges();  // #687

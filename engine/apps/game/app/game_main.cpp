@@ -556,9 +556,9 @@ bool App::init() {
         }
         return false;
     });
-    // [port] the newest few thousand events only (GameAudioHost::set_log_limit); ALAMO_AUDIO_LOG=<file> (#49 / #379 playtests by
-    // log) keeps every event and writes the log to <file> when the run ends.
-    audio_.set_log_limit(env_or_empty("ALAMO_AUDIO_LOG").empty() ? kGameAudioLogLimit : static_cast<size_t>(-1));
+    // [port] ALAMO_AUDIO_LOG=<file> (#49 / #379 playtests by log) keeps every sound event and writes the log to <file> when the
+    // run ends. Nothing else reads the log, so without it none is kept.
+    if (env_or_empty("ALAMO_AUDIO_LOG").empty()) audio_.set_log_limit(0);
     ui_.gui.set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
     if (live_input()) ui_.gui.set_clipboard([] { return clipboard_text(); }, [](std::u32string_view t) { set_clipboard_text(t); });
     ui_.galactic_hud.set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });

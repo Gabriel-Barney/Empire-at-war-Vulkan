@@ -2476,6 +2476,88 @@ static void test_space_index() {
     CHECK(!ix.index_valid());
     ix.build_index();
     CHECK(ix.index_valid() && compare(ix, 2000));
+    // The entries as circles at one frame answer a point as the query does (ix indexed, occ scanned).
+    {
+        bool same = true;
+        int32_t hits = 0, moved = 0;
+        V2 p;
+        for (int32_t n = 0; n < 3000; ++n) {
+            const auto now = static_cast<uint32_t>(n / 10 * 3);
+            // half the frames ask about neighbouring points, as the units of one order do
+            if (n % 10 == 0 || n / 10 % 2 == 0) p = {rf(-5500.0f, 5500.0f), rf(-5500.0f, 5500.0f)};
+            else p = p + V2{rf(-90.0f, 90.0f), rf(-90.0f, 90.0f)};
+            const float radius = rf(1.0f, 200.0f), at = static_cast<float>(now);
+            const uint32_t layer = n % 3 == 0 ? kLayerFrigate : (n % 3 == 1 ? kLayerCapital : kLayerFighter);
+            const ObjectId self = n % 2 ? static_cast<ObjectId>(10 + n % 30) : static_cast<ObjectId>(-1 - n % 40);
+            bool hit = false;
+            for (const SpaceOccupancy::Circle& c : occ.circles_near(now, p, radius))
+                hit = hit || (c.id != self && (c.layer == 0 || (c.layer & layer) != 0) && length_sq(p - c.c) < (radius + c.r) * (radius + c.r));
+            same = same && hit == (ix.query_point(p, at, radius, layer, self, now) != 0) &&
+                   hit == (occ.query_point(p, at, radius, layer, self, now) != 0);
+            hits += hit ? 1 : 0;
+            // the destination search returns what trying every ring point with that query does
+            MovementConstants mk;
+            const float unit = rf(5.0f, 60.0f), clear = std::max(unit * mk.occupation_radius_coefficient_space, 1.0f);
+            const float start = n % 5 == 0 ? 0.0f : -1.0f;  // 0: from the goal outward (#1407)
+            const V2 from{rf(-5500.0f, 5500.0f), rf(-5500.0f, 5500.0f)};
+            std::vector<ReservedSpot> reserved(static_cast<size_t>(n % 4));
+            for (ReservedSpot& s : reserved) s = {p + V2{rf(-150.0f, 150.0f), rf(-150.0f, 150.0f)}, rf(5.0f, 80.0f)};
+            const auto free = [&](V2 q) {
+                for (const ReservedSpot& s : reserved)
+                    if (length_sq(q - s.pos) < (clear + s.radius) * (clear + s.radius)) return false;
+                return occ.inside_box(q) && occ.query_point(q, at, clear, layer, self, now) == 0;
+            };
+            const auto expected = [&]() -> V2 {
+                if (free(p)) return p;
+                float r = start < 0.0f ? std::max(unit * 1.34f, clear) : start;
+                for (int ring = 0; ring < 40; ++ring, r += mk.destination_search_radius_increment_space) {
+                    const uint32_t count = static_cast<uint32_t>(std::floor(static_cast<float>(dmath::kTwoPi) * r / clear)) + 1u;
+                    for (uint32_t i = 0; i < count; ++i) {
+                        const float a = 360.0f * static_cast<float>(i) / static_cast<float>(count);
+                        const V2 q = p + dir_from_deg(heading_deg(from - p) + a) * (r * (0.5f + 0.25f * (1.0f + dmath::cos(a * kDegToRad))));
+                        if (free(q)) return q;
+                    }
+                }
+                return p;
+            };
+            const V2 want = expected();
+            same = same && find_space_destination(occ, mk, p, from, unit, layer, self, now, reserved, start) == want;
+            moved += want == p ? 0 : 1;
+        }
+        CHECK(same && hits > 300 && moved > 300);
+    }
+    // Every mutation drops the circles kept for the frame: the next question at the same frame sees it.
+    {
+        SpaceOccupancy o;
+        const auto taken = [&o](ObjectId self) {
+            bool hit = false;
+            for (const SpaceOccupancy::Circle& c : o.circles_near(100, {}, 10.0f))
+                hit = hit || (c.id != self && length_sq(c.c) < (10.0f + c.r) * (10.0f + c.r));
+            CHECK(hit == (o.query_point({}, 100.0f, 10.0f, kLayerFrigate, self, 100) != 0));
+            return hit;
+        };
+        SpaceWaypoint here, away;
+        away.pos = {900.0f, 0.0f};
+        CHECK(!taken(999));
+        o.add_static(-1, {}, 50.0f, kSpaceStatic);
+        CHECK(taken(999) && taken(-2));
+        CHECK(o.rekey_static(-1, -2) && !taken(-2) && taken(-1));
+        CHECK(o.remove_static(-2) && !taken(999));
+        o.set_track(5, kLayerFrigate, 50.0f, 0, {here});
+        CHECK(taken(999));
+        o.set_track_point(5, kLayerFrigate, 50.0f, 0, away);
+        CHECK(!taken(999));
+        o.set_track_point(5, kLayerFrigate, 50.0f, 0, here);
+        CHECK(taken(999));
+        o.clear_track(5);
+        CHECK(!taken(999));
+        o.add_static(-1, {}, 50.0f, kSpaceStatic);
+        CHECK(taken(999));
+        ByteWriter saved;
+        SpaceOccupancy{}.write(saved);
+        ByteReader load(saved.bytes());
+        CHECK(o.read(load) && !taken(999));
+    }
     // Non-finite query: the full scan (no cell lookup).
     const float inf = std::numeric_limits<float>::infinity();
     CHECK(ix.query_segment({-inf, 0.0f}, {0.0f, 0.0f}, 0.0f, 10.0f, 10.0f, kLayerFrigate, 999, true, 0) ==

@@ -11,6 +11,7 @@
     uint32_t flags(ObjectId id) const;
     uint32_t team(ObjectId id) const;
     ObjectId unit_id_at(size_t index) const;  // ascending id order (index < unit_count())
+    Vec3 position_at(size_t index) const { return units_[index].pos; }  // position(unit_id_at(index)) without the id lookup
     uint32_t hardpoint_count(ObjectId id) const;
     // the index of the unit's first hardpoint (HardPoints order) whose type name equals `name` ASCII
     // case-insensitively (Lua Take_Damage(n, name), R1_T01_HARDPOINT_RUN); -1 for none / an unknown unit.

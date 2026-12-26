@@ -1827,8 +1827,8 @@ void test_aud2_sfx_lookup() {
 
 }  // namespace
 
-// [port] Bounded event log (AudioConfig::log_limit): the live game keeps only the newest events, so a long battle
-// neither regrows the log on the frame thread nor leaks it (legacy docs/PERFORMANCE.md "Audio event log hitches").
+// [port] Bounded event log (AudioConfig::log_limit): the live game keeps none, or all of it with ALAMO_AUDIO_LOG; a limit
+// keeps the newest events, so a long run neither regrows the log on the frame thread nor leaks it (legacy docs/PERFORMANCE.md "Audio event log hitches").
 void test_log_limit() {
     Rig rig;
     AudioSystem& a = *rig.a;

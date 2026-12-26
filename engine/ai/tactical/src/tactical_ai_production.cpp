@@ -341,23 +341,23 @@ void TacticalAiWorld::Impl::pp_input(PlayerAi& p, uint32_t plan, const Goal& g, 
     // (tactical_pp.cpp TacticalBuildM::score); the answers are shared by the slice (PpSliceHost, cleared by any order).
     if (!(in.def->allow_free_store_units || in.def->magic_plan)) {
         ALAMO_PROFILE_SCOPE("pp.can_build");
+        std::vector<int32_t> asked;
+        for (const std::vector<int32_t>* list : in.cached_slot_types) asked.insert(asked.end(), list->begin(), list->end());
+        std::sort(asked.begin(), asked.end());
+        asked.erase(std::unique(asked.begin(), asked.end()), asked.end());
+        std::vector<int8_t> own;
+        std::vector<int8_t>& known = shared ? sh.can_build : own;  // the pool / pads cache's condition
+        if (known.size() < w.types.size()) known.resize(w.types.size(), int8_t{-1});
+        std::vector<int32_t> open;
+        for (const int32_t ty : asked)
+            if (known[static_cast<size_t>(ty)] < 0) open.push_back(ty);
+        if (!open.empty()) {
+            const std::vector<uint8_t> answers = battle().can_build_each(builder, open);
+            for (size_t i = 0; i < open.size(); ++i) known[static_cast<size_t>(open[i])] = static_cast<int8_t>(answers[i]);
+        }
         std::vector<int32_t> ok;
-        std::unordered_set<int32_t> seen_ty;
-        for (const std::vector<int32_t>* list : in.cached_slot_types)
-            for (const int32_t ty : *list) {
-                if (!seen_ty.insert(ty).second) continue;
-                    bool yes = false;
-                    if (shared) {  // the pool / pads cache's condition
-                        std::vector<int8_t>& c = pp_slice.can_build;
-                        if (c.size() < w.types.size()) c.resize(w.types.size(), int8_t{-1});
-                        int8_t& v = c[static_cast<size_t>(ty)];
-                        if (v < 0) v = static_cast<int8_t>(battle().can_build_now(builder, ty) ? 1 : 0);
-                        yes = v == 1;
-                    } else {
-                        yes = battle().can_build_now(builder, ty);
-                    }
-                    if (yes) ok.push_back(ty);
-                }
+        for (const int32_t ty : asked)
+            if (known[static_cast<size_t>(ty)] == 1) ok.push_back(ty);
         in.can_build_now = [types_ok = std::move(ok)](int32_t type) {
             return std::find(types_ok.begin(), types_ok.end(), type) != types_ok.end();
         };
