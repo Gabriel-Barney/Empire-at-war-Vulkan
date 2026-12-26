@@ -37,3 +37,20 @@ MARKERS.XML: the four reinforcement-point markers use `Reinforcement_Point_Radiu
 
 `ui::ReinforceRegions` (hud_world.hpp) decides the rings and the start / stop of the effect each frame; the game host
 feeds it the battle snapshot's objects and draws the rings as land selection blobs.
+
+## The drag preview (#1824) [H]
+
+While a reserve is dragged, `0x33d50` creates its models, `0x345c0` places them each frame and `0x343e0` removes them.
+
+- **Space:** one model per `Squadron_Units` entry, at the cursor plus its `Squadron_Offsets` turned by the player's entry
+  facing, at the member's own `Layer_Z_Adjust`. A company shows its transport. Any other type shows itself. The light is
+  `ReinforcementOverlayGoodColor` or `ReinforcementOverlayBadColor` times 1.5. There is no ground blob.
+- **Land:** one model per company member at its landing slot, on the ground and tilted with it (`0x42bb40`), lit with the
+  plain colour. Each slot has its own validity. The faction's `Reinforcements_Shadow_Blob_Material_Name` lies under them in
+  the same colours, so a red emblem is that blob over a blocked spot.
+
+Port: `TacticalTargeting::drop_units`, drawn by `BattleFrameComposer::instances` (`ModelPreview`). [port] differences:
+- one validity for the whole land drop, and level models;
+- no company in a space reserve (#2147);
+- with a dedicated simulation thread a space point is judged by fog and the prevention radii only. Map bounds and the
+  occupancy sweep are left to the simulation, which can still refuse the order.

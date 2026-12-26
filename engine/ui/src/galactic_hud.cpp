@@ -911,8 +911,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
         // space queue Left_Queue_Tint, the ground queue Right_Queue_Tint). The flicker [M] is a known gap (#727).
         r.tint = e.land ? constants_.right_queue_tint : constants_.left_queue_tint;
         r.icon_override = e.icon;
-        r.build_fill = std::clamp(e.progress, 0.0f, 1.0f) * 100.0f;
-        r.text = e.count > 1 ? num32(e.count) : std::u32string();
+        show_queue_progress(r, e);
         PadSlot s;
         s.is_queue = true;
         s.queue = e;

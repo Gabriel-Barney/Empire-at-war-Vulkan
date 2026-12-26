@@ -4,8 +4,11 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <mutex>
+#include <set>
 
 #include "alamo/core/hash.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/ui/hud_font.hpp"
 
@@ -190,6 +193,15 @@ bool atlas_uv(const TextureAtlas& atlas, const AtlasEntry& e, Vec2f& uv0, Vec2f&
     uv1 = {static_cast<float>(e.x + e.width) / tw, static_cast<float>(e.y + e.height) / th};
     return true;
 }
+
+void report_missing_art(std::string_view texture) {
+    static std::mutex guard;
+    static std::set<std::string> reported;
+    std::string key = atlas_key(texture);
+    const std::lock_guard lock(guard);
+    if (reported.insert(std::move(key)).second)
+        log::warnf("hud", "no atlas entry for %.*s: not drawn", static_cast<int>(texture.size()), texture.data());
+}
 }  // namespace
 
 namespace {
@@ -204,6 +216,9 @@ bool atlas_quad(HudDrawList& dl, uint32_t layer, HudList list, const TextureAtla
     if (e && atlas_uv(atlas, *e, q.uv0, q.uv1)) {
         q.page = kHudPageAtlas;
         if (size.x <= 0 || size.y <= 0) size = {static_cast<float>(e->width), static_cast<float>(e->height)};
+    } else if (!texture.empty() && atlas.size() > 0) {
+        report_missing_art(texture);
+        return false;
     } else {
         if (fallback_size.x <= 0 || fallback_size.y <= 0) return false;
         q.page = kHudPageWhite;

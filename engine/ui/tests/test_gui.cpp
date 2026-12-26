@@ -2139,10 +2139,13 @@ void test_galactic_dialogs() {
     f.providers.build_queue = [](std::vector<HudQueueEntry>& out) {
         HudQueueEntry e;
         e.type_index = 1;
+        e.progress = 0.189f;
         out.push_back(e);  // space -> queue00
+        e.progress = 0.0f;
         e.land = true;
         out.push_back(e);  // ground -> queue05
         e.land = false;
+        e.index = 1;
         out.push_back(e);  // space -> queue01
     };
     const HudConstants foc_consts{};
@@ -2218,6 +2221,11 @@ void test_galactic_dialogs() {
         const ButtonRuntime* q5 = state("queue05");
         CHECK(q0 && q1 && q5 && q0->tint == foc_consts.left_queue_tint && q1->tint == foc_consts.left_queue_tint &&
               q5->tint == foc_consts.right_queue_tint && !(q0->tint == q5->tint));
+        // #1842 (same loop): the first entry of each queue shows its dial and "%d%%"; a waiting entry has no text and
+        // a full dial, which draws nothing over its icon.
+        CHECK(q0 && q0->text == U"18%" && std::fabs(q0->build_fill - 18.9f) < 1e-3f);
+        CHECK(q5 && q5->text == U"0%" && q5->build_fill == 0.0f);
+        CHECK(q1 && q1->text.empty() && q1->build_fill == 100.0f);
     }
     {
         const ComponentPlacement& q0 = hud.layout().placement(static_cast<uint32_t>(table.find("queue00")));

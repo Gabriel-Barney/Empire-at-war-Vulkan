@@ -21,7 +21,10 @@ ObjectLook combat_look(const tactical::combat::CombatSystem& combat, ObjectId id
     out.upgraded = base.upgraded;
     if (combat.alive(id)) {
         out.max_health = combat.max_health(id);
-        if (out.max_health > 0) out.health = combat.health(id);
+        if (out.max_health > 0) {
+            out.health = combat.health(id);
+            out.bar_health = combat.script_hull(id);
+        }
     }
     return out;
 }

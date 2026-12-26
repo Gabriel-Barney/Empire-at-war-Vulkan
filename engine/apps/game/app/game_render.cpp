@@ -1113,7 +1113,7 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
 #endif
         models_->request(composer_.frame);
         if (blocking_models_) gpu.streamer->finish_pending();
-        const auto lasers = composer_.instances({start_info_.space, shadow_detail_, hover_, overlays_->now, overlays_->pulses, waypoint_flags_},
+        const auto lasers = composer_.instances({start_info_.space, shadow_detail_, hover_, overlays_->now, overlays_->pulses, waypoint_flags_, overlays_->drop_models},
                             *builder_, *models_, tbl, beam_bone_, main, bg_, istats_);
         stats_.drawn = istats_.drawn;
         stats_.fog_hidden = istats_.fog_hidden;
