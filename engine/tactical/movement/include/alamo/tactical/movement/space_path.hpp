@@ -145,8 +145,17 @@ public:
     uint32_t query_point(V2 p, float t, float radius, uint32_t layer, ObjectId self, uint32_t now) const {
         return query_segment(p, p, t, t, radius, layer, self, true, now);
     }
-    // Boolean short-circuiting equivalent of query_point(...) != 0 (stops on the first static or track hit).
-    bool any_point_hit(V2 p, float t, float radius, uint32_t layer, ObjectId self, uint32_t now) const;
+    // Every entry as it stands at frame `now`: query_point(p, now, radius, layer, self, now) != 0 exactly when some circle
+    // with an id other than `self` and a matching `layer` (0 = a static entry, on every layer) has |p - c| < radius + r.
+    struct Circle {
+        V2 c;
+        float r = 0.0f;
+        ObjectId id = 0;
+        uint32_t layer = 0;
+    };
+    // Returns every one with its edge within `reach` of `p`, and maybe others. The span is good until the next mutation or
+    // call. Derived state: never saved or hashed.
+    std::span<const Circle> circles_near(uint32_t now, V2 p, float reach);
     // Static entries only (no time).
     uint32_t query_static(V2 a, V2 b, float radius) const;
     struct StaticObs {
@@ -289,6 +298,15 @@ private:
     IdVec<Static> statics_;
     IdVec<Track> tracks_;
     Index index_;
+    std::vector<Circle> circles_;  // every entry at frame circles_now_ while circles_valid_
+    uint32_t circles_now_ = 0;
+    bool circles_valid_ = false;
+    // Those within near_reach_ of near_at_: the units of one order ask about neighbouring points, one after the other.
+    std::vector<Circle> near_;
+    V2 near_at_;
+    float near_reach_ = -1.0f;
+    void build_circles(uint32_t now);
+    void changed() { index_.valid = circles_valid_ = false; }  // every mutation drops the derived state
     V2 box_min_, box_max_;
     bool has_box_ = false;
     uint32_t window_ = 45u * 90u;
@@ -437,7 +455,7 @@ struct ReservedSpot {
 // #1407 `start_radius` >= 0: the first ring's radius before x 1.34 (0x59caa0 param_6), unclamped; the space attack
 // approach (0x417520 type 2) passes 0, so ring 0 is the goal itself and the rings grow by the increment from there.
 // < 0 (default): the unit's radius, at least the clearance.
-V2 find_space_destination(const SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
+V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
                           uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved,
                           float start_radius = -1.0f);
 

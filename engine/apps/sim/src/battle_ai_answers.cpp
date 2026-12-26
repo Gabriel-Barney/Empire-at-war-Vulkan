@@ -575,14 +575,30 @@ bool BattleAi::can_build_now(int32_t player, int32_t type) {
     if (!type_buildable_now(t)) return false;
     const BattleHangarGlue rules = b_->hangar_rules();
     if (!rules.type_buildable(player, t) || !rules.type_priced(t)) return false;
+    ensure_type_facts();
     const objects::ObjectStore& st = mode_->primary();
-    const objects::GameObjectTypes& types = b_->catalog()->types();
-    const objects::ListTag& list_tag = b_->buildable_list_tag();
     for (const objects::ObjectHandle h : st.owned_by(player)) {
-        if (!st.active(h) || types.get(st.type(h), list_tag).empty()) continue;
+        if (!st.active(h) || !type_facts(st.type(h)).builder) continue;
         if (rules.build_check(st, player, st.id(h), t) == 0) return true;
     }
     return false;
+}
+
+std::vector<uint8_t> BattleAi::can_build_each(int32_t player, std::span<const int32_t> types) {
+    lane_live_read("can_build_each");
+    std::vector<uint8_t> out(types.size(), 0);
+    if (!b_->production_enabled() || types.empty()) return out;
+    std::vector<objects::TypeIndex> ts;
+    ts.reserve(types.size());
+    for (const int32_t t : types) ts.push_back(t < 0 ? objects::kNone : static_cast<objects::TypeIndex>(t));
+    const objects::ObjectStore& st = mode_->primary();
+    const BattleHangarGlue rules = b_->hangar_rules();
+    const BattleHangarGlue::TypeCounts counts = BattleHangarGlue::type_counts(st);
+    std::vector<std::vector<objects::ObjectId>> builders;
+    rules.builders(st, player, ts, builders, &hg_rows_);
+    for (size_t i = 0; i < ts.size(); ++i)
+        out[i] = !builders[i].empty() && type_buildable_now(ts[i]) && rules.build_limits(st, player, ts[i], &counts) == 0 ? 1 : 0;
+    return out;
 }
 // --- end A2 tactical ---
 
@@ -933,6 +949,7 @@ void BattleAi::wire_facts() {
     f.in_flight.set_rule([this](const Key2& k) { return reinforce_in_flight(k.first, k.second); });
     f.builders.set_rule([this](const Key2& k) { return tactical_builders(k.first, k.second); });
     f.can_build.set_rule([this](const Key2& k) { return can_build_now(k.first, k.second); });
+    f.can_build_live_each = [this](int32_t p, std::span<const int32_t> types) { return can_build_each(p, types); };
     f.pads.live = [this](int32_t p) {
         ensure_type_facts();
         lane_live_read("build_pads");

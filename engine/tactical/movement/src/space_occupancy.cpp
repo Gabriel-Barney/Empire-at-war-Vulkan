@@ -37,11 +37,11 @@ void SpaceOccupancy::set_box(V2 min_xy, V2 max_xy) {
 }
 
 void SpaceOccupancy::add_static(ObjectId id, V2 center, float radius, uint32_t bits) {
-    index_.valid = false;
+    changed();
     put(statics_, id, Static{center, radius, bits});
 }
 bool SpaceOccupancy::remove_static(ObjectId id) {
-    index_.valid = false;
+    changed();
     return erase(statics_, id);
 }
 bool SpaceOccupancy::has_static(ObjectId id) const { return find(statics_, id) != statics_.end(); }
@@ -51,7 +51,7 @@ bool SpaceOccupancy::rekey_static(ObjectId from, ObjectId to) {
     const auto it = find(statics_, from);
     if (it == statics_.end()) return false;
     const Static s = it->second;
-    index_.valid = false;
+    changed();
     statics_.erase(it);
     put(statics_, to, s);
     return true;
@@ -74,7 +74,7 @@ bool SpaceOccupancy::static_entry(ObjectId id, V2& center, float& radius, uint32
 }
 
 void SpaceOccupancy::set_track(ObjectId id, uint32_t layer, float radius, uint32_t start_frame, std::vector<SpaceWaypoint> wps) {
-    index_.valid = false;
+    changed();
     if (wps.empty()) {
         erase(tracks_, id);
         return;
@@ -89,7 +89,7 @@ void SpaceOccupancy::set_track_point(ObjectId id, uint32_t layer, float radius, 
         set_track(id, layer, radius, start_frame, {w});
         return;
     }
-    index_.valid = false;
+    changed();
     Track& t = it->second;  // every field as set_track's fresh Track: the given ones, then make_pieces' (box, pieces, order)
     t.layer = layer;
     t.r = radius;
@@ -98,7 +98,7 @@ void SpaceOccupancy::set_track_point(ObjectId id, uint32_t layer, float radius, 
     make_pieces(t);
 }
 void SpaceOccupancy::clear_track(ObjectId id) {
-    index_.valid = false;
+    changed();
     erase(tracks_, id);
 }
 
@@ -682,36 +682,39 @@ uint32_t SpaceOccupancy::query_segment(V2 a, V2 b, float t0, float t1, float rad
     return bits;
 }
 
-bool SpaceOccupancy::any_point_hit(V2 p, float t, float radius, uint32_t layer, ObjectId self, uint32_t now) const {
-    const bool indexed = index_.valid && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(radius);
-    int32_t cx0 = 0, cy0 = 0, cx1 = -1, cy1 = -1;
-    if (indexed) index_cells({p.x - radius, p.y - radius}, {p.x + radius, p.y + radius}, cx0, cy0, cx1, cy1);
-    auto check_static = [&](size_t e) -> bool {
-        const auto& [id, s] = statics_[e];
-        if (id == self || s.bits == 0) return false;
-        const float rr = radius + s.r;
-        return length_sq(p - s.c) < rr * rr;
-    };
-    if (!statics_.empty()) {
-        if (!indexed || index_.s_start.empty()) {
-            for (size_t e = 0; e < statics_.size(); ++e)
-                if (check_static(e)) return true;
-        } else {
-            for (int32_t y = cy0; y <= cy1; ++y)
-                for (int32_t x = cx0; x <= cx1; ++x) {
-                    const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
-                    for (uint32_t k = index_.s_start[c]; k < index_.s_start[c + 1]; ++k) {
-                        const uint32_t e = index_.s_items[k];
-                        if (x == std::max(index_.s_c0[e * 2], cx0) && y == std::max(index_.s_c0[e * 2 + 1], cy0) && check_static(e))
-                            return true;
-                    }
-                }
+std::span<const SpaceOccupancy::Circle> SpaceOccupancy::circles_near(uint32_t now, V2 p, float reach) {
+    if (!circles_valid_ || circles_now_ != now) build_circles(now);
+    if (std::sqrt(length_sq(p - near_at_)) + reach <= near_reach_) return near_;
+    near_at_ = p;
+    near_reach_ = 2.0f * reach + kMinIndexCell;
+    near_.clear();
+    for (const Circle& c : circles_) {
+        const float limit = near_reach_ + c.r + kCullMargin;
+        if (!(length_sq(c.c - p) > limit * limit)) near_.push_back(c);
+    }
+    return near_;
+}
+
+void SpaceOccupancy::build_circles(uint32_t now) {
+    circles_.clear();
+    near_reach_ = -1.0f;
+    for (const auto& [id, s] : statics_)
+        if (s.bits != 0) circles_.push_back({s.c, s.r, id, 0});
+    const float t = static_cast<float>(now);
+    for (const auto& [id, tr] : tracks_) {
+        if (tr.layer == 0) continue;
+        for (size_t i = first_live(tr, t); i < tr.pieces.size(); ++i) {  // query_tracks_only's walk with t0 = t1 = t
+            const Piece& p = tr.pieces[i];
+            if (p.ps > t) break;
+            if (p.pe < t) continue;
+            const V2 at = p.seg ? p.p0 + p.pv * (t - p.ps) : p.p0;
+            // two pieces meet at `t` (a unit parked this frame): one circle
+            if (!circles_.empty() && circles_.back().id == id && circles_.back().layer != 0 && circles_.back().c == at) continue;
+            circles_.push_back({at, tr.r, id, tr.layer});
         }
     }
-    // the tracks: query_tracks_only of the point at one instant (its piece grid; a zero-length query's test is the
-    // squared distance to the piece's point at t, as here before), any bit settling it
-    constexpr uint32_t kAny = kSpaceStatic | kSpaceMoving;
-    return query_tracks_only(p, p, t, t, radius, layer, self, now, kAny, kAny) != 0;
+    circles_valid_ = true;
+    circles_now_ = now;
 }
 
 void SpaceOccupancy::hash(StateHasher& h) const {

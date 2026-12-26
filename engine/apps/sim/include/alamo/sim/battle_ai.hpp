@@ -39,6 +39,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -271,6 +272,7 @@ private:
     // --- A2 tactical: build pads (L1_S4_REMAINING §3.6 on TacticalBattle's pads) ---
     bool type_buildable_now(objects::TypeIndex t) const;  // #646: can_build_now's type tests
     bool can_build_now(int32_t player, int32_t type);
+    std::vector<uint8_t> can_build_each(int32_t player, std::span<const int32_t> types);  // the same for many types, in one pass
     std::vector<int32_t> tactical_builders(int32_t player, int32_t type);  // station production (every battle, #662)
     // --- end A2 tactical ---
     // TacticalBattle::movement_locked (0x39ad40) for the ambush member list.
@@ -315,6 +317,7 @@ private:
         bool indigenous = false, dummy_ground_structure = false, dummy_ground_base = false;  // behaviour union 0x20 / 0x5F / 0x5B
         bool dummy_orbital_structure = false, dummy_star_base = false;                      // behaviour union 0x60 / 0x5C
         bool influences_capture = false;  // Influences_Capture_Point (in-range types only)
+        bool builder = false;             // has a buildable list (TacticalBattle::buildable_list_tag)
         int32_t base_level = 0;
         int32_t additional_population_capacity = 0;
         float reinforcement_enabling_radius = 0.0f;

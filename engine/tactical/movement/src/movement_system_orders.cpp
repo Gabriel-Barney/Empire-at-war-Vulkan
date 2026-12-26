@@ -904,7 +904,6 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
     for (const auto id : order.retained_goals)
         if (const Unit* held = unit_ptr(id); held && held->has_goal)
             reserved.push_back({held->goal, held->d.radius * k.occupation_radius_coefficient_space});
-    if (!(order.flags & kMoveFlagSkipValidation)) space_.build_index(tick_pf_, static_cast<float>(frame));
     V2 dest = order.destination;
     if (space_.has_box()) {
         dest.x = std::clamp(dest.x, space_.box_min().x, space_.box_max().x);

@@ -660,6 +660,7 @@ bool MovementSystem::stop_circling(ObjectId id) {
 }
 
 void MovementSystem::circled_removed(ObjectId id) {
+    if (cfg_.mode != MoveMode::Land) return;  // circle() and start_circling() refuse any other mode
     for (size_t i = 0; i < units_.size(); ++i)  // serial, unit order
         if (units_[i].sm.state == LocoState::FlyCircling && units_[i].sm.circle_target == id) (void)stop_circling(units_[i].d.id);
 }

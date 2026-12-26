@@ -688,11 +688,6 @@ void MovementSystem::tick(uint32_t frame, SimRng& rng, const ParallelFor& pf) {
     if (!deferred_compose_) coordinator_update(frame, frame, rng);  // a host without its own step-10 call
     if (cfg_.mode == MoveMode::Land) tick_land(frame, rng, pf);  // jiggle draws (see header)
     else {
-        // the formation step's moves build the occupancy index with the tick's workers (the same index either way)
-        struct TickPf {
-            const ParallelFor*& slot;
-            ~TickPf() { slot = nullptr; }
-        } const scope{tick_pf_ = &pf};
         fform_tick(frame, rng);  // the fighter formations' step (plan, arrival, 0x4192b0, 0x410a60)
         tick_space(frame, pf);
         if (cfg_.constants.should_use_space_idle_movement) idle_drift_pass(frame, rng);  // #714 (FoC: off)

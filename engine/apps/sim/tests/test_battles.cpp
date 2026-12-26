@@ -3278,6 +3278,18 @@ void test_campaign_ai_build_facts() {
                     builders, can ? 1 : 0, b->tactical_price(static_cast<objects::TypeIndex>(up)), can_tech ? 1 : 0);
         CHECK(builders == 1 && can && !can_tech);
         CHECK(b->tactical_price(static_cast<objects::TypeIndex>(up)) == 40);
+        {  // #2002: the batch question answers every type as can_build_now does
+            std::vector<int32_t> all{-1};
+            for (size_t ti = 0; ti <= d->types.size(); ++ti) all.push_back(static_cast<int32_t>(ti));
+            for (int32_t p = -1; p < 3; ++p) {
+                const std::vector<uint8_t> each = bai.facts().can_build_each(p, all);
+                CHECK(each.size() == all.size());
+                bool same = true;
+                for (size_t i = 0; i < all.size() && i < each.size(); ++i) same = same && (each[i] != 0) == bai.facts().can_build_now(p, all[i]);
+                CHECK(same);
+                if (p == 0) CHECK(each[static_cast<size_t>(up) + 1] == 1 && each[static_cast<size_t>(tech) + 1] == 0);
+            }
+        }
         {  // #646: the capture's one-pass builders and per-type limits give the build check's answers (BattleHangarGlue, #822)
             const BattleHangarGlue rules = b->hangar_rules();
             const auto counted = [&](int32_t p, objects::TypeIndex t) {

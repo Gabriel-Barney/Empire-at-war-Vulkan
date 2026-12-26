@@ -507,7 +507,7 @@ void TacticalPerceptionGrid::end_force_memo() const {
 }
 
 bool TacticalPerceptionGrid::memo_sum(const SumKey& key, float& out) const {
-    if (force_memo_thread_ == std::thread::id{} || force_memo_thread_ != std::this_thread::get_id()) return false;
+    if (!in_memo_scope()) return false;
     for (const auto& [k, v] : sum_memos_)
         if (k == key) {
             out = v;
@@ -517,13 +517,13 @@ bool TacticalPerceptionGrid::memo_sum(const SumKey& key, float& out) const {
 }
 
 void TacticalPerceptionGrid::memo_sum_store(const SumKey& key, float value) const {
-    if (force_memo_thread_ == std::thread::id{} || force_memo_thread_ != std::this_thread::get_id()) return;
+    if (!in_memo_scope()) return;
     sum_memos_.emplace_back(key, value);
 }
 
 float TacticalPerceptionGrid::cell_force(const PerceptionWorld& w, uint32_t cell, const GridQuery& q) const {
     if (!valid() || cell >= cell_count() || (q.category & category_union_) == 0) return 0.0f;
-    if (force_memo_thread_ != std::thread::id{} && force_memo_thread_ == std::this_thread::get_id()) {
+    if (in_memo_scope()) {
         ForceMemo* m = nullptr;
         for (ForceMemo& f : force_memos_)
             if (f.category == q.category && f.self == q.self && f.ally == q.ally && f.attenuator == q.attenuator &&
@@ -536,18 +536,31 @@ float TacticalPerceptionGrid::cell_force(const PerceptionWorld& w, uint32_t cell
             m->ally = q.ally;
             m->attenuator = q.attenuator;
             m->faction = std::string(q.faction);
+            m->terms.resize(entries_.size());
         }
         auto [it, fresh] = m->cells.try_emplace(cell);
         if (fresh) {
             GridQuery all = q;
             all.exclude = -1;
             HardPointPowers powers;
-            visit_cell_entries(cell, q.self, false, [&](const Entry& e) {
-                const PerceptionObject* o = w.object(e.object);
-                if (!o || !owner_passes(w, *o, all)) return;
-                const float power = powers(w, *o, e.hard_point);
-                it->second.emplace_back(o->id, power / e.area * cell_w_ * cell_h_ * (1.0f - (1.0f - o->health) * q.attenuator));
-            });
+            // visit_cell_entries' walk (memory entries counted while not fogged, so both lists take the same test)
+            const auto add = [&](const std::vector<uint32_t>& listed) {
+                using State = ForceMemo::Term::State;
+                for (const uint32_t ei : listed) {
+                    ForceMemo::Term& term = m->terms[ei];
+                    if (term.state == State::Unknown) {
+                        const Entry& e = entries_[ei];
+                        const PerceptionObject* o = fogged_for(e.object, q.self) ? nullptr : w.object(e.object);
+                        term.state = o && owner_passes(w, *o, all) ? State::Counts : State::Rejected;
+                        term.object = e.object;
+                        if (term.state == State::Counts)
+                            term.value = powers(w, *o, e.hard_point) / e.area * cell_w_ * cell_h_ * (1.0f - (1.0f - o->health) * q.attenuator);
+                    }
+                    if (term.state == State::Counts) it->second.emplace_back(term.object, term.value);
+                }
+            };
+            add(live_[cell]);
+            if (q.self >= 0 && static_cast<uint32_t>(q.self) < players_) add(memory_[static_cast<size_t>(q.self)][cell]);
         }
         float sum = 0.0f;
         for (const auto& [id, term] : it->second)

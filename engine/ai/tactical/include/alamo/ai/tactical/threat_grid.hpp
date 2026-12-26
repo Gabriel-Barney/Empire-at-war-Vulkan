@@ -326,10 +326,17 @@ private:
         float attenuator = 0.0f;
         std::string faction;
         std::unordered_map<uint32_t, std::vector<std::pair<int32_t, float>>> cells;  // cell -> (object id, term)
+        struct Term {
+            enum class State : uint8_t { Unknown, Rejected, Counts } state = State::Unknown;
+            int32_t object = -1;
+            float value = 0.0f;
+        };
+        std::vector<Term> terms;  // by entry: whether it counts and its term are the same in every cell it covers
     };
     mutable std::vector<ForceMemo> force_memos_;
     mutable std::vector<std::pair<SumKey, float>> sum_memos_;
     mutable std::thread::id force_memo_thread_{};  // default id = no memo
+    bool in_memo_scope() const { return force_memo_thread_ != std::thread::id{} && force_memo_thread_ == std::this_thread::get_id(); }
 };
 
 }  // namespace alamo::ai::tactical

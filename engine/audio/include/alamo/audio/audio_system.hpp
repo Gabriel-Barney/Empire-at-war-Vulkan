@@ -143,9 +143,9 @@ struct AudioConfig {
     float default_bus_level = 0.8f; // §4
     std::string language = "English";  // §1.3 localization (captured per instance)
     // [port] Most entries the event log (log()) keeps; reaching it drops the oldest half, 0 keeps none. Unlimited by
-    // default (tests read the whole log). The live game bounds it (kGameAudioLogLimit): every SFX start / reject / steal
-    // is logged, about 60,000 entries per second in a space battle, and an unbounded log grew by 1.5x on the frame thread
-    // (copies of 100+ ms) and leaked about 540 MB per minute (legacy docs/PERFORMANCE.md "Audio event log hitches").
+    // default (tests read the whole log). The live game keeps none unless ALAMO_AUDIO_LOG asks for it: every SFX start /
+    // reject / steal is logged, about 60,000 entries per second in a space battle (legacy docs/PERFORMANCE.md "Audio event
+    // log hitches").
     size_t log_limit = static_cast<size_t>(-1);
 };
 
@@ -492,6 +492,15 @@ private:
     void update_music(int64_t dt_us);
     void update_speech();
     void push(LogEntry e);
+    // Builds the entry with `fill` only when the log is kept: the live game's sound events allocate nothing for it.
+    template <typename Fill>
+    void log_event(LogOp op, Fill&& fill) {
+        if (cfg_.log_limit == 0) return;
+        LogEntry e;
+        e.op = op;
+        fill(e);
+        push(std::move(e));
+    }
 
     const AudioDatabase* db_;
     VoiceBackend* backend_;

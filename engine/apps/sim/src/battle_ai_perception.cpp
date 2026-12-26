@@ -39,6 +39,7 @@ void BattleAi::ensure_type_facts() {
         f.initial_state_visible_under_fow = types.get(ti, objects::tags::Initial_State_Visible_Under_FOW);
         f.create_team = types.get(ti, objects::tags::Create_Team);
         f.is_dummy = types.get(ti, objects::tags::Is_Dummy);
+        f.builder = !types.get(ti, b_->buildable_list_tag()).empty();
         f.stay_in_transport = types.get(ti, objects::tags::Stay_In_Transport_During_Ground_Battle);
         f.valid_target = types.get(ti, objects::tags::Collidable_By_Projectile_Living) && types.get(ti, objects::tags::Is_Valid_Target);
         f.base_level = types.get(ti, objects::tags::Base_Level);

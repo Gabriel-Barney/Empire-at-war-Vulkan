@@ -44,7 +44,6 @@
     SAVED(fgrids_, hashed) \
     REBUILT(favoid_, "host callback") \
     DERIVED(favoid_memo_, "answers of favoid_ inside one tick_fighters pass (cleared at its end)") \
-    DERIVED(tick_pf_, "the tick's ParallelFor while a space tick runs (null outside it)") \
     DERIVED(squad_row_, "squads_ row by id, rebuilt by reindex_squads where squads_ changes") \
     SAVED(fevents_, hashed) \
     SAVED(fforms_, hashed) \

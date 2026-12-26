@@ -217,8 +217,6 @@ inline int usage() {
     return 2;
 }
 
-// [port] Audio event log entries the live game keeps (audio::AudioConfig::log_limit): the last 2048-4096 events, about 0.6 MB.
-constexpr size_t kGameAudioLogLimit = 4096;
 constexpr uint16_t kVkF11 = 0x7A;  // frame-time overlay toggle (not in the default hotkey table)
 
 // #154: the only public members are the constructor and run(). The smoke script reaches the running game through the
