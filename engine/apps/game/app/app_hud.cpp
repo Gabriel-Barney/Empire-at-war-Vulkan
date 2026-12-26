@@ -334,8 +334,6 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     }
     view.zoomed = gview_.camera().zoomed();
     view.pause_requested = pause_requested_now();
-    if (session_ && session_->paused()) view.paused_orders = session_->pending_orders(local_player());
-    else if (!session_ && panels) view.paused_orders = panels->paused_orders;
     const auto land = session_ui_.panels.feed->fill_from_snapshot(panels, shown, std::move(view), planets, f);
     f.alternate_mouse = session_ui_.orders.alternate_mouse();
     f.faction_alt = ui_.faction_alt();

@@ -311,6 +311,7 @@ struct OneFileProvider final : FileProvider {  // serves Data\XML\GameConstants.
 };
 void test_gaps_constants();
 void test_s78n_can_hit();
+void test_min_range_hardpoint_of_team_member();
 void test_s78n_min_range_slot46();
 void test_land_obstacle_and_weapon_index();
 

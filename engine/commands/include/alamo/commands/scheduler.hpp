@@ -8,9 +8,8 @@
 //
 // STAMPING (submit(): local human orders; thread-safe, one issuer thread per player): scheduled =
 // now + delay (delay 1 = the original's single player: issued between tick N and N+1, applied at the
-// start of N+1). The original also runs orders given while paused immediately; here they apply at the
-// start of the next tick, which is equivalent for the sim because nothing ticks while paused (a UI may
-// preview e.g. the selection).
+// start of N+1). A pause on the campaign map stops the galaxy, not the ticks, so orders given then run at
+// once, as in the original; in a paused battle they wait for the next tick.
 // Only scheduled event types are accepted; non-scheduled ones (FrameInfo, Chat, PerformanceMetrics,
 // Taunt) are executed on receipt by the session layer and never enter the sim -> NotScheduled.
 //
@@ -88,9 +87,6 @@ public:
     uint64_t now() const;        // tick local submissions are stamped with
     uint64_t next_tick() const;  // next tick drain() expects
     size_t pending() const;      // queued, not yet drained
-    // #1125: a copy of the queued commands in drain order (scheduled tick, player, sequence), nothing drained - what a
-    // UI previews while paused (STAMPING above).
-    std::vector<Command> queued() const;
     // An identical command (header and payload) is queued for its scheduled tick (replay from a save:
     // the save's queue already holds commands the stream recorded when they were drained).
     bool is_queued(const Command& c) const;

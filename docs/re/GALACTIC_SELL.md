@@ -83,6 +83,4 @@ structure (0x2f5c80).
 **Port.** `GalacticSim::sell_offer` holds the rule and `GalacticPanelSnapshot::sales` carries the offers. The button is
 `GalacticHud::build_sell` / `sell_click` (galactic_sell.cpp).
 - [port] It is kept on the screen at the edges, so that it can be read there. The sale is the same (tier 1 holds).
-- [port] No tick runs while the session is paused, so the order waits for the resume. `game::paused_sales` shows its result
-  at once: unit, refund and population.
 - The type's own sale sound (+0x1480 SFXEvent_Sold_Tactical) is not played yet: a tier 1 gap, not a port choice.

@@ -158,22 +158,23 @@ public:
     void set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn);
 
     bool tick();
-    // #1915 (06): advances exactly one tick while paused (preserving paused_ == true afterward). False if not paused or replay.
+    // #1915 (06): advances exactly one tick while stopped() (it stays stopped). False otherwise and in a replay.
     bool single_step_tick();
     bool loop_iteration(uint32_t now_ms);
     commands::SubmitResult submit(commands::EventData ev);
     // Pause / resume (a command-stream entry; see game_session.cpp). True when the request was submitted.
     bool set_paused(bool pause);
-    commands::SubmitResult submit_pause(bool pause);
+    commands::SubmitResult submit_pause(bool pause, bool story = false);
     bool pause_for_story();
-    bool paused() const { return paused_; }
+    // The player's pause is in effect. A pause in a battle stops the ticks (stopped()); one on the campaign map raises the
+    // galaxy's pause counter, as retail does (0x31f870 [H]): the galaxy stands still, while orders, story events and
+    // scripts run on.
+    bool paused() const { return pause_.stopped || (pause_.galaxy && !in_battle()); }
+    bool stopped() const { return pause_.stopped; }
     bool replay_active() const { return replay_; }
     // Deterministic active mode instance id (changes on every galactic <-> battle transition and each new battle).
     uint64_t active_mode_instance() const;
-    // #1125: `player`'s orders in the command scheduler, not applied yet (drain order). While paused they wait for the
-    // first tick after unpause (no tick runs while paused); the HUD previews them (game::paused_production).
-    std::vector<commands::EventData> pending_orders(int32_t player) const;
-    bool pause_requested() const { return paused_ || pause_pending_; }
+    bool pause_requested() const { return pause_.stopped || pause_.pending || (pause_.galaxy_wanted && !in_battle()); }
     uint64_t pause_events() const { return pause_events_; }
 
     const SessionSpec& spec() const { return spec_; }
@@ -441,7 +442,14 @@ private:
     bool started_ = false;
     std::array<uint32_t, 2> attract_sides_{};  // attract demo: attacker / defender faction = player index (§6)
     bool replay_ = false, invaded_ = false;
-    bool paused_ = false, pause_pending_ = false;
+    bool pauses_galaxy() const { return spec_.kind == SessionKind::Campaign && galaxy() && !in_battle(); }
+    bool galaxy_held_by_other() const;  // the battle prompt or the linked banner holds the campaign's pause counter
+    void pause_galaxy(bool pause, bool story);
+    struct {
+        bool stopped = false, pending = false;  // no ticks; the request whose command has not run yet
+        bool galaxy = false;                    // the player holds one level of the galaxy's pause counter
+        bool galaxy_wanted = false;             // the last request; its command takes effect with the next tick
+    } pause_;
     uint64_t pause_events_ = 0;
     bool fleet_cohesion_ = false;       // [port] fleet cohesion preference of the local player
     bool fleet_cohesion_sent_ = false;  // a cohesion command is in flight (cleared when port_event applies it)
@@ -539,7 +547,7 @@ std::unique_ptr<GameSession> load_game(const GameData& data, jobs::JobSystem& js
 // the save descriptor's mods of a stack (GameData::mods).
 std::vector<sim::SaveMod> save_mods(const std::vector<vfs::ModDescriptor>& mods);
 // #1929: patch the presentation / build-tab / overlay fields of a "game" v5 chunk while preserving all sim fields.
-bool patch_game_chunk_v5_presentation(SaveFile& sf, const std::vector<uint8_t>* presentation,
+bool patch_game_chunk_presentation(SaveFile& sf, const std::vector<uint8_t>* presentation,
                                       std::optional<bool> build_tab_space, const std::vector<uint8_t>* overlay,
                                       std::string* err = nullptr);
 

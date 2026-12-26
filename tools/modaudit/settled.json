@@ -325,19 +325,6 @@
   {
    "family": "sweep",
    "kind": "lua",
-   "subject": "ModContentLoader.lua:153: bad argument ## to `lower' (string expected, got nil)",
-   "match": "contains",
-   "verdict": "port_bug",
-   "issue": 1855,
-   "evidence": "Object scripts run their top level before the session GlobalValue table is attached, so GlobalValue.Get(\"MOD_ID\") is nil (object_scripts.cpp ObjectScriptHost::load)",
-   "date": "2026-12-17",
-   "setups": [
-    "1125571106"
-   ]
-  },
-  {
-   "family": "sweep",
-   "kind": "lua",
    "subject": "SCRIPT ERROR: FindAllObjectsOfType -- unknown filter parameter #.",
    "match": "contains",
    "types": [

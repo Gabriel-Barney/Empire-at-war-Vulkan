@@ -56,7 +56,6 @@ bool capture_galactic_session_panels(const GameSession& session, const GalacticS
         ctx.linked_banner.up = true;
     }
     render::build_galactic_panel_snapshot(*g, ctx, out);
-    if (session.paused()) out.paused_orders = session.pending_orders(ctx.local_player);
     return true;
 }
 
