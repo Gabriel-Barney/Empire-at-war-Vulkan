@@ -125,7 +125,7 @@ struct GuiControl {
     bool visible = true, enabled = true;
     bool checked = false;              // check box / radio
     int32_t label_for = -1;            // static caption that shares a radio button hit target
-    std::u32string text;               // caption (resolved) / edit text
+    std::u32string text;               // caption (resolved) / edit text / custom image: the text in its lower right corner
     int32_t value = 0, range_min = 0, range_max = 100;  // slider / progress
     std::vector<std::u32string> items; // list / combo
     // Per-item colours (list / combo): item k with a colour has its TEXT drawn flat in that colour (both gradient ends,
@@ -159,9 +159,8 @@ struct GuiControl {
     std::string skin_id;               // [port] #1523: optional control id to inherit skin font/textures from (e.g. Display)
     std::string_view skin_control_id() const { return skin_id.empty() ? id() : std::string_view(skin_id); }
     // [port] QA U2: a static with fit_lines > 0 is never narrowed: word-wrapped to the control width in at most fit_lines
-    // lines (the last one cut with "..."), the block centred on the rectangle's height.
+    // lines (the last one cut with "..."), the block starting at the control's top edge (#1818).
     int32_t fit_lines = 0;
-    size_t fit_keep_tail = 0;          // [port] t47: code points at the end of the text the "..." may not hide (fit_text_lines)
     std::string image;                 // custom image texture ("" = none)
     std::vector<GuiMarker> markers;    // custom image: labels over the image (skirmish start numbers, legacy docs/re/UI.md 9.6.1)
     Rgba8 tint{255, 255, 255, 255};
@@ -283,9 +282,8 @@ std::u32string gui_unescape(std::u32string s);
 // see those. Any other text comes back unchanged.
 std::u32string gui_no_asset_name(std::u32string s);
 // QA U2: `text` wrapped to max_width_px in at most max_lines lines; when it does not fit, the last line ends in "...".
-// t47: the last keep_tail code points (a " x12" count) are never cut: the last line then ends in "..." plus those.
 std::vector<std::u32string> fit_text_lines(FontCache& fonts, int32_t font, std::u32string_view text, float max_width_px,
-                                           int32_t max_lines, size_t keep_tail = 0);
+                                           int32_t max_lines);
 // QA D4 / U3: a 1024 x 768 Frame_Background (loadmenuback, battle_summary, victory, ...) is full-screen art, not a
 // dialog-sized panel. Its painted panels line up with the GUIDialogs.rc controls only when it is drawn 1:1 over the centred
 // 1024 x 768 base area (IDC_PLANET_OVERLAY, x 442..924 of the 975-wide dialog = x 466..948 of the art, whose right panel

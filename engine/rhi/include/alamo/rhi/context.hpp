@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "alamo/rhi/device_loss.hpp"
+#include "alamo/rhi/format.hpp"
 #include "alamo/rhi/loader.hpp"
 #include "alamo/rhi/loss_report.hpp"
 #include "alamo/rhi/vk.hpp"
@@ -45,6 +46,8 @@ struct ContextDesc {
     // (fp16 / int8 / dot product / wave matrix), and VK_EXT_mutable_descriptor_type for Intel's XeSS (render/src/xess.cpp).
     // Rendering itself never relies on them. DeviceCaps::upscaler_features.
     bool upscaler_features = false;
+    // Instance and device extensions to treat as not offered, by name: the tests of what runs without an optional one.
+    std::span<const char* const> hidden_extensions = {};
 };
 
 struct Queue {
@@ -102,7 +105,20 @@ struct DeviceCaps {
     bool full_screen_exclusive = false;  // [port] VK_EXT_full_screen_exclusive enabled (presentation contexts that offer it)
     bool present_id2 = false;            // [port] VK_KHR_present_id2 enabled (presentation, validation off)
     bool present_wait2 = false;          // [port] VK_KHR_present_wait2 enabled (presentation, validation off)
+    // [port] docs/DECISIONS.md "Optional Vulkan extensions fall back":
+    bool memory_budget = false;           // VK_EXT_memory_budget enabled (Context::memory_budget)
+    bool swapchain_maintenance1 = false;  // presents signal fences (Swapchain): VK_EXT_swapchain_maintenance1 enabled, or
+                                          // with validation off its promoted VK_KHR_ name (presentation)
+    DepthBiasUnit depth_bias_unit;        // for cmd_set_d3d9_depth_bias; the default without VK_EXT_depth_bias_control
     uint8_t pipeline_cache_uuid[VK_UUID_SIZE] = {};
+};
+
+// One memory heap as the driver reports it now (VK_EXT_memory_budget).
+struct HeapBudget {
+    uint64_t size = 0;
+    uint64_t usage = 0;   // by this process
+    uint64_t budget = 0;  // usage above it risks failed allocations and slow memory; other programs change it
+    bool device_local = false;
 };
 
 // What a Context saw over its life, complete once shutdown() has run: the validation layer reports objects nobody
@@ -135,6 +151,8 @@ public:
     VkDevice device() const { return device_; }
     const DeviceCaps& caps() const { return caps_; }
     const VkPhysicalDeviceMemoryProperties& memory_properties() const { return mem_props_; }
+    // Asks the driver; one entry per heap of memory_properties(). Empty without DeviceCaps::memory_budget.
+    std::vector<HeapBudget> memory_budget() const;
 
     const Queue& graphics() const { return queues_[0]; }
     const Queue& transfer() const { return queues_[slot_transfer_]; }

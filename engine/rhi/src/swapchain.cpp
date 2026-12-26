@@ -74,27 +74,62 @@ bool Swapchain::init(Context& ctx, const SwapchainDesc& desc) {
 }
 
 // Views can go once the device is idle (only GPU work reads them). The render-finished semaphores
-// cannot: vkDeviceWaitIdle does not cover the presentation engine's wait on them, and without
-// VK_EXT_swapchain_maintenance1 (present fences; not used here) there is no direct signal for it.
-// They are retired instead and destroyed once every image of the next swapchain has been acquired
-// (image_count() successful acquires), by which point the presents of the old swapchain have been
-// consumed. Swapchain::shutdown destroys whatever is still retired after a device wait.
+// cannot: vkDeviceWaitIdle does not cover the presentation engine's wait on them. The present fences do
+// ([port] presents_finished; docs/DECISIONS.md "Optional Vulkan extensions fall back"). Without them the semaphores are retired and destroyed once every image of the next
+// swapchain has been acquired (image_count() successful acquires), by which point the presents of the old
+// swapchain have been consumed. Swapchain::shutdown destroys whatever is still retired after a device wait.
 void Swapchain::destroy_images() {
     const DeviceFns& fn = ctx_->vkd();
     for (VkImageView v : views_) fn.vkDestroyImageView(ctx_->device(), v, nullptr);
-    // Bound the backlog when recreates repeat without acquires (e.g. a drag-resize storm): the
-    // oldest retirees are several swapchains old by then.
-    if (retired_semaphores_.size() > 32) destroy_retired();
-    retired_semaphores_.insert(retired_semaphores_.end(), render_finished_.begin(), render_finished_.end());
+    if (presents_finished()) {
+        for (VkSemaphore s : render_finished_) fn.vkDestroySemaphore(ctx_->device(), s, nullptr);
+        for (VkFence f : present_fences_) fn.vkDestroyFence(ctx_->device(), f, nullptr);
+    } else {
+        // Bound the backlog when recreates repeat without acquires (e.g. a drag-resize storm): the
+        // oldest retirees are several swapchains old by then.
+        if (retired_semaphores_.size() > 32) destroy_retired();
+        retired_semaphores_.insert(retired_semaphores_.end(), render_finished_.begin(), render_finished_.end());
+        retired_fences_.insert(retired_fences_.end(), present_fences_.begin(), present_fences_.end());
+    }
     views_.clear();
     render_finished_.clear();
+    present_fences_.clear();
     images_.clear();
 }
 
 void Swapchain::destroy_retired() {
     for (VkSemaphore s : retired_semaphores_) ctx_->vkd().vkDestroySemaphore(ctx_->device(), s, nullptr);
+    for (VkFence f : retired_fences_) ctx_->vkd().vkDestroyFence(ctx_->device(), f, nullptr);
     retired_semaphores_.clear();
+    retired_fences_.clear();
     retire_acquires_left_ = 0;
+}
+
+VkFence Swapchain::take_present_fence() {
+    const DeviceFns& fn = ctx_->vkd();
+    VkDevice dev = ctx_->device();
+    // Fences of one swapchain signal in present order, so only the oldest can be free. Polled, never waited for.
+    if (!present_fences_.empty() &&
+        ctx_->device_loss().note(fn.vkWaitForFences(dev, 1, &present_fences_.front(), VK_TRUE, 0), "vkWaitForFences") == VK_SUCCESS &&
+        vk_check(fn.vkResetFences(dev, 1, &present_fences_.front()), "vkResetFences")) {
+        const VkFence f = present_fences_.front();
+        present_fences_.erase(present_fences_.begin());
+        return f;
+    }
+    auto ci = vk_struct<VkFenceCreateInfo>(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
+    VkFence f = VK_NULL_HANDLE;
+    return vk_check(fn.vkCreateFence(dev, &ci, nullptr, &f), "present fence") ? f : VK_NULL_HANDLE;
+}
+
+bool Swapchain::presents_finished() {
+    if (!ctx_->caps().swapchain_maintenance1) return false;
+    if (present_fences_.empty()) return true;
+    constexpr uint64_t kTimeoutNs = 1'000'000'000;  // far beyond a few refreshes; retiring stays correct after it
+    const VkResult r = ctx_->device_loss().guard_wait("vkWaitForFences", kTimeoutNs, [&](uint64_t ns) {
+        return ctx_->vkd().vkWaitForFences(ctx_->device(), static_cast<uint32_t>(present_fences_.size()), present_fences_.data(), VK_TRUE, ns);
+    });
+    if (r == VK_TIMEOUT) log::warnf("rhi", "presents of the replaced swapchain did not finish in time; its semaphores are retired");
+    return r == VK_SUCCESS;
 }
 
 void Swapchain::shutdown() {
@@ -377,13 +412,30 @@ SwapchainStatus Swapchain::present(uint32_t image_index, uint64_t* out_present_i
         pid_info.pPresentIds = &pid;
         pi.pNext = &pid_info;
     }
+    VkFence fence = VK_NULL_HANDLE;
+    auto fence_info = vk_struct<VkSwapchainPresentFenceInfoEXT>(VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT);
+    if (ctx_->caps().swapchain_maintenance1) {
+        fence = take_present_fence();
+        if (!fence) return ctx_->device_lost() ? SwapchainStatus::DeviceLost : SwapchainStatus::Error;
+        fence_info.swapchainCount = 1;
+        fence_info.pFences = &fence;
+        fence_info.pNext = pi.pNext;
+        pi.pNext = &fence_info;
+    }
     DeviceLoss& loss = ctx_->device_loss();
-    VkResult r;
+    VkResult r = VK_ERROR_DEVICE_LOST;
     {
         const Queue& q = ctx_->graphics();
         std::lock_guard<std::mutex> lock(*q.mutex);
-        if (loss.fails(DeviceOp::Present, "vkQueuePresentKHR")) return SwapchainStatus::DeviceLost;
-        r = loss.note(ctx_->vkd().vkQueuePresentKHR(q.handle, &pi), "vkQueuePresentKHR");
+        if (!loss.fails(DeviceOp::Present, "vkQueuePresentKHR"))
+            r = loss.note(ctx_->vkd().vkQueuePresentKHR(q.handle, &pi), "vkQueuePresentKHR");
+    }
+    if (fence) {
+        // These errors still queue the present, so the fence signals. After any other nothing will signal it.
+        const bool queued = r >= 0 || r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR ||
+                            r == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT;
+        if (queued) present_fences_.push_back(fence);
+        else ctx_->vkd().vkDestroyFence(ctx_->device(), fence, nullptr);
     }
     switch (r) {
         case VK_SUCCESS:

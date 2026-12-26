@@ -7,6 +7,7 @@
 //                          validation layer it is required, and any validation message fails the run.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +39,9 @@
 #include "tri_ps.h"
 #include "tri_vs.h"
 #endif
+
+// <windows.h> has a CopyImage of its own, so only what the tests need of it.
+extern "C" __declspec(dllimport) int __stdcall SetWindowPos(void* hwnd, void* after, int x, int y, int cx, int cy, unsigned flags);
 
 using namespace alamo;
 using namespace alamo::rhi;
@@ -125,6 +129,54 @@ void test_formats() {
     CHECK(depth_bias_from_d3d9(1.0f / 65536.0f, 0, Format::D16).constant_factor == 1.0f);
     CHECK(depth_bias_from_d3d9(1.0f / 16777216.0f, 0, Format::D32F).constant_factor == 1.0f);
     CHECK(depth_bias_from_d3d9(0, 0, Format::D32FS8).constant_factor == 0.0f);
+}
+
+// VK_EXT_depth_bias_control: which unit a device's features give, and what is recorded with and without the command.
+void test_depth_bias_unit() {
+    VkPhysicalDeviceDepthBiasControlFeaturesEXT f{};
+    f.floatRepresentation = f.leastRepresentableValueForceUnormRepresentation = f.depthBiasExact = VK_TRUE;
+    CHECK(pick_depth_bias_unit(f).representation == VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORMAT_EXT);
+    CHECK(!pick_depth_bias_unit(f).exact);  // depthBiasControl itself is off
+    f.depthBiasControl = VK_TRUE;
+    const DepthBiasUnit as_float = pick_depth_bias_unit(f);
+    CHECK(as_float.representation == VK_DEPTH_BIAS_REPRESENTATION_FLOAT_EXT && as_float.exact);
+    f.floatRepresentation = f.depthBiasExact = VK_FALSE;
+    const DepthBiasUnit as_unorm = pick_depth_bias_unit(f);
+    CHECK(as_unorm.representation == VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORCE_UNORM_EXT && !as_unorm.exact);
+    f.leastRepresentableValueForceUnormRepresentation = VK_FALSE;
+    CHECK(pick_depth_bias_unit(f).representation == VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORMAT_EXT);
+
+    for (const Format format : {Format::D16, Format::D24S8, Format::D32FS8})
+        CHECK(depth_bias_from_d3d9(-0.0001f, 1.5f, format, as_float).constant_factor == -0.0001f);
+    CHECK(depth_bias_from_d3d9(-0.0001f, 1.5f, Format::D32FS8, as_unorm).constant_factor == -0.0001f * 16777216.0f);
+
+    struct Recorded {
+        int plain = 0, extended = 0;
+        float constant = 0, slope = 0;
+        DepthBiasUnit unit;
+    };
+    static Recorded rec;
+    DeviceFns fn;
+    fn.vkCmdSetDepthBias = [](VkCommandBuffer, float constant, float, float slope) {
+        ++rec.plain;
+        rec.constant = constant;
+        rec.slope = slope;
+    };
+    rec = {};
+    cmd_set_d3d9_depth_bias(fn, VK_NULL_HANDLE, 0.5f, 2.0f, Format::D16, as_float);  // the plain command has no such unit
+    CHECK(rec.plain == 1 && rec.constant == 32768.0f && rec.slope == 2.0f);
+    fn.vkCmdSetDepthBias2EXT = [](VkCommandBuffer, const VkDepthBiasInfoEXT* info) {
+        ++rec.extended;
+        rec.constant = info->depthBiasConstantFactor;
+        rec.slope = info->depthBiasSlopeFactor;
+        const auto* unit = static_cast<const VkDepthBiasRepresentationInfoEXT*>(info->pNext);
+        CHECK(unit && unit->sType == VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT);
+        if (unit) rec.unit = {unit->depthBiasRepresentation, unit->depthBiasExact == VK_TRUE};
+    };
+    rec = {};
+    cmd_set_d3d9_depth_bias(fn, VK_NULL_HANDLE, 0.5f, 2.0f, Format::D16, as_float);
+    CHECK(rec.plain == 0 && rec.extended == 1 && rec.constant == 0.5f && rec.slope == 2.0f);
+    CHECK(rec.unit.representation == VK_DEPTH_BIAS_REPRESENTATION_FLOAT_EXT && rec.unit.exact);
 }
 
 void test_ring() {
@@ -522,6 +574,7 @@ int run_cpu() {
     test_window_activation();
     test_window_text();
     test_formats();
+    test_depth_bias_unit();
     test_ring();
     test_sampler_keys();
     test_queue_selection();
@@ -553,6 +606,15 @@ struct Rgba {
 bool close_to(Rgba p, Rgba q) {
     auto d = [](uint8_t x, uint8_t y) { return x > y ? x - y : y - x; };
     return d(p.r, q.r) <= 2 && d(p.g, q.g) <= 2 && d(p.b, q.b) <= 2 && d(p.a, q.a) <= 2;
+}
+
+// Whether the driver lists a device extension, whatever the Context made of it.
+bool driver_offers(const Context& ctx, const char* name) {
+    uint32_t n = 0;
+    ctx.vki().vkEnumerateDeviceExtensionProperties(ctx.physical_device(), nullptr, &n, nullptr);
+    std::vector<VkExtensionProperties> list(n);
+    ctx.vki().vkEnumerateDeviceExtensionProperties(ctx.physical_device(), nullptr, &n, list.data());
+    return std::any_of(list.begin(), list.end(), [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
 }
 
 struct Gpu {
@@ -2045,6 +2107,79 @@ void test_stencil(Gpu& g) {
     rt.shutdown();
 }
 
+// The depth offset a D3D9 bias really gives on D32F, at a far and a near depth. With a constant and exact unit of
+// VK_EXT_depth_bias_control it is the D3D9 value at both; the plain command gives it only from depth 0.5 on, and an
+// eighth of it at 0.1.
+void test_depth_bias_offset(Gpu& g) {
+    RenderTarget rt;
+    RenderTargetDesc d;
+    d.color = Format::Undefined;
+    d.depth = Format::D32F;
+    d.width = d.height = kSize;
+    CHECK(rt.init(g.alloc, d, {kSize, kSize}));
+    GraphicsPipelineDesc pd;
+    pd.vs_spirv = g.tri_vs;
+    pd.vs_entry = "tri_vs";
+    pd.raster.cull = VK_CULL_MODE_NONE;
+    pd.raster.depth_bias = true;
+    pd.depth.depth_test = pd.depth.depth_write = true;
+    pd.depth.depth_op = VK_COMPARE_OP_ALWAYS;
+    pd.depth_format = to_vk(Format::D32F);
+    pd.layout = g.layout;
+    const VkPipeline pipe = g.cache.create_graphics(pd);
+    Buffer rb;
+    CHECK(g.alloc.create_buffer(kSize * kSize * sizeof(float), VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback, rb));
+    CHECK(pipe != VK_NULL_HANDLE);
+    const DeviceFns& fn = g.ctx.vkd();
+    constexpr float kBias = 0.001f;
+    const auto offset_at = [&](const DeviceFns& bias_fn, DepthBiasUnit unit, float depth) {
+        CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+            rt.begin_rendering(fn, cmd, LoadOp::Clear);
+            const VkViewport vp{0, 0, static_cast<float>(kSize), static_cast<float>(kSize), depth, depth};
+            fn.vkCmdSetViewport(cmd, 0, 1, &vp);
+            cmd_set_d3d9_depth_bias(bias_fn, cmd, kBias, 0.0f, Format::D32F, unit);
+            fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            fn.vkCmdDraw(cmd, 3, 1, 0, 0);
+            rt.end_rendering(fn, cmd);
+            rt.transition_depth(fn, cmd, ImageState::TransferSrc);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+            copy.imageExtent = {kSize, kSize, 1};
+            fn.vkCmdCopyImageToBuffer(cmd, rt.depth().handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.handle, 1, &copy);
+            const VkMemoryBarrier2 mb = memory_barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                       VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+            cmd_barrier(fn, cmd, {}, {}, std::span<const VkMemoryBarrier2>(&mb, 1));
+        }));
+        g.alloc.invalidate(rb.alloc);
+        return static_cast<const float*>(rb.mapped())[32 * kSize + 32] - depth;
+    };
+    const auto is = [](float offset, float expected) { return std::fabs(offset - expected) < 1e-6f; };
+    if (pipe) {
+        DeviceFns plain = fn;
+        plain.vkCmdSetDepthBias2EXT = nullptr;
+        const float far_plain = offset_at(plain, {}, 0.9f), near_plain = offset_at(plain, {}, 0.1f);
+        CHECK(is(far_plain, kBias) && is(near_plain, kBias / 8.0f));
+        const DeviceCaps& caps = g.ctx.caps();
+        CHECK((fn.vkCmdSetDepthBias2EXT != nullptr) == driver_offers(g.ctx, VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME));
+        std::printf("  depth bias %.6f: plain command %.6f at 0.9, %.6f at 0.1", static_cast<double>(kBias),
+                    static_cast<double>(far_plain), static_cast<double>(near_plain));
+        if (fn.vkCmdSetDepthBias2EXT) {
+            const float far_unit = offset_at(fn, caps.depth_bias_unit, 0.9f), near_unit = offset_at(fn, caps.depth_bias_unit, 0.1f);
+            std::printf("; VK_EXT_depth_bias_control (representation %d, exact %d) %.6f, %.6f\n",
+                        static_cast<int>(caps.depth_bias_unit.representation), caps.depth_bias_unit.exact,
+                        static_cast<double>(far_unit), static_cast<double>(near_unit));
+            const bool constant = caps.depth_bias_unit.representation != VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORMAT_EXT;
+            if (constant && caps.depth_bias_unit.exact) CHECK(is(far_unit, kBias) && is(near_unit, kBias));
+        } else {
+            std::printf("; VK_EXT_depth_bias_control not offered\n");
+        }
+    }
+    g.ctx.wait_idle();
+    if (pipe) fn.vkDestroyPipeline(g.ctx.device(), pipe, nullptr);
+    g.alloc.destroy(rb);
+    rt.shutdown();
+}
+
 void test_timer(Gpu& g) {
     GpuTimer timer;
     if (!timer.init(g.ctx, 2)) {
@@ -2885,6 +3020,151 @@ void test_exclusive_swapchain(bool strict) {
     CHECK(!strict || report.clean());
 }
 
+struct FrameResult {
+    bool begun = false, submitted = false;
+    SwapchainStatus acquired = SwapchainStatus::Ok, presented = SwapchainStatus::Ok;
+};
+
+// Acquires an image, moves it to PRESENT_SRC and presents it.
+FrameResult present_frame(Context& ctx, FrameRing& ring, Swapchain& sc) {
+    FrameResult r;
+    Frame* f = ring.begin_frame();
+    r.begun = f != nullptr;
+    if (!f) return r;
+    uint32_t image = 0;
+    r.acquired = sc.acquire(f->acquire_semaphore(), image);
+    if (swapchain_failed(r.acquired)) return r;
+    cmd_barrier(ctx.vkd(), f->cmd(), transition(sc.image(image), ImageState::Undefined, ImageState::Present));
+    const VkSemaphoreSubmitInfo wait = semaphore_info(f->acquire_semaphore(), 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+    const VkSemaphoreSubmitInfo signal = semaphore_info(sc.render_finished(image), 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+    FrameSubmit fs;
+    fs.waits = {&wait, 1};
+    fs.signals = {&signal, 1};
+    r.submitted = ring.end_frame(*f, fs);
+    if (r.submitted) r.presented = sc.present(image);
+    return r;
+}
+
+// #1945 the swapchain replaced over and over (new size, vsync, exclusive full screen) with presents still in flight. With
+// present fences nothing is left to retire; without them the semaphores are retired until every new image was acquired.
+void test_swapchain_replacement(bool strict) {
+    static constexpr const char* kMaintenance[] = {VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME};
+    struct Run {
+        bool validate, hide;
+    };
+    bool presented = false;
+    for (const Run run : {Run{true, false}, Run{true, true}, Run{false, false}, Run{false, true}}) {
+        Window w;
+        WindowDesc wd;
+        wd.visible = false;
+        wd.width = 320;
+        wd.height = 200;
+        Context ctx;
+        ContextDesc cd;
+        cd.app_name = "alamo_rhi_tests_replace";
+        cd.presentation = true;
+        cd.validation = !run.validate ? Validation::Off : strict ? Validation::Required : Validation::IfAvailable;
+        if (run.hide) cd.hidden_extensions = kMaintenance;
+        const bool started = w.create(wd) && ctx.init(cd);
+        if (!started && !presented) {
+            std::printf("  swapchain replacement: SKIP (no window or presentation device)\n");
+            return;
+        }
+        CHECK(started);  // the first run did, and hiding an optional extension must not stop a later one
+        if (!started) return;
+        presented = true;
+        const bool fences = ctx.caps().swapchain_maintenance1;
+        CHECK(fences == (!run.hide && (driver_offers(ctx, kMaintenance[0]) ||
+                                       (!ctx.validation_enabled() && driver_offers(ctx, kMaintenance[1])))));
+        double recreate_ms = 0;
+        constexpr int kReplacements = 12;  // every combination of the choices below
+        {
+            Allocator alloc;
+            CHECK(alloc.init(ctx));
+            Swapchain sc;
+            SwapchainDesc sd;
+            sd.hinstance = w.native_instance();
+            sd.hwnd = w.native_handle();
+            sd.width = wd.width;
+            sd.height = wd.height;
+            CHECK(sc.init(ctx, sd));
+            FrameRing ring;
+            CHECK(ring.init(ctx, alloc, {}));
+            for (int i = 0; i < kReplacements; ++i) {
+                // Every fourth swapchain is replaced before it presented anything.
+                for (uint32_t k = 0; i % 4 != 3 && k < sc.image_count() + 2; ++k) {
+                    const FrameResult r = present_frame(ctx, ring, sc);
+                    CHECK(r.submitted && !swapchain_failed(r.presented));
+                }
+                CHECK(ring.wait_idle());
+                SetWindowPos(w.native_handle(), nullptr, 0, 0, 300 + 10 * (i % 7), 200 + 10 * (i % 5),
+                             0x0002 | 0x0004 | 0x0010);  // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+                w.pump();
+                sc.set_present_mode(i % 2 ? PresentMode::Fifo : PresentMode::Immediate);
+                sc.set_exclusive_fullscreen(i % 3 == 0);
+                const auto t0 = std::chrono::steady_clock::now();
+                CHECK(sc.recreate(w.width(), w.height()) && sc.valid());
+                recreate_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                CHECK(sc.extent().width == w.width() && sc.extent().height == w.height());
+                CHECK((sc.retired_semaphores() == 0) == fences);
+            }
+            for (uint32_t k = 0; k < 2 * sc.image_count(); ++k) CHECK(present_frame(ctx, ring, sc).submitted);
+            CHECK(sc.retired_semaphores() == 0);
+            ring.shutdown();
+            sc.shutdown();
+            alloc.shutdown();
+        }
+        std::printf("  swapchain replacement: validation %s, %s, %.2f ms each\n", ctx.validation_enabled() ? "on" : "off",
+                    !fences ? "retired semaphores" : ctx.device_extension_enabled(kMaintenance[0]) ? "present fences (EXT)" : "present fences (KHR)",
+                    recreate_ms / kReplacements);
+        const ShutdownReport report = report_shutdown(ctx);
+        w.destroy();
+        CHECK(report.errors == 0 && report.leaked_allocations == 0);
+        CHECK(!strict || report.clean());
+    }
+}
+
+// VK_EXT_memory_budget: one entry per heap and a start-up log line with it; without it the device still starts, allocates
+// and says there is no budget.
+void test_memory_budget(bool strict) {
+    static constexpr const char* kBudget[] = {VK_EXT_MEMORY_BUDGET_EXTENSION_NAME};
+    for (const bool hide : {false, true}) {
+        Context ctx;
+        ContextDesc cd;
+        cd.app_name = "alamo_rhi_tests_budget";
+        cd.validation = strict ? Validation::Required : Validation::IfAvailable;
+        if (hide) cd.hidden_extensions = kBudget;
+        std::string line;
+        log::set_sink([&line](log::Level, std::string_view, std::string_view message) {
+            if (message.starts_with("video memory:")) line = message;
+        });
+        const bool started = ctx.init(cd);
+        log::set_sink(nullptr);
+        CHECK(started);
+        if (!started) return;
+        std::printf("  %s\n", line.c_str());
+        CHECK(ctx.caps().memory_budget == (!hide && driver_offers(ctx, kBudget[0])));
+        CHECK((line.find("no budget") == line.npos) == ctx.caps().memory_budget && !line.empty());
+        Allocator alloc;
+        CHECK(alloc.init(ctx));
+        Buffer b;
+        CHECK(alloc.create_buffer(64u << 20, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::GpuOnly, b));
+        const std::vector<HeapBudget> heaps = ctx.memory_budget();
+        CHECK(heaps.size() == (ctx.caps().memory_budget ? ctx.memory_properties().memoryHeapCount : 0u));
+        uint64_t used = 0;
+        for (const HeapBudget& h : heaps) {
+            CHECK(h.size > 0 && h.budget > 0);
+            used += h.usage;
+        }
+        CHECK(heaps.empty() || used >= (64u << 20));
+        alloc.destroy(b);
+        alloc.shutdown();
+        const ShutdownReport report = report_shutdown(ctx);
+        CHECK(report.errors == 0 && report.leaked_allocations == 0);
+        CHECK(!strict || report.clean());
+    }
+}
+
 // #1961 device loss injected into the submit, the acquire, the present, a frame-ring wait and an upload: each reports
 // DeviceLost, the flag sticks, nothing reaches the queue afterwards, waits return, and everything still shuts down clean.
 void test_device_loss(bool strict) {
@@ -2927,30 +3207,9 @@ void test_device_loss(bool strict) {
             CHECK(ring.init(ctx, alloc, rd));
             Uploader up;
             CHECK(up.init(ctx, alloc));
-            struct Result {
-                bool begun = false, submitted = false;
-                SwapchainStatus acquired = SwapchainStatus::Ok, presented = SwapchainStatus::Ok;
-            };
-            const auto frame = [&] {
-                Result r;
-                Frame* f = ring.begin_frame();
-                r.begun = f != nullptr;
-                if (!f) return r;
-                uint32_t image = 0;
-                r.acquired = sc.acquire(f->acquire_semaphore(), image);
-                if (swapchain_failed(r.acquired)) return r;
-                cmd_barrier(ctx.vkd(), f->cmd(), transition(sc.image(image), ImageState::Undefined, ImageState::Present));
-                const VkSemaphoreSubmitInfo wait = semaphore_info(f->acquire_semaphore(), 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-                const VkSemaphoreSubmitInfo signal = semaphore_info(sc.render_finished(image), 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-                FrameSubmit fs;
-                fs.waits = {&wait, 1};
-                fs.signals = {&signal, 1};
-                r.submitted = ring.end_frame(*f, fs);
-                if (r.submitted) r.presented = sc.present(image);
-                return r;
-            };
+            const auto frame = [&] { return present_frame(ctx, ring, sc); };
             for (int i = 0; i < 3; ++i) {
-                const Result r = frame();
+                const FrameResult r = frame();
                 CHECK(r.begun && r.submitted && !swapchain_failed(r.acquired) && !swapchain_failed(r.presented));
             }
             std::printf("  (a device lost message is expected next)\n");
@@ -2963,7 +3222,7 @@ void test_device_loss(bool strict) {
                 alloc.destroy(b);
             } else {
                 ctx.device_loss().inject_for_testing(at.op);
-                const Result r = frame();
+                const FrameResult r = frame();
                 CHECK(r.begun == (at.op != DeviceOp::Wait));
                 CHECK((r.acquired == SwapchainStatus::DeviceLost) == (at.op == DeviceOp::Acquire));
                 CHECK(r.submitted == (at.op == DeviceOp::Present));
@@ -3150,6 +3409,7 @@ int run_gpu() {
         test_resolve_at_end(g);
         test_half_targets(g);
         test_stencil(g);
+        test_depth_bias_offset(g);
         test_timer(g);
         test_breadcrumbs(g, true);
         test_breadcrumbs(g, false);
@@ -3196,6 +3456,8 @@ int run_gpu() {
     test_leak_gate(strict);
     test_device_loss(strict);
     test_exclusive_swapchain(strict);
+    test_swapchain_replacement(strict);
+    test_memory_budget(strict);
 
     if (g_fail) {
         std::printf("alamo_rhi_tests gpu: %d failure(s)\n", g_fail);

@@ -1784,11 +1784,6 @@ void test_load_screen() {
               static_cast<float>(env.fonts.measure(f, two[1])) <= w);
         const std::vector<std::u32string> fits = fit_text_lines(env.fonts, f, U"TIE x7", 1000.0f, 2);
         CHECK(fits.size() == 1 && fits[0] == U"TIE x7");
-        // t47: the count survives the cut; the name gives way.
-        const std::vector<std::u32string> tail = fit_text_lines(env.fonts, f, name, w, 2, 4);
-        CHECK(tail.size() == 2 && tail[0] == U"Skipray Blastboat" && tail[1].ends_with(U"... x12") && tail[1].size() > 7 &&
-              static_cast<float>(env.fonts.measure(f, tail[1])) <= w);
-        CHECK(fit_text_lines(env.fonts, f, U"TIE x7", 1000.0f, 2, 3)[0] == U"TIE x7");
         GuiImage art;
         art.valid = true;
         art.size = {1024.0f, 768.0f};

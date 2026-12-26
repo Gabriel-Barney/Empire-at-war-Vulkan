@@ -145,10 +145,11 @@ float TacticalCameraController::auto_pitch_360(float d) const {
     return p_ov1 + (p_ov2 - p_ov1) * u;
 }
 
-float TacticalCameraController::fov_360(float d) const {
+// The overview curve belongs to the data FOV. Applying it to a wider player override
+// would narrow the view and reverse the apparent zoom on the way out (#1817).
+float TacticalCameraController::data_fov_360(float d) const {
     const float frac = normal_fraction_from_distance(d);
-    const float f_norm = fov_override_ > 0.0f ? fov_override_
-                                              : (c_.fov_max > c_.fov_min ? c_.fov_min + (c_.fov_max - c_.fov_min) * frac : c_.fov_default);
+    const float f_norm = c_.fov_max > c_.fov_min ? c_.fov_min + (c_.fov_max - c_.fov_min) * frac : c_.fov_default;
     const float d_norm = std::max(c_.distance_max, strategic_distance_min());
     if (d <= d_norm || max_overview_level() <= 0) return f_norm;
     const float d_ov1 = std::max(c_.overview_distance, d_norm);
@@ -573,7 +574,7 @@ void TacticalCameraController::update_360(const InputState& in, const Bindings& 
     }
     scroll_smooth(tx, ty, dt, s_, scroll_vx_, scroll_vy_);
     if (scroll_vx_ != 0.0f || scroll_vy_ != 0.0f) {
-        const float k = 3e-4f * dist_.value * dt;
+        const float k = scroll_scale() * dt;
         pan_360(scroll_vx_ * k, -scroll_vy_ * k);
     }
 
