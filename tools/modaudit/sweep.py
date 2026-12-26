@@ -314,6 +314,10 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
         figures["scripts"] = script_figures
     if story_figures:
         figures["story"] = story_figures
+    plain = [t["type"] for doc in sweeps.docs for t in doc.get("types", []) if t.get("plain_target") and not t.get("failed")]
+    if plain:  # passed only after the plain target: a weapon their own type cannot take, or one that rarely bears
+        figures["plain_target"] = plain
+        summary += f"; {len(plain)} type(s) passed only against a plain target"
     return dict(family, summary=summary, figures=figures, findings=findings)
 
 
@@ -419,6 +423,9 @@ def selftest(exe: str | None, out: str | None) -> int:
     assert fam["figures"] == {"types": 4, "failed": 3, "invariants": dict(
         {k: 0 for k, _, _ in INVARIANTS}, crash=1, fired=1, damage=1, stuck=1)}, fam["figures"]
     assert "4 types, 3 with failed invariants: 1 process ended, 1 weapon never fired, 1 no damage dealt, 1 stuck" in fam["summary"]
+    plain = sweep_family(report, Sweeps([{"schema": SWEEP_SCHEMA, "kind": "space", "types": [
+        {"type": "Ghost", "failed": [], "plain_target": "Target"}, {"type": "Good", "failed": [], "plain_target": ""}]}], "canned"))
+    assert plain["figures"]["plain_target"] == ["Ghost"] and "1 type(s) passed only against a plain target" in plain["summary"], plain
     none = sweep_family(report, Sweeps())
     assert not none["measured"] and not none["findings"] and "no sweep document" in none["summary"], none
     # #1858: one finding per distinct script error, whatever script, stage or sweep raised it
@@ -491,7 +498,7 @@ def selftest(exe: str | None, out: str | None) -> int:
         turbo = next(x for x in got["findings"] if x["name"] == "SWP_Misread_Turbo_Corvette")
         assert turbo["failed"] == ["ability_effect:TURBO/SPEED", "ability_duration:TURBO"], turbo
         assert "SPEED (measured 1.5, data 0.75)" in turbo["text"] and "TURBO (measured 59, data 30)" in turbo["text"], turbo
-        assert got["figures"]["types"] == 12, got
+        assert got["figures"]["types"] == 15, got
         # #1865: the killed first run wrote no run coverage; its resume wrote what it ran (SWP_Dud_Frigate, after the crash)
         assert not os.path.exists(coverage_path(path, 0)), path
         resumed = load_coverage(coverage_path(path, 1))

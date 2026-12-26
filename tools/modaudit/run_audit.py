@@ -371,6 +371,8 @@ def load_settled(path: str) -> list[dict]:
             raise ValueError(f"{where}: a port_bug entry, and only one, names its issue number")
         if e.get("match", "exact") not in ("exact", "contains"):
             raise ValueError(f'{where}: match {e["match"]} is not exact or contains')
+        if not isinstance(e.get("types", []), list):
+            raise ValueError(f"{where}: types is not a list")
     return doc.get("entries", [])
 
 
@@ -391,10 +393,13 @@ def finding_subject(family: str, x: dict) -> str:
 
 
 def settles(e: dict, family: str, x: dict, setup: str | None) -> bool:
-    """A mod_side verdict is about the mods it was reached on: it settles findings of its own setups only."""
+    """A mod_side verdict is about the mods it was reached on: it settles findings of its own setups only. An entry with
+    `types` settles a finding only when it names no other type (an error text many scripts can raise)."""
     if e["family"] != family or e.get("kind", x["kind"]) != x["kind"]:
         return False
     if e["verdict"] == "mod_side" and setup not in e.get("setups", []):
+        return False
+    if "types" in e and not set(x.get("subjects") or [x.get("name", "")]) <= set(e["types"]):
         return False
     subject = finding_subject(family, x)
     if e.get("match") == "contains":
@@ -809,6 +814,17 @@ def selftest_settled() -> None:
     assert "## Settled" in md and "**mod_side** `A.LUA(4)`" in md and "## Stale ledger entries" in md, md
     other = build_audit(report, "other", ctx, setup="2")
     assert other["stale_verdicts"] == [] and other["settled_count"] == 0, other  # another setup: neither stale nor mod_side
+    # The checked-in ledger on a unit sweep's script errors, as the audit groups them: #2014's entries settle them for
+    # their own type, and leave the same text ranked once another type raises it too.
+    raised = ["GenericGameObject: SCRIPT ERROR: FindAllObjectsOfType -- unknown filter parameter #.",
+              "GenericGameObject: thread error: thread # (main): ...\\ability-ceasefire\\Ability_Ceasefire.lua:67: "
+              "bad argument ## to `ipairs' (table expected, got nil)"]
+    for types, ranked, settled in ((["Vermel_Ascian"], 0, 2), (["Vermel_Ascian", "Other"], 2, 0)):
+        doc = {"schema": sweep.SWEEP_SCHEMA, "kind": "space", "types": [
+            {"type": t, "failed": ["lua"], "error": "", "lua_texts": raised} for t in types]}
+        fam = group_findings(sweep.sweep_family({}, sweep.Sweeps([doc], "canned")))
+        apply_settled([fam], load_settled(SETTLED), "1125571106")
+        assert (len(fam["findings"]), len(fam["settled"])) == (ranked, settled), fam
     bad = os.path.join(tempfile.mkdtemp(prefix="run_audit_settled_"), "settled.json")
     for entry, why in ((dict(day, family="sweep", subject="x", verdict="port_bug"), "names its issue number"),
                        (dict(day, family="nope", subject="x", verdict="mod_side"), "family nope"),

@@ -226,8 +226,8 @@ bool CombatSystem::add_unit(const UnitSpawn& s, uint32_t frame, SimRng& rng) {
     u.last_pos = s.position;
     u.prev_pos = s.position;  // OI tactical
     u.facing = s.facing;
-    u.lob_tpitch = ud.turret_rest_pitch;  // the TURRET starts at Turret_Rest_Angle
-    u.lob_tyaw = ud.turret_rest_yaw;
+    u.lob_turret.pitch = ud.turret_rest.pitch;  // the TURRET starts at Turret_Rest_Angle
+    u.lob_turret.yaw = ud.turret_rest.yaw;
     u.next_scan = frame;  // first scan due at once [L]
     u.mods.reserve(4);  // host / ability inserts stay allocation-free for the usual few entries
     u.hp_begin = static_cast<uint32_t>(hps_.size());

@@ -181,6 +181,15 @@ struct WeaponDelayEntry {
     float factor = 1.0f;
 };
 
+struct TurretAngles {  // degrees
+    float pitch = 0.0f, yaw = 0.0f;
+};
+// Where a turret turns: the bind-pose position and z axis (unit length) of its bone, unit-local.
+struct TurretMount {
+    Vec3 pivot;
+    Vec3 axis{0.0f, 0.0f, 1.0f};
+};
+
 struct HardpointDesc {
     std::string name;
     uint32_t name_crc = 0;  // name_crc(name)
@@ -202,6 +211,9 @@ struct HardpointDesc {
     bool has_fire_frame = false, has_attach_frame = false;
     Vec3 fire_x, fire_y, fire_z;
     Vec3 attach_x, attach_y, attach_z;
+    // The bone the cone test reads is the unit's Turret_Bone_Name or below it, so the unit's turret carries it
+    // (UnitDesc::turret_mount; retail reads the bone's current matrix, 0x12d2c0).
+    bool on_unit_turret = false;
     float turret_rotate_extent = 180.0f;
     // r1b t10 (TACTICAL_COMBAT §2.9 Q2 "Hardpoint turret slew"): Turret_Rotate_Speed (+0x4c0, degrees per update),
     // Turret_Elevate_Extent_Degrees (+0x4c8), Turret_Rotation_Offset (+0x4b4: x, pitch, yaw - the rest pose; x is not
@@ -210,7 +222,7 @@ struct HardpointDesc {
     // Fire_At barrel pre-check [M]). Synthetic tables leave turret_model false (the turret then fires as before).
     float turret_rotate_speed = 0.0f;
     float turret_elevate_extent = 180.0f;
-    float turret_rest_pitch = 0.0f, turret_rest_yaw = 0.0f;
+    TurretAngles turret_rest;
     bool manual_target = false;
     // #685 row 4: Manual_Hardpoint_Firing_Cooldown_Secs (+0x54, int). Retail's manual shot 0x285d70 [H] stamps the
     // player (+0x47c = the frame, +0x480 = int(FPS x this)); its one reader 0x2814e0 feeds the tactical HUD 0x317d00,
@@ -446,6 +458,9 @@ struct UnitDesc {
     // offsets in unit-local space (as muzzle_bones), list order, names missing on the model dropped. Empty without model
     // data or without the tag (no draw, no bone aim).
     std::vector<Vec3> target_bones;
+    // The type's Turret_Bone_Name on its model, turned by CombatHooks::turret_yaw. Read only for hard points with
+    // HardpointDesc::on_unit_turret.
+    TurretMount turret_mount;
     bool turret = false;                       // TURRET behaviour (0xb): targeting state 3 / the lobbing charge-up aim
     uint32_t lobbing_chargeup_frames = 90;     // Lobbing_Superweapon_Chargeup_Frames (type +0x2348; vanilla 90)
     // Num_Garrison_Guns (type +0x23a8) and the gun-bone table of the type's model (type +0x23a0): one entry per ALT
@@ -488,7 +503,7 @@ struct UnitDesc {
     // (+0x5d4, ctor 180.0), the elevation limit instead of turret_elevate_extent while deployed (0x39a390).
     float deployed_turret_elevate_extent = 180.0f;
     bool turret_xy_only = false;
-    float turret_rest_pitch = 0.0f, turret_rest_yaw = 0.0f;
+    TurretAngles turret_rest;
     // ---- trn1 (legacy docs/re/TRN1_TERRAIN_GAMEPLAY.md) ----
     // t01: Surface_Type_Cover_Damage_Shield (+0x1e48): Get_Damage_Multiplier's factor on cover cells (surface 9-11), land.
     float cover_damage_shield = 1.0f;

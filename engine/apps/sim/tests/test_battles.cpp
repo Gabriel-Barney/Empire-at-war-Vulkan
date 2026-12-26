@@ -4048,6 +4048,53 @@ void test_oi_objects_scheduling() {
 // Dummy_Barrage_Target at a ground point) with PLACE_REMOTE_BOMB. The marker has no lifetime: it stays after the apply
 // consumed the pending ability, while the thrower waits for its toss (the [port] cleanup of other markers would drop it
 // there), and the toss kills it; the bomb (never armed) rests on the ground at the point until DETONATE_REMOTE_BOMB.
+// #1871, #2016: a hard point whose fire bone is below the type's Turret_Bone_Name turns with the unit's turret, a hull gun
+// does not, and the turret's pivot and axis come from the model.
+void test_turret_bone_tables() {
+    const char* prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_tests_turret_bone";
+    const auto types = [](std::string xml) {
+        const std::string guns = "<HardPoints>HP_S10_Laser_A, HP_S10_Laser_B</HardPoints>";
+        xml.replace(xml.find(guns), guns.size(),
+                    "<HardPoints>HP_S10_Laser_A, HP_S10_Turret_Gun</HardPoints><Space_Model_Name>Turret.alo</Space_Model_Name>"
+                    "<Turret_Bone_Name>Turret_00</Turret_Bone_Name><Scale_Factor>2</Scale_Factor>");
+        return xml;
+    };
+    const auto hardpoints = [](std::string xml) {
+        xml.insert(xml.find("<Is_Targetable>"), "<Fire_Bone_A>Hull_Muzzle</Fire_Bone_A>");
+        xml.insert(xml.rfind("</HardPoints>"),
+                   "<HardPoint Name=\"HP_S10_Turret_Gun\"><Variant_Of_Existing_Type>HP_S10_Laser_A</Variant_Of_Existing_Type>"
+                   "<Fire_Bone_A>Turret_Muzzle</Fire_Bone_A></HardPoint>");
+        return xml;
+    };
+    const auto model = [](const fs::path& root) {
+        // the nose is -y: the turret stands 20 ahead and 10 up, its barrel (between turret and muzzle) 5 further
+        const auto alo = skeleton_alo({{"Root", {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}},
+                                       {"Turret_00", {1, 0, 0, 0, 0, 1, 0, -20, 0, 0, 1, 10}},
+                                       {"Barrel_00", {1, 0, 0, 0, 0, 1, 0, -5, 0, 0, 1, 0}},
+                                       {"Turret_Muzzle", {1, 0, 0, 0, 0, 1, 0, -5, 0, 0, 1, 0}},
+                                       {"Hull_Muzzle", {1, 0, 0, 0, 0, 1, 0, -30, 0, 0, 1, 0}}},
+                                      {-1, 0, 1, 2, 0});
+        fs::create_directories(root / "Data/Art/Models");
+        std::ofstream file(root / "Data/Art/Models/Turret.alo", std::ios::binary);
+        file.write(reinterpret_cast<const char*>(alo.data()), static_cast<std::streamsize>(alo.size()));
+    };
+    const auto d = make_data({}, {.types = types, .hardpoints = hardpoints, .data_extra = model});
+    g_temp_prefix = prefix;
+    std::vector<uint32_t> index;
+    const BattleTables bt = d->catalog->build_battle({type_of(*d, "S10_Frigate")}, index, true);
+    const auto& unit = bt.combat.units[index[0]];
+    CHECK(unit.hardpoints.size() == 2);
+    if (unit.hardpoints.size() != 2) return;
+    const auto& hull = bt.combat.hardpoints[unit.hardpoints[0]];
+    const auto& turret = bt.combat.hardpoints[unit.hardpoints[1]];
+    CHECK(hull.has_fire_frame && !hull.on_unit_turret);
+    CHECK(turret.has_fire_frame && turret.on_unit_turret);
+    CHECK(turret.bone_a.x == 60.0f && turret.bone_a.z == 20.0f);
+    CHECK(unit.turret_mount.pivot.x == 40.0f && unit.turret_mount.pivot.y == 0.0f && unit.turret_mount.pivot.z == 20.0f);
+    CHECK(unit.turret_mount.axis.x == 0.0f && unit.turret_mount.axis.y == 0.0f && unit.turret_mount.axis.z == 1.0f);
+}
+
 void test_remote_bomb_marker() {
     auto d = make_data({.bomb = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
@@ -4968,6 +5015,7 @@ int main(int argc, char** argv) {
     std::printf("S8 t02 / S7 t13: obstacle footprints follow their objects (land stamps, space static entries)\n");
     test_runtime_obstacles(false);
     test_remote_bomb_marker();  // S8 t10 follow-up
+    test_turret_bone_tables();
     test_runtime_obstacles(true);
     std::printf("t41: the final tick's deaths are in the battle's loss records\n");
     test_final_tick_losses(*d);
