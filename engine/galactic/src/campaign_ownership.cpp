@@ -50,7 +50,7 @@ int32_t GalacticSim::physical_owner(PlanetIndex planet) const {
     // GE 4.1 precedence [M].
     const PlanetState& p = planets_[planet];
     for (ObjectHandle s : p.structures)  // 1. ground base (level = structure count [M])
-        if (store_->alive(s)) return store_->owner(s);
+        if (is_live_ground_structure(s)) return store_->owner(s);
     for (ObjectHandle u : p.surface)  // 2. first non-hidden ground unit (OI galactic: galactic stealth, SG 2.2)
         if (store_->alive(u) && !hidden(u)) return store_->owner(u);
     if (p.starbase_level > 0 && valid_player(p.starbase_owner)) return p.starbase_owner;  // 3.

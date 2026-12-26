@@ -816,7 +816,10 @@ static void with_land_battle_ai(const Data& d, SimHost& host, galactic::Galactic
 // inputs: campaign = the conflict planet's structures, skirmish = each player's DUMMY_GROUND_STRUCTURE objects.
 // Game.IsLandControlGame is set only in a land skirmish with the control-point win condition (game type 4).
 void test_battle_ai_land_mode(bool skirmish, bool control_points) {
-    auto d = make_data({.s4 = true});
+    auto d = make_data({.s4 = true}, {.types = [](std::string xml) {
+        xml.insert(xml.rfind("</S10>"), R"(<SpecialStructure Name="Yard"><Behavior>DUMMY_ORBITAL_STRUCTURE</Behavior></SpecialStructure>)");
+        return xml;
+    }});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -824,10 +827,11 @@ void test_battle_ai_land_mode(bool skirmish, bool control_points) {
     SimHost host(d->types, js, cfg);
     galactic::GalacticSetup setup = make_setup(*d, true);
     setup.forces.push_back({0, 1, type_of(*d, "S4_Barracks")});
+    setup.forces.push_back({0, 1, type_of(*d, "Yard")});  // #1819: never counted as a ground building
     galactic::GalacticSim* gs = host.start_galactic(d->rules, setup);
     CHECK(gs != nullptr);
     if (!gs) return;
-    CHECK(gs->planets()[1].structures.size() == 1);
+    CHECK(gs->planets()[1].structures.size() == 2);
     CampaignBattleOptions opt;
     opt.battle.skirmish = skirmish;
     opt.battle.control_point_domination = control_points;

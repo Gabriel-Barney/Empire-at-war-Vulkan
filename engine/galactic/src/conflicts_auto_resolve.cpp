@@ -235,7 +235,10 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
         for (ObjectHandle h : structures) {
             if (!store.alive(h)) continue;
             // 0x4bb4a0 drains the entire orbital list, even if an entry changed hands.
-            if (space ? !is_orbital_structure_type(sim_->rules().types[store.type(h)]) : store.owner(h) != owner) continue;
+            // A lost ground battle (0x4b7350) reaches the ground list only.
+            if (space ? !is_orbital_structure_type(sim_->rules().types[store.type(h)])
+                      : !sim_->is_live_ground_structure(h) || store.owner(h) != owner)
+                continue;
             record_loss(store.owner(h), h);
             if (ar_in_.from_tactical) sim_->destroy_object(h);
             else sim_->destroy_object_auto_resolve(h);

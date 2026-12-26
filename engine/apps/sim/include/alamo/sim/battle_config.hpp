@@ -39,6 +39,9 @@ struct BattleConfig {
     // GALAXY_MAP_PRESENTATION §6: a map battle (CampaignBattles::start_map_battle, the attract demo's Load_Map): no
     // conflict behind it, so the branched-map discard (single player with a defender, bt_map_prepass) does not apply.
     bool map_battle = false;
+    // False: a map battle that is not the menu's scripted demo (the directed sweep), so TacticalBattle::space_demo() and the
+    // demo's own space movement (#1605) stay off.
+    bool menu_demo = true;
     // a1i t04 (A1_READINGS §35.2 / §35.3): true (default since a1j t01) = the TransportLanding state machine: hidden until
     // its footprint is clear of the other landings, then one team / vehicle per 2 s x (1 + s) step on a locked exit move,
     // unlocked with the signal 0x19 record after the last (the tactical AI's TF.Reinforce waits for it, A1_READINGS §36);

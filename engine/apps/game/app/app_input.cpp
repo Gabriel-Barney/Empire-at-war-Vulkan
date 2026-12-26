@@ -452,6 +452,9 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
         if (e.type() == commands::EventType::Retreat && screen() == Screen::Battle) session_ui_.story_ui.generic("retreat_clicked");
         if (screen() == Screen::Galactic && e.type() == commands::EventType::FleetManagement) {
             if (e.u("op") == commands::kFleetMerge) session_ui_.story_ui.generic("merge_fleets");
+            else if (const auto raised = game::garrison_story_events(e); !raised.empty()) {  // #1822
+                for (const std::string_view name : raised) session_ui_.story_ui.generic(name);
+            }
             else if (e.u("op") == commands::kFleetLaunch) {
                 session_ui_.story_ui.generic("land_to_space");
                 session_ui_.story_ui.generic("drag_land_to_space");  // the drop of a land stack on a fleet pane (0x3cf7d0)

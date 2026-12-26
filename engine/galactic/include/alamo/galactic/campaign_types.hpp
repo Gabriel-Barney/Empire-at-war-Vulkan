@@ -381,8 +381,11 @@ using CreditNotifyHook = std::function<void(int32_t player, float applied)>;
 //                orbiting fleet at the planet and joins the destination (Launch_Units: launch, then form).
 //   kFleetDetach {target = planet, fleet = source fleet or kNoObject, unit}: the unit becomes a fleet of its own.
 //   kFleetMerge  {target = destination fleet, fleet = source fleet, unit = one unit or kNoObject = all of them}.
-//   kFleetLaunch {target = destination fleet or kNoObject = the orbit fleet (found or made), unit = surface unit}.
-//   kFleetLand   {target = the issuer's planet, fleet = orbiting fleet, unit = one ground unit or kNoObject = all}.
+//   kFleetLaunch {target = destination fleet or kNoObject = the orbit fleet (found or made), unit = surface unit}. With
+//                neither unit nor fleet: the issuer's whole garrison at that fleet's planet (#1822).
+//   kFleetLand   {target = the planet below, fleet = orbiting fleet, unit = one ground unit or kNoObject = all}: they land
+//                as far as the surface has room. On a defended foreign surface they invade it instead, and a whole fleet
+//                brings the troops of every idle fleet the issuer has in that orbit (#1821).
 // Only the issuer's idle fleets in orbit of one planet take part; nothing moves between planets. Ignored (NotAllowed)
 // while the galactic pause counter is raised (legacy docs/re/COMMANDS.md §6.2 "battle pending": counter 0x140b1540c = the galactic
 // pause, legacy docs/re/STORY.md §4.1) or the story block holds (GalacticSim::paused()); MoveThroughObjects likewise.
@@ -393,7 +396,8 @@ inline constexpr RejectReason kRejectPopulationCap = RejectReason::FirstCustom;
 //   kFleetJoin     {fleet = a fleet, a fleet member or a planet object, unit}: the unit (in an idle orbit fleet of the
 //                  issuer, or on the issuer's surface: launched first) joins that fleet; a planet = land there (op 5).
 //   kFleetMoveNew / kFleetMoveNewFlag {target = planet, unit, a = destination planet}: the unit becomes a new fleet that
-//                  moves toward `a` (op 7's fleet flag 0x435680 is not modelled: same as op 6).
+//                  moves toward `a` (op 7's fleet flag 0x435680 is not modelled: same as op 6). With neither unit nor
+//                  fleet: the issuer's whole garrison at `target` (#1822).
 //   kFleetSlot     {fleet, slot, a}: orbit slot (FleetState::slot). a = kNoObject (or the fleet's own planet): the
 //                  orbiting fleet moves to `slot`, or merges into the issuer's fleet already in it (the HUD's drop on an
 //                  occupied slot). a = another planet: the slot the fleet takes on arrival there (FleetState::want_*),

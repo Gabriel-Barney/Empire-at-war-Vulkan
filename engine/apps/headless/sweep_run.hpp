@@ -5,7 +5,8 @@
 //          one group). --game DIR (or ALAMO_FOC_DATA) with MODPATH= / STEAMMOD= arguments; --map NAME (default
 //          _MP_SPACE_KUAT / _MP_LAND_UTAPAU); the first two playable factions, or --factions A,B.
 //   synthetic: space data written to a temporary folder, with planted types: a weapon that never fires, a ship too slow
-//          to move, and a dummy as slow whose class skips the movement checks.
+//          to move, a dummy as slow whose class skips the movement checks, a ship shots pass through, an invulnerable one,
+//          a type no battle fields and a squadron.
 // --sweep-scripts (#1858): instead of the unit groups, one object of each type with a Lua_Script that fits the battle
 // kind (battle_script_sweep.hpp; space and land share the types that are neither), spawned for 30 frames so its script
 // loads, runs Base_Definitions and is resumed once through the session's object-script host, the scoring script having

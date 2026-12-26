@@ -411,10 +411,7 @@ RejectReason GalacticSim::execute(uint8_t player_id, const commands::EventData& 
         // directly. Then only the issuer's own units land. A list whose units are all dropped lands nothing (an empty
         // list given to invade() would mean "all of the player's units").
         if (paused()) return RejectReason::NotAllowed;
-        // STY1 (STORY_REWARDS_GALACTIC §1.7 / §3.1): the story's invasion locks refuse the command path; the story's own
-        // INVADE_PLANET reward is exempt. DISABLE_DIRECT_INVASION's reader was not found in retail [L]: refused here.
-        if (!story_.gates.script_invade && (story_.gates.direct_invasion_disabled || story_.gates.has(p, StoryGates::kNoInvasion)))
-            return RejectReason::NotAllowed;
+        if (invasion_disabled(p)) return RejectReason::NotAllowed;
         const std::vector<uint32_t>& ids = ev.ids("units");
         std::vector<ObjectHandle> units;
         for (uint32_t id : ids) {

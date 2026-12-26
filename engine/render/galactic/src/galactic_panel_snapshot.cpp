@@ -293,7 +293,8 @@ void capture_planets(const galactic::GalacticSim& sim, const GalacticPanelCaptur
             const ObjectId oid = st.id(sh);
             const galactic::GalacticSim::StructureSlot* sl = sim.structure_slot(oid);
             pe.structures.push_back({static_cast<uint32_t>(oid), sh.slot(), sh.generation(),
-                                     static_cast<uint32_t>(st.type(sh)), st.owner(sh), sl ? sl->marker : -1});
+                                     static_cast<uint32_t>(st.type(sh)), st.owner(sh), sl ? sl->marker : -1,
+                                     sim.is_live_ground_structure(sh)});
         }
         for (const ObjectHandle uh : ps.surface) {
             if (!st.alive(uh)) continue;

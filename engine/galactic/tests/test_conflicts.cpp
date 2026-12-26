@@ -1483,6 +1483,10 @@ void test_p4_set_retreating() {
 
 // #1777: the planet holds one list for both families. The map chooses which matching structures have markers.
 void test_structure_handoff() {
+    {
+        World w(std::vector<StartingForce>(7, {pEmpire, rB, tBarracks}), true);
+        CHECK(w.sim.ground_structure_count(rB) == 7 && w.sim.ground_base_level(rB) == 5);
+    }
     for (bool space : {false, true}) {
         for (bool orbital : {false, true}) {
             std::vector<StartingForce> forces = {{pEmpire, rB, tBarracks}, {pEmpire, rB, tInfantry}};
@@ -1516,8 +1520,19 @@ void test_structure_handoff() {
             const auto& planet = w.sim.planets()[rB];
             CHECK(planet.structures.size() == 1);
             CHECK(space == w.store.alive(got.starbase));
-            if (!space || orbital) CHECK(got.structures == planet.structures);
+            CHECK(got.base_level == (space || !orbital ? 1 : 0));
+            if (space == orbital) CHECK(got.structures == planet.structures);
             else CHECK(got.structures.empty());
+            if (!space && orbital) {  // a surviving shipyard cannot defend the surface or keep the victors off it
+                BattleResult result;
+                result.winner = pUnder;
+                result.destroyed = planet.surface;
+                w.cm->finish_battle(result);
+                w.sim.update();
+                CHECK(!w.cm->battle_active() && w.cm->land_queue().empty());
+                CHECK(planet.surface.size() == 1 && w.store.owner(planet.surface.front()) == pUnder);
+                CHECK(planet.owner == pUnder && planet.structures.size() == 1);
+            }
         }
     }
     // Linked missions can pit a different defender against the player. Plain maps have no planet snapshot.
@@ -1539,6 +1554,31 @@ void test_structure_handoff() {
         CHECK(w.cm->start_linked(b) && w.cm->battle_active());
         CHECK(w.store.alive(got.starbase) == sandbox);
         CHECK(got.structures.size() == (sandbox ? 1u : 0u));
+    }
+}
+
+// #1819: a shipyard above the planet is no ground force. It neither turns a landing into a battle nor falls with a lost one.
+void test_orbital_structure_is_no_ground_base() {
+    for (const bool barracks : {false, true}) {
+        std::vector<StartingForce> forces = {{pEmpire, rB, tSB1}, {pUnder, rB, tInfantry}, {pUnder, rB, tInfantry}};
+        if (barracks) forces.push_back({pEmpire, rB, tBarracks});
+        World w(forces, false);
+        // The World's type table has one structure type, so the shipyard borrows a ship type's slot after the start.
+        w.rules.types[tUpgrade].kind = UnitKind::GroundStructure;
+        w.rules.types[tUpgrade].dummy = kDummyOrbitalStructure;
+        const ObjectHandle yard = w.sim.spawn_unit(pEmpire, rB, tUpgrade);
+        CHECK(yard && w.sim.planets()[rB].structures.size() == (barracks ? 2u : 1u));
+        CHECK(w.sim.ground_structure_count(rB) == (barracks ? 1 : 0));
+        std::vector<ObjectHandle> troops;
+        for (ObjectHandle h : w.sim.planets()[rB].surface)
+            if (w.store.owner(h) == pUnder) troops.push_back(h);
+        CHECK(w.sim.launch_units(pUnder, rB, troops) == commands::RejectReason::None);
+        CHECK(w.sim.invade(pUnder, rB, troops) == commands::RejectReason::None);
+        CHECK(w.cm->land_queue().size() == (barracks ? 1u : 0u));
+        w.sim.update();
+        CHECK(w.store.alive(yard) && w.sim.ground_structure_count(rB) == 0);  // the lost barracks took nothing else with it
+        w.sim.update();  // the owner follows the landing
+        CHECK(!w.sim.planets()[rB].surface.empty() && w.sim.planets()[rB].owner == pUnder);
     }
 }
 
@@ -1773,6 +1813,157 @@ void test_land_planet_combatant() {
         }
         std::printf("    %s: %s, barracks %s\n", defended ? "defended" : "barracks only", e.text(w.sim).c_str(),
                     w.store.alive(barracks[0]) ? "kept" : "cleared");
+    }
+}
+
+// #1821 (0x3d5640 [H]): what the player's drop of a fleet on a planet's ground forces does on a surface that is not its own.
+// A defended one is invaded by the ground units of every own fleet in that orbit; an undefended one takes the dropped fleet's
+// units up to Max_Ground_Forces_On_Planet. Nothing is lost or doubled either way.
+void test_fleet_land_on_foreign_surface() {
+    using commands::RejectReason;
+    const auto id = [](const World& w, ObjectHandle h) { return static_cast<uint32_t>(w.store.id(h)); };
+    const auto land = [&](World& w, PlanetIndex p, uint32_t fleet, uint32_t unit = commands::kNoObject) {
+        return w.sim.execute(pUnder, commands::fleet_management_event(commands::kFleetLand, id(w, w.sim.planets()[p].object),
+                                                                     id(w, w.sim.fleets()[fleet].object), unit));
+    };
+    // The Underworld's infantry at B, lifted into its orbit fleet there; the last one split off into a second fleet.
+    const auto lift = [&](World& w, std::vector<ObjectHandle>& troops) {
+        for (ObjectHandle h : w.sim.planets()[rB].surface)
+            if (w.store.owner(h) == pUnder) troops.push_back(h);
+        CHECK(w.sim.launch_units(pUnder, rB, troops) == RejectReason::None);
+        CHECK(w.sim.execute(pUnder, commands::fleet_management_event(commands::kFleetDetach, id(w, w.sim.planets()[rB].object),
+                                                                    commands::kNoObject, id(w, troops.back()))) == RejectReason::None);
+        CHECK(w.sim.fleets_at(rB, pUnder).size() == 2);
+    };
+    // How often a unit is held by a fleet or a surface: always once.
+    const auto places = [](const World& w, ObjectHandle h) {
+        size_t n = 0;
+        for (const FleetState& f : w.sim.fleets())
+            if (f.alive) n += static_cast<size_t>(std::count(f.contents.begin(), f.contents.end(), h));
+        for (const PlanetState& p : w.sim.planets()) n += static_cast<size_t>(std::count(p.surface.begin(), p.surface.end(), h));
+        return n;
+    };
+    const std::vector<StartingForce> attackers = {{pUnder, rB, tFrigate}, {pUnder, rB, tInfantry}, {pUnder, rB, tInfantry}, {pUnder, rB, tInfantry}};
+    // Defended by a unit, by a ground building only.
+    for (const uint32_t defender : {uint32_t{tInfantry}, uint32_t{tBarracks}}) {
+        std::vector<StartingForce> forces = {{pEmpire, rB, defender}};
+        forces.insert(forces.end(), attackers.begin(), attackers.end());
+        World w(forces, false);
+        w.rules.types[tBarracks].dummy = kDummyGroundStructure;
+        std::vector<ObjectHandle> troops;
+        lift(w, troops);
+        const uint32_t main_fleet = w.sim.fleet_containing(troops[0]);
+        CHECK(land(w, rB, main_fleet, id(w, w.sim.fleets()[main_fleet].contents[0])) == RejectReason::InvalidUnit);  // the frigate
+        CHECK(w.cm->land_queue().empty());
+        CHECK(land(w, rB, main_fleet) == RejectReason::None);
+        CHECK(w.cm->land_queue().size() == 1);
+        if (w.cm->land_queue().size() != 1) continue;
+        const ConflictInfo& c = w.cm->land_queue()[0];
+        CHECK(c.attacker == pUnder && c.defender == pEmpire && c.planet == rB && c.units.size() == 3);
+        for (ObjectHandle h : troops) CHECK(std::count(c.units.begin(), c.units.end(), h) == 1 && places(w, h) == 1);
+        // A second order while that invasion is queued (the next unit of a Ctrl stack): refused, nobody moves.
+        const uint64_t before = w.digest();
+        CHECK(land(w, rB, main_fleet) == RejectReason::NotAllowed);
+        CHECK(land(w, rB, w.sim.fleet_containing(troops[2]), id(w, troops[2])) == RejectReason::NotAllowed);
+        CHECK(w.cm->land_queue().size() == 1 && w.digest() == before);
+    }
+    {  // One unit dropped: it invades alone. A type the planet restricts stays out.
+        std::vector<StartingForce> forces = {{pEmpire, rB, tInfantry}};
+        forces.insert(forces.end(), attackers.begin(), attackers.end());
+        World w(forces, false);
+        std::vector<ObjectHandle> troops;
+        lift(w, troops);
+        w.rules.types[tPlanetB].restricted_types = {tInfantry};
+        const uint32_t f = w.sim.fleet_containing(troops[0]);
+        CHECK(land(w, rB, f) == RejectReason::InvalidUnit && w.cm->land_queue().empty());
+        w.rules.types[tPlanetB].restricted_types.clear();
+        CHECK(land(w, rB, f, 999999u) == RejectReason::InvalidUnit && w.cm->land_queue().empty());  // a dead unit is not "all"
+        w.sim.push_pause();  // a battle is pending
+        CHECK(land(w, rB, f, id(w, troops[1])) == RejectReason::NotAllowed && w.cm->land_queue().empty());
+        w.sim.pop_pause();
+        CHECK(land(w, rB, f, id(w, troops[1])) == RejectReason::None && w.cm->land_queue().size() == 1);
+        if (!w.cm->land_queue().empty()) CHECK(w.cm->land_queue()[0].units == std::vector<ObjectHandle>{troops[1]});
+    }
+    {  // Undefended: the dropped fleet's units land, as many as the surface takes; the other fleet stays in orbit.
+        std::vector<StartingForce> forces = attackers;
+        forces.push_back({pUnder, rB, tInfantry});
+        forces.push_back({pEmpire, rB, tSB1});  // the Empire holds the planet from orbit only
+        World w(forces, false);
+        std::vector<ObjectHandle> troops;
+        lift(w, troops);
+        w.sim.update();
+        CHECK(troops.size() == 4 && w.sim.planets()[rB].surface.empty() && w.sim.planets()[rB].owner != pUnder);
+        w.rules.constants.max_ground_forces_on_planet = 2;
+        const uint32_t f = w.sim.fleet_containing(troops[0]);
+        CHECK(land(w, rB, f) == RejectReason::None && w.cm->land_queue().empty());
+        CHECK(w.sim.planets()[rB].surface == std::vector<ObjectHandle>({troops[0], troops[1]}));
+        for (ObjectHandle h : troops) CHECK(places(w, h) == 1);
+        CHECK(land(w, rB, w.sim.fleet_containing(troops[3])) == RejectReason::NotAllowed);  // full
+        w.sim.update();
+        CHECK(w.sim.planets()[rB].owner == pUnder);
+    }
+    {  // An ally's surface takes the landing and never turns it into a battle (0x3d5640's allied branch).
+        std::vector<StartingForce> forces = {{pEmpire, rB, tInfantry}};
+        forces.insert(forces.end(), attackers.begin(), attackers.end());
+        World w(forces, false);
+        std::vector<ObjectHandle> troops;
+        lift(w, troops);
+        w.sim.set_relation(pEmpire, pUnder, Relation::Ally);
+        CHECK(land(w, rB, w.sim.fleet_containing(troops[0])) == RejectReason::None && w.cm->land_queue().empty());
+        CHECK(w.sim.planets()[rB].surface.size() == 3 && w.sim.planets()[rB].owner == pEmpire);
+        for (ObjectHandle h : troops) CHECK(places(w, h) == 1);
+    }
+}
+
+// #1822 (0x3d51f0 [H]): an order that names neither a unit nor a fleet lifts the player's whole garrison.
+void test_garrison_lift() {
+    using commands::RejectReason;
+    constexpr uint32_t kNone = commands::kNoObject;
+    const std::vector<StartingForce> forces = {{pUnder, rA, tFrigate}, {pUnder, rA, tInfantry}, {pUnder, rA, tInfantry},
+                                               {pUnder, rA, tInfantry}, {pUnder, rB, tFrigate}, {pEmpire, rC, tInfantry}};
+    const auto id = [](const World& w, ObjectHandle h) { return static_cast<uint32_t>(w.store.id(h)); };
+    const auto planet = [&](const World& w, PlanetIndex p) { return id(w, w.sim.planets()[p].object); };
+    const auto holds = [](const World& w, uint32_t f, const std::vector<ObjectHandle>& units) {
+        return f != kNoFleet && std::all_of(units.begin(), units.end(), [&](ObjectHandle h) { return w.sim.fleet_containing(h) == f; });
+    };
+    for (const bool join : {true, false}) {  // into the fleet in orbit; into a new fleet in slot 2
+        World w(forces, false);
+        const std::vector<ObjectHandle> troops = w.sim.planets()[rA].surface;
+        const uint32_t orbit = w.fleet(rA, pUnder);
+        CHECK(troops.size() == 3 && orbit != kNoFleet);
+        const auto order = join ? commands::fleet_management_event(commands::kFleetLaunch, id(w, w.sim.fleets()[orbit].object), kNone, kNone)
+                                : commands::fleet_management_event(commands::kFleetMoveNew, planet(w, rA), kNone, kNone, planet(w, rA)).set("b", 2u);
+        CHECK(w.sim.execute(pUnder, order) == RejectReason::None && w.sim.planets()[rA].surface.empty());
+        const uint32_t f = w.sim.fleet_containing(troops[0]);
+        CHECK(holds(w, f, troops) && (f == orbit) == join && w.sim.fleets()[f].contents.size() == (join ? 4u : 3u));
+        if (!join) CHECK(w.sim.fleets()[f].slot == 2);
+        CHECK(w.sim.execute(pUnder, order) == RejectReason::InvalidUnit);  // nobody left below
+    }
+    {  // to another planet, for slot 1 there
+        World w(forces, false);
+        const std::vector<ObjectHandle> troops = w.sim.planets()[rA].surface;
+        CHECK(w.sim.execute(pUnder, commands::fleet_management_event(commands::kFleetMoveNew, planet(w, rA), kNone, kNone, planet(w, rB)).set("b", 1u)) ==
+              RejectReason::None);
+        const uint32_t f = w.sim.fleet_containing(troops[0]);
+        CHECK(holds(w, f, troops) && w.sim.fleets()[f].moving);
+        for (int i = 0; i < 2000 && w.sim.fleets()[f].moving; ++i) w.sim.update();
+        CHECK(holds(w, f, troops) && w.sim.fleets()[f].planet == rB && w.sim.fleets()[f].slot == 1);
+    }
+    {  // refused with nobody moved: a planet out of reach, a stale unit id, the story's combine lock on the human
+        World w(make_setup(forces, false, false));
+        const uint64_t before = w.digest();
+        CHECK(w.sim.execute(pUnder, commands::fleet_management_event(commands::kFleetMoveNew, planet(w, rA), kNone, kNone, planet(w, rC))) !=
+              RejectReason::None);
+        CHECK(w.sim.execute(pUnder, commands::fleet_management_event(commands::kFleetMoveNew, planet(w, rA), kNone, 999999u, planet(w, rA))) ==
+              RejectReason::InvalidUnit);
+        CHECK(w.digest() == before && w.sim.planets()[rA].surface.size() == 3);
+        World h({{pEmpire, rA, tFrigate}, {pEmpire, rA, tInfantry}, {pUnder, rC, tInfantry}}, true);
+        StoryGates gates;
+        gates.fleet_combine = false;
+        h.sim.set_story_gates(gates);
+        CHECK(h.sim.execute(pEmpire, commands::fleet_management_event(commands::kFleetLaunch, id(h, h.sim.fleets()[h.fleet(rA, pEmpire)].object), kNone, kNone)) ==
+              RejectReason::NotAllowed);
+        CHECK(h.sim.planets()[rA].surface.size() == 1);
     }
 }
 
@@ -2317,6 +2508,8 @@ int main() {
     std::printf("land invasion\n");
     test_land_invasion();
     test_land_planet_combatant();  // #558
+    test_fleet_land_on_foreign_surface();
+    test_garrison_lift();
     test_invade_event_gates();
     test_linked_battle_gates();
     test_story_block_freezes_frame();
@@ -2325,6 +2518,7 @@ int main() {
     test_cargo_losses();       // BT §4.4 loss records for carried units
     test_auto_resolve_bounty();  // a2m r2
     test_structure_handoff();
+    test_orbital_structure_is_no_ground_base();
     test_orbital_auto_resolve();
     test_p4_resolve_battle();  // P4 sim
     std::printf("oi transitions\n");

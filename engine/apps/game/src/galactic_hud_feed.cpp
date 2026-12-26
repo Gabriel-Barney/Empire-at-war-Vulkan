@@ -97,7 +97,7 @@ void GalacticHudFeed::planet_icons(const render::GalacticPanelSnapshot& snap, Pl
     }
     if (best_t != objects::kNone) out.garrison_icon = icon(best_t);
     if (see(PI::GroundBaseLevel))
-        out.label_class = ui::planet_label_class(ps.structures.size(), hud_consts_.medium_planet_structures, hud_consts_.large_planet_structures);
+        out.label_class = ui::planet_label_class(static_cast<size_t>(ps.ground_structure_count()), hud_consts_.medium_planet_structures, hud_consts_.large_planet_structures);
 
     bool foreign_visible = false;
     const auto& fleets = snap.fleets.fleets;
@@ -289,8 +289,8 @@ void GalacticHudFeed::planet_map_feed(const render::GalacticPanelSnapshot& snap,
     const game::PlanetMapMarkers& mk = planet_map_markers(pt);
     std::vector<game::PlanetMapPad> pads = game::planet_map_pads(mk.markers);
     std::vector<game::PlanetMapStructure> structures;
-    const auto live_structures = static_cast<int32_t>(ps.structures.size());
     for (const auto& sh : ps.structures) {
+        if (!sh.ground) continue;
         const auto t = static_cast<objects::TypeIndex>(sh.type);
         game::PlanetMapStructure s;
         s.object = sh.id;
@@ -368,7 +368,7 @@ void GalacticHudFeed::planet_map_feed(const render::GalacticPanelSnapshot& snap,
     m.units = ps.surface_forces;
     m.surface_full = !ps.in_battle && m.units >= snap.economy.max_ground_forces_on_planet;
     m.unit_cap = game::kMapUnitPads;
-    m.structures = ps.ground_base_level < 1 ? 0 : live_structures;
+    m.structures = ps.ground_structure_count();
     m.structure_cap = ps.ground_structure_slots;
 }
 
@@ -444,9 +444,9 @@ GalacticHudFeed::LandArt GalacticHudFeed::selected_panel(const render::GalacticP
             f.structure_slots = ps->ground_structure_slots;
             f.structures_seen = ps->can_see(PI::SpecialStructures);
             hud_structure_icons_.clear();
-            if (f.structures_seen && ps->ground_base_level > 0) {
+            if (f.structures_seen) {
                 for (const auto& sh : ps->structures)
-                    hud_structure_icons_.push_back(sh.type < types_.size() ? types_[sh.type].icon_name : std::string());
+                    if (sh.ground) hud_structure_icons_.push_back(sh.type < types_.size() ? types_[sh.type].icon_name : std::string());
             }
             f.structure_icons = hud_structure_icons_;
             f.garrison_known = ps->can_see(PI::GroundCompanyContents);
@@ -591,8 +591,34 @@ void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const P
         const int32_t me = view_.local_player;
         const PlanetIndex target = snap->planets.find_row(planet);
         if (target == kInvalidPlanet || !snap->diplomacy.find_player(me)) return false;
-        if (drag.empty()) drag = view_.selection;
+        std::vector<uint32_t> garrison;  // #1822: a planet's id stands for the player's land units there
+        if (drag.empty()) {
+            drag = view_.selection;
+        } else if (const auto* from = snap->planets.find_planet(drag.front())) {
+            for (const auto& su : from->surface)
+                if (su.owner == me) garrison.push_back(su.id);
+            if (from->id == planet && snap->economy.local_human && !snap->advisor.story_gates.fleet_combine) return false;  // 0x3d5530
+            drag = garrison;
+        }
         return routes.reachable(*snap, data_.rules, me, drag, target);
+    };
+    // 0x3ec380 / 0x3d5640: a surface to land on, and troops for it. Against a defended surface every own fleet in the orbit
+    // counts, as in GalacticSim's kFleetLand.
+    f.providers.land_destination = [this, snap](std::span<const uint32_t> drag, uint32_t planet) {
+        const auto* ps = snap ? snap->planets.find_planet(planet) : nullptr;
+        if (!ps || !ps->surface_accessible || drag.empty()) return false;
+        const int32_t me = view_.local_player;
+        const bool allied = snap->diplomacy.allied(me, ps->owner);
+        if (!allied && snap->advisor.story_gates.has(ps->row, galactic::StoryGates::kNoInvasion)) return false;
+        const auto enemy = [&](const auto& o) { return snap->diplomacy.relation(me, o.owner) == galactic::Relation::Enemy; };
+        const bool defended = !allied && (std::ranges::any_of(ps->surface, enemy) ||
+                                          std::ranges::any_of(ps->structures, [&](const auto& s) { return s.ground && enemy(s); }));
+        return std::ranges::any_of(snap->fleets.fleets, [&](const auto& fl) {
+            return fl.owner == me && !fl.moving && fl.planet == ps->row && (defended || fl.id == drag.front()) &&
+                   std::ranges::any_of(fl.members, [&](const auto& m) {
+                       return m.ground_unit && (ps->owner == me || !data_.rules.planet_restricts(ps->type, m.type));
+                   });
+        });
     };
     const std::vector<ui::HudTypeInfo>* types = &types_;
     f.providers.fleets = [this, snap, types](uint32_t planet, std::vector<ui::GalacticFleet>& out) {

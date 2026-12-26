@@ -71,6 +71,14 @@ std::vector<commands::EventData> galactic_slot0_consolidation(const render::Gala
     return out;
 }
 
+std::span<const std::string_view> garrison_story_events(const commands::EventData& ev) {
+    static constexpr std::string_view kEvents[] = {"land_to_space", "merge_fleets"};
+    if (ev.type() != commands::EventType::FleetManagement || valid_obj(ev.u("unit")) || valid_obj(ev.u("fleet"))) return {};
+    if (ev.u("op") == commands::kFleetLaunch) return kEvents;
+    if (ev.u("op") == commands::kFleetMoveNew) return std::span(kEvents).first(1);
+    return {};
+}
+
 std::vector<uint32_t> galactic_authoritative_selection(const render::GalacticPanelSnapshot& snap,
                                                        std::span<const uint32_t> current) {
     std::vector<uint32_t> out;

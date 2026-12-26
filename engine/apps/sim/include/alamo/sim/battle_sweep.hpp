@@ -6,6 +6,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace alamo::sim {
@@ -19,7 +20,13 @@ struct SweepLimits {
     uint32_t stall_frames = 150;    // a mover short of its goal that makes no progress this long is stuck
     uint32_t attack_frames = 900;   // the attack window (left early once every weapon fired, damage was dealt and every
                                     // ability was used, or after 300 frames once only abilities are missing)
+    uint32_t arrival_frames = 300;  // the hyperspace arrival an object script gives its ship at spawn
+    uint32_t immune_frames = 1800;  // how long the kill waits for a member's TAKE_DAMAGE x0 ability to run out
     uint32_t kill_frames = 60;      // after the kill, for the deaths to be processed
+    // {type, company}: groups a shot can hit, that carry no ability. Attacked in turn once a group has dealt no damage to a
+    // group of its own type, or a weapon has not fired at it: one no shot hits (Collidable_By_Projectile_Living No), one
+    // that wards shots off, or fighters a bomb does not fire at.
+    std::vector<std::pair<uint32_t, bool>> plain_targets;
     // Test only (the synthetic sweep's planted misreads): the step reads `misread_type`'s Max_Speed, and the
     // Expiration_Seconds and Mod_Multiplier bonuses of `misread_ability_type`'s abilities, times `misread_scale`, as a
     // port that misread the tag would, so what it measures disagrees with the data. Empty: none.
@@ -60,18 +67,20 @@ struct SweepResult {
     std::string type;
     // What the group's member types are meant to do, from their data (docs/MODS.md "Directed sweep"), in this order:
     // "self_destruct" (no weapon, and SELF_DESTRUCT its only ability: dummies and spawners), "immobile" (a locomotor and
-    // no speed), "unarmed" (no weapon), "untargetable" (Is_Valid_Target No, or immune to damage). None: an ordinary unit.
+    // no speed), "unarmed" (no weapon), "untargetable" (Is_Valid_Target No, or immune to damage), "galactic" (no behaviour
+    // for this kind of battle and not selectable: a build or hero assignment entry). None: an ordinary unit.
     std::vector<std::string> classes;
     std::vector<std::string> skipped;  // the invariants the classes do not apply, in invariant order
     uint32_t fielded = 0;    // battle units the group's spawn created (company and squadron members)
-    int8_t moved = -1;       // -1: no member can move; 0: a mover did not move; 1: every mover moved
-    bool stuck = false;      // a mover stopped short of its goal and made no progress for SweepLimits::stall_frames
+    int8_t moved = -1;       // -1: no member can move; 0: a mover ordered away did not move, or none was; 1: they moved
+    bool stuck = false;      // a mover short of its goal neither moved nor turned for SweepLimits::stall_frames
     // world units per frame: the movers' centre's best 15-frame average on the move, against the fastest mover's top
     // speed from its data
     SweepMeasure speed;
     std::vector<SweepWeapon> weapons;  // every weapon the members have, in member type then weapon order
     std::vector<SweepAbility> abilities;
     double damage = 0;       // damage the group's shots dealt to enemies (after multipliers)
+    std::string plain_target;  // the last SweepLimits::plain_targets type that took some; empty: only the group's own type did
     uint32_t survivors = 0;  // members still alive after the kill step
     bool non_finite = false; // a member's position was not finite at the end of a tick
     uint64_t lua_errors = 0; // object script errors raised while the group was fielded

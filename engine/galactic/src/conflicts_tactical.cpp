@@ -289,10 +289,10 @@ bool ConflictManager::begin_battle(const ConflictInfo& head, Linked linked, uint
         req.base_level = sim_->ground_base_level(head.planet);
     }
     // #1777: space uses the planet's orbital list even when a visiting fleet supplies the defender.
-    // Land resolution still accounts for the defender's entire structure list.
+    // Land uses the defender's ground buildings: an orbital one would take a base marker from them (#1819).
     for (ObjectHandle s : p.structures) {
-        if (!store.alive(s)) continue;
-        if (space ? is_orbital_structure_type(sim_->rules().types[store.type(s)]) : store.owner(s) == head.defender)
+        if (space ? store.alive(s) && is_orbital_structure_type(sim_->rules().types[store.type(s)])
+                  : sim_->is_live_ground_structure(s) && store.owner(s) == head.defender)
             req.structures.push_back(s);
     }
     bool ok = true;
@@ -524,7 +524,7 @@ void ConflictManager::apply_resolution(const ConflictInfo& head, LinkedResolutio
     } else {
         std::vector<ObjectHandle> cut;
         for (ObjectHandle st : p.structures)
-            if (store.alive(st) && store.owner(st) != kNoPlayer && human(store.owner(st)) == want_human) cut.push_back(st);
+            if (sim_->is_live_ground_structure(st) && store.owner(st) != kNoPlayer && human(store.owner(st)) == want_human) cut.push_back(st);
         for (ObjectHandle st : cut) sim_->destroy_object(st);
     }
 }
