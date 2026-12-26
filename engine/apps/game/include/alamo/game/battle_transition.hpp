@@ -1,9 +1,11 @@
 #pragma once
 
+#include "alamo/game/command_admission.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/story_ui.hpp"
 
 #include <optional>
+#include <span>
 
 namespace alamo::game {
 
@@ -45,12 +47,17 @@ public:
         BattleForceSummary left, right;  // graph_left = the local player's force, graph_right = the enemy's
     } prompt;
     std::u32string place;
-    size_t log_seen = 0;
     bool skirmish_ended = false;
 
     bool choosing() const { return choosing_; }
+    // The published prompt against the banner: true when the App shall open a banner for it. A banner whose conflict is
+    // gone closes. In dedicated play the panels trail the answer, so an answered conflict opens no second banner.
+    bool prompt_due(const render::GalacticAdvisorPromptSnap& advisor);
     void open_prompt() { choosing_ = true; }
-    void dismiss_linked() { if (prompt.linked) choosing_ = false; }
+    void answer_sent(RequestId request);
+    void on_ack(const AdmissionAck& ack);  // a refused answer opens the banner again
+    // The conflict log entries published since the last call; the first call skips what a loaded save brought along.
+    std::span<const galactic::ConflictLogEntry> new_results(const std::vector<galactic::ConflictLogEntry>& log);
     bool vote_due(double now) const;
     Choice answer(bool automatic);
     void auto_started(PlanetIndex planet);
@@ -76,7 +83,18 @@ public:
     std::optional<BattleStartOverlay> take_story(uint64_t battle, bool visible);
 
 private:
+    struct Conflict {
+        bool linked = false, land = false;
+        PlanetIndex planet = kInvalidPlanet;
+        int32_t attacker = -1, defender = -1;
+        size_t resolved = 0;  // the conflict log's size: every resolved conflict adds an entry
+        bool operator==(const Conflict&) const = default;
+    };
     bool choosing_ = false;
+    Conflict offered_;
+    std::optional<Conflict> answered_;
+    RequestId answer_request_ = kNoRequestId;
+    std::optional<size_t> log_seen_;
     std::optional<PlanetIndex> auto_planet_;
     struct Destination { PlanetIndex planet; bool space; };
     std::optional<Destination> dolly_;

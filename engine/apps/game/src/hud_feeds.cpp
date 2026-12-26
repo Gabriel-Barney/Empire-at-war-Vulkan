@@ -583,6 +583,36 @@ bool paused_slots_full(const galactic::GalacticSim& g, PlanetIndex planet, uint3
 }
 }  // namespace
 
+std::shared_ptr<const render::GalacticPanelSnapshot> paused_sales(const render::GalacticPanelSnapshot& snap,
+                                                                  const galactic::GalacticRules& rules,
+                                                                  std::span<const commands::EventData> orders) {
+    std::shared_ptr<render::GalacticPanelSnapshot> out;
+    for (const commands::EventData& ev : orders) {
+        if (ev.type() != commands::EventType::GalacticSell) continue;
+        const uint32_t id = ev.u("object");
+        const render::GalacticSaleSnap* sale = (out ? *out : snap).find_sale(id);
+        if (!sale) continue;
+        const int32_t refund = sale->refund, population = sale->type < rules.types.size() ? rules.types[sale->type].population : 0;
+        if (!out) out = std::make_shared<render::GalacticPanelSnapshot>(snap);
+        const auto sold = [id](const auto& e) { return e.id == id; };
+        std::erase_if(out->sales, sold);
+        out->economy.local_credits += static_cast<float>(refund);
+        out->economy.pop_used -= population;
+        for (auto& p : out->planets.planets) {
+            const auto level = p.ground_structure_count();
+            std::erase_if(p.structures, sold);
+            if (p.ground_structure_count() < level) p.ground_base_level = std::min(p.ground_structure_count(), 5);
+            p.surface_forces -= static_cast<int32_t>(std::erase_if(p.surface, sold));
+        }
+        for (auto& f : out->fleets.fleets) {
+            if (std::erase_if(f.members, sold) == 0 || !f.members.empty()) continue;
+            for (auto& p : out->planets.planets) std::erase(p.orbit_fleet_ids, f.id);  // the last unit takes the fleet along
+        }
+        std::erase_if(out->fleets.fleets, [](const auto& f) { return f.members.empty(); });
+    }
+    return out;
+}
+
 PausedProduction paused_production(const galactic::GalacticSim& g, int32_t player, std::span<const commands::EventData> orders) {
     PausedProduction pp;
     if (player < 0 || static_cast<size_t>(player) >= g.players().size()) return pp;

@@ -190,7 +190,7 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         // HUD_GAPS §4.2: map_shell (planetary_mode.alo) = the advanced planet map; its day_clock bone hosts the first day pip.
         // GALACTIC_DIALOGS §1.2: the battle-prompt shells (top-centre banners), shown by GalacticHud::shell_visibility().
         std::vector<std::string> names = {"i_main_commandbar", "i_main_organize", "map_shell", "pending_battle_shell",
-                                          "story_pending_battle_shell"};
+                                          "story_pending_battle_shell", "pause_shell"};
         // A mod's own Dialog_Scene shells (Thrawn's Revenge: the Galactic Conquest menu, s_shield_24 and its submenus)
         // stay hidden until a Lua GUI_Component_Visibility shows them (GalacticHud::build). FoC's own Dialog_Scene shells
         // belong to the panels (game_main.cpp, HudPanel::shell_names) and map_overlay_shell to the planet map.
@@ -230,6 +230,7 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
                                                      components[s.component].name != "map_shell" &&
                                                      components[s.component].name != "pending_battle_shell" &&
                                                      components[s.component].name != "story_pending_battle_shell" &&
+                                                     components[s.component].name != "pause_shell" &&
                                                      !data::parse_flag_char(components[s.component].raw_value("DIALOG_SCENE")));
     for (const ui::ShellSet::Shell& s : tactical_shells.shells())
         tactical_shells.set_visible(s.component, static_cast<size_t>(s.component) < components.size() &&

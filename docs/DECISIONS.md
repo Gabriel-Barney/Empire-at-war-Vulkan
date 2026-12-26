@@ -250,7 +250,8 @@ the game host; marked `[port: Gabriel]` in code.
 - **Galactic map FOV zoom (2026-12-11, #1526):** rebindable **Galactic Map Zoom In** and **Galactic Map Zoom Out**
   actions in Camera Controls, defaulting to mouse wheel up and down, narrow and widen the galactic camera FOV within
   its existing `[15°, 60°]` range during play. When a wheel direction is bound to galactic map FOV zoom, it adjusts
-  FOV instead of triggering retail's wheel planet closeup zoom. Presentation only, never read by the sim.
+  FOV instead of triggering retail's wheel planet closeup zoom. In a planet's close-up the plain wheel down always
+  returns to the galaxy (2026-12-26, #2158). Presentation only, never read by the sim.
 - **Tactical camera rotation:** a full 360 degrees, free on yaw, pitch and roll with no clamps (`free_rotation`).
 - **Movement keys:** camera movement defaults to W A S D in both modes (rebindable). W, A, S and D are used only for
   camera movement: any default hotkey on them, with or without Ctrl / Shift / Alt, moves to another key. The arrows freed

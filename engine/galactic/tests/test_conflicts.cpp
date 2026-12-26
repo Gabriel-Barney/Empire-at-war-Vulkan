@@ -1389,6 +1389,59 @@ void test_human_retreat_after_battle() {
     CHECK(retreat_events == 0);  // R = -1: the loser's fleets retreat without a retreat event
 }
 
+// #1821 (0x3d5640 [H]): whichever own fleet is dropped on the planet, the troops of all of them take part, in orbit order:
+// the marked lead (else the first company) on the map, the rest in reserve. After a loss those still in orbit stay aboard.
+// A retreat (0x2ba850 [H]) brings the landed one back as a new fleet beside them. Nobody goes home.
+void test_two_fleet_invasion(bool marked, bool retreat) {
+    World w({{pEmpire, rB, tInfantry}, {pUnder, rB, tFrigate}, {pUnder, rB, tFrigate}, {pUnder, rB, tInfantry}, {pUnder, rB, tInfantry},
+             {pUnder, rB, tInfantry}, {pUnder, rB, tInfantry}}, true);
+    w.crules.types[tInfantry].hero = false;
+    w.cm->config().human_choice = BattleChoice::Fight;
+    BattleRequest got;
+    w.cm->start_battle = [&](const BattleRequest& r) { return got = r, true; };
+    const auto id = [&w](ObjectHandle h) { return static_cast<uint32_t>(w.store.id(h)); };
+    const auto run = [&](const commands::EventData& ev) { return w.sim.execute(static_cast<uint8_t>(pUnder), ev); };
+    CHECK(run(commands::fleet_management_event(commands::kFleetDetach, id(w.sim.planets()[rB].object), commands::kNoObject,
+                                               id(w.sim.fleets()[w.fleet(rB, pUnder)].contents[1]))) == commands::RejectReason::None);
+    const std::vector<uint32_t> fleets = w.sim.fleets_at(rB, pUnder);
+    CHECK(fleets.size() == 2);
+    if (fleets.size() != 2) return;
+    std::vector<ObjectHandle> troops;
+    for (const ObjectHandle h : w.sim.planets()[rB].surface)
+        if (w.store.owner(h) == pUnder) troops.push_back(h);
+    CHECK(troops.size() == 4);
+    for (size_t i = 0; i < troops.size(); ++i)  // two companies aboard each fleet
+        CHECK(run(commands::fleet_management_event(commands::kFleetLaunch, id(w.sim.fleets()[fleets[i / 2]].object), commands::kNoObject,
+                                                   id(troops[i]))) == commands::RejectReason::None);
+    const auto aboard = [&](uint32_t f, ObjectHandle h) { return w.sim.fleet_containing(h) == f && w.store.alive(h); };
+    CHECK(aboard(fleets[0], troops[0]) && aboard(fleets[0], troops[1]) && aboard(fleets[1], troops[2]) && aboard(fleets[1], troops[3]));
+    if (marked) CHECK(run(commands::ev::set_gui_index(id(troops[3]), commands::kPathfinderGuiIndex)) == commands::RejectReason::None);
+    // the second fleet is dropped on the planet
+    CHECK(run(commands::fleet_management_event(commands::kFleetLand, id(w.sim.planets()[rB].object), id(w.sim.fleets()[fleets[1]].object),
+                                               commands::kNoObject)) == commands::RejectReason::None);
+    for (int i = 0; i < 4 && !w.cm->battle_active(); ++i) w.sim.update();
+    CHECK(w.cm->battle_active() && got.forces.size() == 2);
+    if (got.forces.size() != 2 || got.forces[1].start.empty()) return;
+    const ObjectHandle lead = troops[marked ? 3 : 0];
+    std::erase(troops, lead);
+    CHECK(got.forces[1].start == std::vector<ObjectHandle>{lead} && got.forces[1].reserve == troops);
+    BattleResult res;
+    res.winner = pEmpire;
+    if (retreat) {
+        res.landed = {lead};
+        res.retreated = pUnder;
+    } else {
+        res.destroyed = {lead};
+    }
+    w.cm->finish_battle(res);
+    w.sim.update();
+    CHECK(w.store.alive(lead) == retreat && w.sim.planets()[rB].owner == pEmpire);
+    CHECK(w.sim.fleets_at(rB, pUnder).size() == (retreat ? 3u : 2u));
+    if (retreat) CHECK(w.sim.fleets()[w.sim.fleet_containing(lead)].contents == std::vector<ObjectHandle>{lead});
+    CHECK(aboard(fleets[0], troops[0]) && aboard(fleets[marked ? 0 : 1], troops[1]) && aboard(fleets[1], troops[2]));
+    for (const uint32_t f : fleets) CHECK(w.sim.fleets()[f].alive && !w.sim.fleets()[f].moving && w.sim.fleets()[f].planet == rB);
+}
+
 void test_pending_choice() {
     World w({{pEmpire, rB, tFrigate}, {pUnder, rC, tFrigate}, {pUnder, rC, tFrigate}}, true);
     w.cm->decide = [](const ConflictInfo&) { return BattleChoice::Pending; };
@@ -2644,6 +2697,8 @@ int main() {
     test_attacker_fleet_lead_first();
     test_map_picker_store();
     test_human_retreat_after_battle();
+    for (const bool marked : {false, true})  // #1821
+        for (const bool retreat : {false, true}) test_two_fleet_invasion(marked, retreat);
     std::printf("pending choice\n");
     test_pending_choice();
     test_always_auto_resolve();

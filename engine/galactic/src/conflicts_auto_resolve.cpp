@@ -311,7 +311,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
     if (!space && r.valid && r.winner != kNoPlayer) sim_->keep_built_objects(planet, r.winner);
     if (r.valid && r.winner != kNoPlayer && r.loser != kNoPlayer) {
         if (r.retreating != kNoPlayer) {
-            if (!space && r.retreating == head.defender) retreat_ground(r.retreating, planet);
+            if (!space && r.retreating == head.defender) retreat_ground(r.retreating, planet, surface_units(planet, r.retreating));
             else retreat_fleets(r.retreating, planet);
         }
         if (r.winner == head.attacker) {

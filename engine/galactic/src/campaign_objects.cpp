@@ -367,6 +367,31 @@ RejectReason GalacticSim::launch_units(int32_t player, PlanetIndex planet, std::
     return RejectReason::None;
 }
 
+uint32_t GalacticSim::lift_into_new_fleet(int32_t player, PlanetIndex planet, std::span<const ObjectHandle> units) {
+    std::vector<ObjectHandle> lifted;
+    for (const ObjectHandle u : units) {
+        if (!store_->alive(u) || store_->owner(u) != player) continue;
+        lifted.push_back(u);
+        if (std::erase(planets_[planet].surface, u) > 0) launch_reveal(planet, u);
+        const uint32_t from = fleet_containing(u);
+        if (from == kNoFleet) continue;
+        FleetState& f = fleets_[from];
+        const auto at = std::ranges::find(f.contents, u) - f.contents.begin();
+        f.contents.erase(f.contents.begin() + at);
+        f.carried.erase(f.carried.begin() + at);
+        if (f.contents.empty()) kill_fleet(from);
+    }
+    if (lifted.empty()) return kNoFleet;
+    leave_leads(lifted);  // #515
+    const uint32_t fleet = create_fleet(player, planet);
+    for (const ObjectHandle u : lifted) {
+        fleets_[fleet].contents.push_back(u);
+        fleets_[fleet].carried.push_back(0);
+        fleet_member_joined(fleet, u);
+    }
+    return fleet;
+}
+
 bool GalacticSim::surface_defended(PlanetIndex planet, int32_t player) const {
     const PlanetState& p = planets_[planet];
     return std::any_of(p.structures.begin(), p.structures.end(),

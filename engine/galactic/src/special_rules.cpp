@@ -647,6 +647,7 @@ void load_special_rules(const FileProvider& provider, const data::GameDatabase& 
         ts.destroy_when_prereq = types.get(t, objects::tags::Destroy_When_Used_As_Corruption_Prereq);
         ts.generic_hero = types.get(t, objects::tags::Is_Generic_Hero);
         ts.named_hero = types.get(t, objects::tags::Is_Named_Hero);
+        ts.sellable = static_cast<TypeSpecial::Sellable>(types.get(t, objects::tags::Is_Sellable));
         ts.corruption_removal_cost = types.get(t, objects::tags::Planet_Corruption_Removal_Base_Cost);  // galab §1 (T +0x804)
         ts.prevents_minor_siphons = types.get(t, objects::tags::Prevents_Minor_Credit_Siphons);         // galab §3 (T +0x63)
         ts.neutralization_cost = types.get(t, objects::tags::Neutralization_Cost);                     // galab §7 (T +0x1FBC)

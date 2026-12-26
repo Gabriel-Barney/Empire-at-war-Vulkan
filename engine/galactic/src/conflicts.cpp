@@ -579,7 +579,7 @@ void ConflictManager::evacuate_owner_change(PlanetIndex planet, int32_t player) 
     // owner, 0): the battle retreat's two steps, in that order.
     if (player == kNoPlayer || planet >= sim_->planets().size()) return;
     retreat_fleets(player, planet);
-    retreat_ground(player, planet);
+    retreat_ground(player, planet, surface_units(planet, player));
 }
 
 void ConflictManager::refresh_in_battle(PlanetIndex planet) {
