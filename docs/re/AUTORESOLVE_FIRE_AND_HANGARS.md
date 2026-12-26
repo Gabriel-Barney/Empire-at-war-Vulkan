@@ -94,7 +94,7 @@ tactical-built type (first matching category and the land total) and takes no pa
   the spawned charge before each survival test, survival side 0 then side 1. Conflict save v5 carries the spawned
   pieces and the shot.
 - #558: `make_ar_planet` builds the land planet combatant from `PlanetState::built_objects` (every record: the loop has no
-  owner test); `auto_setup` puts it before the defender's surface units and adds the ground structures last (#2157); `auto_finish` removes the
+  owner test); `auto_setup` puts it before the defender's surface units and adds the ground structures after them (#2157); `auto_finish` removes the
   defender's structures when the planet dies. Conflict save v6 carries the planet flag. [port] the planet fights for the
   defender even when another player owns it; it holds no hero; each structure counts as a defender loss in the log (the
   retail result screens list them). Tiers in the code comments.

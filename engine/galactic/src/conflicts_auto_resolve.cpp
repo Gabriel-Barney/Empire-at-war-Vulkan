@@ -206,8 +206,8 @@ void ConflictManager::auto_setup(const ConflictInfo& head, bool from_tactical) {
         // #558, #2157 (Add_Object 0x608080 [H]): the planet's BaseCombatantClass, its surface list, then every ground structure
         // with the combatant interface, without the units' land test. The planet fights with its persisted built objects.
         // [port] the planet fights for the defender even when another player owns it (retail adds it on its owner's
-        // side): the defender's structures then still fall with a lost battle and the landing is not blocked (tier 2,
-        // parity_autoresolve; the shipped campaigns' land defender is the planet owner). The pick's hero test 0x38fa20 is
+        // side), and only the defender's structures fight: they then still fall with a lost battle and the landing is not
+        // blocked (tier 2, parity_autoresolve; the shipped campaigns' land defender is the planet owner). The pick's hero test 0x38fa20 is
         // recursive over the planet's contents [M]; the port's planet holds no hero (tier 2, parity_autoresolve).
         std::vector<uint32_t> built;  // every record, whatever its owner: 0x60b0d0 reads the types only [H]
         for (const PersistedBuiltObject& b : planet.built_objects) built.push_back(b.type);
@@ -344,8 +344,8 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
 // bounty, except a squadron / company holder [port: the traced battles pay 0 for every holder, while the port's typed
 // view gives holders a CategoryMask], then each member of a holder (the linked objects die with it), then a carried company's
 // Company_Transport_Unit (orbit cargo, or a land attacker coming down from orbit). The galactic starbase (a planet level,
-// not an object) and the planet's ground structures (cleared through 0x4bb4a0 -> 0x391310, not the death handler) pay
-// nothing. Order: combatant order, then cargo order [port: draw-free, tier 3].
+// not an object) and the losing planet's ground structures (cleared through 0x4bb4a0 -> 0x391310, not the death handler)
+// pay nothing; one the winner's roll killed pays like any other combatant (#2157). Order: combatant order, then cargo order [port: draw-free, tier 3].
 void ConflictManager::pay_auto_resolve_bounty(const ConflictInfo& head, ConflictLogEntry& e) {
     const GalacticRules& gr = sim_->rules();
     const auto& players = sim_->players();
@@ -396,7 +396,7 @@ void ConflictManager::pay_auto_resolve_bounty(const ConflictInfo& head, Conflict
         const ArCombatant& c = ar_in_.combatants[i];
         if (!c.starbase.empty() || c.planet) continue;  // the starbase level / the land planet (#558): no object dies
         // [port] #2157: the loser's ground structures all count as cleared with the planet; retail pays for one its roll killed
-        // before the planet's turn came. The winner's die like any other combatant.
+        // before the planet's turn came (tier 2: credits only). The winner's die like any other combatant.
         if (!space && c.owner == r.loser && std::find(structures.begin(), structures.end(), ar_objects_[i]) != structures.end()) continue;
         // Land: the attacker's units are the companies coming down from orbit (auto_setup).
         object_dies(ar_objects_[i], c.owner, !space && c.owner == head.attacker);

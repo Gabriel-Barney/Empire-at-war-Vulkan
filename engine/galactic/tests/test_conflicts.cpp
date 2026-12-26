@@ -2012,10 +2012,17 @@ void test_land_planet_combatant() {
     }
 
     // The conflict manager: an Underworld invasion of the Empire's B with one infantry. Two barracks hold it alone, unless
-    // they have no combatant interface.
-    for (const bool defended : {false, true}) {
+    // they have no combatant interface. At an allowance of 10 the winner can pay for neither: both die in the roll, and
+    // the attacker collects their bounty (the winning side's planet counts as its survivor, 0x60a140, so no weakest is kept).
+    // The loser's, cleared with the planet, pay nothing.
+    for (const auto [defended, allowance] : {std::pair{false, 1.0f}, std::pair{true, 1.0f}, std::pair{true, 10.0f}}) {
+        const bool wiped = allowance > 1.0f;
         World w({{pEmpire, rB, tBarracks}, {pEmpire, rB, tBarracks}, {pUnder, rB, tInfantry}}, false);
         w.rules.types[tBarracks].combatant = defended;
+        w.rules.factions[1].benefits_from_corruption = true;  // the Underworld
+        w.crules.types[tBarracks].bounty = 30;
+        w.crules.auto_resolve.attrition_allowance = allowance;
+        w.sim.set_corruption(rB, kCorruptionRacketeering, pUnder);
         int rolls = 0;
         w.cm->on_survival_roll = [&](int32_t owner, uint32_t type, bool) { rolls += owner == pEmpire && type == tBarracks; };
         CHECK(w.sim.planets()[rB].owner == pEmpire);
@@ -2033,13 +2040,14 @@ void test_land_planet_combatant() {
         CHECK(e.kind == ConflictKind::Land && e.how == 1 && e.winner == (defended ? pEmpire : pUnder));
         CHECK(rolls == (defended ? 2 : 0));
         const auto standing = std::count_if(barracks.begin(), barracks.end(), [&](ObjectHandle b) { return w.store.alive(b); });
-        CHECK(standing + e.defender_losses == 2 && (standing > 0) == defended);
+        CHECK(standing + e.defender_losses == 2 && (standing == 0) == (wiped || !defended));
+        CHECK(e.attacker_bounty == (defended ? 30 * e.defender_losses : 0));
         if (!defended) {
             bool landed = false;
             for (objects::ObjectHandle h : w.sim.planets()[rB].surface) landed = landed || (w.store.alive(h) && w.store.owner(h) == pUnder);
             CHECK(landed);
         }
-        std::printf("    %s: %s, barracks %s\n", defended ? "barracks fight" : "no combatants", e.text(w.sim).c_str(),
+        std::printf("    %s: %s, barracks %s\n", wiped ? "barracks fight and die" : defended ? "barracks fight" : "no combatants", e.text(w.sim).c_str(),
                     w.store.alive(barracks[0]) ? "kept" : "cleared");
     }
 }
