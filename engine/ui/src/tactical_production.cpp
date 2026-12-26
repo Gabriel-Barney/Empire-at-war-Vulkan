@@ -41,15 +41,71 @@ void TacticalHud::build_queue(const TacticalHudFrame& f) {
     }
 }
 
-// Tactical buy buttons Build_00..05 (i_build_buttons.alo bone grid, model units = canvas units) around the builder's
-// projected pixel, or the [port] bottom-centre point without one. Text2 = cost (Text_Offset2, Text_Color2 gold), text =
-// queued count (> 1); a blocked option is disabled with Tooltip_Text[0..2] (queue full / pop cap / funds) or no tooltip.
-void TacticalHud::build_buy_buttons(const TacticalHudFrame& f) {
+void TacticalHud::clear_options() {
+    for (const BuySlot& b : buy_slots_) {
+        ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(b.component));
+        r.disabled = false;
+        r.tooltip_key.clear();
+    }
     buy_slots_.clear();
+}
+
+// Cost (text2), enabled state and tooltip of an option: Tooltip_Text[0..2] (queue full / pop cap / funds) or none when
+// blocked, else the type's own text.
+void TacticalHud::set_option(ButtonRuntime& r, const HudBuildOption& o) const {
+    r.disabled = o.block != HudBuildOption::Block::None;
+    r.text2 = o.cost >= 0 ? ascii32(std::to_string(o.cost)) : std::u32string();
+    switch (o.block) {
+        case HudBuildOption::Block::None:
+        case HudBuildOption::Block::QueueFull: r.tooltip_index = 0; break;
+        case HudBuildOption::Block::PopCap: r.tooltip_index = 1; break;
+        case HudBuildOption::Block::Funds: r.tooltip_index = 2; break;
+        default: r.tooltip_index = -1; break;
+    }
+    r.tooltip_key = o.block == HudBuildOption::Block::None ? o.tooltip_key : std::string();
+}
+
+// #1841, 0x31b590 and 0x309af0 [H]: the options of a builder that is not a build pad take the unit portraits' places, up to
+// Tactical_Command_Bar_Buildable_Row_Count. The first two places stay free while the land or space weapon switch shows
+// (pb_switch, sl_switch). A blocked option is greyed. [port] retail shows a structure's garrisoned units instead (0x31b590,
+// garrison state 7); here its options win.
+void TacticalHud::build_option_row(const TacticalHudFrame& f) {
     builder_ = f.builder;
+    const size_t places = std::min(slot_component_.size(), static_cast<size_t>(std::max(0, constants_.tactical_build_buttons)));
+    const bool weapon = f.bombard.shown || (sl_switch_ >= 0 && !buttons_.state(static_cast<uint32_t>(sl_switch_)).hidden);
+    size_t s = weapon ? 2 : 0;
+    for (const HudBuildOption& o : f.build_options) {
+        if (s >= places) break;
+        const int32_t ci = slot_component_[s++];
+        if (ci < 0 || !layout_.placement(static_cast<uint32_t>(ci)).placed) continue;
+        ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(ci));
+        r.tooltip_text.clear();
+        set_option(r, o);
+        const Rgba8 tint = r.disabled ? Rgba8{128, 128, 128, 255} : Rgba8{};
+        const SlotRect at = draw_slot_pad(ci, f.faction_alt);
+        draw_slot_icon(ci, at, o.icon, tint);
+        const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
+        HudTextStyle st;
+        st.font = fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());
+        st.color = {tint.r, tint.g, tint.b, 200};
+        st.outline = c.text_outline;
+        st.align = TextAlign::Center;
+        add_text(dl_, at.layer, HudList::Text, *fonts_, canvas_, r.text2,
+                 {at.center.x + c.text_offset2.x, at.center.y - c.text_offset2.y}, st);
+        hit(ci, at.layer, at.center, at.size);
+        buy_slots_.push_back({ci, o});
+        ++stats_.build_options;
+    }
+}
+
+// The ring of a build pad: Build_00..05 (i_build_buttons.alo bone grid, model units = canvas units) around the builder's
+// projected pixel, or the [port] bottom-centre point without one. Text2 = cost (Text_Offset2, Text_Color2 gold), text =
+// queued count (> 1).
+void TacticalHud::build_buy_buttons(const TacticalHudFrame& f) {
     for (int32_t ci : buy_component_)
         if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).hidden = true;
-    if (f.builder == commands::kNoObject || f.builder == 0 || f.build_options.empty()) return;
+    if (!f.build_pad || f.builder == commands::kNoObject || f.builder == 0) return;
+    builder_ = f.builder;
     static constexpr Vec2f kBone[6] = {{-54.0f, -67.0f}, {-0.5f, -67.0f}, {52.0f, -67.0f},
                                        {-54.0f, -120.0f}, {-0.5f, -120.0f}, {52.0f, -120.0f}};
     static constexpr Vec2f kHit{52.0f, 52.0f};          // bone meshes -25..27 x -30..22
@@ -64,7 +120,7 @@ void TacticalHud::build_buy_buttons(const TacticalHudFrame& f) {
         const auto u = static_cast<uint32_t>(ci);
         ButtonRuntime& r = buttons_.state(u);
         r.hidden = false;
-        r.disabled = o.block != HudBuildOption::Block::None;
+        set_option(r, o);
         r.icon_override = o.icon;
         r.text.clear();
         if (o.queued > 1) {
@@ -72,15 +128,6 @@ void TacticalHud::build_buy_buttons(const TacticalHudFrame& f) {
             std::snprintf(buf, sizeof buf, "%u", o.queued);
             r.text = ascii32(buf);
         }
-        r.text2 = o.cost >= 0 ? ascii32(std::to_string(o.cost)) : std::u32string();
-        switch (o.block) {
-            case HudBuildOption::Block::QueueFull: r.tooltip_index = 0; break;
-            case HudBuildOption::Block::PopCap: r.tooltip_index = 1; break;
-            case HudBuildOption::Block::Funds: r.tooltip_index = 2; break;
-            case HudBuildOption::Block::None: r.tooltip_index = 0; break;  // the type's own tooltip (tooltip_key)
-            default: r.tooltip_index = -1; break;
-        }
-        r.tooltip_key = o.block == HudBuildOption::Block::None ? o.tooltip_key : std::string();
         const CommandBarComponent& c = (*table_)[u];
         const Vec2f center{anchor.x + kBone[i].x, anchor.y + kBone[i].y};
         const uint32_t layer = static_cast<uint32_t>(std::clamp(std::max(c.base_layer, kShellLayerMin), 0, static_cast<int32_t>(kHudLayers) - 1));

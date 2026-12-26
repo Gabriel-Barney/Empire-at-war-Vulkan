@@ -131,8 +131,8 @@ struct HudQueueEntry {
 // #1842 (galactic 0x3e6220, tactical 0x31a940 [H]): a queue's first entry shows its dial and "%d%%". An entry that waits
 // gets a full dial, which draws nothing, and no percentage.
 void show_queue_progress(ButtonRuntime& button, const HudQueueEntry& entry);
-// One tactical buy button (Build_00..05, group "Tactical Build Buttons"): a type the selected builder (space station,
-// build pad) can produce now. Host feed per frame from the builder's Tactical_Buildable_Objects_* list.
+// One option of the selected builder: a type it can produce now. A build pad's options are the ring Build_00..05 at the
+// pad, any other builder's (space station, script marker) take the unit portraits' places s_select_NN (#1841). Host feed per frame from the builder's Tactical_Buildable_Objects_* list.
 struct HudBuildOption {
     enum class Block : uint8_t {
         None,           // buyable
@@ -387,12 +387,13 @@ struct TacticalHudFrame {
     Rgba8 radar_neutral_color{100, 100, 100, 255};
     // Order feedback.
     std::span<const HudWaypointLine> waypoints;
-    // Tactical buy buttons (Build_00..05): the selected builder (kNoObject = none: no buttons) and its options (first
-    // six). Placement: the i_build_buttons.alo bone grid (Build_00..02 at y -67, Build_03..05 at y -120; x -54 / -0.5 /
+    // The selected builder (kNoObject = none: no buttons) and its options. build_pad: the ring Build_00..05 (first six),
+    // else the command bar row. Placement of the ring: the i_build_buttons.alo bone grid (Build_00..02 at y -67, Build_03..05 at y -120; x -54 / -0.5 /
     // 52, canvas units) around build_anchor_px (the builder's projected pixel, e.g. a build pad), or, with no anchor,
     // around the bottom-centre [port] point (0, -H/2 + 430) above the build queue.
     uint32_t builder = commands::kNoObject;
     std::span<const HudBuildOption> build_options;
+    bool build_pad = false;
     bool has_build_anchor = false;
     Vec2f build_anchor_px{};
     // Hard-point reticles (HUD_GAPS §1): the hard points of the hovered ship, or of every capital ship with
@@ -464,7 +465,7 @@ struct TacticalHudStats {
     WorldHudStats world;
     uint32_t panel_slots = 0, radar_blips = 0, hit_boxes = 0, quads = 0;
     uint32_t ability_buttons = 0, queue_entries = 0, reinforcements = 0, buttons = 0, radar_events = 0;
-    uint32_t build_options = 0;                  // Build_NN buttons drawn
+    uint32_t build_options = 0;                  // options drawn (ring or row)
     uint32_t waypoint_dots = 0, reticles = 0, ack_dots = 0, queue_dots = 0, queue_markers = 0;
     uint32_t radar_ranges = 0;  // #1238: Radar_Range_Icon_Name discs drawn
     uint32_t radar_icons = 0, radar_models = 0;  // blips drawn with Radar_Icon_Name; pings handed out as models
@@ -576,10 +577,19 @@ public:
     bool order_button_live(uint32_t button) const;
 
 private:
+    struct SlotRect {
+        Vec2f center{}, size{};
+        uint32_t layer = 0;
+    };
     void build_panel(const TacticalHudFrame& f, std::span<const HudTypeInfo> types);
+    SlotRect draw_slot_pad(int32_t component, int32_t faction_alt);
+    void draw_slot_icon(int32_t component, const SlotRect& at, const std::string& icon, Rgba8 tint);
     void build_abilities(const TacticalHudFrame& f);
     void build_queue(const TacticalHudFrame& f);
     void build_reinforcements(const TacticalHudFrame& f);
+    void clear_options();
+    void set_option(ButtonRuntime& r, const HudBuildOption& o) const;
+    void build_option_row(const TacticalHudFrame& f);
     void build_buy_buttons(const TacticalHudFrame& f);
     void build_radar(const TacticalHudFrame& f, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     void build_skeleton(const TacticalHudFrame& f);
@@ -640,6 +650,8 @@ private:
     std::vector<BuySlot> buy_slots_;
     std::array<int32_t, 6> buy_component_{-1, -1, -1, -1, -1, -1};
     uint32_t builder_ = 0;
+    bool option_row_ = false;  // the options are in the portraits' places
+    int32_t sl_switch_ = -1;
     int32_t radar_ = -1, radar_blip_ = -1, credits_ = -1, shell_ = -1, retreat_ = -1;
     int32_t order_button_[6] = {-1, -1, -1, -1, -1, -1};  // c_button00..05
     int32_t garrison_respawn_ = -1;                       // garrison_respawn_counter (#474)
@@ -673,10 +685,6 @@ private:
     std::vector<std::vector<uint32_t>> fleet_tab_ids_;
     std::vector<std::pair<uint16_t, std::string>> fleet_tab_group_;  // per tab: the group id and name (UTF-8)
     std::vector<size_t> fleet_selected_;  // per feed group: its selected members (this build)
-    struct SlotRect {
-        Vec2f center{}, size{};
-        uint32_t layer = 0;
-    };
     std::vector<SlotRect> slot_rects_;
     RadarView radar_view_;
     std::vector<HudModelDraw> radar_models_;

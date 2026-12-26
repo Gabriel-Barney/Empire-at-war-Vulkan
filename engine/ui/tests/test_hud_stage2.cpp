@@ -2575,6 +2575,109 @@ void test_upgrade_sidebar_draw() {
 }
 
 // Drag-select box (Playtest 3): drawn from the drag threshold on, over exactly the bounds box_select uses on release.
+// #1841: the options of a builder that is not a build pad take the unit portraits' places s_select_NN, as many as
+// Tactical_Command_Bar_Buildable_Row_Count allows.
+void test_build_option_row() {
+    std::string xml = "<CommandBarComponents>";
+    for (int i = 0; i < 26; ++i) {
+        char name[16];
+        std::snprintf(name, sizeof name, "s_select_%02d", i);
+        xml += std::string("<CommandBarComponent Name=\"") + name + "\"><Type>TextButton</Type><Text_Offset2>0 -16</Text_Offset2>"
+               "<Tooltip_Text>QUEUE_FULL POP_CAP FUNDS</Tooltip_Text></CommandBarComponent>";
+    }
+    xml += "<CommandBarComponent Name=\"Build_00\"><Type>TextButton</Type></CommandBarComponent>"
+           "<CommandBarComponent Name=\"sl_switch\"><Type>TextButton</Type><Hidden>True</Hidden></CommandBarComponent>"
+           "</CommandBarComponents>";
+    const data::XmlDocument doc = data::XmlDocument::parse(xml, "row.xml");
+    ComponentTable t;
+    CHECK2(doc.ok());
+    t.parse(doc.root());
+    const TextureAtlas atlas = stage2_atlas();
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    TacticalHud hud;
+    hud.init(t, atlas, fonts);
+    hud.resize(1024, 768);
+    std::vector<HudUnit> units(2);
+    units[0].id = 5;
+    units[1].id = 6;
+    for (HudUnit& u : units) u.selected = true;
+    const std::vector<HudTypeInfo> types(1);
+    std::vector<HudBuildOption> options(26);
+    for (size_t i = 0; i < options.size(); ++i) {
+        options[i].type_index = static_cast<uint16_t>(100 + i);
+        options[i].cost = static_cast<int32_t>(10 * i);
+        options[i].tooltip_key = "NAME";
+    }
+    options[1].block = HudBuildOption::Block::Funds;
+    TacticalHudFrame f;
+    f.world.view = top_view2(1024, 768);
+    const auto state = [&](const char* name) { return hud.buttons().find_state(static_cast<uint32_t>(t.find(name))); };
+    const auto click = [&](const char* name) {
+        const int32_t ci = t.find(name);
+        Vec2f c{-1e9f, -1e9f};
+        for (const HudHitBox& h : hud.hit_boxes())
+            if (h.component == ci) c = {0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y)};
+        const Vec2f px = hud.canvas().canvas_to_pixel(c.x, c.y);
+        const auto x = static_cast<int32_t>(px.x), y = static_cast<int32_t>(px.y);
+        RoutedInput ri;
+        ri.hover_component = hud.hit_test(x, y);
+        ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, ri.hover_component, x, y},
+                  {HudPointerEvent::Kind::Release, Button::Left, ri.hover_component, x, y},
+                  {HudPointerEvent::Kind::Click, Button::Left, ri.hover_component, x, y}};
+        std::vector<commands::EventData> cmds;
+        std::vector<HudAction> acts;
+        hud.update_input(ri, false, false, 1.0, cmds, &acts);
+        return std::pair{std::move(cmds), std::move(acts)};
+    };
+    const auto bought = [&](const char* name) {
+        const auto [cmds, acts] = click(name);
+        const auto* buy = acts.size() == 1 ? acts[0].as<hud_act::TacticalBuy>() : nullptr;
+        return cmds.empty() && buy && buy->builder == 777 ? static_cast<int32_t>(buy->type_index) : -1;
+    };
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 1 && hud.stats().build_options == 0);
+    CHECK2(state("s_select_00")->tooltip_index < 0);  // a portrait is not "queue full"
+
+    // A builder selected with units: its options, no portraits.
+    f.builder = 777;
+    f.build_options = options;
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 0 && hud.stats().build_options == 24);
+    CHECK2(bought("s_select_00") == 100 && bought("s_select_23") == 123 && click("s_select_24").second.empty());
+    CHECK2(state("s_select_00")->text2 == U"0" && state("s_select_00")->tooltip_key == "NAME" && state("s_select_00")->tooltip_index == 0);
+    CHECK2(state("s_select_01")->disabled && state("s_select_01")->tooltip_index == 2 && state("s_select_01")->tooltip_key.empty());
+    CHECK2(click("s_select_01").second.empty() && !state("Build_00")->text2.size());
+
+    // The first two places stay free for the weapon switch, in land and in space.
+    f.bombard.shown = true;
+    hud.build(f, units, types);
+    CHECK2(hud.stats().build_options == 22 && bought("s_select_02") == 100 && click("s_select_00").second.empty());
+    f.bombard.shown = false;
+    hud.buttons().state(static_cast<uint32_t>(t.find("sl_switch"))).hidden = false;
+    hud.build(f, units, types);
+    CHECK2(hud.stats().build_options == 22 && bought("s_select_02") == 100);
+    hud.buttons().state(static_cast<uint32_t>(t.find("sl_switch"))).hidden = true;
+
+    // A build pad's options are its ring, beside the portraits.
+    f.build_pad = true;
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 1 && hud.stats().build_options == 1 && bought("Build_00") == 100);
+
+    // The builder gone: the places are portraits again, live and without the options' texts.
+    f.build_pad = false;
+    options.assign(2, options[1]);  // both blocked
+    f.build_options = options;
+    hud.build(f, units, types);
+    CHECK2(state("s_select_00")->disabled);
+    f.builder = commands::kNoObject;
+    f.build_options = {};
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 1 && !state("s_select_00")->disabled && state("s_select_00")->tooltip_key.empty());
+    const auto [cmds, acts] = click("s_select_00");
+    CHECK2(acts.empty() && cmds.size() == 1 && cmds[0].type() == commands::EventType::Select);
+}
+
 void test_drag_box() {
     ComponentTable t;
     const data::XmlDocument doc = data::XmlDocument::parse(std::string_view("<CommandBarComponents></CommandBarComponents>"), "e.xml");
@@ -3136,6 +3239,7 @@ void test_tactical_stage2() {
         TacticalHudFrame f3 = fr;
         f3.builder = 777;
         f3.build_options = opts;
+        f3.build_pad = true;
         hud.build(f3, units, types);
         CHECK2(hud.stats().build_options == 2);
         const ButtonRuntime* b0 = hud.buttons().find_state(static_cast<uint32_t>(t.find("Build_00")));
@@ -3364,6 +3468,7 @@ int run_stage2_tests() {
     test_bribe_display();         // #296
     test_fly_texts();             // #664
     test_upgrade_sidebar_draw();  // #478
+    test_build_option_row();  // #1841
     test_drag_box();
     return g_fail2;
 }

@@ -82,10 +82,7 @@ struct FullData {
     std::vector<ui::HudReinforcement> reinforcements;
     std::vector<ui::HudObjective> objectives;
     std::vector<ui::HudWaypointLine> waypoints;
-    bool has_builder = false;
-    uint32_t builder_id = 0;
-    ui::Vec3 builder_pos{};
-    std::vector<ui::HudBuildOption> build_options;
+    TacticalBuildList build_list;
     std::vector<ui::HudQueueEntry> build_queue;
 };
 
@@ -193,7 +190,7 @@ size_t full_data_bytes(const FullData& f) {
     for (const ui::HudReinforcement& r : f.reinforcements) n += sizeof(ui::HudReinforcement) + r.icon.size();
     for (const ui::HudObjective& o : f.objectives) n += sizeof(ui::HudObjective) + o.text_key.size();
     for (const ui::HudWaypointLine& w : f.waypoints) n += sizeof(ui::HudWaypointLine) + w.points.size() * sizeof(ui::Vec3);
-    for (const ui::HudBuildOption& o : f.build_options) n += sizeof(ui::HudBuildOption) + o.icon.size() + o.tooltip_key.size();
+    for (const ui::HudBuildOption& o : f.build_list.options) n += sizeof(ui::HudBuildOption) + o.icon.size() + o.tooltip_key.size();
     for (const ui::HudQueueEntry& q : f.build_queue) n += sizeof(ui::HudQueueEntry) + q.icon.size();
     return n;
 }
@@ -698,32 +695,10 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         if (l.points.size() > 2) f.waypoints.push_back(std::move(l));
     }
 
-    f.has_builder = false;
-    f.builder_id = 0;
-    f.build_options.clear();
+    f.build_list = {};
     f.build_queue.clear();
     if (store && b.production_enabled()) {
-        for (const uint32_t id : view.selection) {
-            if (id > 0x7FFFFFFFu) continue;
-            const auto opts = b.station_build_options(*store, d.me, static_cast<objects::ObjectId>(id));
-            if (opts.empty()) continue;
-            const Vec3 p = store->position(store->find(static_cast<objects::ObjectId>(id)));
-            f.has_builder = true;
-            f.builder_id = id;
-            f.builder_pos = {p.x, p.y, p.z};
-            for (const sim::BattleReadView::BuildOptionInfo& o : opts) {
-                ui::HudBuildOption e;
-                e.type_index = static_cast<uint16_t>(o.type);
-                e.icon = static_cast<size_t>(o.type) < view.hud_types.size() ? view.hud_types[static_cast<size_t>(o.type)].icon_name : std::string();
-                e.cost = o.cost;
-                e.queued = o.queued;
-                e.block = static_cast<ui::HudBuildOption::Block>(o.block);
-                if (view.types && static_cast<size_t>(o.type) < view.types->size())
-                    e.tooltip_key = std::string(ascii_trim(view.types->get_string(static_cast<objects::TypeIndex>(o.type), "Text_ID")));
-                f.build_options.push_back(std::move(e));
-            }
-            break;
-        }
+        f.build_list = tactical_build_list(b, *store, view);
         const auto orders = b.production_queue(d.me);
         for (size_t i = 0; i < orders.size(); ++i) {
             const tactical::hangar::BuildOrder& o = orders[i];
@@ -945,20 +920,8 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
 
     frame.providers.reinforcements = [reinf = f.reinforcements](std::vector<ui::HudReinforcement>& out) { out = reinf; };
 
-    buy_bar_behind_camera_ = false;
-    build_opts_.clear();
-    if (f.has_builder && !f.build_options.empty()) {
-        float sx = 0.0f, sy = 0.0f;
-        if (!ui::project(frame.world.view, f.builder_pos, sx, sy)) {
-            buy_bar_behind_camera_ = true;
-        } else {
-            frame.has_build_anchor = true;
-            frame.build_anchor_px = {sx, sy};
-            frame.builder = f.builder_id;
-            build_opts_ = f.build_options;
-        }
-    }
-    frame.build_options = build_opts_;
+    build_list_ = f.build_list;
+    buy_bar_behind_camera_ = !show_build_list(build_list_, frame);
     frame.providers.build_queue = [q = f.build_queue](std::vector<ui::HudQueueEntry>& out) { out = q; };
 
     if (!f.objectives.empty()) {

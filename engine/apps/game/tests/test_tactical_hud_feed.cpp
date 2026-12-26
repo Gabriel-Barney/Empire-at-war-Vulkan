@@ -988,7 +988,70 @@ void hud_frame_in_overview() {
     CHECK(hud.screen_hidden());
 }
 
+// #1841: the selected builder's options reach the HUD the same way with the simulation on this thread and on its own. A
+// station fills the command bar row, wherever the camera looks; a build pad has its ring, and only in front of the camera.
+void selected_builder() {
+    namespace objects = alamo::objects;
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T.xml</File></L>");
+    files.add("Data\\XML\\T.xml", R"(<?xml version="1.0"?>
+<C><SpecialStructure Name="Pad"><Behavior>TACTICAL_BUILD_OBJECTS</Behavior></SpecialStructure><SpecialStructure Name="Station"/></C>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    const auto create = [&](const char* type) {
+        objects::SpawnParams p;
+        p.type = types.resolve_name(type);
+        p.owner = kMe;
+        return store.id(store.create(p));
+    };
+    const objects::ObjectId pad = create("Pad"), station = create("Station");
+    Scene s;
+    s.view.production_on = true;
+    s.view.unit(pad).build_options = {{.type = 0, .cost = 5}};
+    s.view.unit(station).build_options.assign(24, {.type = 1, .cost = 7});
+    struct Shown {
+        uint32_t builder;
+        size_t options;
+        bool pad, hidden;
+        bool operator==(const Shown&) const = default;
+    };
+    const auto shown = [&](const std::vector<uint32_t>& selection, bool in_front) {
+        s.v.selection = selection;
+        ui::CameraParams camera;
+        camera.eye = {0.0f, -0.001f, 1000.0f};
+        camera.target = {0.0f, 0.0f, in_front ? 0.0f : 2000.0f};
+        camera.fov_x = 0.9599311f;
+        camera.znear = 10.0f;
+        camera.zfar = 7000.0f;
+        const ui::View view = ui::make_view(camera, 1024, 768);
+        ui::TacticalHudFrame inline_frame, own_frame;
+        inline_frame.world.view = own_frame.world.view = view;
+        s.feed.fill(&s.view, nullptr, &store, s.v, s.units, inline_frame);
+        game::TacticalHudCopy copy;
+        game::TacticalHudExtra extra;
+        CHECK(copy.capture(1, s.view, &store, s.v, s.units, &extra));
+        game::TacticalHudReader reader;
+        reader.fill_full(copy, s.consts, {}, {}, own_frame);
+        const Shown a{inline_frame.builder, inline_frame.build_options.size(), inline_frame.build_pad, s.feed.buy_bar_behind_camera()};
+        const Shown b{own_frame.builder, own_frame.build_options.size(), own_frame.build_pad, reader.buy_bar_behind_camera()};
+        CHECK(a == b);
+        return a;
+    };
+    const auto p = static_cast<uint32_t>(pad), q = static_cast<uint32_t>(station);
+    CHECK((shown({10, q}, true) == Shown{q, 24, false, false}));
+    CHECK((shown({10, q}, false) == Shown{q, 24, false, false}));
+    CHECK((shown({p, q}, true) == Shown{q, 24, false, false}));
+    CHECK((shown({p}, true) == Shown{p, 1, true, false}));
+    CHECK((shown({p}, false) == Shown{commands::kNoObject, 0, false, true}));
+    CHECK((shown({10}, true) == Shown{commands::kNoObject, 0, false, false}));
+}
+
 int main() {
+    selected_builder();
     encyclopedia_lifetime();
     camera_lifetime();
     radar_lifetime();
