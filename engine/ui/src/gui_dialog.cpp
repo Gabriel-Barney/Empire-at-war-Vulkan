@@ -592,8 +592,8 @@ bool GuiManager::wrap_list_items(GuiDialog& d, std::string_view control) {
     if (c.type != GuiGadgetType::ListBox) return false;
     const int32_t font = control_font(d, ui);
     if (font < 0) return true;
-    // Text rect of a row: list minus the scroll column, 2 + 2 units of inset (draw_control).
-    const float units = d.control_rect(ui).width() - scroll_width(d, ui) * d.stretch_x() - 6.0f;
+    // What draw_control leaves for a row's text: the list less the scroll column, 2 + 2 + 2 units of inset and the gap.
+    const float units = d.control_rect(ui).width() - scroll_width(d, ui) * d.stretch_x() - 6.0f - kListTextGap;
     const float max_px = units / canvas_.units_per_pixel_x;
     if (max_px <= 0.0f) return true;
     std::vector<std::u32string> items;
@@ -1409,7 +1409,7 @@ HudTextStyle GuiManager::text_style(const GuiDialog& d, size_t i, bool disabled)
     s.outline = f.outline;
     s.char_padding_px = f.padding;
     if (c.text_outline) s.outline = true;
-    if (c.tint.a != 255 || c.tint.r != 255 || c.tint.g != 255 || c.tint.b != 255) {  // GUI_Text_Color style override
+    if (c.tint_text || c.tint.a != 255 || c.tint.r != 255 || c.tint.g != 255 || c.tint.b != 255) {  // GUI_Text_Color style override
         s.color = c.tint;
         s.gradient = false;
     }

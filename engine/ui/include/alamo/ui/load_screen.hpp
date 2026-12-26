@@ -31,10 +31,11 @@ enum class LoadScreenKind : uint8_t { LandBattle, SpaceBattle, Skirmish, LandMis
 const char* load_screen_dialog(LoadScreenKind k);
 // True for any of the five load dialogs (case-insensitive). They have no cancel: Esc on one is ignored (#1104).
 bool is_load_screen_dialog(std::string_view dialog);
-// legacy docs/re/UI.md §5.1 "Which dialog": a battle opens the Mission pair when it runs on a SET_TACTICAL_MAP override
-// (`story_map`) or was loaded from a save taken during it and its map name is set (`from_save`, as 0x8dc40 checks);
-// LINK_TACTICAL story battles take the Battle pair like any other.
-bool mission_load_screen(bool story_map, bool from_save, std::string_view map);
+// legacy docs/re/UI.md §5.1 "Which dialog": a battle that names its own map opens the Mission pair: a SET_TACTICAL_MAP
+// override (0x8d930), a LINK_TACTICAL story battle (0x28f590 calls 0x8dc40 with its map) and a save taken in the battle.
+bool mission_load_screen(bool story_map, bool linked, bool from_save, std::string_view map);
+// The Mission pair's text ids (0x8f6c0 [H]): "MT" (title) or "MB" (briefing) before the map's name, upper case, without .TED.
+std::string mission_text_id(std::string_view prefix, std::string_view map);
 // The dialog of a battle: a mission the Mission pair (a skirmish save too: retail's load path clears the skirmish flag), a
 // skirmish start the Skirmish dialog, every other battle the Battle pair; land or space by the battle's kind.
 LoadScreenKind battle_load_screen(bool mission, bool skirmish, bool space);
@@ -53,6 +54,8 @@ struct LoadScreenInfo {
     std::u32string wildlife;                        // Describe_Wildlife (#726), on IDC_STATIC_WILDLIFE when the dialog has it
     std::string planet_icon, planet_overlay, weather_icon, map_icon, native_icon;  // textures ("" = hidden; overlay "" = load_overlay.tga)
     std::vector<std::u32string> tactical, advantages, history;  // the planet text lists (paragraphs, wrapped to the list)
+    std::u32string mission_title;               // the Mission pair's IDC_MISSION_STATIC
+    std::vector<std::u32string> mission_brief;  // and IDC_MISSION_LIST
     bool begin_button = true;  // single player / game type 3: wait for Begin; false: close as soon as loaded
     // The fill 0x8f6c0 returns at once without a battle planet (a skirmish map that names none): the title, captions,
     // pictures and lists keep the dialog's own rc text and images. false = no planet.

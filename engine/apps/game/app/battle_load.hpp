@@ -16,12 +16,17 @@ inline std::string available_map_icon(const FileProvider& files, std::string map
     return {};
 }
 
+// The preview of a map a battle names itself (0x8f6c0 [H]: a skirmish or a mission): the file with extension .dds, hidden if
+// missing, never the planet's own.
+inline std::string named_map_icon(const FileProvider& files, std::string_view map) {
+    return available_map_icon(files, battle_load_map_icon(map));
+}
+
 inline void apply_skirmish_map(ui::PlanetInfoData& d, const FileProvider& files, std::string_view map) {
-    // #1040 (the fill 0x8f6c0 [H]): a skirmish uses the map filename with extension .dds, hidden if missing
-    // (no planet-field fallback). IDC_LIST_TACTICAL and IDC_LIST_ADVANTAGE are for galactic battles only.
+    // #1040 (the fill 0x8f6c0 [H]): IDC_LIST_TACTICAL and IDC_LIST_ADVANTAGE are for galactic battles only.
     d.tactical.clear();
     d.advantages.clear();
-    d.map_icon = available_map_icon(files, battle_load_map_icon(map));
+    d.map_icon = named_map_icon(files, map);
 }
 
 }  // namespace alamo::game

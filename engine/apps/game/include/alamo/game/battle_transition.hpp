@@ -14,7 +14,9 @@ class BattleTransition {
 public:
     struct View {
         virtual ~View() = default;
-        virtual bool open_battle_load(PlanetIndex planet, bool space, bool mission) = 0;
+        // `mission_map`: the map of a battle that takes the Mission load screen, "" for any other. A mission replaces a
+        // load screen that is already open: the Fight answer opens one before the battle's own map is known.
+        virtual bool open_battle_load(PlanetIndex planet, bool space, std::string_view mission_map) = 0;
         virtual void start_battle_view() = 0;
         virtual bool reveal_battle() = 0;
         virtual void stop_battle_view() = 0;
