@@ -734,7 +734,7 @@ the two differ. On Thrawn's Revenge the 28 types whose scripts fail at `ModConte
 findings someone has checked against the port and docs/re, so no audit of any mod ranks them again. An entry:
 `family`, `kind` (optional: any kind), `subject`, `match` (`exact`, the default, or `contains`), `verdict`
 (`matches_retail`, `mod_side` or `port_bug`), `issue` (a port bug's issue number, and only a port bug's), `evidence`
-(an RVA, a docs/re section, a file and line: why the verdict holds), `date` and `setups` (the corpus keys the verdict
+(an RVA, a docs/re section, a file and line: why the verdict holds), `types` (optional: the entry settles a finding only when it names no other type, for an error text many scripts can raise), `date` and `setups` (the corpus keys the verdict
 was reached on). The subject is compared, case ignored, with the finding's (class, tag) as `Class.Tag` (`value_census`,
 `reader_sites`), its binding (`call_shapes`), the unreached content's name (`run_coverage`), its error text, else its
 type (`sweep`), or its comment text (`quirk_comments`, as the mod wrote it: without a group's count or the unloaded
@@ -929,17 +929,18 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    group, then to its left and right, with a new target group when the last one is dead;
 4. when a weapon still has not fired or the group dealt no damage, switches the abilities off (locked S-foils hold
    fire) and attacks a plain target beside it instead, so that it has to turn or aim: the toughest type of the kind that
-   every shot can hit (`Collidable_By_Projectile_Living`, `Is_Valid_Target`) and that is no hero and has no ability, one
+   every shot can hit and hurt (`Collidable_By_Projectile_Living`, `Is_Valid_Target`, not `Immune_To_Damage`) and that is no hero and has no ability, one
    that does not fly and then one that does (shots pass through a group whose own type is not collidable, some types
-   ward them off, and a bomb does not fire at fighters);
+   ward them off, and a bomb does not fire at fighters); a group the target kills is fielded again, up to twice. A type
+   that passes only here is listed in the audit's `plain_target` figure: its pass says less;
 5. waits (up to 1800 frames) for an ability that lets a member take no damage to run out, deals every member and target
-   damage it cannot survive, twice (a squadron leader passes the first on, `Redirect_Damage_To_Teammates`), then removes
+   damage it cannot survive (a survivor with `Redirect_Damage_To_Teammates`, which passed that hit on, once more), then removes
    every live unit of both sides (what the group spawned or left behind included).
 
 | Invariant | Fails when |
 |---|---|
 | `created` | the spawn made no battle unit |
-| `moved` | a member the order sent off did not leave its spot, or no order sent one off |
+| `moved` | a member the order sent off did not leave its spot within 1800 frames, or no order sent one off (a member the order left where it stood is not judged) |
 | `stuck` | a member kept its move goal for 150 frames without changing place or turning (a walker turns on the spot before it walks: one full turn counts) |
 | `speed` | the group moved faster than its fastest member's data allows (below) |
 | `fired:<type>/<weapon>` | a weapon of a member never fired (the hardpoint, or `<unit weapon>`, as `alamo.run_coverage` names it) |
@@ -1025,7 +1026,7 @@ today's when there is none), where `run_audit.py --setup` reads it. `--sweep syn
 sweep reads with half its bonus and duration, fails `ability_effect` and `ability_duration`; `SWP_Ghost_Corvette` (not
 collidable), `SWP_Warded_Corvette` (`INVULNERABILITY`), `SWP_Assignment` (`galactic`) and `SWP_Squadron` pass (ctest `alamo_headless_sweep`, which also crashes a sweep on
 purpose with `--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
-switches on, or one that only fires at a target class the mirror group is not, fails `fired` without a fault.
+switches on, or one that fires at a target class neither the mirror group nor the plain targets are, fails `fired` without a fault.
 
 **Scripted objects.** `--sweep-scripts` (`sweep.py --scripts`) sweeps the scripted object types instead of the unit
 groups (#1858, `alamo/sim/battle_script_sweep.hpp`). The load report runs each script's main chunk alone, with no

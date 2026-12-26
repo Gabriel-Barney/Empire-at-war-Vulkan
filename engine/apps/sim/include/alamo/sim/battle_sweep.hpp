@@ -16,7 +16,7 @@ class CampaignBattles;
 
 struct SweepLimits {
     uint32_t group = 3;             // members fielded for a type that is not a company or squadron (one of those is the group)
-    uint32_t move_frames = 450;     // the move order's time limit
+    uint32_t move_frames = 450;     // the move order's time limit; four times it while a member has not left its spot yet
     uint32_t stall_frames = 150;    // a mover short of its goal that makes no progress this long is stuck
     uint32_t attack_frames = 900;   // the attack window (left early once every weapon fired, damage was dealt and every
                                     // ability was used, or after 300 frames once only abilities are missing)

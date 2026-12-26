@@ -389,7 +389,10 @@ std::vector<objects::TypeIndex> group_members(const Data& d, uint32_t t) {
 }
 bool is_group(const Data& d, uint32_t t) { return !group_members(d, t).empty(); }
 
-// SweepLimits::plain_targets: the toughest type whose every unit a shot can hit and which is no hero and has no ability,
+// The alamo.sweep document's version (docs/MODS.md "Every JSON document the tools write").
+constexpr const char* kSweepVersion = "4";
+
+// SweepLimits::plain_targets: the toughest type whose every unit a shot can hit and hurt and which is no hero and has no ability,
 // one that flies and one that does not.
 std::vector<std::pair<uint32_t, bool>> plain_targets(const Data& d) {
     std::pair<uint32_t, bool> best[2];
@@ -406,7 +409,9 @@ std::vector<std::pair<uint32_t, bool>> plain_targets(const Data& d) {
         if (!std::all_of(units.begin(), units.end(), plain)) continue;
         if (group) units.pop_back();
         const auto solid = [&](objects::TypeIndex u) {
-            return d.types.get(u, objects::tags::Collidable_By_Projectile_Living) && d.types.get(u, objects::tags::Is_Valid_Target);
+            return d.types.get(u, objects::tags::Collidable_By_Projectile_Living) && d.types.get(u, objects::tags::Is_Valid_Target) &&
+                   !d.types.get(u, objects::tags::Immune_To_Damage) &&
+                   !d.types.get(u, d.land ? objects::tags::LandBehavior : objects::tags::SpaceBehavior).empty();
         };
         if (!std::all_of(units.begin(), units.end(), solid)) continue;
         const float h = d.types.columns().tactical_health[units.front()];
@@ -977,7 +982,7 @@ int story_sweep(Data& d, const Args& a) {
         for (size_t i = 0; i < v.size(); ++i) o += (i ? ",\n    " : "\n    ") + v[i];
         return o + (v.empty() ? "]" : "\n  ]");
     };
-    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 4,\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
+    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
                             json_string(a.kind) + ",\n  \"map\": " + json_string(a.map) + ",\n  \"types\": [],\n  \"scripts\": [],\n  \"campaigns\": " +
                             list(campaign_entries) + ",\n  \"events\": " + list(events) + "\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);
@@ -1104,7 +1109,7 @@ int run(const Args& a) {
         for (size_t i = 0; mine && i < entries.size(); ++i) o += (i ? ",\n    " : "\n    ") + entries[i];
         return o + (mine && !entries.empty() ? "\n  ]" : "]");
     };
-    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 4,\n  \"run\": " +
+    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " +
                             json_string("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name) + ",\n  \"kind\": " +
                             json_string(a.kind) + ",\n  \"map\": " + json_string(d.map_name) + ",\n  \"types\": " + list(!a.scripts) +
                             ",\n  \"scripts\": " + list(a.scripts) + ",\n  \"campaigns\": [],\n  \"events\": []\n}\n";

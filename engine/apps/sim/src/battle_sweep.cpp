@@ -615,10 +615,6 @@ private:
             r.speed.measured = std::max(r.speed.measured, static_cast<double>(dist2d(track[i + kWindow], track[i])) / kWindow);
     }
 
-    // The top speed the data gives the fastest mover this frame: its type's Max_Speed x the mode's speed multiplier x its
-    // current speed factor (the locomotor's own chain, MovementSystem::configure; a factor such as an aura's can change on
-    // the move), or for a land team member its team's speed (the team's slowest raw Max_Speed x the multiplier x the
-    // container's factor: the member's own factor does not enter).
     static constexpr uint32_t kNoContainer = 0xFFFFFFFFu;
     // The squadron or team a unit is in.
     uint32_t container_of(ObjectId id) {
@@ -638,6 +634,10 @@ private:
         return out;
     }
 
+    // The top speed the data gives the fastest mover this frame: its type's Max_Speed x the mode's speed multiplier x its
+    // current speed factor (the locomotor's own chain, MovementSystem::configure; a factor such as an aura's can change on
+    // the move), or for a land team member its team's speed (the team's slowest raw Max_Speed x the multiplier x the
+    // container's factor: the member's own factor does not enter).
     void predict_speed(const std::vector<ObjectId>& ids, SweepResult& r) {
         const tc::CombatSystem& c = battle()->combat();
         const objects::GameObjectTypes& types = mode()->types();
@@ -695,11 +695,11 @@ private:
             const uint32_t frames = phase == 0 ? lim_.attack_frames : lim_.attack_frames / 2;
             for (uint32_t f = 1; f <= frames && tick(r); ++f) {
                 const bool used = std::all_of(r.abilities.begin(), r.abilities.end(), [](const SweepAbility& a) { return a.used; });
-                const bool done = all_fired(r) && (r.weapons.empty() || r.damage > 0.0);
+                const bool done = dealt_with(r);
                 // an ability unused for 10 s stays unused; one being measured that ends inside the window is waited for
                 if (((f >= 30 && done && used) || (f >= 300 && done)) && !ability_due(frames - f)) return;
-                if (std::none_of(group_.begin(), group_.end(), [&](ObjectId id) { return alive(id); })) return;
-                if (std::none_of(foes.begin(), foes.end(), [&](ObjectId id) { return alive(id); })) break;
+                if (living(group_).empty()) return;
+                if (living(foes).empty()) break;
             }
         }
     }
@@ -712,6 +712,7 @@ private:
     // or aim its turret to fire, as in play. The members' abilities are switched off
     // first (locked S-foils hold fire); a group the target killed is fielded again, up to twice.
     void attack_plain(uint32_t type, bool company, SweepResult& r) {
+        if (!battle() || !mode()) return;
         for (const auto& [target, target_company] : lim_.plain_targets) {
             bool died = true;
             for (int32_t round = 0; round < 3 && died; ++round) {
@@ -793,9 +794,18 @@ private:
         // use_abilities switched the members' abilities on: an invulnerable one is hit once its ability has run out
         for (uint32_t f = 0; f < lim_.immune_frames && group_immune(); ++f)
             if (!tick(r) || !battle() || !mode()) return;
-        // Twice: a squadron leader passes the first hit on to its teammates (Redirect_Damage_To_Teammates).
-        for (int32_t round = 0; round < 2; ++round) {
-            hit(group_);
+        hit(group_);
+        for (uint32_t f = 0; f < lim_.kill_frames && tick(r); ++f) {}
+        if (!battle() || !mode()) return;
+        // A member with Redirect_Damage_To_Teammates passed that hit on while it had teammates: it is hit once more.
+        std::vector<ObjectId> passed_on = living(group_);
+        std::erase_if(passed_on, [&](ObjectId id) {
+            const uint32_t d = battle()->combat().desc_index(id);
+            const auto& units = battle()->combat().data().units;
+            return d >= units.size() || !units[d].redirect_damage_to_teammates;
+        });
+        if (!passed_on.empty()) {
+            hit(passed_on);
             for (uint32_t f = 0; f < lim_.kill_frames && tick(r); ++f) {}
             if (!battle() || !mode()) return;
         }
