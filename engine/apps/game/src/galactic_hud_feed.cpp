@@ -397,6 +397,13 @@ GalacticHudFeed::LandArt GalacticHudFeed::fill(const galactic::GalacticSim* g, s
     return fill_from_snapshot(std::move(snap), shown, std::move(view), planets, f);
 }
 
+std::u32string GalacticHudFeed::type_label(objects::TypeIndex type, std::string_view fallback) const {
+    if (type != objects::kNone && type < data_.types.size())
+        if (const std::string_view id = data_.types.get_string(type, "Text_ID"); !id.empty())
+            if (const std::u16string* text = text_.find(id)) return ui::utf16_to_utf32(*text);
+    return ui::utf8_to_utf32(fallback);
+}
+
 GalacticHudFeed::LandArt GalacticHudFeed::fill_from_snapshot(std::shared_ptr<const render::GalacticPanelSnapshot> snap,
                                                              std::span<const GalacticHudPlanet> shown, GalacticHudView view,
                                                              std::vector<ui::GalacticPlanetInfo>& planets,
@@ -404,6 +411,13 @@ GalacticHudFeed::LandArt GalacticHudFeed::fill_from_snapshot(std::shared_ptr<con
     if (view_.local_player != view.local_player) reset();
     snapshot_ = std::move(snap);
     view_ = std::move(view);
+    if (snapshot_ && !view_.paused_orders.empty()) {
+        if (sales_.of != snapshot_ || sales_.orders != view_.paused_orders.size())
+            sales_ = {snapshot_, view_.paused_orders.size(), paused_sales(*snapshot_, data_.rules, view_.paused_orders)};
+        if (sales_.after) snapshot_ = sales_.after;
+    } else {
+        sales_ = {};
+    }
     const render::GalacticPanelSnapshot* s = snapshot_.get();
     fill_planets(s, shown, planets, f);
     std::shared_ptr<const PausedProduction> paused;
@@ -444,11 +458,16 @@ GalacticHudFeed::LandArt GalacticHudFeed::selected_panel(const render::GalacticP
             f.structure_slots = ps->ground_structure_slots;
             f.structures_seen = ps->can_see(PI::SpecialStructures);
             hud_structure_icons_.clear();
+            hud_structure_objects_.clear();
             if (f.structures_seen) {
-                for (const auto& sh : ps->structures)
-                    if (sh.ground) hud_structure_icons_.push_back(sh.type < types_.size() ? types_[sh.type].icon_name : std::string());
+                for (const auto& sh : ps->structures) {
+                    if (!sh.ground) continue;
+                    hud_structure_icons_.push_back(sh.type < types_.size() ? types_[sh.type].icon_name : std::string());
+                    hud_structure_objects_.push_back(sh.id);
+                }
             }
             f.structure_icons = hud_structure_icons_;
+            f.structure_objects = hud_structure_objects_;
             f.garrison_known = ps->can_see(PI::GroundCompanyContents);
             f.garrison_shown = ps->surface_accessible && (f.garrison_known || ps->can_see(PI::NumGroundCompanies));
             hud_garrison_.clear();
@@ -621,6 +640,11 @@ void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const P
         });
     };
     const std::vector<ui::HudTypeInfo>* types = &types_;
+    f.providers.sell_offer = [this, snap](uint32_t object) -> std::optional<ui::GalacticSellOffer> {
+        const render::GalacticSaleSnap* sale = snap ? snap->find_sale(object) : nullptr;
+        if (!sale) return std::nullopt;
+        return ui::GalacticSellOffer{type_label(static_cast<objects::TypeIndex>(sale->type), data_.types.name(static_cast<objects::TypeIndex>(sale->type))), sale->refund, sale->in_production};
+    };
     f.providers.fleets = [this, snap, types](uint32_t planet, std::vector<ui::GalacticFleet>& out) {
         if (!snap) return;
         const PlanetIndex row = snap->planets.find_row(planet);
@@ -834,10 +858,7 @@ void GalacticHudFeed::fill_planets(const render::GalacticPanelSnapshot* snap, st
             i.radius = p.radius;
             const auto* ps = snap && p.row < snap->planets.planets.size() ? &snap->planets.planets[p.row] : nullptr;
             const std::string_view row = ps ? std::string_view(ps->row_name) : std::string_view{};
-            const std::u16string* txt = nullptr;
-            if (p.type != objects::kNone && p.type < data_.types.size())
-                if (const std::string_view id = data_.types.get_string(p.type, "Text_ID"); !id.empty()) txt = text_.find(id);
-            i.name = txt ? ui::utf16_to_utf32(*txt) : ui::utf8_to_utf32(row);
+            i.name = type_label(p.type, row);
             i.owner_color = p.color;
             if (snap && ps) {
                 const int32_t own = ps->owner;

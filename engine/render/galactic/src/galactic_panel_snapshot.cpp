@@ -602,7 +602,7 @@ void capture_advisor(const galactic::GalacticSim& sim, const GalacticPanelCaptur
             }
         }
     }
-    if (!out.prompt.pending && ctx.linked_banner.up) {
+    if (!out.prompt.pending && ctx.linked_banner.pending) {
         out.prompt.pending = true;
         out.prompt.linked = true;
         out.prompt.land = ctx.linked_banner.land;
@@ -832,6 +832,26 @@ std::vector<PlanetIndex> galactic_panel_drag_route(const GalacticPanelSnapshot& 
 }
 
 // ------------------------------------------------------------------------------- Capture entry point
+static void capture_sales(const galactic::GalacticSim& sim, int32_t me, std::vector<GalacticSaleSnap>& out) {
+    if (me < 0) return;
+    const auto offer = [&](ObjectHandle h, PlanetIndex planet) {
+        if (const auto o = sim.sell_offer(me, h, planet))
+            out.push_back({static_cast<uint32_t>(sim.store().id(h)), static_cast<uint32_t>(sim.store().type(h)), o->refund, o->in_production});
+    };
+    for (size_t i = 0; i < sim.planets().size(); ++i) {
+        for (const ObjectHandle h : sim.planets()[i].structures) offer(h, static_cast<PlanetIndex>(i));
+        for (const ObjectHandle h : sim.planets()[i].surface) offer(h, static_cast<PlanetIndex>(i));
+    }
+    for (const galactic::FleetState& f : sim.fleets())
+        if (f.alive && f.owner == me)
+            for (const ObjectHandle h : f.contents) offer(h, f.planet);
+}
+
+const GalacticSaleSnap* GalacticPanelSnapshot::find_sale(uint32_t object_id) const {
+    const auto it = std::ranges::find(sales, object_id, &GalacticSaleSnap::id);
+    return it != sales.end() ? &*it : nullptr;
+}
+
 void build_galactic_panel_snapshot(const galactic::GalacticSim& sim, const GalacticPanelCaptureContext& ctx,
                                    GalacticPanelSnapshot& out) {
     out = {};
@@ -847,6 +867,7 @@ void build_galactic_panel_snapshot(const galactic::GalacticSim& sim, const Galac
     capture_heroes(sim, ctx, out.heroes);
     capture_advisor(sim, ctx, out.advisor);
     capture_actions(sim, ctx, out.actions);
+    capture_sales(sim, ctx.local_player, out.sales);
 }
 
 // ------------------------------------------------------------------------------- Deterministic digest
@@ -855,6 +876,13 @@ uint64_t GalacticPanelSnapshot::digest() const {
     h.u64(tick);
     h.i32(mode_frame);
     h.i32(local_player);
+    h.u32(static_cast<uint32_t>(sales.size()));
+    for (const GalacticSaleSnap& s : sales) {
+        h.u32(s.id);
+        h.u32(s.type);
+        h.i32(s.refund);
+        h.u8(s.in_production ? 1u : 0u);
+    }
 
     // 1. Diplomacy
     h.i32(diplomacy.local_player);

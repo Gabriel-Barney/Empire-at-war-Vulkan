@@ -74,7 +74,7 @@
    "kind": "base_unused",
    "subject": "GameObjectType.Is_Sellable",
    "verdict": "matches_retail",
-   "evidence": "No sell path checks it; retail's galactic sell executor 0x5327a0 does not either (docs/re/GALACTIC_SELL.md). A future galactic sell UI must honour it",
+   "evidence": "The galactic sell button honours it (GalacticSim::sell_offer, retail 0x2e8fb0); the sell executor 0x5327a0 does not test it, as in retail (docs/re/GALACTIC_SELL.md)",
    "date": "2026-12-17",
    "setups": [
     "1125571106"

@@ -10,6 +10,7 @@
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/data/xml_list.hpp"
+#include "ui_strings.hpp"
 
 namespace alamo::ui {
 
@@ -504,6 +505,10 @@ bool ImmutableTextTable::find_utf8(std::string_view key, std::string& out) const
 std::function<bool(std::string_view id, std::string& out)> make_text_lookup(std::shared_ptr<const ImmutableTextTable> table) {
     if (!table) return {};
     return [pinned = std::move(table)](std::string_view id, std::string& out) { return pinned->find_utf8(id, out); };
+}
+
+std::u32string text_or_key(const TextDatabase* text, const char* key) {
+    return text ? utf16_to_utf32(text->text(key)) : ascii32(key);
 }
 
 std::u32string text_or_port(const TextDatabase* text, const char* key, std::u32string_view english) {
