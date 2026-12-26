@@ -203,8 +203,8 @@ void ConflictManager::auto_setup(const ConflictInfo& head, bool from_tactical) {
                 ar_cargo_.push_back(h);
             }
     } else {
-        // #558 (Add_Object 0x608080 [H]): the planet's BaseCombatantClass, then its surface list; the ground structures are
-        // not combatants (no TRANSPORT) and fall with the planet. The planet fights with its persisted built objects.
+        // #558, #2157 (Add_Object 0x608080 [H]): the planet's BaseCombatantClass, its surface list, then every ground structure
+        // with the combatant interface, without the units' land test. The planet fights with its persisted built objects.
         // [port] the planet fights for the defender even when another player owns it (retail adds it on its owner's
         // side): the defender's structures then still fall with a lost battle and the landing is not blocked (tier 2,
         // parity_autoresolve; the shipped campaigns' land defender is the planet owner). The pick's hero test 0x38fa20 is
@@ -214,6 +214,11 @@ void ConflictManager::auto_setup(const ConflictInfo& head, bool from_tactical) {
         ar_in_.combatants.push_back(make_ar_planet(sim_->rules(), *rules_, head.defender, built));
         ar_objects_.push_back(ObjectHandle{});  // the planet is not an object of the store
         for (ObjectHandle h : surface_units(head.planet, head.defender)) add(h);
+        const auto& store = sim_->store();
+        for (ObjectHandle h : planet.structures)
+            if (sim_->is_live_ground_structure(h) && store.owner(h) == head.defender &&
+                sim_->rules().types[static_cast<size_t>(store.type(h))].combatant)
+                add(h);
         const std::vector<ObjectHandle> cargo = orbit_cargo(head.planet, head.attacker);
         for (ObjectHandle h : head.units)
             if (std::find(cargo.begin(), cargo.end(), h) != cargo.end()) add(h);
@@ -279,6 +284,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
             if (!r.survives[i]) clear_structures(ar_in_.combatants[i].owner);
             continue;
         }
+        if (!sim_->store().alive(h)) continue;  // #2157: a ground structure that fell with its planet above
         if (!r.survives[i]) {
             const int32_t owner = ar_in_.combatants[i].owner;
             // #2156 (0x60a140 -> 0x3fe750 [H]): from the map a winner's base goes without a loss record. Inside a battle
@@ -389,8 +395,9 @@ void ConflictManager::pay_auto_resolve_bounty(const ConflictInfo& head, Conflict
         if (r.survives[i]) continue;
         const ArCombatant& c = ar_in_.combatants[i];
         if (!c.starbase.empty() || c.planet) continue;  // the starbase level / the land planet (#558): no object dies
-        // a structure combatant of a conflict save v5 resumed in flight (#558: none since) pays nothing either
-        if (!space && std::find(structures.begin(), structures.end(), ar_objects_[i]) != structures.end()) continue;
+        // [port] #2157: the loser's ground structures all count as cleared with the planet; retail pays for one its roll killed
+        // before the planet's turn came. The winner's die like any other combatant.
+        if (!space && c.owner == r.loser && std::find(structures.begin(), structures.end(), ar_objects_[i]) != structures.end()) continue;
         // Land: the attacker's units are the companies coming down from orbit (auto_setup).
         object_dies(ar_objects_[i], c.owner, !space && c.owner == head.attacker);
     }

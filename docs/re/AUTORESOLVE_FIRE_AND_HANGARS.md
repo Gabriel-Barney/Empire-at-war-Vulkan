@@ -39,9 +39,14 @@ tactical-built type (first matching category and the land total) and takes no pa
 ## The land planet and its structures (#558) [H]
 
 - Add_Object 0x608080 on land: a fleet recurses into its members; a planet becomes a BaseCombatantClass and then recurses
-  into its surface list; any other object without a TRANSPORT slot (+0x337) is not added. None of the 72 shipped
-  ground-structure types (a GROUND_STRUCTURE behaviour, FoC and EaW XML, checked 2026-11-25) has TRANSPORT, so ground
-  structures are never land combatants.
+  into its surface list; any other object without a TRANSPORT slot (+0x337) is not added.
+- The land branch then walks the planet's ground structures (D +0x158, count +0x160; 0x6088e2-0x608a46) and adds each one
+  with the combatant interface (id 0x13) to its owner's side, without the units' land test (vf +0x138) (#2157). The
+  interface is the STARSHIP_COMBATANT behaviour, implicit (0x638b40) for a type with health, shields or power, so nearly
+  every structure has it. Its own P is small; its Starting_Spawned_Units carry the strength. It takes a pick of the
+  survival roll and dies like a unit there, also on the winning side.
+- Two retail battles at Bakura (tools/parity/autoresolve_refs_tr.json) fit only with the structures fighting. In the first
+  the garrison's fifth company and its buildings are assumed from the second. `tatooine_land_day16` fits both rules.
 - Survival 0x60a140: the planet is in the side's pick like any combatant. On the losing side it takes the kill branch
   (0x3fe750, 0x3f7440, then on land 0x3f7430 -> 0x4b7350, which clears the ground structures; not the death handler, so
   no bounty) and is no loss record. On the winning side it skips the budget test, pays nothing and joins the survivors,
@@ -89,7 +94,7 @@ tactical-built type (first matching category and the land total) and takes no pa
   the spawned charge before each survival test, survival side 0 then side 1. Conflict save v5 carries the spawned
   pieces and the shot.
 - #558: `make_ar_planet` builds the land planet combatant from `PlanetState::built_objects` (every record: the loop has no
-  owner test); `auto_setup` puts it before the defender's surface units and adds no structure; `auto_finish` removes the
+  owner test); `auto_setup` puts it before the defender's surface units and adds the ground structures last (#2157); `auto_finish` removes the
   defender's structures when the planet dies. Conflict save v6 carries the planet flag. [port] the planet fights for the
   defender even when another player owns it; it holds no hero; each structure counts as a defender loss in the log (the
   retail result screens list them). Tiers in the code comments.

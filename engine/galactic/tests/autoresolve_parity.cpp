@@ -7,9 +7,8 @@
 //   battle <id> space|land <attacker player> <defender player>
 //   side <player> <ai 0|1> <playable 0|1>
 //   unit <player> <type name> <count>          combatants in list order (defender units, attacker units, structures).
-//                                              #558: on land a ground structure is no combatant; the defender's planet
-//                                              (no persisted built objects in the refs) comes first, and the
-//                                              structures are lost when it is
+//                                              #558, #2157: on land the defender's planet (no persisted built objects in
+//                                              the refs) comes first, and its structures are lost when it is
 //   cargo <player> <company type name> <count> companies carried in space by a fleet (#2151), after its side's ships
 //   starbase <player> <type name>              the planet's starbase (space; levels below it from the rules)
 //   end
@@ -169,7 +168,6 @@ int main(int argc, char** argv) {
         in.attacker = b.attacker;
         in.players = b.sides;
         std::vector<uint32_t> type_of;  // per combatant
-        std::vector<std::pair<int32_t, uint32_t>> structures;  // land (#558): (owner, type), one per structure
         if (!b.space) {  // as ConflictManager::auto_setup: the defender's planet first
             in.combatants.push_back(make_ar_planet(rules, crules, b.defender, {}));
             type_of.push_back(0xFFFFFFFFu);
@@ -181,10 +179,6 @@ int main(int argc, char** argv) {
                 return 1;
             }
             for (int k = 0; k < u.count; ++k) {
-                if (!b.space && rules.types[t].kind == UnitKind::GroundStructure) {
-                    structures.emplace_back(u.player, t);
-                    continue;
-                }
                 in.combatants.push_back(make_ar_combatant(rules, crules, t, u.player, b.space, kTech));
                 type_of.push_back(t);
             }
@@ -232,13 +226,9 @@ int main(int argc, char** argv) {
                                 st < rules.types.size() ? rules.types[st].name.c_str() : "destroyed");
                     continue;
                 }
-                if (in.combatants[i].planet) {
-                    if (!r.survives[i])
-                        for (const auto& [owner, t] : structures)
-                            if (owner == in.combatants[i].owner) ++dead[{owner, t}];
-                    continue;
-                }
-                if (!r.survives[i]) ++dead[{in.combatants[i].owner, type_of[i]}];
+                if (in.combatants[i].planet) continue;
+                const bool falls = !b.space && in.combatants[i].owner == r.loser && rules.types[type_of[i]].kind == UnitKind::GroundStructure;
+                if (falls || !r.survives[i]) ++dead[{in.combatants[i].owner, type_of[i]}];
             }
             for (const auto& [k, n] : dead)
                 std::printf("lost %s %d %d %s %d\n", b.id.c_str(), s, k.first, rules.types[k.second].name.c_str(), n);

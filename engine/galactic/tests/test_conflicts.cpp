@@ -1802,8 +1802,9 @@ void test_auto_resolve_loss_list() {
         std::ranges::sort(under);
         CHECK(under == (tCorvette < tInfantry ? Losses{{pUnder, tCorvette}, {pUnder, tInfantry}} : Losses{{pUnder, tInfantry}, {pUnder, tCorvette}}));
     }
-    {  // The ground buildings that fall with an invaded planet are listed.
+    {  // The ground buildings that fall with an invaded planet are listed, once each although they fought.
         World w({{pEmpire, rB, tBarracks}, {pEmpire, rB, tBarracks}, {pUnder, rB, tInfantry}}, true);
+        w.rules.types[tInfantry].ai_combat_power = 1000.0f;
         w.cm->config().human_choice = BattleChoice::AutoResolve;
         std::vector<ObjectHandle> mine;
         for (const ObjectHandle h : w.sim.planets()[rB].surface)
@@ -1938,7 +1939,8 @@ void test_land_invasion() {
 
 // #558 (docs/re/AUTORESOLVE_FIRE_AND_HANGARS.md, 0x608080 / 0x60b0d0 / 0x60d2a0 / 0x60a140 [H]): on land the defender's
 // planet is one combatant fighting with its persisted built objects (the first fires); it dies with its side, is kept
-// when its side wins, is never the weakest and is no loss record; ground structures are no combatants and fall with it.
+// when its side wins, is never the weakest and is no loss record. #2157: its ground structures fight beside it, each a
+// combatant that can be lost in a won battle, and the ones left fall with it.
 void test_land_planet_combatant() {
     std::printf("  #558: land auto-resolve, the planet combatant and its structures\n");
     const GalacticRules gr = make_rules();
@@ -2009,12 +2011,13 @@ void test_land_planet_combatant() {
         CHECK(r.vec[0][3] == 800.0 && r.rem[1][3] == 1500.0);
     }
 
-    // The conflict manager: an Underworld invasion of the Empire's B, held by two barracks (and four infantry or none).
+    // The conflict manager: an Underworld invasion of the Empire's B with one infantry. Two barracks hold it alone, unless
+    // they have no combatant interface.
     for (const bool defended : {false, true}) {
-        std::vector<StartingForce> f = {{pEmpire, rB, tBarracks}, {pEmpire, rB, tBarracks}};
-        if (defended) f.insert(f.end(), 4, StartingForce{pEmpire, rB, tInfantry});
-        f.push_back({pUnder, rB, tInfantry});
-        World w(f, false);
+        World w({{pEmpire, rB, tBarracks}, {pEmpire, rB, tBarracks}, {pUnder, rB, tInfantry}}, false);
+        w.rules.types[tBarracks].combatant = defended;
+        int rolls = 0;
+        w.cm->on_survival_roll = [&](int32_t owner, uint32_t type, bool) { rolls += owner == pEmpire && type == tBarracks; };
         CHECK(w.sim.planets()[rB].owner == pEmpire);
         std::vector<objects::ObjectHandle> mine, barracks;
         for (objects::ObjectHandle h : w.sim.planets()[rB].surface)
@@ -2028,14 +2031,15 @@ void test_land_planet_combatant() {
         if (w.cm->log().size() != 1 || barracks.size() != 2) continue;
         const ConflictLogEntry& e = w.cm->log()[0];
         CHECK(e.kind == ConflictKind::Land && e.how == 1 && e.winner == (defended ? pEmpire : pUnder));
-        for (objects::ObjectHandle b : barracks) CHECK(w.store.alive(b) == defended);  // kept with the planet, else cleared
+        CHECK(rolls == (defended ? 2 : 0));
+        const auto standing = std::count_if(barracks.begin(), barracks.end(), [&](ObjectHandle b) { return w.store.alive(b); });
+        CHECK(standing + e.defender_losses == 2 && (standing > 0) == defended);
         if (!defended) {
-            CHECK(e.defender_losses == 2);  // the two barracks
             bool landed = false;
             for (objects::ObjectHandle h : w.sim.planets()[rB].surface) landed = landed || (w.store.alive(h) && w.store.owner(h) == pUnder);
             CHECK(landed);
         }
-        std::printf("    %s: %s, barracks %s\n", defended ? "defended" : "barracks only", e.text(w.sim).c_str(),
+        std::printf("    %s: %s, barracks %s\n", defended ? "barracks fight" : "no combatants", e.text(w.sim).c_str(),
                     w.store.alive(barracks[0]) ? "kept" : "cleared");
     }
 }

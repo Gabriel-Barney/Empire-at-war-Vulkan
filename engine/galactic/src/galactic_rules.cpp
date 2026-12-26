@@ -58,6 +58,7 @@ void extract_oi_fields(const objects::GameObjectTypes& types, objects::TypeIndex
     i.data_rules = true;
     i.dummy = galactic_dummy(types, static_cast<uint32_t>(t));  // generic Behavior, retail order (Q7.2)
     i.transport_behavior = types.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Transport);
+    i.combatant = types.has_behavior(t, objects::BehaviorSet::Union, objects::beh::StarshipCombatant);
     // The first entry is used (0x400f30).
     const auto transports = types.get_type_refs(t, objects::tags::Company_Transport_Unit);
     if (!transports.empty() && transports.front() != objects::kNone)
