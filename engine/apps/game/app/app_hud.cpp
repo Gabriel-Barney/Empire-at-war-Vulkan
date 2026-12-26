@@ -401,8 +401,7 @@ void App::build_tactical_hud() {
         // Decision B / #1924: Full tactical HUD built strictly from immutable PublishedSnapshot + BattleView::StartInfo
         // with zero live GameSession / TacticalBattle / GalacticSim / ObjectStore reads.
         const auto& si = bview_.start_info();
-        ui::TacticalHudFrame hf;
-        hf.world.view = ui::make_view(bview_.camera_params(w, h), w, h);
+        ui::TacticalHudFrame hf = game::begin_hud_frame(bview_.camera(), bview_.camera_params(w, h), w, h);
         hf.world.land = !bview_.space();
         hf.world.local_player = local_player();
         if (si.bounds.max.x - si.bounds.min.x < 1.0e5f) {
@@ -527,8 +526,7 @@ void App::build_tactical_hud() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     const auto live = sim::live_battle_view(battle());  // providers borrow it through TacticalHud::build
     const sim::BattleReadView* view = live ? &*live : nullptr;
-    ui::TacticalHudFrame hf;
-    hf.world.view = ui::make_view(bview_.camera_params(w, h), w, h);
+    ui::TacticalHudFrame hf = game::begin_hud_frame(bview_.camera(), bview_.camera_params(w, h), w, h);
     hf.world.land = !bview_.space();
     hf.world.local_player = local_player();
     if (tm && tm->bounds().max.x - tm->bounds().min.x < 1.0e5f) {  // #320: the radar rect (radar_world_box)
@@ -753,7 +751,7 @@ bool App::over_tactical_ui() {
     // #1038 (0x2fbc70 -> 0x2f680 [H]): the command bar's pickable shell geometry (the solid faceplate, the slot
     // placeholders) stops the world hover pick too, not only a component's hit box; the top light strip's see-through
     // rows do not.
-    const bool over_shell = ui_.tactical_shells_ok && !session_ui_.battle.interface_hidden &&
+    const bool over_shell = ui_.tactical_shells_ok && !ui_.tactical_hud.screen_hidden() &&
                             ui::shells_block_world(ui_.tactical_shells, ui_.tactical_hud.layout(), ui_.components,
                                                    ui_.tactical_hud.canvas().pixel_to_canvas(static_cast<float>(mx) + 0.5f,
                                                                                              static_cast<float>(my) + 0.5f));
@@ -773,6 +771,9 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
     const bool over_ui = over_tactical_ui();
     uint32_t hover = 0;
     int32_t reticle = -1;
+    std::shared_ptr<const game::PublishedPickView> published;  // the tick on screen, when the simulation has its own thread
+    if (bench_live_battle() || !session_)
+        if (const auto pub = bview_.latest_publication()) published = published_pick_view(*pub);
     if (!over_ui && !bench_active()) {  // BM2a: nothing hovered in a benchmark run
         hf.world.icon_cursor = ui_.tactical_hud.canvas().pixel_to_canvas(hf.cursor_px.x, hf.cursor_px.y);
         reticle = ui::reticle_at(ui_.tactical_hud.canvas(), hf.world.view, ui_.tactical_config.reticles, hud.hardpoints(), static_cast<float>(mx),
@@ -784,17 +785,15 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
             // [port] The candidates are those HUD units (owned, with an icon) among the world pick's tree candidates.
             // `units` is already sorted in ascending id order, so binary-search it directly with zero heap allocation.
             if (bench_live_battle() || !session_) {
-                if (const auto pub = bview_.latest_publication()) {
-                    if (const auto pv = published_pick_view(*pub)) {
-                        const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-                        const auto hit = game::pick_displayed_world(*pv, poses, hf.world.view, ui::pixel_ray(hf.world.view, mx, my));
-                        if (hit) {
-                            const auto it = std::lower_bound(units.begin(), units.end(), hit->id,
-                                                             [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
-                            if (it != units.end() && it->id == hit->id && it->owner >= 0 &&
-                                it->type < ui_.hud_types.size() && !ui_.hud_types[it->type].icon_name.empty()) {
-                                hover = hit->id;
-                            }
+                if (published) {
+                    const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+                    const auto hit = game::pick_displayed_world(*published, poses, hf.world.view, ui::pixel_ray(hf.world.view, mx, my));
+                    if (hit) {
+                        const auto it = std::lower_bound(units.begin(), units.end(), hit->id,
+                                                         [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
+                        if (it != units.end() && it->id == hit->id && it->owner >= 0 &&
+                            it->type < ui_.hud_types.size() && !ui_.hud_types[it->type].icon_name.empty()) {
+                            hover = hit->id;
                         }
                     }
                 }
@@ -834,7 +833,8 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
             }
         }
     }
-    hud.hover(space_battle, local_player(), hover, reticle, session_ui_.battle.observers);
+    if (published) hud.hover(*published, hover, reticle, session_ui_.battle.observers);
+    else hud.hover(space_battle, local_player(), hover, reticle, session_ui_.battle.observers);
 }
 
 // HUD_GAPS §1.6: sample only on a world click with a selection.

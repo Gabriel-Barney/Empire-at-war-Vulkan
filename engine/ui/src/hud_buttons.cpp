@@ -392,14 +392,16 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
                 add_atlas_quad(dl, layer, HudList::Alpha, atlas, *fl, center, {}, sc, base);
     // Build / recharge dials (radial wipe lists). cu9h t03 (CU9H_T02_BOMBING_HUD_RUN item 1b): a dial at value v leaves the
     // first v % clockwise from 12 o'clock uncovered and draws the texture over the rest, so the wipe gets 100 - v (v = 100:
-    // nothing drawn).
+    // nothing drawn). 0x34e280 [H]: both are drawn additively (list mode 1), and the button's tint (0x351750) leaves them alone.
+    // The art is a glow of low alpha, which alpha blending hides (#1842). 0x3515d0 cuts v to whole per cent.
+    const auto dial = [&](float value, const std::string& texture, Vec2f offset) {
+        if (value < 0.0f) return;
+        add_atlas_quad(dl, layer, HudList::Additive, atlas, texture, offset_up(center, offset), {}, sc, Rgba8{}, {},
+                       100.0f - std::floor(std::min(value, 100.0f)));
+    };
     if (const std::string* bt = pick(c.build_texture, 0)) {
-        if (r.build_fill >= 0.0f)
-            add_atlas_quad(dl, layer, HudList::Alpha, atlas, *bt, offset_up(center, c.build_dial_offset), {}, sc, base, {},
-                           100.0f - std::clamp(r.build_fill, 0.0f, 100.0f));
-        if (r.build_fill2 >= 0.0f)
-            add_atlas_quad(dl, layer, HudList::Additive, atlas, *bt, offset_up(center, c.build_dial2_offset), {}, sc, base, {},
-                           100.0f - std::clamp(r.build_fill2, 0.0f, 100.0f));
+        dial(r.build_fill, *bt, c.build_dial_offset);
+        dial(r.build_fill2, *bt, c.build_dial2_offset);
     }
     if (r.overlay)
         if (const std::string* ov = pick(c.overlay_texture, 0))

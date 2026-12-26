@@ -148,12 +148,16 @@ public:
     void set_attack_goal(ObjectId unit, ObjectId target, int32_t hardpoint = -1);
     ObjectId attack_goal(ObjectId unit) const;
     int32_t attack_goal_hardpoint(ObjectId unit) const;  // the goal's hard point index (-1 none)
+    // The hard point an attack order on a hard point aims at now: the order's, or once that one is dead the next one the
+    // targeting service chose for the locked target. -1: a hull order, or none left (the hull's range rule).
+    int32_t space_goal_hardpoint(ObjectId unit) const;
     // mcx6 t06 (legacy docs/re/LUA_API.md "Task force: Enable_Attack_Positioning", attack position 0x4f5390): the object's 2-D extent
     // (0x3982b0) as the length of its XY footprint half-extents (footprint_extents) [M]; 0 for an unknown id.
     float extent_2d(ObjectId id) const;
     // Space attack placement before occupancy checks (0x5d31e0). Reach includes current range modifiers.
-    float space_attack_offset(ObjectId attacker, ObjectId target, float reach) const;
-    CanHit space_attack_hit_from(ObjectId attacker, Vec3 from, ObjectId target) const;
+    // With a live `hardpoint` the offset is from the hard point, else from the hull's position.
+    float space_attack_offset(ObjectId attacker, ObjectId target, float reach, int32_t hardpoint = -1) const;
+    CanHit space_attack_hit_from(ObjectId attacker, Vec3 from, ObjectId target, int32_t hardpoint = -1) const;
     // Order_Attack (0x38d730, §2.8 C) with ordered = 1, as a task-force movement block issues it at order time (path A).
     // False = refused (C step 1: target not an enemy of the unit's owner; stealthed and the unit lacks
     // Target_Stealth_Units; garrisoned or dead) - the caller drops the unit from the move. A unit without any weapon has
@@ -183,7 +187,8 @@ public:
     CanHit can_hit(ObjectId attacker, ObjectId target) const;
     // bkt1 t06 (MOVEMENT §4.3.2 item 7): `to` (when given) is the line of fire's end point before T's
     // Ranged_Target_Z_Adjust (the fire trim's goal G); else T's position. The range tests always measure to T.
-    CanHit can_hit_from(ObjectId attacker, Vec3 from, ObjectId target, const Vec3* to = nullptr) const;
+    // `hardpoint`: a space attack order's hard point (range_test).
+    CanHit can_hit_from(ObjectId attacker, Vec3 from, ObjectId target, const Vec3* to = nullptr, int32_t hardpoint = -1) const;
     // cmb2 t06 (BKT1_ATTACK_RE §3.2 [H]): TARGETING slots 43 - 46 against a point that is not a combat unit (a story marker,
     // an object without TARGETING data): pure geometry - no TARGETING (no weapon range, no grenade arc) -> NoTarget; the XY
     // distance from `from` to `point` > max range + extent -> OutOfMaxRange (a grenade weapon: the lob solver to the point);
@@ -547,7 +552,9 @@ private:
     void set_system_online(Unit& u, uint32_t index, bool online, bool destroyed, uint32_t frame);  // 0x384d00
     float min_health_fraction(const Unit& u) const;
     float base_attack_range(const Unit& u) const;
-    float hardpoint_reach(const Unit& a, const Unit& t) const;
+    float hardpoint_reach(const Unit& a, const Unit& t, bool from_hardpoint = false) const;
+    // #1837: the point an attack on hard point `hp` measures to; false: no live hard point, or not in space
+    bool space_aim_hardpoint(const Unit& t, int32_t hp, Vec3& at) const;
     Vec3 local_to_world(const Unit& u, Vec3 local) const;
     Vec3 hp_world(const Unit& u, const HardpointDesc& hd) const;
     Vec3 velocity(const Unit& u) const;
@@ -591,8 +598,9 @@ private:
     // s78n t02 (TACTICAL_COMBAT §5.4.4 item 1): slot 46 steps 6 / 7 (min_range_geometry_of) and the whole weapon min
     // range test from `from` with min distance r (steps 4 - 7): a team-member target is retested against its team's live
     // member nearest `from` (nearest_team_member), r <= 0 -> false, else D <= r + E.
-    void min_range_geometry(const Unit& t, Vec3 from, float& D, float& E) const;
-    bool min_range_hit(const Unit& t, Vec3 from, float r) const;
+    // `at`: the ordered hard point's position in place of the target's (0x5683a0's fourth argument; E stays the footprint's).
+    void min_range_geometry(const Unit& t, Vec3 from, float& D, float& E, const Vec3* at = nullptr) const;
+    bool min_range_hit(const Unit& t, Vec3 from, float r, const Vec3* at = nullptr) const;
     // s78n t02 (0x404fc0): the team's live member nearest `p` by 3-D squared distance, strict < (ties: the first in
     // team_members_ order, ascending id); nullptr when none.
     const Unit* nearest_team_member(uint32_t team, Vec3 p) const;
@@ -640,7 +648,7 @@ private:
     // head), with `u`'s weapon and range.
     bool in_attack_range(const Unit& u, Vec3 from, const Unit& t) const;
     // the same test with its reason (Yes / OutOfMaxRange / InsideMinRange), max range first.
-    CanHit range_test(const Unit& u, Vec3 from, const Unit& t) const;
+    CanHit range_test(const Unit& u, Vec3 from, const Unit& t, int32_t hardpoint = -1) const;
     CanHit fire_line(const Unit& src, Vec3 from, const Unit& t, const Vec3* to = nullptr) const;  // can_hit_from's line-of-fire term
     CanHit fire_line_to(const Unit& src, Vec3 from, Vec3 b) const;  // fire_line to a point (b's z adjusted)
     // the unit whose weapon a land team's range test uses (slot 42: the head's, else the first member's that

@@ -91,6 +91,9 @@ void CombatSystem::range_geometry(const Unit& t, Vec3 from, float& d, float& E) 
     E = target_extent(t, from);
 }
 
+// The `player` of the candidate that gather() adds for the unit's current target: no player's scan visits it.
+static constexpr int32_t kCurrentTarget = -1;
+
 bool CombatSystem::aimable(const Unit& a, const Unit& t) const {
     // Dry-run aim test 0x54a970 [M]: some live weapon hardpoint can aim at the target.
     for (uint32_t i = 0; i < a.hp_count; ++i) {
@@ -240,6 +243,23 @@ void CombatSystem::gather(uint32_t index, QueryContext& ctx) {
         if (cur_valid && (u.target_score == 1.0f || sticky(u, *cur, frame_))) return;
     }
     u.needs_scan = 1;
+    const Vec3 up = scan_pos(u);  // a land team scans around its container (§2.2 box centre)
+    const auto candidate = [&](const Unit& t, int32_t player, float s) {
+        Candidate c;
+        c.id = t.id;
+        c.player = player;
+        c.score = s;
+        c.fraction = min_health_fraction(t);
+        c.dist2 = distance2_xy(up, t.pos);
+        c.aim_points = aim_point_count(t);
+        c.aimable = (u.hp_count && aimable(u, t)) ? 1 : 0;
+        return c;
+    };
+    // decide_target compares the scan's pick with a still-valid current target, wherever the scan box ends.
+    if (cur_valid) {
+        const Unit& cur = *unit(u.auto_target);
+        out.push_back(candidate(cur, kCurrentTarget, score(u, cur)));
+    }
     // Get_Scan_Range 0x566f50 (FIGHTER_FLYING §4.10 A) - R + Rr while the unit's formation answers 0x4160a0(F, u,
     // none) != 0, else R. cmb1 t03 (BKR1 Q8 [H]): on land a kUnitScanQuery unit (one with a formation, not deployed) whose
     // formation does not answer scans R only with a TURRET slot, else 0 (step 4) - and a cube <= 0 scans nothing, so a
@@ -257,7 +277,6 @@ void CombatSystem::gather(uint32_t index, QueryContext& ctx) {
         u.needs_scan = cur_valid ? 0 : 1;
         return;
     }
-    const Vec3 up = scan_pos(u);  // a land team scans around its container (§2.2 box centre)
     const Aabb box{{up.x - half, up.y - half, up.z - half}, {up.x + half, up.y + half, up.z + half}};
     const auto np = static_cast<int32_t>(std::min<uint32_t>(player_count(), trees_->player_count()));
     for (int32_t p = 0; p < np; ++p) {
@@ -268,15 +287,7 @@ void CombatSystem::gather(uint32_t index, QueryContext& ctx) {
             if (!candidate_ok(u, *t, range)) continue;
             const float s = score(u, *t);
             if (s == -1.0f) continue;  // 8
-            Candidate c;
-            c.id = t->id;
-            c.player = p;
-            c.score = s;
-            c.fraction = min_health_fraction(*t);
-            c.dist2 = distance2_xy(up, t->pos);
-            c.aim_points = aim_point_count(*t);
-            c.aimable = (u.hp_count && aimable(u, *t)) ? 1 : 0;
-            out.push_back(c);
+            out.push_back(candidate(*t, p, s));
         }
     }
 }
@@ -321,14 +332,21 @@ bool CombatSystem::promote_goal(Unit& u) {
     if (!desc_of(*t).target_test_type) return false;
     float d = 0.0f, E = 0.0f;
     const Vec3 up = scan_pos(u);  // a land team head's pre-check runs from its container
-    range_geometry(*t, up, d, E);
+    Vec3 at;
+    const bool aimed = space_aim_hardpoint(*t, u.goal_hp, at);  // #1837: slots 44 and 45 get the goal's hard point
+    if (aimed) {
+        d = distance_xy(up, at);
+        E = desc_of(*t).radius;
+    } else {
+        range_geometry(*t, up, d, E);
+    }
     if (const ProjectileDesc* gw = grenade_weapon(u)) {
         if (!lob_in_range(u, *gw, *t)) return false;  // slot 44, grenade weapon (LOB_SOLVER §3.1)
     } else {
         const float range = fire_range(base_attack_range(u), mod_r(u, ModList::FireRange));
         if (!(d <= range + E)) return false;  // slot 44
     }
-    if (min_range_hit(*t, up, desc_of(u).min_attack_distance)) return false;  // slot 45 -> 46
+    if (min_range_hit(*t, up, desc_of(u).min_attack_distance, aimed ? &at : nullptr)) return false;  // slot 45 -> 46
     int32_t hp = -1;
     if (u.goal_hp >= 0 && static_cast<uint32_t>(u.goal_hp) < t->hp_count && !hp_dead(hps_[t->hp_begin + static_cast<uint32_t>(u.goal_hp)]))
         hp = u.goal_hp;  // no goal hardpoint: none pushed (§2.9 Q3; the space formation step fills it in)
@@ -394,6 +412,15 @@ void CombatSystem::decide_target(Unit& u, std::vector<Candidate>& cands, uint32_
     // the replacement rule. 0x568a00 replaces its result with every non-null per-player return, so the pick is the local
     // best of the LAST player (cyclic order from the start player) that has a candidate. The early exit (current target
     // scoring exactly 1.0) fires only once that candidate has been accepted as the local best; the scan stops there.
+    const auto replaces = [&](const Candidate& c, const Candidate& held) {
+        // Replacement rule [H]. Step 2 has NO equality guard (disassembly 0x5668f5): an equal or
+        // WORSE score falls through to the aim and XY-distance tie-breaks.
+        const bool cl = c.fraction <= thr, hl = held.fraction <= thr;
+        if (cl != hl) return cl;
+        if (c.score < held.score) return true;
+        if (has_hp && c.aimable != held.aimable) return c.aimable != 0;
+        return c.dist2 < held.dist2;
+    };
     const Candidate* best = nullptr;
     for (int32_t k = 0; k < n; ++k) {
         const int32_t p = (start + k) % n;
@@ -401,22 +428,7 @@ void CombatSystem::decide_target(Unit& u, std::vector<Candidate>& cands, uint32_
         for (const Candidate& c : cands) {
             if (c.player != p) continue;
             if (c.aim_points > 0) rng.range_int(0, static_cast<int32_t>(c.aim_points) - 1);  // HP_Choose_Aim_Point
-            bool replace = true;
-            if (local) {
-                // Replacement rule [H]. Step 2 has NO equality guard (disassembly 0x5668f5): an equal or
-                // WORSE score falls through to the aim and XY-distance tie-breaks.
-                const bool cl = c.fraction <= thr, bl = local->fraction <= thr;
-                if (cl != bl) {
-                    replace = cl;
-                } else if (c.score < local->score) {
-                    replace = true;
-                } else if (has_hp && c.aimable != local->aimable) {
-                    replace = c.aimable != 0;
-                } else {
-                    replace = c.dist2 < local->dist2;
-                }
-            }
-            if (!replace) continue;
+            if (local && !replaces(c, *local)) continue;
             local = &c;
             if (c.id == u.auto_target && c.score == 1.0f) {  // early exit, after the acceptance
                 best = local;
@@ -426,6 +438,11 @@ void CombatSystem::decide_target(Unit& u, std::vector<Candidate>& cands, uint32_
         if (local) best = local;
     }
 done:
+    // Service_Space 0x633ae0 / Service_Land 0x634810 [H]: a current target that Validate_Current_Target 0x567c50 passed is
+    // kept when the scan finds nothing, and gives way to another pick only by the replacement rule (0x567110).
+    if (!cands.empty() && cands.front().player == kCurrentTarget && cands.front().id == u.auto_target &&
+        (!best || (best->id != u.auto_target && !replaces(*best, cands.front()))))
+        return;
     if (best) {
         // S8 t17 (FIGHTER_FLYING §4.10 B, writer 1): a squadron member whose own target is empty when its due scan picks
         // sets the team target 0x406370 - every member's Set_Target. A member that had a target (keep / switch) sets only

@@ -17,8 +17,8 @@
 // 3 PrimModulate (ZERO / SRCCOLOR, colour = tex + diffuse); z write off, z-func always. HudList's Opaque / Alpha /
 // Additive / Modulate names say which effect a list gets. [port] the two text lists use PrimAlpha (glyph coverage in
 // alpha; their selector is not in the doc). [port] emitters: everything that needs transparency goes to the Alpha list
-// (fill 100 = a plain quad), additive art (Lower_Effect_Additive) to Additive, only opaque content (non-alpha movies)
-// to Opaque; nothing is drawn darkening yet (Modulate stays free for it).
+// (fill 100 = a plain quad), additive art (Lower_Effect_Additive, the build dials) to Additive, only opaque content
+// (non-alpha movies) to Opaque; nothing is drawn darkening yet (Modulate stays free for it).
 #pragma once
 #include <algorithm>
 #include <array>
@@ -183,9 +183,10 @@ struct GuiImage {
 using GuiImageResolver = std::function<GuiImage(std::string_view texture)>;
 
 // Atlas-textured quad of `texture` centred at `center` (canvas). size: canvas units; {0,0} = the atlas entry's
-// pixel size x scale [port: 1 atlas texel = 1 canvas unit]. A texture missing from the atlas draws white
-// (page 0) at `fallback_size` x scale (nothing when that is 0). Returns false when nothing was drawn. The blend is the
-// list's (Alpha for ordinary art, Additive for additive art).
+// pixel size x scale [port: 1 atlas texel = 1 canvas unit]. No texture name, or no atlas (a HUD without game data), draws
+// white (page 0) at `fallback_size` x scale (nothing when that is 0). A name the loaded atlas lacks draws nothing and is
+// logged once (#2004). Returns false when nothing was drawn. The blend is the list's (Alpha for ordinary art, Additive for
+// additive art).
 bool add_atlas_quad(HudDrawList& dl, uint32_t layer, HudList list, const TextureAtlas& atlas, std::string_view texture,
                     Vec2f center, Vec2f size, float scale, Rgba8 color, Vec2f fallback_size = {}, float fill = 100.0f);
 // Bilinear at the original resolution, even when the frame is drawn smaller than its atlas tile.

@@ -18,6 +18,14 @@ struct GameConstants;
 
 namespace alamo::render {
 
+// A type's model drawn without an object: tinted, in `owner`'s team colour.
+struct ModelPreview {
+    objects::TypeIndex type = objects::kNone;
+    int32_t owner = -1;
+    Vec3 position{}, facing{1.0f, 0.0f, 0.0f};
+    materials::float4 light_scale{1, 1, 1, 1};
+};
+
 // No device access. The caller resolves models before assembly and uploads the results afterward.
 class BattleFrameComposer {
 public:
@@ -32,6 +40,7 @@ public:
     std::vector<terrain::ShadowBlob> shadow_blobs;
     std::span<const SimWorldEffect> effects(std::span<const SimWorldEffect> decorations);
 
+    // `previews`: models without an object, a drag's drop preview (#1824).
     struct Inputs {
         bool space;
         int32_t shadow_detail;
@@ -39,6 +48,7 @@ public:
         double now;
         const std::map<uint64_t, LightPulse>& pulses;
         std::span<const Mat3x4> flags;
+        std::span<const ModelPreview> previews = {};
     };
     std::span<const Laser> instances(const Inputs& inputs, SimInstanceBuilder& builder, SimModelSource& models,
                    const SnapshotTypeTable& types, const BlobBoneFn& bone,

@@ -36,6 +36,9 @@
     bool fighter_push(ObjectId key, ObjectId object, int32_t hard_point = -1);
     // Pop 0x4105a0 (n > 1 only; side effects B 1). False when nothing was popped.
     bool fighter_pop(ObjectId key);
+    // Issue_Degenerate_Move 0x4f7360 (the adopt 0x39bcb0): replaces the key's formation by one that has already arrived at
+    // `at`, its only block. False without a live fighter. `next` = the first re-check frame (the ctor draw's timer).
+    bool fighter_hold(ObjectId key, V2 at, uint32_t next);
     // s78f review (§4.11 B 1 "new group move"): a group move of `order.units` that moves nobody now (an attack order whose
     // fighters are already in range): each fighter formation is replaced by one holding the order's block, as move()
     // does, in state 1 (the members' current paths stand for the plan [port]). No unit moves. The group move's

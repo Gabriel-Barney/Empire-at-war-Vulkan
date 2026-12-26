@@ -40,14 +40,15 @@ struct IconHover {
     }
 };
 
-// #1781 (0x311ab0, 0x34e280): only the blank is owner-tinted. The state art goes over the portrait.
+// #1781, #1825 (0x311ab0, 0x34e280): the component's colour is the owner's, for the blank and the portrait alike (retail TR
+// captures of 2026-12-25). The state art goes over them in its own colours.
 void draw_unit_icon(HudDrawList& dl, const TextureAtlas& atlas, const WorldHudContext& ctx, const HudUnit& u,
                     std::string_view icon, Vec2f c, float s, const CommandBarComponent* grab, bool enemy, IconHover& hover) {
     Rgba8 tint = u.team_color;
     if (grab) tint.a = grab->color.a;
     const bool framed = grab && add_atlas_frame(dl, 0, HudList::Alpha, atlas, grab->blank_texture.front(), c, {s, s}, tint);
     if (!framed) add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, c, {}, 1.0f, Rgba8{0, 0, 0, 160}, {s, s});
-    add_atlas_quad(dl, 0, HudList::Alpha, atlas, icon, c, {s - 4.0f, s - 4.0f}, 1.0f, Rgba8{});
+    add_atlas_quad(dl, 0, HudList::Alpha, atlas, icon, c, {s - 4.0f, s - 4.0f}, 1.0f, framed ? tint : Rgba8{});
     if (framed) {
         hover.consider(ctx.icon_cursor, c, s, u);
         if (!u.selected) return;
@@ -133,10 +134,9 @@ bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const Hud
     if (u.icon_anchored) marker.position = u.icon_anchor;
     const UnitScreenBounds ib = unit_screen_bounds(ctx.view, marker, t);
     if (!ib.visible) return false;
-    if (!t.squadron_member) {  // #1148: a ship's own icon (a hero's portrait) sits on its hull, at the model's centre
-        float sx = 0.0f, sy = 0.0f;
-        if (!project(ctx.view, u.has_box ? u.box_center : u.position, sx, sy)) return false;
-        centre = cv.pixel_to_canvas(sx, sy);
+    if (!t.squadron_member) {  // #1825 (0x3120c0 [H]): a hero's portrait, 0.048 of the screen's height under the object
+        centre = cv.pixel_to_canvas(ib.cx, ib.cy);
+        centre.y -= 0.048f * cv.height;
         return true;
     }
     const float lift_px = ib.radius_px + ctx.health_bar_spacing_px + 0.5f * size / cv.units_per_pixel_y + 4.0f;
@@ -606,7 +606,7 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
             (ctx.land ? land_unit_icon(u, t) : space_unit_icon(t))) {
             const float icon_health = u.icon_anchored ? u.icon_health : u.health;  // a squadron's icon: the squadron's
             Vec2f c;
-            const bool framed = t.squadron_member && frame_size > 4.0f && std::isfinite(frame_size);
+            const bool framed = frame_size > 4.0f && std::isfinite(frame_size);
             const float s = framed ? frame_size : ctx.unit_icon_size;
             if (unit_icon_centre(ctx, cv, u, t, s, c)) {
                 draw_unit_icon(dl, atlas, ctx, u, t.icon_name, c, s, framed ? grab : nullptr, hostile(u.owner), hover);

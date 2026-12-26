@@ -241,6 +241,7 @@ public:
     bool tsw_planet_ok() const override { return planet_ok; }
     sim::LandDropShape land_drop_shape(uint32_t) const override { return drop_shape; }
     float player_drop_yaw(int32_t player) const override { return get(player).drop_yaw; }
+    float space_drop_facing_deg(int32_t player) const override { return get(player).drop_yaw; }
     bool setup_drop_clear(const sim::TacticalMode&, ObjectId, float, float) const override { return drop_clear; }
     bool reinforce_point_ok(const sim::TacticalMode&, int32_t, ObjectId, float, float) const override { return reinforce_allowed; }
     std::vector<IconLink> icon_links() const override { return icons; }

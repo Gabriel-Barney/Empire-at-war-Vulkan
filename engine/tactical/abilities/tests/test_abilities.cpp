@@ -56,6 +56,7 @@ int main(int argc, char** argv) {
     test_oi_sap_init_and_defaults();
     test_oi_autofire();
     test_oi_hunt();
+    test_oi_hunt_idle_and_targets();
     test_oi_waves_and_confuse();
     test_oi_melee_and_chance();
     test_oi_mines();

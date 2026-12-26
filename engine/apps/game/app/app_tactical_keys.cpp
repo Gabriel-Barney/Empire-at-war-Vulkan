@@ -230,6 +230,7 @@ game::TargetingContext App::targeting_context(std::optional<sim::LiveBattleReadV
     if (const sim::TacticalBattle* b = battle()) c.view = &rv.emplace(*b);
     c.player = local_player();
     c.space = bview_.space();
+    c.types = &data_.types;
     c.controls_locked = story_controls_locked();
     const galactic::GalacticSim* g = galaxy();
     if (g && c.player >= 0 && static_cast<size_t>(c.player) < g->players().size()) {

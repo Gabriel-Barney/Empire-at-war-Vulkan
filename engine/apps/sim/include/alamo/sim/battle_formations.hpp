@@ -70,8 +70,9 @@ uint8_t fighter_chase_test(const FighterChaseInputs& in);
 // order; removed by Stop and when the squadron is gone. [M, §11 open item "lifetime of a squadron's formation after its
 // move ends"] It survives the end of the move and enter_idle (the retail formation goal survives enter_idle, §4.7, and Idle_Chase_Range is measured
 // from an arrived formation's slot goal, TACTICAL_COMBAT §2.8 rule 5), so an idle squadron that was ever ordered still
-// chases auto targets in its idle chase range; a squadron that never had an order (map start, reinforcement) has none and
-// does not chase (its weapons fire at targets in range).
+// chases auto targets in its idle chase range. A squadron that never had an order holds one too: the adopt 0x39bcb0 of a
+// new squadron (map start, reinforcement, hangar) issues a degenerate move to its own position (0x4f7360, #1823), so it
+// chases from where it was put. Stop leaves none, except for a type with MoveAttackWhileStopped, which is adopted again.
 struct FighterFormationRecord {
     objects::ObjectId key = kNoObjectId;          // the squadron container's id, or the fighter's own
     uint8_t flags = 0;                            // the order's block flags (0x01 attack-move, 0x02 guard)

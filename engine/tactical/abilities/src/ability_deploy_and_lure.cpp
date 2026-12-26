@@ -353,7 +353,7 @@ void AbilitySystem::h_behavior(Obj& o, uint32_t t, bool on, uint32_t frame) {
     const bool hold = t != kSelfDestruct && !(t == kHunt && on);
     if (on) {
         if (o.behavior[t]) return;
-        if (hold) stop_order(o.id, frame, kStopHold);
+        if (hold) stop_hold(o.id, frame);
         o.behavior[t] = 1;
         if (r && r->expiration_seconds > 0.0f) start_active(o, t);
         if (t == kHunt) o.hunt_due = frame;  // a re-enabled HUNT is due at once [M: its attach due frame is past]
@@ -387,8 +387,8 @@ void AbilitySystem::h_behavior(Obj& o, uint32_t t, bool on, uint32_t frame) {
     } else {
         if (!o.behavior[t]) return;
         if (hold) {
-            stop_order(o.id, frame, kStopHold);
-            if (t == kLure && o.lure_on) stop_order(o.id, frame, kStopHold);  // the running behaviour: 0x3a41e6
+            stop_hold(o.id, frame);
+            if (t == kLure && o.lure_on) stop_hold(o.id, frame);  // the running behaviour: 0x3a41e6
         }
         o.behavior[t] = 0;
         if (t == kSelfDestruct) {

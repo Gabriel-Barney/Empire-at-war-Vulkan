@@ -10,14 +10,15 @@
 //                   +0x454, added to by the death handler 0x392600's payouts only; the host reads them from the sim). It
 //                   is shown iff that amount > 0 or the local faction has Benefits_From_Corruption (0x895c5..0x895dd):
 //                   battle_end_bounty_shown.
-//   * efficiency    0x8a0e6 / 0x8b345..0x8b424: each side's destroyed units with a build cost > 0, valued by combat power
+//   * efficiency    0x8a0e6 / 0x8b345..0x8b424: each side's destroyed units with a Score_Cost_Credits (+0x878) > 0, valued by combat power
 //                   (0x370e60: AI_Combat_Power, +0xdf0). Yours = 100 x enemy lost / both lost, clamped 0..100 and rounded
 //                   floor(x + 0.5); nothing lost on either side: 0, win or loss. The enemy's = 100 - yours. The
 //                   conflict-wide factor 0x28aaf0 multiplies both sides and cancels. [port] A tactical holder's power is
 //                   scaled by its live member fraction there; the port values each destroyed record at its type's full power.
 #pragma once
+#include <array>
 #include <cstdint>
-#include <map>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,7 +41,7 @@ using galactic::type_bounty;
 struct ArUnitRecord {
     int32_t owner = -1;
     bool destroyed = false;
-    int64_t cost = 0;    // build cost in credits (0: not listed / valued, as the original skips such types)
+    int64_t cost = 0;    // Score_Cost_Credits (0: not listed / valued, as the original skips such types)
     float power = 0.0f;  // #1150: the type's AI_Combat_Power
 };
 
@@ -56,14 +57,30 @@ ArSummary summarize_auto_resolve(std::span<const ArUnitRecord> units, int32_t lo
 // has Benefits_From_Corruption.
 int64_t battle_end_bounty_shown(int64_t collected, bool benefits_from_corruption);
 
-// Playtest QA D1 / V1: the tactical battle-end loss lists, owner -> type -> count, from one battle's dead units
-// (sim::TacticalBattle::unit_losses; owner / type pairs here so this stays sim-free). Built per battle: nothing carries over from
-// the attract demo or an earlier battle, and the final tick's deaths count.
+// Playtest QA D1 / V1: one battle's dead units (sim::TacticalBattle::unit_losses; owner / type pairs here so this stays
+// sim-free). Built per battle: nothing carries over from the attract demo or an earlier battle, and the final tick's deaths
+// count.
 struct BattleLossRecord {
     int32_t owner = -1;
     uint32_t type = 0;
 };
-using BattleLosses = std::map<int32_t, std::map<uint32_t, uint32_t>>;
+// #1818 (0x88fe0, 0x8c550 [H]): the results screen's loss lists. A type without a Score_Cost_Credits is not listed. The rest
+// are counted by display name, in name order; named heroes go to the portrait line and get no row.
+struct LostType {
+    int64_t score_cost = 0;
+    bool named_hero = false;
+    std::u32string name;
+};
+struct LossRow {
+    uint32_t type = 0;  // the first lost type with this name
+    uint32_t count = 0;
+};
+struct LossList {
+    std::vector<LossRow> units, heroes;
+};
+// [0] = the local player's, [1] = every other owner's.
+std::array<LossList, 2> list_battle_losses(std::span<const BattleLossRecord> dead, int32_t local_player,
+                                           const std::function<LostType(uint32_t)>& describe);
 // #2044: what the tactical battle-end screen reads from the ended battle (CampaignBattles::last_battle_end and
 // last_battle_losses, the galaxy's factions / heroes), captured from the session: inline by the host, on the SimOwner
 // for dedicated play (LiveBattleEndSnapshot::facts).
@@ -74,10 +91,8 @@ struct BattleEndFacts {
     int64_t local_bounty = 0;           // bounty_of(local player)
     std::string music_faction;          // the loser's faction on a local win, the winner's on a loss (0x28f250)
     std::vector<BattleLossRecord> losses;
-    std::vector<uint32_t> named_hero_types;  // the lost types that are named heroes (is_named_hero)
     bool local_benefits_from_corruption = false;
 };
-BattleLosses tally_battle_losses(std::span<const BattleLossRecord> dead);
 // t41: the campaign score's kills / losses of one battle, from the same records, so the final tick's deaths count (the battle
 // is gone by the time the host could read that tick's death events). Kills = every other player's dead units, as
 // CombatSystem::is_enemy treats any two different players in a battle.

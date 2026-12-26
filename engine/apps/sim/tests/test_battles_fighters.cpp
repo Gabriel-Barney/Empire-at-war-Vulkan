@@ -339,7 +339,7 @@ bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uin
 
 // S7 t22 (FIGHTER_FLYING §4.9): an auto target moves a squadron only after it is pushed into the squadron's formation. One
 // battle, in phases:
-//  A. no order yet: no formation. Then an Attack_Move(position) through the nearest enemy: the enemy (the auto target) is
+//  A. no order yet: no formation, because this fixture's Team has no TEAM_LOCOMOTOR and is not adopted. Then an Attack_Move(position) through the nearest enemy: the enemy (the auto target) is
 //     pushed while the move is under way (Attack_Move_Response_Range) and the squadron starts its attack run (the PR #19
 //     review: such squadrons never did);
 //  B. Stop leaves the formation: the squadron idles next to its auto target for 300 frames and never attacks it;
@@ -488,6 +488,154 @@ void test_fighter_auto_push() {
     CHECK(stop_cleared && b_auto && !b_dc);
     CHECK(c_formation && c_dc && c_pushed);
     CHECK(d_idle && d_dropped && d_kept);
+}
+
+// #1823: a squadron nobody has ordered holds where it was put. The adopt 0x39bcb0 gives it a formation that has already
+// arrived there (Issue_Degenerate_Move 0x4f7360), so the chase test measures Idle_Chase_Range from that point and the
+// squadron engages by itself. Stop 0x4261f0 takes the formation away, except from a type with MoveAttackWhileStopped
+// (0x397160), which is adopted again at once.
+namespace {
+template <bool AttackWhileStopped>
+std::string holding_squadron(std::string t) {
+    const auto put = [&t](const std::string& at, const std::string& text) {
+        const size_t p = t.find(at);
+        CHECK(p != std::string::npos);
+        if (p != std::string::npos) t.replace(p, at.size(), text);
+    };
+    put("<Idle_Chase_Range>200.0</Idle_Chase_Range>", "<Idle_Chase_Range>9000.0</Idle_Chase_Range>");
+    put("<Team Name=\"Team\"><Behavior>TEAM</Behavior>", "<Team Name=\"Team\"><Behavior>TEAM</Behavior><SpaceBehavior>TEAM_LOCOMOTOR</SpaceBehavior>");
+    if (AttackWhileStopped)
+        put("<SpaceUnit Name=\"S10_TIE\">", "<SpaceUnit Name=\"S10_TIE\"><MoveAttackWhileStopped>True</MoveAttackWhileStopped>");
+    return t;
+}
+}  // namespace
+
+// ledger: verifies GameObjectType.MoveAttackWhileStopped
+void test_fighter_hold(bool attack_while_stopped) {
+    namespace mv = tactical::movement;
+    FighterBattle fb;
+    if (!start_fighter_battle(fb, false, false, 0, 0, {}, {.types = attack_while_stopped ? holding_squadron<true> : holding_squadron<false>})) return;
+    std::vector<objects::ObjectId> members;
+    objects::ObjectId squad = objects::kNoObjectId;
+    bool held = false, engaged = false, stopped = false, held_after_stop = false, engaged_after_stop = false;
+    uint32_t stop_frame = 0, chases = 0;
+    bool chasing = false;
+    for (uint64_t t = 0; t < 3000 && !(stopped && fb.battles->battle() && fb.battles->battle()->frame() > stop_frame + 1500); ++t) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm) {
+            if (!members.empty()) break;
+            continue;
+        }
+        const objects::ObjectStore& st = tm->primary();
+        if (members.empty()) {
+            for (const mv::FighterSquad& s : b->movement().fighter_squads())
+                if (!s.members.empty() && st.owner(st.find(s.members.front())) == 0) {
+                    members = s.members;
+                    squad = s.id;
+                }
+            if (members.empty()) continue;
+            const FighterFormationRecord* r = b->fighter_formation(squad);
+            const Vec3 at = st.position(st.find(squad));
+            // the squadron circles its hold point, so its centre is only near it
+            held = r && r->flags == 0 && r->goal_object == kNoObjectId && std::hypot(r->goal.x - at.x, r->goal.y - at.y) < 100.0f;
+        }
+        if (!st.alive(st.find(members.front())) || !b->movement().has_unit(members.front())) break;
+        const Vec3 at = st.position(st.find(members.front()));
+        const objects::ObjectHandle target = st.find(b->combat().current_target(members.front()));
+        const Vec3 to = st.alive(target) ? st.position(target) : Vec3{1.0e6f, 0.0f, 0.0f};
+        const bool attacking = !b->fighter_pushed(squad).empty() && std::hypot(to.x - at.x, to.y - at.y) < 500.0f &&
+                               b->movement().view(members.front()).loco_state == mv::LocoState::FighterDirectedCombat;
+        if (!stopped) {
+            // the chase starts outside weapon range and runs until the squadron attacks: its goal stays a valid target
+            const bool pushed = !b->fighter_pushed(squad).empty();
+            if (pushed && !chasing) ++chases;
+            chasing = pushed;
+            engaged = engaged || attacking;
+            if (!engaged) continue;
+            CHECK(b->order_stop(*tm, 0, members) == commands::RejectReason::None);
+            stopped = true;
+            stop_frame = b->frame();
+            held_after_stop = b->fighter_formation(squad) != nullptr && b->fighter_pushed(squad).empty();
+        } else {
+            engaged_after_stop = engaged_after_stop || attacking;
+        }
+    }
+    std::printf("  hold (MoveAttackWhileStopped %d): formation %d, engaged %d in %u chase(s); after Stop: formation %d, engaged %d\n", attack_while_stopped ? 1 : 0,
+                held ? 1 : 0, engaged ? 1 : 0, chases, held_after_stop ? 1 : 0, engaged_after_stop ? 1 : 0);
+    CHECK(held && engaged && stopped && chases == 1);
+    CHECK(held_after_stop == attack_while_stopped && engaged_after_stop == attack_while_stopped);
+}
+
+// #1820: Hunt for Enemies on an idle squadron, through the player's ability command. The hunt's own order is an attack-move of
+// the whole squadron (0x628820, block flags 1), so it engages on the way; a manual move ends the hunt (0x38f5d0).
+void test_fighter_hunt() {
+    namespace mv = tactical::movement;
+    constexpr uint8_t kHunt = 6;
+    FighterBattle fb;
+    const auto hunter = [](std::string t) {
+        const auto put = [&t](const std::string& at, const std::string& extra) {
+            const size_t p = t.find(at);
+            CHECK(p != std::string::npos);
+            if (p != std::string::npos) t.insert(p + at.size(), extra);
+        };
+        put("<SpaceUnit Name=\"S10_TIE\">", "<Unit_Abilities_Data SubObjectList=\"Yes\"><Unit_Ability><Type>HUNT</Type></Unit_Ability></Unit_Abilities_Data>");
+        put("<SpaceBehavior>FIGHTER_LOCOMOTOR", ", HUNT");
+        put("<Team Name=\"Team\">", "<SpaceBehavior>TEAM_LOCOMOTOR</SpaceBehavior>");
+        return t;
+    };
+    if (!start_fighter_battle(fb, false, false, 0, 0, {}, {.types = hunter})) return;
+    std::vector<objects::ObjectId> members;
+    objects::ObjectId squad = objects::kNoObjectId;
+    uint32_t on_frame = 0, order_frame = 0;
+    bool engaged = false, manual = false;
+    const auto hunting = [&](const TacticalBattle& b) {
+        return std::any_of(members.begin(), members.end(), [&b](objects::ObjectId m) { return b.abilities().hunting(m); });
+    };
+    for (uint64_t t = 0; t < 6000 && !manual; ++t) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm) {
+            if (!members.empty()) break;
+            continue;
+        }
+        const objects::ObjectStore& st = tm->primary();
+        if (members.empty()) {
+            if (b->frame() < 3) continue;
+            for (const mv::FighterSquad& s : b->movement().fighter_squads())
+                if (!s.members.empty() && st.owner(st.find(s.members.front())) == 0) {
+                    members = s.members;
+                    squad = s.id;
+                }
+            CHECK(!members.empty());
+            if (members.empty()) return;
+            commands::EventData on(commands::EventType::SetUnitAbilityMode);  // what the HUD button and hotkey send
+            on.set("ability", kHunt).set("on", 1u);
+            on.set_ids("units", std::vector<uint32_t>(members.begin(), members.end()));
+            fb.host->submit(0, on);
+            continue;
+        }
+        if (!st.alive(st.find(members.front())) || !b->movement().has_unit(members.front())) break;
+        if (on_frame == 0) {
+            if (hunting(*b)) on_frame = b->frame();
+            continue;
+        }
+        const FighterFormationRecord* r = b->fighter_formation(squad);
+        if (order_frame == 0 && r && r->flags == mv::kMoveFlagAttackMove) order_frame = b->frame();
+        engaged = engaged || (!b->fighter_pushed(squad).empty() &&
+                              b->movement().view(members.front()).loco_state == mv::LocoState::FighterDirectedCombat);
+        if (!engaged) continue;
+        CHECK(hunting(*b));  // its own orders keep it on
+        CHECK(b->order_move(*tm, 0, members, -3000.0f, 0.0f, fb.host->random().synced()) == commands::RejectReason::None);
+        CHECK(!hunting(*b) && b->fighter_formation(squad)->flags == 0);
+        manual = true;
+    }
+    std::printf("  hunt: on at frame %u, attack-move at frame %u, engaged %d, a manual move ends it %d\n", on_frame, order_frame, engaged ? 1 : 0,
+                manual ? 1 : 0);
+    CHECK(on_frame != 0 && order_frame != 0 && order_frame <= on_frame + 60);
+    CHECK(engaged && manual);
 }
 
 // S7 t24 (STATION_HANGARS_SOUND §2.5, A1_READINGS §33.4, FIGHTER_FLYING §4.9): a moving carrier's launch is a guard of the
@@ -992,6 +1140,287 @@ void test_space_attack_ranges() {
     }
 }
 
+// #1820: the toggle 0x3a4070 holds the unit (0x3a9880) before it returns, so the order that ends the ability, or that follows
+// its button in the same tick, is carried out. The commands take the one order entry a tick's commands go through (apply_order). Stop 0x4261f0
+// does not touch the ability: the unit stops and hunts again. Avoid Danger has no behaviour in retail and no shipped data uses
+// it; the port toggles it as it does Lure.
+enum class Hunter { Squadron, LoneFighter, Ship };
+enum class HuntEnd { Move, QueuedMove, Attack, Stop };
+constexpr uint8_t kHuntMode = 6, kLureMode = 10, kAvoidMode = 12;
+
+std::string hunter_types(std::string t) {
+    const auto put = [&t](const std::string& at, const std::string& extra) {
+        const size_t p = t.find(at);
+        CHECK(p != std::string::npos);
+        if (p != std::string::npos) t.insert(p + at.size(), extra);
+    };
+    const std::string modes = "<Unit_Ability><Type>HUNT</Type></Unit_Ability>"
+                              "<Unit_Ability><Type>LURE</Type><Expiration_Seconds>60</Expiration_Seconds></Unit_Ability>"
+                              "<Unit_Ability><Type>AVOID_DANGER</Type></Unit_Ability>";
+    put("<SpaceUnit Name=\"S10_TIE\">", "<Unit_Abilities_Data SubObjectList=\"Yes\">" + modes + "</Unit_Abilities_Data>");
+    put("<Unit_Abilities_Data SubObjectList=\"Yes\">\n   <Unit_Ability><Type>POWER_TO_WEAPONS", "");  // the frigate's, inherited by the corvette
+    put("<Recharge_Seconds>20</Recharge_Seconds>\n    <Mod_Multiplier>WEAPON_DELAY_MULTIPLIER, 0.5</Mod_Multiplier><Mod_Multiplier>SPEED_MULTIPLIER, 0.5f</Mod_Multiplier></Unit_Ability>", modes);
+    put("<SpaceBehavior>FIGHTER_LOCOMOTOR", ", HUNT, LURE, AVOID_DANGER");
+    const size_t ship = t.find("<SpaceBehavior>STARSHIP_LOCOMOTOR");
+    CHECK(ship != std::string::npos);
+    if (ship != std::string::npos) t.replace(ship, 33, "<SpaceBehavior>SIMPLE_SPACE_LOCOMOTOR, HUNT, LURE, AVOID_DANGER");
+    put("<Team Name=\"Team\">", "<SpaceBehavior>TEAM_LOCOMOTOR</SpaceBehavior>");
+    return t;
+}
+
+CrcLog run_ability_ended_by_order(uint32_t workers, uint8_t mode, Hunter kind, HuntEnd end) {
+    namespace ev = commands::ev;
+    FighterBattle fb;
+    if (!start_fighter_battle(fb, false, false, workers, 0, {}, {.types = hunter_types})) return {};
+    std::vector<objects::ObjectId> units;
+    objects::ObjectId enemy = objects::kNoObjectId;
+    TacticalBattle* b = nullptr;
+    for (uint64_t t = 0; t < 600 && units.empty(); ++t) {
+        fb.host->tick_once();
+        b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 60) continue;
+        const objects::ObjectStore& st = tm->primary();
+        enemy = live_ship(st, 1, type_of(*fb.d, "S10_Frigate"));
+        if (kind == Hunter::Squadron) {
+            for (const auto& s : b->movement().fighter_squads())
+                if (!s.members.empty() && st.owner(st.find(s.members.front())) == 0) units = s.members;
+        } else if (kind == Hunter::Ship) {
+            units = {live_ship(st, 0, type_of(*fb.d, "S10_Corvette"))};
+        } else {
+            objects::SpawnParams p;
+            p.type = static_cast<objects::TypeIndex>(type_of(*fb.d, "S10_TIE"));
+            p.owner = 0;
+            p.position = {3000.0f, 2500.0f, 0.0f};  // no target in range: 0x628b40 does not hunt with one
+            p.facing = {1.0f, 0.0f, 0.0f};
+            units = {st.id(b->script_spawn(*tm, p))};
+        }
+        auto& combat = const_cast<tactical::combat::CombatSystem&>(b->combat());
+        for (const objects::ObjectId id : units) combat.make_invulnerable(id, 10000, b->frame());
+        combat.make_invulnerable(enemy, 10000, b->frame());
+    }
+    CHECK(!units.empty() && enemy != objects::kNoObjectId);
+    if (units.empty() || enemy == objects::kNoObjectId) return {};
+    const objects::ObjectId lead = units.front();
+    const std::vector<uint32_t> ids(units.begin(), units.end());
+    const auto& st = fb.host->tactical()->primary();
+    const auto apply = [&](const commands::EventData& e) {
+        CHECK(b->apply_order(*fb.host->tactical(), 0, e, units, fb.host->random().synced()) == commands::RejectReason::None);
+    };
+    const auto toggle = [&](bool on) {
+        commands::EventData e(commands::EventType::SetUnitAbilityMode);
+        e.set("ability", mode).set("on", on ? 1u : 0u);
+        e.set_ids("units", ids);
+        apply(e);
+    };
+    const auto on = [&] { return b->abilities().is_active(lead, mode); };
+    toggle(true);
+    for (int t = 0; t < 30; ++t) fb.host->tick_once();
+    CHECK(on());
+    if (mode == kHuntMode)
+        for (int t = 0; t < 300 && !b->movement().view(lead).has_goal; ++t) fb.host->tick_once();
+    CHECK(mode != kHuntMode || b->movement().view(lead).has_goal);
+    const Vec3 from = st.position(st.find(lead)), foe = st.position(st.find(enemy));
+    const Vec3 dest{from.x > 0.0f ? from.x - 1500.0f : from.x + 1500.0f, from.y > 0.0f ? from.y - 1500.0f : from.y + 1500.0f, 0.0f};
+    if (mode != kHuntMode) toggle(false);  // no order ends these two: the button does, in the same tick as the order
+    if (end == HuntEnd::Attack) {
+        apply(ev::attack(static_cast<uint32_t>(enemy), ids));
+    } else if (end == HuntEnd::Stop) {
+        apply(ev::stop());
+    } else {
+        commands::EventData e = ev::move_to_position(dest.x, dest.y, 0.0f);
+        if (end == HuntEnd::QueuedMove) e.set_queued(true);
+        apply(e);
+    }
+    const bool stopped = !b->movement().view(lead).has_goal;
+    fb.host->tick_once();
+    const bool still_on = on();
+    bool moved_again = false;
+    float nearest = 1.0e9f;
+    const Vec3 to = end == HuntEnd::Attack ? foe : dest;
+    const float start = std::hypot(to.x - from.x, to.y - from.y);
+    // a squadron's container keeps the hunt's running move (0x39bcb0 refuses a team member), so a queued order follows it
+    for (int t = 0; t < 1800 && fb.battles->battle() == b; ++t) {
+        fb.host->tick_once();
+        const Vec3 at = st.position(st.find(lead));
+        nearest = std::min(nearest, std::hypot(to.x - at.x, to.y - at.y));
+        moved_again = moved_again || b->movement().view(lead).has_goal;
+    }
+    std::printf("  mode %d, unit %d, order %d: stopped %d, still on %d, %.0f from the goal of the order, nearest %.0f\n", mode, static_cast<int>(kind),
+                static_cast<int>(end), stopped ? 1 : 0, still_on ? 1 : 0, start, nearest);
+    if (end == HuntEnd::Stop) {
+        CHECK(stopped && still_on && moved_again);
+    } else {
+        CHECK(!still_on && !on());
+        CHECK(nearest < (end == HuntEnd::Attack ? 1400.0f : start * 0.25f));
+    }
+    return fb.host->crc_log();
+}
+
+void test_ability_ended_by_order(uint8_t mode, Hunter kind, HuntEnd end) {
+    const auto serial = run_ability_ended_by_order(0, mode, kind, end), parallel = run_ability_ended_by_order(2, mode, kind, end);
+    CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
+}
+
+void test_ability_orders() {
+    for (const Hunter kind : {Hunter::Squadron, Hunter::LoneFighter, Hunter::Ship}) {
+        for (const HuntEnd end : {HuntEnd::Move, HuntEnd::QueuedMove, HuntEnd::Attack, HuntEnd::Stop}) test_ability_ended_by_order(kHuntMode, kind, end);
+        for (const uint8_t mode : {kLureMode, kAvoidMode}) test_ability_ended_by_order(mode, kind, HuntEnd::Move);
+    }
+}
+
+// #1823: a fighter without a squadron. The adopt of a first movement lock leaves a formation that it has alone, and Stop gives
+// a MoveAttackWhileStopped type its holding formation each time, not only after an order.
+void test_lone_fighter_hold() {
+    namespace mv = tactical::movement;
+    FighterBattle fb;
+    const auto stopped_attacker = [](std::string xml) {
+        const std::string at = "<SpaceUnit Name=\"S10_TIE\">";
+        CHECK(xml.find(at) != std::string::npos);
+        return xml.insert(xml.find(at) + at.size(), "<MoveAttackWhileStopped>True</MoveAttackWhileStopped>");
+    };
+    if (!start_fighter_battle(fb, false, false, 0, 0, {}, {.types = stopped_attacker})) return;
+    for (uint64_t t = 0; t < 600; ++t) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 60) continue;
+        const objects::ObjectStore& st = tm->primary();
+        objects::SpawnParams p;
+        p.type = static_cast<objects::TypeIndex>(type_of(*fb.d, "S10_TIE"));
+        p.owner = 0;
+        p.position = {3000.0f, 3400.0f, 0.0f};  // no enemy within its chase range
+        p.facing = {1.0f, 0.0f, 0.0f};
+        const objects::ObjectId one[] = {st.id(b->script_spawn(*tm, p))};
+        const auto holds = [&] {
+            const mv::FighterFormation* f = b->movement().fighter_formation(one[0]);
+            return f && f->blocks.size() == 1 && f->blocks[0].kind == mv::kFighterBlockPosition && b->fighter_formation(one[0]);
+        };
+        for (int i = 0; i < 2; ++i) {
+            CHECK(b->order_stop(*tm, 0, one) == commands::RejectReason::None && holds());
+            fb.host->tick_once();
+        }
+        const Vec3 at = st.position(st.find(one[0]));
+        const Vec3 dest{at.x - 400.0f, at.y - 600.0f, 0.0f};
+        CHECK(b->order_move(*tm, 0, one, dest.x, dest.y, fb.host->random().synced(), mv::kNoFacing, true) == commands::RejectReason::None);
+        for (int i = 0; i < 900 && b->movement().has_coordinator(one[0]); ++i) fb.host->tick_once();
+        CHECK(!b->movement().has_coordinator(one[0]) && b->fighter_pushed(one[0]).empty());  // the attack-move's path has run out
+        b->script_first_lock(*tm, one[0]);
+        CHECK(b->movement().has_coordinator(one[0]));
+        const FighterFormationRecord* r = b->fighter_formation(one[0]);
+        CHECK(r && r->flags == mv::kMoveFlagAttackMove && std::hypot(r->goal.x - dest.x, r->goal.y - dest.y) < 1.0f);
+        return;
+    }
+    CHECK(false);
+}
+
+// #1837: an attack order on a hard point measures its range and its stop to that hard point and adds the target's radius
+// (0x5673b0, 0x4f6e40 -> 0x397780), not to the hull with its footprint extent. The target's two hard points sit 300 ahead
+// of and behind its centre. Range 1400, radius 200, footprint 10: the ship stops 0.9 x 1600 = 1440 from the hard point; by
+// the hull rule it would stop 0.9 x 1410 = 1269 from the centre.
+enum class HardpointOrder { NearSide, FarSide, FromInside, DiesOnApproach, DiesUnderFire, MinRange };
+CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
+    namespace tc = tactical::combat;
+    FighterBattle fb;
+    const auto wide = [](std::string xml) {
+        const std::string radius = "<Custom_Soft_Footprint_Radius>60</Custom_Soft_Footprint_Radius>";
+        xml.replace(xml.find(radius), radius.size(),
+                    "<Custom_Soft_Footprint_Radius>200</Custom_Soft_Footprint_Radius>"
+                    "<Custom_Hard_XExtent>10</Custom_Hard_XExtent><Custom_Hard_YExtent>10</Custom_Hard_YExtent>");
+        return xml;
+    };
+    if (!start_fighter_battle(fb, false, false, workers, 0, {}, {.types = wide})) return {};
+    for (int i = 0; i < 600; ++i) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 200) continue;
+        const auto& st = tm->primary();
+        const auto ship = live_ship(st, 0, type_of(*fb.d, "S10_Corvette")), enemy = live_ship(st, 1, type_of(*fb.d, "S10_Frigate"));
+        if (ship == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
+        auto& combat = const_cast<tc::CombatSystem&>(b->combat());
+        auto& data = const_cast<tc::CombatData&>(combat.data());
+        const auto& points = data.units[combat.desc_index(enemy)].hardpoints;
+        data.hardpoints[points[0]].attach_offset = {300.0f, 0.0f, 0.0f};
+        data.hardpoints[points[1]].attach_offset = {-300.0f, 0.0f, 0.0f};
+        if (kind == HardpointOrder::MinRange) {  // range 600, minimum 500: 0x5683a0 measures the minimum to the hard point too
+            auto& own = data.units[combat.desc_index(ship)];
+            own.max_attack_distance = 600.0f;
+            own.min_attack_distance = 500.0f;
+        }
+        const bool far_side = kind == HardpointOrder::FarSide || kind == HardpointOrder::MinRange;
+        const float toward = far_side ? 1.0f : -1.0f;  // the target's facing along x
+        const Vec3 at{1000.0f, 0.0f, 0.0f};
+        CHECK(b->teleport(*tm, enemy, at, {toward, 0, 0}));
+        CHECK(b->teleport(*tm, ship, {at.x - (kind == HardpointOrder::FromInside ? 1850.0f : 2600.0f), 0, 0}, {1, 0, 0}));
+        combat.make_invulnerable(ship, 10000, b->frame());
+        combat.make_invulnerable(enemy, 10000, b->frame());
+        const auto distance = [&](int32_t hardpoint) {
+            const Vec3 p = st.position(st.find(ship));
+            tactical::Vec3 to{at.x, at.y, at.z};
+            if (hardpoint >= 0) CHECK(combat.hardpoint_world(enemy, hardpoint, to));
+            return std::hypot(to.x - p.x, to.y - p.y);
+        };
+        const objects::ObjectId one[] = {ship};
+        CHECK(b->order_attack(*tm, 0, one, enemy, fb.host->random().synced(), 0) == commands::RejectReason::None);
+        CHECK(b->movement().view(ship).has_goal == (kind != HardpointOrder::FromInside));
+        // Runs until the ship has rested for 120 ticks; true when it fired at the target meanwhile.
+        const auto settle = [&] {
+            bool fired = false;
+            for (int tick = 0, rest = 0; tick < 1500 && rest < 120; ++tick) {
+                fb.host->tick_once();
+                if (fb.battles->battle() != b) return false;
+                const auto v = b->movement().view(ship);
+                rest = !v.has_goal && v.speed == 0.0f ? rest + 1 : 0;
+                if (rest == 0) continue;
+                for (const auto& shot : combat.shot_events()) fired = fired || (shot.shooter == ship && shot.target == enemy);
+            }
+            return fired;
+        };
+        if (kind == HardpointOrder::DiesOnApproach) {
+            for (int tick = 0; tick < 60; ++tick) fb.host->tick_once();
+            CHECK(b->movement().view(ship).has_goal);
+            combat.set_hardpoint_health(enemy, 0, 0.0f);
+        }
+        const bool fired = settle();
+        std::printf("  #1837 case %d: rests %.0f from the hull, %.0f from the hard point, fired %d\n", static_cast<int>(kind), distance(-1), distance(0),
+                    fired ? 1 : 0);
+        CHECK(fired);
+        switch (kind) {
+            case HardpointOrder::NearSide:
+            case HardpointOrder::FarSide:
+            case HardpointOrder::DiesUnderFire: CHECK(std::fabs(distance(0) - 1440.0f) < 5.0f && combat.ordered_hardpoint(ship) == 0); break;
+            case HardpointOrder::FromInside: CHECK(std::fabs(distance(0) - 1550.0f) < 1.0f && combat.ordered_hardpoint(ship) == 0); break;
+            // 0.9 x (600 + 200) from the hard point, only 420 from the hull
+            case HardpointOrder::MinRange: {
+                const Vec3 p = st.position(st.find(ship));
+                CHECK(std::fabs(distance(0) - 720.0f) < 5.0f && combat.ordered_hardpoint(ship) == 0);
+                CHECK(combat.space_attack_hit_from(ship, {p.x, p.y, p.z}, enemy, 0) == tc::CanHit::Yes);
+                CHECK(combat.space_attack_hit_from(ship, {p.x, p.y, p.z}, enemy) == tc::CanHit::InsideMinRange);
+                break;
+            }
+            case HardpointOrder::DiesOnApproach: CHECK(std::fabs(distance(1) - 1440.0f) < 5.0f && combat.ordered_hardpoint(ship) == 1); break;
+        }
+        // Once the ordered hard point is dead the targeting service chooses the next one (0x633ae0 -> 0x394610), here out of range.
+        if (kind == HardpointOrder::DiesUnderFire) {
+            combat.set_hardpoint_health(enemy, 0, 0.0f);
+            CHECK(settle());
+            CHECK(combat.ordered_hardpoint(ship) == 1 && std::fabs(distance(1) - 1440.0f) < 5.0f);
+        }
+        return fb.host->crc_log();
+    }
+    CHECK(false);
+    return {};
+}
+
+void test_hardpoint_order() {
+    for (const auto kind : {HardpointOrder::NearSide, HardpointOrder::FarSide, HardpointOrder::FromInside, HardpointOrder::DiesOnApproach,
+                            HardpointOrder::DiesUnderFire, HardpointOrder::MinRange}) {
+        const auto serial = run_hardpoint_order(0, kind), parallel = run_hardpoint_order(2, kind);
+        CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
+    }
+}
+
 // #1836: a slow-turning carrier starts broadside to an enemy just outside weapon range.
 // The attack waypoint used to stay inside its turning circle indefinitely, even while it fired.
 CrcLog run_hardpoint_approach(uint32_t workers, bool moving) {
@@ -1014,7 +1443,7 @@ CrcLog run_hardpoint_approach(uint32_t workers, bool moving) {
         const auto ship = live_ship(st, 0, type_of(*fb.d, "S10_Carrier")), enemy = live_ship(st, 1, type_of(*fb.d, "S10_Frigate"));
         if (ship == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
         const Vec3 ep = st.position(st.find(enemy));
-        CHECK(b->teleport(*tm, ship, {ep.x - 1450.0f, ep.y, ep.z}, {0, 1, 0}));
+        CHECK(b->teleport(*tm, ship, {ep.x - 1500.0f, ep.y, ep.z}, {0, 1, 0}));
         auto& combat = const_cast<tc::CombatSystem&>(b->combat());
         combat.make_invulnerable(ship, 10000, b->frame());
         combat.make_invulnerable(enemy, 10000, b->frame());
@@ -2225,6 +2654,13 @@ int main(int argc, char** argv) {
     std::printf("S7 t22: squadron auto targets through the formation push (chase test, Stop, idle chase, enter_idle)\n");
     test_fighter_chase_rule();
     test_fighter_auto_push();
+    std::printf("#1823: a squadron without an order holds its place and engages by itself; Stop and MoveAttackWhileStopped\n");
+    test_fighter_hold(false);
+    test_fighter_hold(true);
+    std::printf("#1820: Hunt for Enemies moves an idle squadron; a manual order ends it\n");
+    test_fighter_hunt();
+    test_ability_orders();
+    test_lone_fighter_hold();
     std::printf("S7 t24: a carrier's launch guards the carrier (Guard_Chase_Range, follows it)\n");
     test_hangar_escort_guard();
     std::printf("s78f review: host record vs the movement stack (shift waypoint, attack order, a dying station)\n");
@@ -2232,6 +2668,7 @@ int main(int argc, char** argv) {
     test_escort_attack_in_range();
     test_space_attack_closes_1407();
     test_space_attack_ranges();
+    test_hardpoint_order();
     test_hardpoint_approach();
     test_space_attack_hull_clear_1480();
     test_ai_fighter_blocks();  // s78f t10
