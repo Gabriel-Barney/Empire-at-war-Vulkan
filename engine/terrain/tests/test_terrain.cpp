@@ -1352,6 +1352,9 @@ void test_legacy_environments() {
           a.elevation[2] == -0.3f);
     CHECK(es[1].ambient[0] == 0.2f && es[1].light_color[0][0] == def.light_color[0][0] && es[1].intensity[0] == def.intensity[0] &&
           es[1].yaw[1] == def.yaw[1]);
+    // The old format has no bloom minis: the record keeps its constructor's strength 0 (0x271d20 [H]). A TEE record without
+    // mini 23 has strength 1 (0x273b10 [H]).
+    CHECK(a.bloom_strength == 0.0f && es[1].bloom_strength == 0.0f && def.bloom_strength == 1.0f);
     std::printf("legacy environments: %zu, sun (%.2f %.2f %.2f) x %.2f, yaw %.2f, elevation %.2f\n", es.size(),
                 static_cast<double>(a.light_color[0][0]), static_cast<double>(a.light_color[0][1]),
                 static_cast<double>(a.light_color[0][2]), static_cast<double>(a.intensity[0]), static_cast<double>(a.yaw[0]),
@@ -1361,7 +1364,7 @@ void test_legacy_environments() {
     if (back.environments.environments.size() == 2) {
         const Environment& b = back.environments.environments[0];
         CHECK(b.light_color[0][1] == 0.8f && b.intensity[0] == 0.9f && b.yaw[2] == 2.5f && b.elevation[2] == -0.3f &&
-              b.ambient[0] == 0.05f);
+              b.ambient[0] == 0.05f && b.bloom_strength == 0.0f);
     }
 }
 

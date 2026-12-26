@@ -28,7 +28,7 @@ members ai::PlayerAi 14
 members engine/apps/game/app/game_render.hpp BattleView 64
 members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioHost 69
 members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioStats 60
-members engine/apps/game/include/alamo/game/game_session.hpp GameSession 65
+members engine/apps/game/include/alamo/game/game_session.hpp GameSession 64
 members engine/apps/headless/main.cpp Options 91
 members engine/apps/sim/include/alamo/sim/sim_host.hpp SimHost 62
 members engine/galactic/include/alamo/galactic/galactic_rules.hpp TypeInfo 74

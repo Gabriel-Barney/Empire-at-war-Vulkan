@@ -77,20 +77,33 @@ The field-table export filed `Intensity`, `Diffuse` and `Radius` under `Tactical
 
 ### Who creates one [H]
 
-The name lookup 0x488e00 has two callers: `Explosion_Light_Source_Name` (0x29f810 clones the light at a spawn, behind
-a flag at 0x140a12504 [L: the dynamic-lights option]) and `Muzzle_Light_Source_Name` (0x54cb00 copies it onto the
-model's `<Muzzle_Bone>_NN_LIGHT` lights). No FoC type sets either field and nothing else names a light, so stock data
-never creates one.
+- By name (0x488e00), from two type fields: `Explosion_Light_Source_Name` (0x29f810 clones the light at a spawn) and
+  `Muzzle_Light_Source_Name` (0x54cb00 copies it onto the model's `<Muzzle_Bone>_NN_LIGHT` lights). No FoC type sets
+  either.
+- From a model: the ALO loader (0x142170) makes an `alLightSource` of each 0x1300 chunk (0x14b300: name in 0x1301; type,
+  colour, intensity, radius, falloff start, hotspot and falloff angle in 0x1302) and the connections (0x12b920) attach it
+  to its bone. Type 0 is a point light, 1 directional, 2 a spot. 7 FoC and 36 base-game models carry some.
+
+### The dynamic-lights flag [H]
+
+0x140a12504 gates the explosion light and the lights folded into objects. It is `DynamicLighting` of the active
+`GraphicDetails.xml` setting (0x25d8e0), `No` in every stock setting. No player option sets it. Thrawn's Revenge, Fall
+of the Republic and Revan's Revenge set `Yes` for their two highest settings.
 
 ### What a live light does [H]
 
 - Objects: Intensity × Diffuse × the fade, folded into each object's light set (0x12be50 → 0x14af00); linear falloff,
-  full up to `Falloff_Start`, zero at `Radius`.
+  full up to `Falloff_Start`, zero at `Radius`. The distance is from the light to the object's origin, so a light reaches
+  its whole model or none of it.
+- With the flag on, only `EV_BIKE` and `RV_T2BTANK` of the stock models have a light in reach of their own origin. The
+  others sit where the artist's scene left them, outside their radius.
 - Terrain: no light term, only a blob of `Blob_Radius` when it is above 0 (0x14b660) [M: additive].
 - Auto-destruct (0x14ac20): removed after `Auto_Destruct_Time`, fading over the last `Auto_Destruct_Fade_Time`; a time
   of 0 never destructs.
 
 ### Port
 
-`engine/render/include/alamo/render/light_sources.hpp` reads the file and has the falloff and fade; nothing draws a
-light, since stock data never creates one.
+`engine/render/include/alamo/render/light_sources.hpp` can read the file and has the falloff and fade, but only its test
+calls it. The model loader counts 0x1300 chunks for the connection indices and drops them. Nothing draws a light: with the
+stock `DynamicLighting` retail draws none either. A mod that turns it on loses the lights in reach: a known gap,
+which the load report does not list because `DynamicLighting` is an out-of-scope row (`docs/MODS.md`, graphic detail levels).

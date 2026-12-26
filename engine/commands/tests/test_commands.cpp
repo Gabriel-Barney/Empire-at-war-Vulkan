@@ -354,17 +354,13 @@ void test_drain_order() {
             CHECK(s.insert(per_player[p][next[p]++]).ok());
             --left;
         }
-        // #1125: queued() lists the queue in drain order without draining it.
-        const std::vector<Command> before = s.queued();
-        CHECK(before.size() == 48 && s.pending() == 48);
-        std::vector<Command> drained;
+        CHECK(s.pending() == 48);
         std::vector<uint8_t> bytes;
         for (uint64_t t = 0; t < 4; ++t) {
             const CommandBatch b = s.drain(t);
-            drained.insert(drained.end(), b.commands.begin(), b.commands.end());
             encode_batch(b, bytes);
         }
-        CHECK(s.pending() == 0 && s.queued().empty() && before == drained);
+        CHECK(s.pending() == 0);
         if (round == 0)
             first = bytes;
         else

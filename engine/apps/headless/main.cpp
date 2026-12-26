@@ -78,7 +78,7 @@
 //       [--ai-lane] [--ai-lane-k K] (any run with a tactical AI, --bench included): sp3 AI lane (docs/SIMULATION.md
 //       5.1), off by default; K = ticks from an AI update to the apply of its command batch (default 2).
 //   alamo_headless --skirmish-ai synthetic|foc|foc-land|foc-land-campaign|foc-station|skirmish [--map NAME] [--ticks N] [--crc-out F] [--golden F] [--check-workers]
-//       [--expect-battle-end]: fail unless the battle ends with a winner before its frame limit (S10 land outcome).
+//       [--expect-battle-end]: fail unless the battle ends with a winner before its frame limit (--battle-max-frames N, 14400).
 //       [--expect-combat]: fail unless the AI issues orders and shots are fired (an AI that never acts).
 //       [--expect-skirmish-base]: foc-land only (t50): fail unless both sides start with a pre-built base, the AI acts and shots are fired.
 //       skai: foc-land and skirmish are the skirmish host: Empire (slot 0) vs Rebel (slot 1) on an _MP_ map
@@ -240,7 +240,7 @@ struct Options {
     std::string battles;
     uint32_t aggressor = 600;
     float battle_retreat = 0.0f;
-    uint32_t battle_max_frames = 27000;
+    std::optional<uint32_t> battle_max_frames;  // else the default of --battles or --skirmish-ai
     // A2 galactic AI (ai_run.hpp): --galactic-ai [--ai-log FILE] [--ai-golden FILE]
     bool galactic_ai = false;
     std::string ai_log, ai_golden;
@@ -256,8 +256,7 @@ struct Options {
     bool pp_streams = true;                 // --no-pp-streams
     bool plan_retest = true;                // --no-plan-retest
     int64_t pp_latency = -1;                // --pp-latency F
-    // A1 stage 2 tactical AI (skirmish_run.hpp): --skirmish-ai synthetic|foc
-    std::string skirmish_ai;
+    std::string skirmish_ai;  // A1 stage 2 tactical AI (skirmish_run.hpp): --skirmish-ai synthetic|foc
     std::string skirmish_factions;  // --ai FACTION[,FACTION]
     bool expect_battle_end = false;  // S10 land outcome: --expect-battle-end
     bool expect_combat = false;  // --expect-combat
@@ -1252,6 +1251,7 @@ static int headless_main(int argc, char** argv) {
         if (!opt.skirmish_ai.empty()) {  // A1 stage 2: --skirmish-ai synthetic|foc [--map NAME]
             m.map = opt.map;
             m.expect_battle_end = opt.expect_battle_end;
+            if (opt.battle_max_frames) m.battle_max_frames = *opt.battle_max_frames;
             m.expect_combat = opt.expect_combat;
             m.expect_skirmish_base = opt.expect_skirmish_base;
             m.human = opt.ai_human;  // skai: --skirmish-ai skirmish --human FACTION
@@ -1291,7 +1291,7 @@ static int headless_main(int argc, char** argv) {
             b.mode = opt.battles;
             b.aggressor_period = opt.aggressor;
             b.retreat_ratio = opt.battle_retreat;
-            b.max_frames = opt.battle_max_frames;
+            if (opt.battle_max_frames) b.max_frames = *opt.battle_max_frames;
             b.verbose = !opt.quiet;
             return battle_run(m, opt.data_dir, b);
         }

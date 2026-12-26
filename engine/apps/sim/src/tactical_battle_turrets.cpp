@@ -48,11 +48,20 @@ void TacticalBattle::structure_turret_service(const objects::ObjectStore& store)
     }
 }
 
-int8_t TacticalBattle::structure_turret_aim(objects::ObjectId id) const {
+const TacticalBattle::StructureTurret* TacticalBattle::structure_turret(objects::ObjectId id) const {
     const auto it = std::lower_bound(visuals_.structure_turrets.begin(), visuals_.structure_turrets.end(), id,
                                      [](const StructureTurret& r, objects::ObjectId x) { return r.id < x; });
-    if (it == visuals_.structure_turrets.end() || it->id != id || !it->on) return -1;
-    return mv::turret_aim_state(it->s, it->extent);
+    return it == visuals_.structure_turrets.end() || it->id != id || !it->on ? nullptr : &*it;
+}
+
+int8_t TacticalBattle::structure_turret_aim(objects::ObjectId id) const {
+    const StructureTurret* r = structure_turret(id);
+    return r ? mv::turret_aim_state(r->s, r->extent) : int8_t{-1};
+}
+
+float TacticalBattle::structure_turret_yaw(objects::ObjectId id) const {
+    const StructureTurret* r = structure_turret(id);
+    return r ? r->s.cur[2] : 0.0f;
 }
 
 void TacticalBattle::structure_turret_hash(StateHasher& h) const {

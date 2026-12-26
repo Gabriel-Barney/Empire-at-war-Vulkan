@@ -387,12 +387,40 @@ bool TacticalBattle::adopt_spawned(TacticalMode& mode, objects::ObjectHandle h, 
 void TacticalBattle::script_add_types(std::span<const uint32_t> add) {
     if (!tables_state_.data) return;
     const size_t before = tables_state_.types_used.size();
+    const size_t proj_before = tables_state_.data->combat.projectiles.size();
     const size_t n = catalog_->types().size();
     for (const uint32_t t : add)
         if (t < n && std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), t) == tables_state_.types_used.end()) tables_state_.types_used.push_back(t);
     if (tables_state_.types_used.size() == before) return;
     tables_extend();
-    oi_add_ability_types();  // the new types' DEPLOY_TROOPERS / special spawn / Destruction_Survivors types
+    hg_add_script_types(before);
+#if defined(ALAMO_SIM_HAVE_ASSETS) || defined(ALAMO_SIM_HAVE_ANIM)
+    std::vector<uint32_t> preload_types, survivor_members;
+    collect_preload_types(before, proj_before, preload_types, &survivor_members);
+    const ParallelFor& pf = tables_state_.build ? tables_state_.build->pf : serial_for;
+#ifdef ALAMO_SIM_HAVE_ASSETS
+    if (catalog_->files()) {
+        if (!preload_types.empty()) catalog_->preload_models(preload_types, space_, pf);
+        if (!survivor_members.empty())
+            catalog_->preload(survivor_members, space_,
+                              BattleCatalog::kPreloadBones | BattleCatalog::kPreloadAvoid |
+                                  (space_ ? 0u : BattleCatalog::kPreloadExtents),
+                              pf);
+    }
+#endif
+#ifdef ALAMO_SIM_HAVE_ANIM
+    if (SimAnimation* const map_models = bt_map_models()) {
+        std::vector<objects::TypeIndex> anim_types;
+        anim_types.reserve(preload_types.size() + survivor_members.size());
+        for (const uint32_t t : preload_types) anim_types.push_back(static_cast<objects::TypeIndex>(t));
+        for (const uint32_t t : survivor_members) anim_types.push_back(static_cast<objects::TypeIndex>(t));
+        if (!anim_types.empty())
+            map_models->preload(anim_types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, pf);
+    }
+#endif
+#else
+    (void)proj_before;
+#endif
 }
 
 objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const objects::SpawnParams& p, bool find_space) {

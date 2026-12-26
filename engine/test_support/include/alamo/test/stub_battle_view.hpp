@@ -246,6 +246,7 @@ public:
     bool reinforce_point_ok(const sim::TacticalMode&, int32_t, ObjectId, float, float) const override { return reinforce_allowed; }
     std::vector<IconLink> icon_links() const override { return icons; }
     UnitHudStatus unit_hud_status(ObjectId id) const override { return u(id) ? u(id)->hud : UnitHudStatus{}; }
+    bool unit_bribed(ObjectId id) const override { return u(id) && u(id)->hud.bribed; }
     bool can_attack(ObjectId id) const override { return u(id) && u(id)->can_attack; }
     bool has_movement(ObjectId id) const override { return u(id) && u(id)->movable; }
     tactical::movement::UnitView movement_view(ObjectId id) const override { return u(id) ? u(id)->movement : tactical::movement::UnitView{}; }

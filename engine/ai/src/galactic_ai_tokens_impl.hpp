@@ -225,7 +225,7 @@ struct GalacticSimTokenResolver::Impl {
                     node->second.params.assign(params.begin(), params.end());
                     node->second.param_uid = puid;
                     existing_ix_sh->map.emplace(LeafIndexKey{node->first.leaf, inst, ctx.self, pk_id}, ik_hash, node);
-                    csh.crc_digests_valid = false;
+                    GalacticSimTokenResolver::note_inserted(csh, it);
                     csh.dirty.emplace_back(&node->first, &node->second);
                 } else if (node->second.crc_ready) {
                     csh.dirty.emplace_back(&node->first, &node->second);
@@ -264,7 +264,7 @@ struct GalacticSimTokenResolver::Impl {
                 node = &*res.position;
                 if (res.inserted) {
                     ix_sh.map.emplace(LeafIndexKey{node->first.leaf, inst, ctx.self, pk_id}, ik_hash, node);
-                    csh.crc_digests_valid = false;
+                    GalacticSimTokenResolver::note_inserted(csh, res.position);
                     csh.dirty.emplace_back(&node->first, &node->second);
                 } else {
                     if (node->second.crc_ready) csh.dirty.emplace_back(&node->first, &node->second);

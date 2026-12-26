@@ -2149,6 +2149,75 @@ void test_leaf_cache() {
     }
     const EvalResult rc = evaluate(eqs, eqs.find("Space_All"), c, copy);
     CHECK(rc.ok && rc.value == 0.0);  // the stale cached value survived the round trip
+    {  // Chunked digest hashing: begin/middle/adjacent inserts, valid-chunk value updates, >512 resplit, clear_cache.
+        GalacticSimTokenResolver cr(sim, ti, {});
+        int32_t cf = f0;
+        cr.refresh(cf);
+        auto check_chunk_crc = [&]() {
+            CHECK(same_crc(cr));
+            cr.prepare_hash(serial_for, false);
+            CHECK(same_crc(cr));
+            cr.prepare_hash(serial_for, true);
+            CHECK(same_crc(cr));
+        };
+        double cv = 0.0;
+        // Seed initial entries (inst 4 and 6 in one shard) and build valid chunks.
+        CHECK(cr.enemy_force(0, 4, true, 0, cv));
+        CHECK(cr.enemy_force(0, 6, true, 0, cv));
+        check_chunk_crc();
+        // Insert at begin() (inst 1 < 4), then adjacent begin() (inst 0) and middle (inst 2) before rebuild.
+        CHECK(cr.enemy_force(0, 1, true, 0, cv));
+        CHECK(same_crc(cr));
+        CHECK(cr.enemy_force(0, 0, true, 0, cv));
+        CHECK(cr.enemy_force(0, 2, true, 0, cv));
+        check_chunk_crc();
+        // Insert middle (inst 5, inst 3) and tail (inst 7) into existing chunk.
+        CHECK(cr.enemy_force(0, 5, true, 0, cv));
+        CHECK(cr.enemy_force(0, 7, true, 0, cv));
+        CHECK(cr.enemy_force(0, 3, true, 0, cv));
+        check_chunk_crc();
+        // Value update in a valid chunk (no inserts): expire + flip relation, test both hash() and prepare_hash(false).
+        cf += 500;
+        cr.refresh(cf);
+        sim.set_relation(0, 1, gal::Relation::Neutral);
+        CHECK(cr.enemy_force(0, 7, true, 0, cv) && cv == 0.0);
+        CHECK(same_crc(cr));
+        cf += 500;
+        cr.refresh(cf);
+        sim.reset_relations();
+        CHECK(cr.enemy_force(0, 7, true, 0, cv) && cv == 1000.0);
+        cr.prepare_hash(serial_for, false);
+        CHECK(same_crc(cr));
+        // >512 entries in one shard (same leaf, same inst/self, distinct masks) triggering chunk resplit.
+        GalacticSimTokenResolver big(sim, ti, {});
+        int32_t bf = f0;
+        big.refresh(bf);
+        CHECK(big.enemy_force(0, 7, true, frig, cv) && cv == 1000.0);
+        for (uint64_t m = 1; m <= 100; ++m) CHECK(big.enemy_force(0, 7, true, m, cv));
+        big.prepare_hash(serial_for, true);
+        CHECK(same_crc(big));
+        // Grow single chunk past kMaxChunkSize (512) -> resplit into chunks of 128.
+        for (uint64_t m = 101; m <= 560; ++m) CHECK(big.enemy_force(0, 7, true, m, cv));
+        big.prepare_hash(serial_for, false);
+        CHECK(same_crc(big));
+        // Now multi-chunk: insert at begin() (inst 0 < 7), insert middle/tail masks, update value in untouched valid chunk.
+        CHECK(big.enemy_force(0, 0, true, 0, cv));
+        CHECK(same_crc(big));
+        for (uint64_t m = 561; m <= 580; ++m) CHECK(big.enemy_force(0, 7, true, m, cv));
+        big.prepare_hash(serial_for, true);
+        CHECK(same_crc(big));
+        bf += 500;
+        big.refresh(bf);
+        sim.set_relation(0, 1, gal::Relation::Neutral);
+        CHECK(big.enemy_force(0, 7, true, frig, cv) && cv == 0.0);
+        big.prepare_hash(serial_for, false);
+        CHECK(same_crc(big));
+        sim.reset_relations();
+        big.clear_cache();
+        CHECK(same_crc(big));
+        CHECK(big.enemy_force(0, 7, true, 0, cv));
+        CHECK(same_crc(big));
+    }
     std::printf("leaf cache: %zu entries, shared by equations / 0x5f2430 / Enemy-Human bindings; 15 s staleness; signal 0xE "
                 "recompute by mask; Groundbase 1800 live\n", res.cache_size());
 }

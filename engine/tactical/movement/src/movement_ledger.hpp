@@ -14,7 +14,7 @@
     CHECKED(cfg_, "set by the battle at construction; write() stores the mode, read() refuses another") \
     SAVED(grid_, hashed) \
     DERIVED(regions_, "a cache of the grid's effective values, rebuilt by read() when regions_built_") \
-    DERIVED(unit_ids_, "find()'s copy of the units' ids, rebuilt by read()") \
+    DERIVED(columns_, "copies of the units' ids and locomotors, rebuilt by read()") \
     DERIVED(slot_by_id_, "find()'s index-by-id table, rebuilt by read()") \
     SAVED(regions_built_, unhashed) \
     REBUILT(height_, "host callback (set_height_fn), set again by the battle") \

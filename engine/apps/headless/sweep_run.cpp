@@ -76,11 +76,15 @@ struct Args {
 // unarmed, untargetable SWP_Spawner_Dummy is as slow, but SELF_DESTRUCT is its only ability, so its class skips moving;
 // SWP_Misread_Corvette is a plain corvette whose Max_Speed the sweep reads at half (SweepLimits::misread_type);
 // SWP_Turbo_Corvette's TURBO (x1.5 SPEED for 2 s, 3 s recharge) is measured, and SWP_Misread_Turbo_Corvette's, the same
-// ability, is read with half its bonus and duration (SweepLimits::misread_ability_type) ----
+// ability, is read with half its bonus and duration (SweepLimits::misread_ability_type); SWP_Carrier's flak reaches only
+// the fighters the other carriers launch, which die in one hit and take twice the damage (TAKE_DAMAGE x2);
+// SWP_Choosy_Corvette's second gun does not fire at corvettes, so only the plain target makes it fire ----
 const char* kTypes = R"(<SWP>
  <Planet Name="SWP_Planet"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain></Planet>
  <Projectile Name="SWP_Laser_Proj"><Max_Speed>40</Max_Speed><Projectile_Damage>120</Projectile_Damage>
   <Projectile_Max_Flight_Distance>2500</Projectile_Max_Flight_Distance><Damage_Type>Damage_Laser</Damage_Type></Projectile>
+ <Projectile Name="SWP_Pellet_Proj"><Variant_Of_Existing_Type>SWP_Laser_Proj</Variant_Of_Existing_Type>
+  <Projectile_Damage>1</Projectile_Damage></Projectile>
  <SpaceUnit Name="SWP_Frigate"><Behavior>DUMMY_STARSHIP</Behavior><Victory_Relevant>Yes</Victory_Relevant>
   <Tactical_Health>900</Tactical_Health><Max_Speed>3.0</Max_Speed><Max_Rate_Of_Turn>2.0</Max_Rate_Of_Turn>
   <AI_Combat_Power>1000</AI_Combat_Power><CategoryMask>Frigate</CategoryMask><Targeting_Max_Attack_Distance>1400</Targeting_Max_Attack_Distance>
@@ -112,6 +116,8 @@ const char* kTypes = R"(<SWP>
  </SpaceUnit>
  <SpaceUnit Name="SWP_Ghost_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
   <Collidable_By_Projectile_Living>No</Collidable_By_Projectile_Living></SpaceUnit>
+ <SpaceUnit Name="SWP_Choosy_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <HardPoints>HP_SWP_Laser_B, HP_SWP_Choosy</HardPoints></SpaceUnit>
  <SpaceUnit Name="SWP_Warded_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
   <Behavior>DUMMY_STARSHIP, SELECTABLE, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior>
   <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>INVULNERABILITY</Type><Expiration_Seconds>40</Expiration_Seconds>
@@ -123,11 +129,31 @@ const char* kTypes = R"(<SWP>
  </SpaceUnit>
  <Squadron Name="SWP_Squadron"><Behavior>DUMMY_SPACE_FIGHTER_SQUADRON</Behavior>
   <Squadron_Units>SWP_Corvette, SWP_Corvette</Squadron_Units></Squadron>
+ <SpaceUnit Name="SWP_Carrier"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
+  <Tactical_Health>800</Tactical_Health><HardPoints>HP_SWP_Flak, HP_SWP_Bay</HardPoints>
+  <SpaceBehavior>STARSHIP_LOCOMOTOR, SPAWN_SQUADRON</SpaceBehavior>
+  <Starting_Spawned_Units_Tech_0>SWP_Fighter_Squadron, 1</Starting_Spawned_Units_Tech_0>
+  <Reserve_Spawned_Units_Tech_0>SWP_Fighter_Squadron, 4</Reserve_Spawned_Units_Tech_0>
+  <Spawned_Squadron_Delay_Seconds>1.0</Spawned_Squadron_Delay_Seconds></SpaceUnit>
+ <SpaceUnit Name="SWP_Fighter"><Behavior>DUMMY_STARSHIP</Behavior><Victory_Relevant>Yes</Victory_Relevant>
+  <Tactical_Health>100</Tactical_Health><Max_Speed>4.5</Max_Speed><Min_Speed>2.5</Min_Speed><Max_Rate_Of_Turn>3.0</Max_Rate_Of_Turn>
+  <Max_Lift>4.0</Max_Lift><Max_Thrust>1.0</Max_Thrust><Strafe_Distance>500</Strafe_Distance><CategoryMask>Fighter</CategoryMask>
+  <Armor_Type>Armor_Ship</Armor_Type><Targeting_Max_Attack_Distance>900</Targeting_Max_Attack_Distance>
+  <Projectile_Types>SWP_Pellet_Proj</Projectile_Types><Projectile_Fire_Recharge_Seconds>1.0</Projectile_Fire_Recharge_Seconds>
+  <Projectile_Fire_Pulse_Count>1</Projectile_Fire_Pulse_Count><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
+  <Behavior>SELECTABLE, WEAPON, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior><SpaceBehavior>FIGHTER_LOCOMOTOR</SpaceBehavior>
+  <Custom_Soft_Footprint_Radius>10</Custom_Soft_Footprint_Radius>
+  <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>TURBO</Type><Active_By_Default>Yes</Active_By_Default>
+   <Expiration_Seconds>600</Expiration_Seconds><Recharge_Seconds>3</Recharge_Seconds>
+   <Mod_Multiplier>TAKE_DAMAGE_MULTIPLIER, 2.0</Mod_Multiplier></Unit_Ability></Unit_Abilities_Data>
+ </SpaceUnit>
+ <Squadron Name="SWP_Fighter_Squadron"><Squadron_Units>SWP_Fighter, SWP_Fighter, SWP_Fighter</Squadron_Units>
+  <Idle_Chase_Range>200.0</Idle_Chase_Range></Squadron>
 </SWP>
 )";
 // #1858: scripted markers for --sweep synthetic --sweep-scripts, the scoring script that sets SWP_MOD_ID and their scripts.
-// SWP_Scoring_Reader's top level reads SWP_MOD_ID as TR's ModContentLoader reads MOD_ID: before #1855 is fixed the
-// top level does not see the session's GlobalValues and fails. SWP_Base_Error's Base_Definitions fails (two types share
+// SWP_Scoring_Reader's top level reads SWP_MOD_ID as TR's ModContentLoader reads MOD_ID and fails if it does not see
+// the session's GlobalValues (#1855). SWP_Base_Error's Base_Definitions fails (two types share
 // it), SWP_Resume_Error's main thread fails at its first resume, SWP_Clean raises nothing.
 const char* kScriptTypes = R"(<SWPScripted>
  <Marker Name="SWP_Scoring_Reader"><Lua_Script>SWP_Scoring_Reader</Lua_Script></Marker>
@@ -186,6 +212,12 @@ const char* kHardpoints = R"(<HardPoints>
  <HardPoint Name="HP_SWP_Laser_B"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type><Health>100</Health></HardPoint>
  <HardPoint Name="HP_SWP_Dud"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
   <Fire_Range_Distance>1</Fire_Range_Distance></HardPoint>
+ <HardPoint Name="HP_SWP_Choosy"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
+  <Fire_Category_Restrictions>Corvette</Fire_Category_Restrictions></HardPoint>
+ <HardPoint Name="HP_SWP_Flak"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
+  <Fire_Range_Distance>700</Fire_Range_Distance></HardPoint>
+ <HardPoint Name="HP_SWP_Bay"><Type>HARD_POINT_FIGHTER_BAY</Type><Health>200</Health>
+  <Fighter_Bay_Flyout_Distance>100</Fighter_Bay_Flyout_Distance></HardPoint>
 </HardPoints>
 )";
 const char* kFactions = R"(<Factions>
@@ -389,7 +421,10 @@ std::vector<objects::TypeIndex> group_members(const Data& d, uint32_t t) {
 }
 bool is_group(const Data& d, uint32_t t) { return !group_members(d, t).empty(); }
 
-// SweepLimits::plain_targets: the toughest type whose every unit a shot can hit and which is no hero and has no ability,
+// The alamo.sweep document's version (docs/MODS.md "Every JSON document the tools write").
+constexpr const char* kSweepVersion = "4";
+
+// SweepLimits::plain_targets: the toughest type whose every unit a shot can hit and hurt and which is no hero and has no ability,
 // one that flies and one that does not.
 std::vector<std::pair<uint32_t, bool>> plain_targets(const Data& d) {
     std::pair<uint32_t, bool> best[2];
@@ -406,7 +441,9 @@ std::vector<std::pair<uint32_t, bool>> plain_targets(const Data& d) {
         if (!std::all_of(units.begin(), units.end(), plain)) continue;
         if (group) units.pop_back();
         const auto solid = [&](objects::TypeIndex u) {
-            return d.types.get(u, objects::tags::Collidable_By_Projectile_Living) && d.types.get(u, objects::tags::Is_Valid_Target);
+            return d.types.get(u, objects::tags::Collidable_By_Projectile_Living) && d.types.get(u, objects::tags::Is_Valid_Target) &&
+                   !d.types.get(u, objects::tags::Immune_To_Damage) &&
+                   !d.types.get(u, d.land ? objects::tags::LandBehavior : objects::tags::SpaceBehavior).empty();
         };
         if (!std::all_of(units.begin(), units.end(), solid)) continue;
         const float h = d.types.columns().tactical_health[units.front()];
@@ -977,7 +1014,7 @@ int story_sweep(Data& d, const Args& a) {
         for (size_t i = 0; i < v.size(); ++i) o += (i ? ",\n    " : "\n    ") + v[i];
         return o + (v.empty() ? "]" : "\n  ]");
     };
-    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 4,\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
+    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
                             json_string(a.kind) + ",\n  \"map\": " + json_string(a.map) + ",\n  \"types\": [],\n  \"scripts\": [],\n  \"campaigns\": " +
                             list(campaign_entries) + ",\n  \"events\": " + list(events) + "\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);
@@ -1104,7 +1141,7 @@ int run(const Args& a) {
         for (size_t i = 0; mine && i < entries.size(); ++i) o += (i ? ",\n    " : "\n    ") + entries[i];
         return o + (mine && !entries.empty() ? "\n  ]" : "]");
     };
-    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 4,\n  \"run\": " +
+    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " +
                             json_string("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name) + ",\n  \"kind\": " +
                             json_string(a.kind) + ",\n  \"map\": " + json_string(d.map_name) + ",\n  \"types\": " + list(!a.scripts) +
                             ",\n  \"scripts\": " + list(a.scripts) + ",\n  \"campaigns\": [],\n  \"events\": []\n}\n";

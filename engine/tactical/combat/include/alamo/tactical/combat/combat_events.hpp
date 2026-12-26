@@ -180,6 +180,10 @@ public:
     // reached, 0 still slewing, -2 cannot aim (the aim yaw is beyond the rotate extent: 0x631cc0 false), -1 not modelled
     // or not aiming - [port] treated as reached. Serial phase D. Default: -1.
     virtual int8_t turret_aim_state(ObjectId /*id*/) const { return -1; }
+    // The current yaw of the unit's TURRET in degrees, counter-clockwise from the bind pose (0x631210's +0x50). Read-only,
+    // called from worker threads in phase B2.
+    // Default: 0, not turned.
+    virtual float turret_yaw(ObjectId /*id*/) const { return 0.0f; }
     // ---- s78f t08 (TACTICAL_COMBAT §3.1.1 "s78f t08 answers") ----
     // The unit's pending targeted ability (TD +0x148, written only by slot 38 0x5688f0: an Order_Attack with an ability
     // CRC, or the autofire driver's pick): its target while one waits for range, else kNoObject. Read-only (serial

@@ -43,8 +43,8 @@
 //     distance settled at Distance_Max for 26 logic frames (0x2ce520 [H]) counts notches; Tactical_Overview_Clicks of them within
 //     Tactical_Overview_Click_Time seconds go up one level (level 2 only when Distance2 > Distance). The overview pose
 //     is (Tactical_Overview_Distance[2], _Pitch[2] (< 0 = keep the current pitch), _FOV[2]); a zoom-in notch goes
-//     down one level (2 -> 1 -> 0; 0x2ce520 [H], #66). Hotkey slot 76 (Insert) toggles 0 -> 1 -> 2 -> 0 (toggle_overview). Changes blend with
-//     smoothstep over CameraTuning::overview_blend_time; splines stay in force underneath.
+//     down one level (2 -> 1 -> 0; 0x2ce520 [H], #66). Hotkey slot 76 (Insert) toggles 0 -> 1 -> 2 -> 0 (toggle_overview). A change
+//     cuts to the new pose after the frame that shows the old one (0x2cf2f0 [H]); splines stay in force underneath.
 //   * Terrain following (Location_Follows_Terrain, Min_Height_Above_Terrain): with a height callback the look-at z
 //     follows the terrain under it (linear smoothing over CameraTuning::terrain_smooth_time; snapped on jumps), and
 //     the eye is kept Min_Height_Above_Terrain above the terrain under it by raising the pitch (so CameraParams and
@@ -228,7 +228,6 @@ struct CameraTuning {
     // [port: Gabriel] keyboard camera axes (the original has none; a mouse-like feel would be ~1.5 deg per mouse unit).
     float key_yaw_deg_per_s = 90.0f;
     float key_zoom_notches_per_s = 4.0f;
-    float overview_blend_time = 0.5f;   // overview level changes (smoothstep) [port]
     // [port: Gabriel] (docs/DECISIONS.md "Camera and controls"): the tactical camera rotates freely on every axis - yaw,
     // pitch and roll unclamped (wrapped to -180..180), pitch keys / drag also on Land_Mode (whose data locks the pitch;
     // free_pitch_per_mouse_unit then applies), roll keys. false = the original clamps (Yaw/Pitch_Min/Max).
@@ -340,10 +339,11 @@ public:
 
     // Overview zoom (see the header comment). Level 0 = normal, 1 / 2 = Tactical_Overview_* / *2.
     int32_t overview_level() const { return ov_level_; }
+    int32_t shown_overview_level() const { return ov_hold_ > 0 ? ov_shown_ : ov_level_; }  // the level the pose belongs to
     int32_t max_overview_level() const;
     void set_overview(int32_t level);  // clamped to 0..max_overview_level()
     void toggle_overview();            // 0 -> 1 -> 2 -> 0 (hotkey slot 76)
-    bool overview_transitioning() const { return ov_t_ < 1.0f; }
+    bool overview_transitioning() const { return ov_hold_ > 0; }  // the old view is still shown
     // #66: counts the overview level changes (zoom notches, toggle, set_overview; not reset()). Each one requests
     // retail's FrameEffectAlpha cross-fade (0x2ce520 / 0x2d07b0 call 0x25fb10(2), docs/re/FRAME_EFFECTS.md).
     uint32_t overview_changes() const { return ov_changes_; }
@@ -382,9 +382,9 @@ public:
     // over the look-at, p = the pose pitch, v = FOV / aspect (x 1.25 when wider than 4:3); the point m/2 ahead of the
     // look-at (along the heading) is clamped to the limits shrunk by m, high side first, and the correction moves the
     // stored look-at. Space: the plain limits. Idempotent; the host runs it once a frame after update(). [port] p, the FOV
-    // and the distance are the effective pose (overview blend, FOV setting, free rotation); no margin outside pitch
+    // and the distance are the effective pose (overview level, FOV setting, free rotation); no margin outside pitch
     // (0, 90] (free rotation) and never a negative one; bounds narrower than 2 m collapse to the box centre.
-    // The record flag +0x8c (x margin x aspect, no forward shift, z 0) is not traced [L] and taken as off.
+    // An overview level (flag +0x8c, set by 0x2cf2f0 [H]) has aspect x m to the sides and no forward shift.
     void bound_look_at(float aspect);
 
     // Pose for the renderer / picking, with the look-at bound of the view (bound_look_at). Land with terrain: when the eye
@@ -439,6 +439,10 @@ private:
     void roll_360(float droll);
     void zoom_360(float notches);
     void bound_delta_360(Vec3 look, float aspect, float& dx, float& dy) const;
+    // The camera distance along `arm` that keeps the eye clear of the ground: the land spring arm. #2171: an overview and
+    // the way back from it keep the full distance over hills; needs_lift when the eye itself is not clear.
+    float clear_distance_360(Vec3 look, Vec3 arm, float distance, bool& needs_lift) const;
+    bool over_hills_360() const { return ov_level_ > 0 || overview_jump_; }
     float pitch_deg_360() const;
     float yaw_deg_360() const;
     float roll_deg_360() const;
@@ -460,8 +464,11 @@ private:
     bool right_active_ = false;
     // overview
     int32_t ov_level_ = 0;
-    Pose ov_from_{1000, 50, 55};
-    float ov_t_ = 1.0f;
+    // A changed level is shown from the second step on (0x2cf2f0 counts 2 down): the first frame still draws the old view,
+    // which the dissolve captures.
+    static constexpr int32_t kOverviewHoldFrames = 2;
+    int32_t ov_shown_ = 0;  // the level shown while ov_hold_ counts down
+    int32_t ov_hold_ = 0;
     float ov_clicks_ = 0.0f;
     static constexpr double kOverviewLockout = 26.0 / 30.0;  // seconds; retail counts 26 logic frames, which stand still in a pause
     double ov_click_start_ = -1e30;  // the counted notches' window; the end of the lockout after a notch that still zoomed
@@ -488,11 +495,18 @@ private:
     Vec3 grab_anchor_{};
     // Wheel pointer-anchored zoom-in state
     bool zoom_anchor_active_ = false;
-    Vec3 zoom_anchor_world_{};
-    int32_t zoom_anchor_px_x_ = 0, zoom_anchor_px_y_ = 0;
-    uint32_t zoom_anchor_w_ = 1, zoom_anchor_h_ = 1;
+    struct ZoomAnchor {
+        Vec3 world{};
+        int32_t px_x = 0, px_y = 0;
+        uint32_t w = 1, h = 1;
+    } zoom_anchor_;
     // Easing states (Level Horizon, End, Home)
     bool orient_easing_ = false;
+    // #2171: where the player looked before the margin to the map edge pushed the look-at; empty while nothing is pushed.
+    // The push ends as the camera comes closer, and the ground height is taken here, so a push off a platform moves
+    // nothing up or down.
+    std::optional<Vec3> margin_from_;
+    bool overview_jump_ = false;  // set_overview() until the distance arrives: the level is the chosen one
     CameraQuat orient_from_{};
     CameraQuat orient_to_{};
     Smoothed orient_t_{};

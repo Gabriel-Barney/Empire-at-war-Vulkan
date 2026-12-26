@@ -132,6 +132,16 @@ void test_live_capture_and_chrome_trace() {
     CHECK(trace.find("\"GPU\"") != std::string::npos);
     CHECK(trace.find("\"frame [space]\"") != std::string::npos);
     CHECK(trace.find("\"world_render\"") != std::string::npos);
+    // Track 3 GPU event preserves integer "frame":50 and emits "gpu_frame_ms" instead of a duplicate "frame" key.
+    const size_t gpu_pos = trace.find("\"gpu [space]\"");
+    CHECK(gpu_pos != std::string::npos);
+    const size_t gpu_line_end = trace.find('\n', gpu_pos);
+    const std::string gpu_line = trace.substr(gpu_pos, gpu_line_end == std::string::npos ? std::string::npos : gpu_line_end - gpu_pos);
+    const size_t first_frame_key = gpu_line.find("\"frame\":");
+    CHECK(first_frame_key != std::string::npos);
+    CHECK(gpu_line.find("\"frame\":50,") != std::string::npos);
+    CHECK(gpu_line.find("\"frame\":", first_frame_key + 1) == std::string::npos);
+    CHECK(gpu_line.find("\"gpu_frame_ms\":7.500") != std::string::npos);
     // A nested scope is listed with the frame but has no span of its own next to its parent.
     CHECK(trace.find("\"scene.opaque\":4.100") != std::string::npos);
     CHECK(trace.find("\"name\":\"scene\"") != std::string::npos);
@@ -416,15 +426,130 @@ void test_panel_stays_in_the_window() {
     }
 }
 
+void test_capture_filters_pre_capture_gpu_slots() {
+    profile::stop();
+    FrameOverlay ov;
+    ov.set_log(true);
+    ov.set_gpu_init(true, 2);
+
+    const int64_t t0 = 50'000'000'000ll;
+    // Frame 10 was submitted before capture began (still in flight in slot 0).
+    FrameTimes pre = make_frame(10, profile::Mode::SpaceBattle, 14.0f, t0);
+    ov.mark_gpu_slot(0, pre.frame_index, pre.start_ns, pre.mode);
+    ov.add_frame(pre);
+
+    // Capture starts at frame 11.
+    ov.begin_capture(30.0, 11);
+
+    // Slot 0 (frame 10) completes during capture: must NOT enter capture_gpu_, but still patches recent/logged frame 10.
+    ov.record_gpu_slot(0, {{"frame", 5.5f}, {"scene", 3.2f}});
+
+    // Frame 11 runs during capture in slot 1.
+    FrameTimes in_cap = make_frame(11, profile::Mode::SpaceBattle, 16.0f, t0 + 16'000'000ll);
+    ov.mark_gpu_slot(1, in_cap.frame_index, in_cap.start_ns, in_cap.mode);
+    ov.add_frame(in_cap);
+    ov.record_gpu_slot(1, {{"frame", 6.25f}, {"scene", 4.0f}});
+
+    const FrameOverlay::CaptureData cap = ov.end_capture(31.0, false);
+    CHECK(cap.frames.size() == 1 && cap.frames[0].frame_index == 11);
+    CHECK(cap.gpu.size() == 1 && cap.gpu[0].frame_index == 11);
+    CHECK(cap.frames[0].gpu_frame > 6.2f && cap.frames[0].gpu_frame < 6.3f);
+    // Pre-capture frame 10 was still patched in logged_frames_ and recent_frames_.
+    CHECK(ov.logged_frames().size() == 2);
+    CHECK(ov.logged_frames()[0].gpu_frame > 5.4f && ov.logged_frames()[0].gpu_frame < 5.6f);
+    CHECK(ov.recent_frames().size() == 2);
+    CHECK(ov.recent_frames()[0].gpu_frame > 5.4f && ov.recent_frames()[0].gpu_frame < 5.6f);
+    CHECK(ov.logged_gpu().size() == 2);
+}
+
+void test_cpu_subphases_and_nested_world_render_spans() {
+    const int64_t t0 = 80'000'000'000ll;
+    FrameTimes f = make_frame(77, profile::Mode::LandBattle, 35.0f, t0);
+    f.story = 1.4f;
+    f.record_acquires = 0.7f;
+    f.ui_upload = 0.9f;
+    f.gui_build = 2.6f;
+    f.submit = 1.1f;
+    f.world_render = 12.0f;
+    f.render_cull = 1.5f;
+    f.render_sort = 1.2f;
+    f.render_fill = 2.3f;
+    f.render_record = 4.1f;
+    f.render_post = 1.8f;
+    f.render = f.pre_frame + f.wait_acquire + f.record_acquires + f.ui_upload + f.prepare + f.world_render + f.hud_feed +
+               f.hud_build + f.gui_build + f.hud_record + f.submit + f.wait_present;
+    f.frame = f.input + f.sim + f.story + f.render + f.audio + 1.0f;
+    f.end_ns = t0 + static_cast<int64_t>(f.frame * 1'000'000.0f);
+
+    const std::string rep = FrameOverlay::format_frame_report({f}, {}, 33.33, 5);
+    CHECK(rep.find("story") != std::string::npos);
+    CHECK(rep.find("record_acquires") != std::string::npos);
+    CHECK(rep.find("ui_upload") != std::string::npos);
+    CHECK(rep.find("gui_build") != std::string::npos);
+    CHECK(rep.find("submit") != std::string::npos);
+    CHECK(rep.find("wr.cull") != std::string::npos);
+    CHECK(rep.find("wr.sort") != std::string::npos);
+    CHECK(rep.find("wr.fill") != std::string::npos);
+    CHECK(rep.find("wr.record") != std::string::npos);
+    CHECK(rep.find("wr.post") != std::string::npos);
+
+    const std::string trace = FrameOverlay::format_chrome_trace({f}, {}, {});
+    const size_t sim_pos = trace.find("\"name\":\"sim\"");
+    const size_t story_pos = trace.find("\"name\":\"story\"");
+    const size_t ren_pos = trace.find("\"name\":\"render\"");
+    CHECK(sim_pos != std::string::npos && story_pos != std::string::npos && ren_pos != std::string::npos);
+    CHECK(sim_pos < story_pos && story_pos < ren_pos);
+    CHECK(trace.find("\"name\":\"record_acquires\"") != std::string::npos);
+    CHECK(trace.find("\"name\":\"ui_upload\"") != std::string::npos);
+    CHECK(trace.find("\"name\":\"gui_build\"") != std::string::npos);
+    CHECK(trace.find("\"name\":\"submit\"") != std::string::npos);
+    CHECK(trace.find("\"name\":\"wr.cull\"") != std::string::npos);
+    CHECK(trace.find("\"name\":\"wr.sort\"") != std::string::npos);
+    CHECK(trace.find("\"name\":\"wr.fill\"") != std::string::npos);
+    CHECK(trace.find("\"name\":\"wr.record\"") != std::string::npos);
+    CHECK(trace.find("\"name\":\"wr.post\"") != std::string::npos);
+}
+
+void test_frame_window_stats_caching() {
+    using profile::Mode;
+    FrameWindow w;
+    // Repeated calls before any settled frames return exact zeros.
+    const FpsStats s0a = w.stats();
+    const FpsStats s0b = w.stats();
+    CHECK(s0a.frames == 0 && s0b.frames == 0 && s0b.average == 0.0);
+
+    w.add(10.0, Mode::SpaceBattle, false, true);  // settles
+    CHECK(w.stats().frames == 0 && w.stats().frames == 0);
+
+    w.add(20.0, Mode::SpaceBattle, false, true);
+    const FpsStats s1a = w.stats();
+    const FpsStats s1b = w.stats();
+    CHECK(s1a.frames == 1 && s1b.frames == 1);
+    CHECK(near(s1a.average, 50.0) && near(s1b.average, 50.0));
+    CHECK(near(s1a.min, 50.0) && near(s1b.min, 50.0));
+
+    // Next add invalidates cache immediately.
+    w.add(10.0, Mode::SpaceBattle, false, true);
+    const FpsStats s2a = w.stats();
+    const FpsStats s2b = w.stats();
+    CHECK(s2a.frames == 2 && s2b.frames == 2);
+    CHECK(near(s2a.average, 2000.0 / 30.0) && near(s2b.average, 2000.0 / 30.0));
+    CHECK(near(s2a.min, 50.0) && near(s2a.max, 100.0));
+    CHECK(near(s2b.min, 50.0) && near(s2b.max, 100.0));
+}
+
 }  // namespace
 
 int main() {
     test_fps_figures();
+    test_frame_window_stats_caching();
     test_frame_time_graph();
     test_overlay_places();
     test_panel_stays_in_the_window();
     test_per_mode_report_and_hitches();
     test_live_capture_and_chrome_trace();
+    test_capture_filters_pre_capture_gpu_slots();
+    test_cpu_subphases_and_nested_world_render_spans();
     test_f11_completed_records_and_delayed_tick();
     test_shift_f11_mid_tick_toggle_and_clock_correlation();
     if (g_fail) {

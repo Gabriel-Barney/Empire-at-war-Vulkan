@@ -87,14 +87,14 @@ bool MovementSystem::swap_locomotor(Unit& u, bool secondary) {
             u.goal = u.m.pos;
         }
         // Steps 5-6: JetPack Initialise (0x640ef0): conform / commit at the current position, pack state := 0 (None).
-        u.d.locomotor = u.d.secondary_locomotor;
+        set_locomotor(u, u.d.secondary_locomotor);
         u.sm = SpecialMotion{};
         u.sm.state = LocoState::None;
         u.sm.dest = u.goal;
     } else {
         // Step 7: the order is left alone (goal, facing, formation, start frame); [port] a kept goal is re-planned as a
         // land path. Walk Initialise (0x61dea0): conform / commit at the current position, pack state := 0x16.
-        u.d.locomotor = u.primary_locomotor;
+        set_locomotor(u, u.primary_locomotor);
         const V2 goal = u.goal;
         special_idle(u);  // the primary's stopped state (Walk 0x16; a Bike primary: 0x25)
         u.goal = goal;

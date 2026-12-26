@@ -525,6 +525,7 @@ void CombatSystem::upkeep_unit(Unit& u, uint32_t frame) {
     const UnitDesc& ud = desc_of(u);
     const float C = cfg_.hull_vs_hardpoints_constraint;
     if (u.hp_count) {
+        u.turret_turn = turret_turn_of(u);
         const float maxh = unit_max_hull(u);
         // Hull cap (0x3a6b80, types with +0xa8 only): hull fraction <= min(1, hardpoint fraction + C).
         if (ud.destroy_when_all_hardpoints_destroyed && maxh > 0.0f) {

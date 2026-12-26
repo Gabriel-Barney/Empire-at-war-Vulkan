@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <shared_mutex>
@@ -581,7 +582,8 @@ private:
         // #152: the digest of this entry's saved bytes (key + fields), valid when crc_ready. Every store goes through
         // store(), which clears it; not saved (a loaded entry starts without one).
         uint64_t crc_digest = 0;
-        uint32_t dense_index = 0xFFFFFFFFu;  // position in crc_digests_ when crc_digests_valid_
+        uint32_t chunk_idx = 0xFFFFFFFFu;  // owning DigestChunk in CacheShard::chunks when chunks_valid
+        uint16_t slot_idx = 0xFFFFu;       // position in chunks[chunk_idx].digests when that chunk is valid
         bool crc_ready = false;
         void store(double v, int32_t frame) {
             value = v;
@@ -680,11 +682,53 @@ private:
         LeafCache entries;
         // Entries stored or inserted since the last CRC digest build (possibly duplicated); under mu.
         std::vector<std::pair<const CacheKey*, Entry*>> dirty;
-        // Dense array of this shard's entry digests in exact CacheLess order (rebuilt lazily per shard;
-        // updated in O(1) per dirty entry via Entry::dense_index). Feeds StateHasher::span in ascending shard order.
-        std::vector<uint64_t> crc_digests;
-        bool crc_digests_valid = false;
+        // Chunked dense arrays of this shard's entry digests in exact CacheLess order (only chunks touched by
+        // inserts are re-walked; value updates write in O(1) via Entry::chunk_idx / slot_idx).
+        struct DigestChunk {
+            LeafCache::iterator first;
+            std::vector<uint64_t> digests;
+            bool valid = false;
+        };
+        std::vector<DigestChunk> chunks;
+        bool chunks_valid = false;
+        bool any_chunk_dirty = false;
+        void patch_digest(const Entry& e) {
+            if (chunks_valid && e.chunk_idx < chunks.size()) {
+                DigestChunk& ch = chunks[e.chunk_idx];
+                if (ch.valid && e.slot_idx < ch.digests.size()) ch.digests[e.slot_idx] = e.crc_digest;
+            }
+        }
+        void reset_chunks() {
+            chunks.clear();
+            chunks_valid = false;
+            any_chunk_dirty = false;
+        }
     };
+    static void note_inserted(CacheShard& csh, LeafCache::iterator it) {
+        if (!csh.chunks_valid) return;
+        if (csh.chunks.empty()) {
+            csh.chunks.push_back(CacheShard::DigestChunk{it, {}, false});
+            it->second.chunk_idx = 0;
+            csh.any_chunk_dirty = true;
+            return;
+        }
+        if (it == csh.entries.begin()) {
+            csh.chunks[0].first = it;
+            csh.chunks[0].valid = false;
+            it->second.chunk_idx = 0;
+            csh.any_chunk_dirty = true;
+            return;
+        }
+        const uint32_t ci = std::prev(it)->second.chunk_idx;
+        if (ci < csh.chunks.size()) {
+            it->second.chunk_idx = ci;
+            csh.chunks[ci].valid = false;
+            csh.any_chunk_dirty = true;
+        } else {
+            csh.chunks_valid = false;
+        }
+    }
+    static void rebuild_shard_chunks(CacheShard& sh);
     // [port] every node of shards by (leaf, instance, Self, the parameter key's number), sharded 64-way by hash
     // so parallel fan-outs never contend on one global mutex. Lock order: index[i].mu -> shards[c].mu.
     struct LeafIndexKey {

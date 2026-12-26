@@ -148,7 +148,7 @@ CopiedOrderFacts capture_order_facts(const objects::ObjectStore& store, const si
         if (battle) {
             if (local_player >= 0 && u.owner >= 0) u.enemy_to_local = battle->is_enemy(local_player, u.owner);
             u.vehicle_thief = battle->has_ability(sid, tactical::abilities::kEjectVehicleThief);
-            u.bribed = battle->unit_hud_status(sid).bribed;
+            u.bribed = battle->unit_bribed(sid);
             const objects::ObjectId team = battle->container_of(sid);
             const std::span<const objects::ObjectId> team_members =
                 battle->members_of(team != tactical::abilities::kNoObject ? team : sid);

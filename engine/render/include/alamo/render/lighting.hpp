@@ -59,11 +59,12 @@ struct Lighting {
     // spherical harmonics like the flash (retail's 0.4 ambient share is the low shader-detail path only, as the flash's).
     std::vector<DirLight> bombard;
 
-    // Built-in defaults from legacy docs/re/TERRAIN_WATER_POST.md 5.4 (real first environment records):
+    // Sample presets (no map falls back to them) from legacy docs/re/TERRAIN_WATER_POST.md 5.4 (real first environment records):
     //   space_default(): _MP_SPACE_KUAT "Environment 1" (sun (0.918,1,0.988) x 0.646 at yaw 217.1,
     //                    elev 12.5 deg, specular (0.455,0.667,0.796), ambient (0.027,0.051,0.055), fills off)
     //   land_default():  _MP_LAND_ENDOR "Sunrise_Clear" with its two fills.
-    //   engine_default(): the Environment constructor record (scene without environments).
+    // engine_default(): the scene constructor's record (0x272100 [H]), which lights the HUD scenes and a map without
+    // environments: a white sun x 0.5 at yaw 0, elev 45 deg, two fills (0.25,0.25,0.5) x 1, ambient 0, no bloom, fog or sky.
     static Lighting space_default();
     static Lighting land_default();
     static Lighting engine_default();

@@ -392,6 +392,13 @@ private:
     const GameSession* session() const override { return session_.get(); }
     bool dedicated_live() const override { return !session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr; }
     uint64_t live_tick() const override { return session_ui_.live_story.state.host_frame; }
+    uint64_t game_clock() const override {
+        if (screen() == Screen::Galactic) {
+            const auto panels = galactic_panels();
+            return panels ? static_cast<uint64_t>(panels->mode_frame) : 0;
+        }
+        return published_battle_tick();
+    }
     bool sim_paused() const override { return pause_requested_now(); }
     // #2046: --sim-thread dedicated stays off for smoke runs but --smoke dedicated (which turns it on)
     bool smoke_keeps_inline() const { return !opt_.smoke.empty() && opt_.smoke != "dedicated"; }
@@ -866,6 +873,7 @@ private:
     // from_save: the battle came back with a save taken during it (the Mission load dialogs, legacy docs/re/UI.md §5.1).
     void begin_battle(bool from_save = false);
     void start_battle_view() override;
+    void preload_battle_assets();
     void stop_battle_view() override;
     bool reveal_battle() override { return flow_.on(ScreenEvent::LoadScreenDone); }
     void end_battle();

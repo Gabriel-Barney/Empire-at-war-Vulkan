@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <type_traits>
 #include <unordered_map>
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
@@ -780,9 +781,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     const auto fans_out = [&](size_t begin, size_t end) {
         return opts.threads > 1 && desc_.js && end > begin && end - begin >= 2 * min_chunk;
     };
-    auto record_pass = [&](size_t begin, size_t end, rhi::RenderingOps ops) -> bool {
+    auto record_pass = [&](size_t begin, size_t end, rhi::RenderingOps ops, auto&& after) -> bool {
+        constexpr bool has_after = !std::is_same_v<std::decay_t<decltype(after)>, std::nullptr_t>;
         const bool loads = ops.color_load == rhi::LoadOp::Load && ops.depth_load == rhi::LoadOp::Load;
-        if (end <= begin && loads && !ops.resolve_depth) return true;
+        if (end <= begin && !has_after && loads && !ops.resolve_depth && !ops.resolve_color) return true;
         std::vector<std::pair<size_t, size_t>>& chunks = chunks_;
         chunks.clear();
         if (fans_out(begin, end)) {
@@ -812,6 +814,8 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         begin_target(fn, primary, scene, ops);
         if (!secondaries) {
             if (end > begin) record_range(primary, b, begin, end, W, H, true);
+            if constexpr (has_after) after();
+            else (void)after;
         } else {
             auto inh = rhi::vk_struct<VkCommandBufferInheritanceRenderingInfo>(
                 VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO);
@@ -851,8 +855,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // 0. Land world: sky cube, water reflection / refraction targets (legacy docs/re/TERRAIN_WATER_POST.md 3.5), before the
     //    main scene. They render into their own targets with their own builds.
     const bool world_on = world_ != nullptr && mode == DrawMode::Lit;
+    const bool land_world = world_on && !opts.space && !world_->space();
+    const bool water_pass = land_world && world_->has_water_pass();
     const auto tw0 = clock::now();
-    if (world_on) {
+    if (land_world) {
         const rhi::GpuPassScope world_scope(marks, primary, "world");
         render_pass_ = rp_world_ = rp_scene_;  // [port] MSAA: water / sky-cube targets are single-sample
         const bool wok = world_prepass(frame, primary, view, instances, sky, mode, opts);
@@ -908,7 +914,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // 1b. Terrain patches (bucket 0, the terrain render task precedes the bucket's mesh draws), then the
     //     terrain decorations 3, 2, 1, 0, 4 (legacy docs/re/DECORATIONS.md 0 item 2).
     bool depth_cleared = false;
-    if (world_on) {
+    if (land_world) {
         const rhi::GpuPassScope terrain_scope(marks, primary, "scene.terrain");
         begin_target(fn, primary, scene, next_scene_ops(true));
         world_draw_terrain(frame, primary, view, W, H, opts.tactical_overview ? TerrainView::Overview : TerrainView::Main);
@@ -923,66 +929,87 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // 3a below reads the depth these two leave (the darken and blur effects between them and it have depth writes off).
     const bool ao_on = opts.ambient_occlusion && opts.ao_strength > 0.0f && depth && !opts.galactic && !opts.space && !opts.mirrored &&
                        !opts.coverage_alpha;
+    const materials::MaterialEffect* const dk = (shadows_on && s1 > s0) ? post_effect(soft_on ? 1 : 0) : nullptr;
+    const size_t darken_pass_begin = opaque_end < m1_end ? opaque_end : 0;
+    const bool merge_darken = dk != nullptr && !fans_out(darken_pass_begin, m1_end);
     rhi::RenderingOps opaque_ops = next_scene_ops(!depth_cleared), shadow_ops;
     if (msaa && ao_on) (opaque_end < m1_end ? shadow_ops : opaque_ops).resolve_depth = &out;
+    if (merge_darken && soft_on && msaa) (opaque_end < m1_end ? shadow_ops : opaque_ops).resolve_color = &tg_.scene_tex;
+    bool darken_ok = false;
+    auto run_darken = [&] {
+        // Soft path [port]: the blur reads the frame's ALPHA as the shadow mask, but the port's passes write alpha
+        // (texture alpha of terrain, units, decorations, water ...) where the original keeps it at 1 (RGB-only
+        // writes, legacy docs/re/TERRAIN_WATER_POST.md 4.3). Reset it to 1 first, else every pixel with alpha < 1 takes the
+        // shadow colour (playtest 3: the whole land frame darkened).
+        darken_ok = !soft_on || post_darken(frame, primary, *dk, W, H, true);
+        if (darken_ok) darken_ok = post_darken(frame, primary, *dk, W, H);
+    };
     {
         const rhi::GpuPassScope opaque_scope(marks, primary, "scene.opaque");
-        if (!record_pass(0, opaque_end, opaque_ops)) return false;
+        const bool ok_opaque = (merge_darken && opaque_end == m1_end)
+                                   ? record_pass(0, opaque_end, opaque_ops, run_darken)
+                                   : record_pass(0, opaque_end, opaque_ops, nullptr);
+        if (!ok_opaque) return false;
     }
-    rhi::GpuPassScope shadow_scope(marks, primary, "scene.shadows");
-    if (!record_pass(opaque_end, m1_end, shadow_ops)) return false;
+    if (opaque_end < m1_end || (shadows_on && s1 > s0)) {
+        const rhi::GpuPassScope shadow_scope(marks, primary, "scene.shadows");
+        const bool ok_shadow = (merge_darken && opaque_end < m1_end)
+                                   ? record_pass(opaque_end, m1_end, shadow_ops, run_darken)
+                                   : record_pass(opaque_end, m1_end, shadow_ops, nullptr);
+        if (!ok_shadow) return false;
+        // 3. Stencil darken (after the Shadow bucket, only if volumes were drawn).
+        if (shadows_on && s1 > s0) {
+            bool ok = darken_ok;
+            if (!merge_darken && dk) {
+                rhi::RenderingOps darken;
+                if (soft_on && msaa) darken.resolve_color = &tg_.scene_tex;  // what the blur below reads
+                begin_target(fn, primary, scene, darken);
+                run_darken();
+                ok = darken_ok;
+                scene.end_rendering(fn, primary);
+            }
+            if (ok && soft_on) {
+                // StencilDarkenFinalBlur: back buffer -> SceneTexture, 4 taps, ZERO / SRCCOLOR (4.3). [port] MSAA: the darken pass
+                // resolved it.
+                if (msaa) {
+                    tg_.scene_tex.transition_color(fn, primary, rhi::ImageState::ShaderRead);
+                } else {
+                    tg_.scene_tex.copy_from(fn, primary, copy_of(scene, rhi::ImageState::ColorAttachment), VK_FILTER_NEAREST,
+                                            rhi::ImageState::ShaderRead);
+                    scene.set_color_state(rhi::ImageState::ColorAttachment);
+                }
+                const materials::MaterialEffect* fb = post_effect(2);
+                ok = false;
+                if (fb)
+                    for (const auto& p : fb->passes)
+                        if (!p.restore_only && p.program_status == materials::ProgramStatus::Translated) {
+                            const materials::TranslatedProgram* tp = translated_program(fx_post_[2], p);
+                            const uint8_t depthless_rp = render_pass_id(desc_.color_format, VK_FORMAT_UNDEFINED, msaa_);
+                            const bool blur_depthless = depthless_rp != 0 && !p.pso[0].depth_test && !p.pso[0].depth_write &&
+                                                        !p.pso[0].stencil_enable && (!tp || !tp->writes_depth);
+                            PostSpec ps;
+                            ps.fx = fx_post_[2];
+                            ps.pass = &p;
+                            ps.render_pass = blur_depthless ? depthless_rp : rp_main_;  // [port] MSAA: the main scene target
+                            ps.width = W;
+                            ps.height = H;
+                            ps.slot_default = tg_.scene_tex.color().view;  // samplers 0-3 = SceneTexture (alpha = shadow mask)
+                            ps.prim = true;  // shadow colour arrives as COLOR0 of the prim vertices
+                            rhi::RenderingOps blur_ops;
+                            blur_ops.depth = !blur_depthless;
+                            begin_target(fn, primary, scene, blur_ops);
+                            ok = post_translated(frame, primary, ps);
+                            scene.end_rendering(fn, primary);
+                            break;
+                        }
+                st.soft_shadows = ok;
+            }
+            st.darkened = ok;
+            if (!ok) ++st.post_pending;
+        }
+    }
     count_items(b, 0, m1_end, st);
     if (!shadows_on) st.not_drawn += static_cast<uint32_t>(s1 - s0);
-    // 3. Stencil darken (after the Shadow bucket, only if volumes were drawn).
-    if (shadows_on && s1 > s0) {
-        const materials::MaterialEffect* dk = post_effect(soft_on ? 1 : 0);
-        bool ok = false;
-        if (dk) {
-            rhi::RenderingOps darken;
-            if (soft_on && msaa) darken.resolve_color = &tg_.scene_tex;  // what the blur below reads
-            begin_target(fn, primary, scene, darken);
-            // Soft path [port]: the blur reads the frame's ALPHA as the shadow mask, but the port's passes write alpha
-            // (texture alpha of terrain, units, decorations, water ...) where the original keeps it at 1 (RGB-only
-            // writes, legacy docs/re/TERRAIN_WATER_POST.md 4.3). Reset it to 1 first, else every pixel with alpha < 1 takes the
-            // shadow colour (playtest 3: the whole land frame darkened).
-            ok = !soft_on || post_darken(frame, primary, *dk, W, H, true);
-            if (ok) ok = post_darken(frame, primary, *dk, W, H);
-            scene.end_rendering(fn, primary);
-        }
-        if (ok && soft_on) {
-            // StencilDarkenFinalBlur: back buffer -> SceneTexture, 4 taps, ZERO / SRCCOLOR (4.3). [port] MSAA: the darken pass
-            // resolved it.
-            if (msaa) {
-                tg_.scene_tex.transition_color(fn, primary, rhi::ImageState::ShaderRead);
-            } else {
-                tg_.scene_tex.copy_from(fn, primary, copy_of(scene, rhi::ImageState::ColorAttachment), VK_FILTER_NEAREST,
-                                        rhi::ImageState::ShaderRead);
-                scene.set_color_state(rhi::ImageState::ColorAttachment);
-            }
-            const materials::MaterialEffect* fb = post_effect(2);
-            ok = false;
-            if (fb)
-                for (const auto& p : fb->passes)
-                    if (!p.restore_only && p.program_status == materials::ProgramStatus::Translated) {
-                        PostSpec ps;
-                        ps.fx = fx_post_[2];
-                        ps.pass = &p;
-                        ps.render_pass = rp_main_;  // [port] MSAA: the main scene target
-                        ps.width = W;
-                        ps.height = H;
-                        ps.slot_default = tg_.scene_tex.color().view;  // samplers 0-3 = SceneTexture (alpha = shadow mask)
-                        ps.prim = true;  // shadow colour arrives as COLOR0 of the prim vertices
-                        begin_target(fn, primary, scene, rhi::RenderingOps{});
-                        ok = post_translated(frame, primary, ps);
-                        scene.end_rendering(fn, primary);
-                        break;
-                    }
-            st.soft_shadows = ok;
-        }
-        st.darkened = ok;
-        if (!ok) ++st.post_pending;
-    }
-    shadow_scope.close();
     // 3a. [port] Screen-space ambient occlusion over the opaque scene (ssao.hpp): not in galactic / space frames,
     //     mirrored or coverage-alpha renders. Depth is left sampled; the next pass makes it an attachment again.
     if (ao_on) {
@@ -1015,7 +1042,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     if (msaa && taa_on) last_ops.resolve_depth = &out;
 
     // 3b. Water patches (bucket 7, the water render task before the bucket's mesh draws).
-    if (world_on) {
+    if (water_pass) {
         const rhi::GpuPassScope water_scope(marks, primary, "scene.water");
         begin_target(fn, primary, scene, runs.empty() ? last_ops : rhi::RenderingOps{});
         world_draw_water(frame, primary, view, W, H);
@@ -1024,9 +1051,9 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     }
     // 4. Water .. Bloom buckets (Transparent back-to-front).
     rhi::GpuPassScope transparent_scope(marks, primary, "scene.transparent");
-    // Particle runs interleave with meshes, so a frame can have more of them than the timer has scopes: the runs after
-    // the first kTimedHookRuns count in "scene.transparent" only.
-    constexpr uint32_t kTimedHookRuns = 32;
+    // Particle runs interleave with meshes, so cap timed hook runs well within GpuTimer's 512-scope budget; any runs
+    // beyond kTimedHookRuns still count in "scene.transparent".
+    constexpr uint32_t kTimedHookRuns = 256;
     uint32_t hook_runs = 0;
     bool inline_open = false, vp_dirty = false;
     auto open_inline = [&](const rhi::RenderingOps& ops) {
@@ -1044,7 +1071,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         const rhi::RenderingOps ops = i >= last_pass ? last_ops : rhi::RenderingOps{};
         if (own_pass(run)) {
             close_inline();
-            if (!record_pass(run.begin, run.end, ops)) return false;
+            if (!record_pass(run.begin, run.end, ops, nullptr)) return false;
             continue;
         }
         open_inline(ops);
@@ -1075,7 +1102,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                 break;
         }
     }
-    if (msaa && runs.empty() && !world_on) open_inline(last_ops);  // no last pass to end with the resolve: one for it alone
+    if (msaa && runs.empty() && !water_pass) open_inline(last_ops);  // no last pass to end with the resolve: one for it alone
     close_inline();
     count_items(b, s1, h0, st);
     transparent_scope.close();

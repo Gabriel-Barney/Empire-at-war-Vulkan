@@ -299,18 +299,12 @@ void MapScene::clear_loaded() {
     env_dirty_ = false;
 }
 
-// lighting_ from the active environment; without one the mode's default (land / space).
+// lighting_ from the active environment; without one the scene constructor's.
 void MapScene::lighting_from_environment() {
     const terrain::Environment* env = environment();
     // Space too: the main scene keeps the environment's fill lights (legacy docs/re/SPACE_AND_OPEN.md 0 item 2); the renderer
     // zeroes them for the background scene only (RecordOptions::space).
-    if (env) lighting_ = Lighting::from_environment(*env, false);
-    else if (space_) {
-        lighting_ = Lighting::space_default();
-        lighting_.space = false;
-    } else {
-        lighting_ = Lighting::land_default();
-    }
+    lighting_ = env ? Lighting::from_environment(*env, false) : Lighting::engine_default();
 }
 
 // cu8g t03 (CU8G_T02_ENV_PICK_RE §5): mode vf25 on the render side. The CPU part now, the GPU part on the next update().

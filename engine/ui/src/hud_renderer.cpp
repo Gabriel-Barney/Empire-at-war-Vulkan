@@ -21,6 +21,8 @@ struct HudPush {
     uint32_t pad[3];
 };
 static_assert(sizeof(HudPush) == 32);
+
+constexpr VkDeviceSize align16(VkDeviceSize n) { return (n + 15u) & ~VkDeviceSize{15}; }
 }  // namespace
 
 render::ViewMatrices hud_ortho_view(const HudCanvas& canvas, HudCameraId camera) {
@@ -185,11 +187,10 @@ void HudRenderer::shutdown() {
         if (d.image) alloc_->destroy(d.image);
         d = DynamicPage{};
     }
-    for (rhi::Image& im : images_)
-        if (im) {
-            up_->forget(im.handle);
-            alloc_->destroy(im);
-        }
+    for (ImagePageSlot& im : images_) {
+        if (im.image) alloc_->destroy(im.image);
+        im = ImagePageSlot{};
+    }
     for (Retired& r : retired_) alloc_->destroy(r.image);
     retired_.clear();
     if (atlas_) {
@@ -257,33 +258,32 @@ bool HudRenderer::set_atlas_texture(const assets::TextureAsset& tex) {
     return up_->finish(up_->upload_image(atlas_, subs));
 }
 
-bool HudRenderer::replace_image(uint16_t page, rhi::Image img) {
-    rhi::Image& slot = images_[static_cast<size_t>(page - kHudPageImageBase)];
-    if (slot) {
-        up_->forget(slot.handle);
-        retired_.push_back({std::move(slot), records_});
-    }
-    slot = std::move(img);
-    return true;
-}
-
 bool HudRenderer::set_image_rgba(uint16_t page, uint32_t width, uint32_t height, std::span<const uint8_t> rgba) {
-    if (!ctx_ || page < kHudPageImageBase || page >= kHudPageCount || width == 0 || height == 0 ||
-        rgba.size() < static_cast<size_t>(width) * height * 4)
-        return false;
-    rhi::Image img;
-    rhi::ImageDesc id;
-    id.format = rhi::Format::RGBA8;
-    id.width = width;
-    id.height = height;
-    id.name = "hud_image";
-    if (!alloc_->create_image(id, img)) return false;
-    const rhi::SubresourceData sd{0, 0, rgba.first(static_cast<size_t>(width) * height * 4)};
-    if (!up_->finish(up_->upload_image(img, std::span<const rhi::SubresourceData>(&sd, 1)))) {
-        alloc_->destroy(img);
-        return false;
+    if (!ctx_ || page < kHudPageImageBase || page >= kHudPageCount || width == 0 || height == 0) return false;
+    const size_t size = static_cast<size_t>(width) * height * 4;
+    if (rgba.size() < size) return false;
+    ImagePageSlot& slot = images_[static_cast<size_t>(page - kHudPageImageBase)];
+    const bool reuse = slot.image && slot.image.format == rhi::Format::RGBA8 && slot.image.mips == 1 &&
+                       slot.image.width == width && slot.image.height == height &&
+                       slot.swizzle == rhi::Swizzle::Identity;
+    if (!reuse) {
+        rhi::Image img;
+        rhi::ImageDesc id;
+        id.format = rhi::Format::RGBA8;
+        id.width = width;
+        id.height = height;
+        id.name = "hud_image";
+        if (!alloc_->create_image(id, img)) return false;
+        if (slot.image) retired_.push_back({std::move(slot.image), records_});
+        slot.image = std::move(img);
+        slot.state = rhi::ImageState::Undefined;
+        slot.swizzle = rhi::Swizzle::Identity;
     }
-    return replace_image(page, std::move(img));
+    slot.pending_bytes.resize(size);
+    std::memcpy(slot.pending_bytes.data(), rgba.data(), size);
+    slot.pending_mips.assign(1, PendingMip{0, width, height, 0});
+    slot.dirty = true;
+    return true;
 }
 
 bool HudRenderer::set_image_page(uint16_t page, const assets::TextureAsset& tex) {
@@ -291,31 +291,56 @@ bool HudRenderer::set_image_page(uint16_t page, const assets::TextureAsset& tex)
     const rhi::Format f = render::to_rhi_format(tex.format);
     rhi::Swizzle sw = rhi::Swizzle::Identity;
     if (f == rhi::Format::Undefined || !render::to_rhi_swizzle(tex.swizzle, sw)) return false;
+    uint32_t mips = 0;
+    for (const assets::TextureLevel& l : tex.levels)
+        if (l.layer == 0) mips = std::max(mips, l.mip + 1);
+    if (mips == 0) return false;
     rhi::Image img;
     rhi::ImageDesc id;
     id.format = f;
     id.width = tex.width;
     id.height = tex.height;
     id.swizzle = sw;
-    uint32_t mips = 0;
-    for (const assets::TextureLevel& l : tex.levels)
-        if (l.layer == 0) mips = std::max(mips, l.mip + 1);
     id.mips = mips;
     id.name = "hud_image";
     if (!alloc_->create_image(id, img)) return false;
-    std::vector<rhi::SubresourceData> subs;
-    for (const assets::TextureLevel& l : tex.levels)
-        if (l.layer == 0) subs.push_back({l.mip, 0, tex.level_bytes(l)});
-    if (!up_->finish(up_->upload_image(img, subs))) {
-        alloc_->destroy(img);
-        return false;
+    ImagePageSlot& slot = images_[static_cast<size_t>(page - kHudPageImageBase)];
+    if (slot.image) retired_.push_back({std::move(slot.image), records_});
+    slot.image = std::move(img);
+    slot.state = rhi::ImageState::Undefined;
+    slot.swizzle = sw;
+    slot.pending_bytes.clear();
+    slot.pending_mips.clear();
+    VkDeviceSize total = 0;
+    for (const assets::TextureLevel& l : tex.levels) {
+        if (l.layer != 0) continue;
+        const auto lb = tex.level_bytes(l);
+        if (lb.empty()) continue;
+        total = align16(total);
+        slot.pending_mips.push_back({l.mip, l.width, l.height, total});
+        total += static_cast<VkDeviceSize>(lb.size());
     }
-    return replace_image(page, std::move(img));
+    slot.pending_bytes.resize(static_cast<size_t>(total));
+    size_t mi = 0;
+    for (const assets::TextureLevel& l : tex.levels) {
+        if (l.layer != 0) continue;
+        const auto lb = tex.level_bytes(l);
+        if (lb.empty()) continue;
+        std::memcpy(slot.pending_bytes.data() + static_cast<size_t>(slot.pending_mips[mi++].offset), lb.data(), lb.size());
+    }
+    slot.dirty = !slot.pending_mips.empty();
+    return true;
 }
 
 void HudRenderer::clear_image_page(uint16_t page) {
     if (!ctx_ || page < kHudPageImageBase || page >= kHudPageCount) return;
-    replace_image(page, rhi::Image{});
+    ImagePageSlot& slot = images_[static_cast<size_t>(page - kHudPageImageBase)];
+    if (slot.image) retired_.push_back({std::move(slot.image), records_});
+    slot.state = rhi::ImageState::Undefined;
+    slot.swizzle = rhi::Swizzle::Identity;
+    slot.pending_bytes.clear();
+    slot.pending_mips.clear();
+    slot.dirty = false;
 }
 
 bool HudRenderer::set_dynamic_page(uint16_t page, uint32_t width, uint32_t height, std::span<const uint8_t> rgba,
@@ -327,8 +352,7 @@ bool HudRenderer::set_dynamic_page(uint16_t page, uint32_t width, uint32_t heigh
     if (d.generation == generation && d.width == width && d.height == height && d.uploaded == generation) return true;
     d.rgba.assign(rgba.begin(), rgba.begin() + static_cast<std::ptrdiff_t>(static_cast<size_t>(width) * height * 4));
     if (d.image && (d.width != width || d.height != height)) {
-        alloc_->destroy(d.image);  // record() of an earlier frame-in-flight slot may still read it: callers change
-                                   // the radar size only on map load (GPU idle) [port]
+        retired_.push_back({std::move(d.image), records_});
         d.state = rhi::ImageState::Undefined;
     }
     d.width = width;
@@ -341,8 +365,11 @@ bool HudRenderer::set_dynamic_page(uint16_t page, uint32_t width, uint32_t heigh
 bool HudRenderer::upload_dynamic_pages(VkCommandBuffer cmd, Slot& slot, uint32_t& uploads) {
     const rhi::DeviceFns& fn = ctx_->vkd();
     VkDeviceSize total = 0;
-    for (DynamicPage& d : dynamic_)
-        if (!d.rgba.empty() && d.uploaded != d.generation) total += static_cast<VkDeviceSize>(d.rgba.size());
+    for (const DynamicPage& d : dynamic_)
+        if (!d.rgba.empty() && d.uploaded != d.generation) total = align16(total) + static_cast<VkDeviceSize>(d.rgba.size());
+    for (const ImagePageSlot& im : images_)
+        if (im.dirty && im.image && !im.pending_bytes.empty() && !im.pending_mips.empty())
+            total = align16(total) + static_cast<VkDeviceSize>(im.pending_bytes.size());
     if (total == 0) return true;
     if (!ensure_buffer(slot.staging_dynamic, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rhi::MemoryUsage::Upload)) return false;
     auto* dst = static_cast<uint8_t*>(slot.staging_dynamic.mapped());
@@ -358,6 +385,7 @@ bool HudRenderer::upload_dynamic_pages(VkCommandBuffer cmd, Slot& slot, uint32_t
             if (!alloc_->create_image(id, d.image)) return false;
             d.state = rhi::ImageState::Undefined;
         }
+        off = align16(off);
         std::memcpy(dst + off, d.rgba.data(), d.rgba.size());
         rhi::cmd_barrier(fn, cmd, rhi::transition(d.image.handle, d.state, rhi::ImageState::TransferDst));
         VkBufferImageCopy c{};
@@ -369,6 +397,34 @@ bool HudRenderer::upload_dynamic_pages(VkCommandBuffer cmd, Slot& slot, uint32_t
         d.state = rhi::ImageState::ShaderRead;
         d.uploaded = d.generation;
         off += static_cast<VkDeviceSize>(d.rgba.size());
+        ++uploads;
+    }
+    std::vector<VkBufferImageCopy> copies;
+    for (ImagePageSlot& im : images_) {
+        if (!im.dirty || !im.image || im.pending_bytes.empty() || im.pending_mips.empty()) continue;
+        off = align16(off);
+        const VkDeviceSize base_off = off;
+        const VkDeviceSize byte_count = static_cast<VkDeviceSize>(im.pending_bytes.size());
+        std::memcpy(dst + base_off, im.pending_bytes.data(), im.pending_bytes.size());
+        const VkImageSubresourceRange range = rhi::color_range(im.image.mips, 1);
+        rhi::cmd_barrier(fn, cmd, rhi::transition(im.image.handle, im.state, rhi::ImageState::TransferDst, range));
+        copies.clear();
+        copies.reserve(im.pending_mips.size());
+        for (const PendingMip& m : im.pending_mips) {
+            VkBufferImageCopy c{};
+            c.bufferOffset = base_off + m.offset;
+            c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m.mip, 0, 1};
+            c.imageExtent = {m.width, m.height, 1};
+            copies.push_back(c);
+        }
+        fn.vkCmdCopyBufferToImage(cmd, slot.staging_dynamic.handle, im.image.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                  static_cast<uint32_t>(copies.size()), copies.data());
+        rhi::cmd_barrier(fn, cmd, rhi::transition(im.image.handle, rhi::ImageState::TransferDst, rhi::ImageState::ShaderRead, range));
+        im.state = rhi::ImageState::ShaderRead;
+        im.dirty = false;
+        im.pending_bytes.clear();
+        im.pending_mips.clear();
+        off = base_off + byte_count;
         ++uploads;
     }
     alloc_->flush(slot.staging_dynamic.alloc);
@@ -461,7 +517,8 @@ bool HudRenderer::record(rhi::Frame& frame, VkCommandBuffer cmd, const HudTarget
         if (font_pages_[i].image && font_pages_[i].state == rhi::ImageState::ShaderRead)
             imgs[i + kHudPageFontBase].imageView = font_pages_[i].image.view;
     for (size_t i = 0; i < images_.size(); ++i)
-        if (images_[i]) imgs[kHudPageImageBase + i].imageView = images_[i].view;
+        if (images_[i].image && images_[i].state == rhi::ImageState::ShaderRead)
+            imgs[kHudPageImageBase + i].imageView = images_[i].image.view;
     const VkDescriptorImageInfo smp{sampler_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     VkWriteDescriptorSet w[2];
     w[0] = rhi::vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);

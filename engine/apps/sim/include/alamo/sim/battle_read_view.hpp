@@ -125,6 +125,7 @@ public:
     // --- units ---
     virtual std::vector<IconLink> icon_links() const = 0;           // ascending unit id
     virtual UnitHudStatus unit_hud_status(ObjectId id) const = 0;
+    virtual bool unit_bribed(ObjectId id) const = 0;                // unit_hud_status(id).bribed alone (every object, every tick)
     virtual bool can_attack(ObjectId id) const = 0;                 // CombatSystem: has a live weapon
     virtual bool has_movement(ObjectId id) const = 0;               // MovementSystem: a movable unit
     virtual tactical::movement::UnitView movement_view(ObjectId id) const = 0;  // has_movement(id) first
@@ -392,6 +393,7 @@ public:
 
     std::vector<IconLink> icon_links() const override;
     UnitHudStatus unit_hud_status(ObjectId id) const override;
+    bool unit_bribed(ObjectId id) const override;
     bool can_attack(ObjectId id) const override;
     bool has_movement(ObjectId id) const override;
     tactical::movement::UnitView movement_view(ObjectId id) const override;

@@ -83,7 +83,7 @@ bool TacticalBattle::mv_adopt(const TacticalMode& mode, objects::ObjectHandle h,
         r = mv::MovementSystem::formation_ctor_draw(rng);
     else if (!(leave ? movement_->stop_and_hold(id, rng, &r) : movement_->adopt(id, rng, &r)))
         return false;
-    else if (movement_->view(id).locomotor != mv::LocomotorKind::Fighter)
+    else if (movement_->locomotor_of(id) != mv::LocomotorKind::Fighter)
         return true;
     // a first lock's adopt leaves the formation of an order that stands
     if (space_ && (leave || !movement_->fighter_formation(id))) fighter_hold(st, h, r);
