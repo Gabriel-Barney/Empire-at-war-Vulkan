@@ -888,19 +888,14 @@ bool LiveSessionHost::wake_controls() {
                 st->story_state.fast_forward = session.fast_forward();
             }
         }
-        // #2033: a control that changed the galactic panels while no tick runs (paused) publishes them now.
-        // #2068: so does an order placed while paused (the panels' paused orders).
-        const bool refresh = (summary.galactic_panels_dirty || summary.commands_scheduled > 0) && session.paused() &&
-                             !session.in_battle();
-        const bool stepped = summary.single_step_requested && session.single_step_tick();
-        if (!stepped && !refresh) return;
+        if (!summary.single_step_requested || !session.single_step_tick()) return;
 
         std::shared_ptr<OwnerStoryCursors> cursors;
         {
             std::lock_guard<std::mutex> lk(st->mu);
             cursors = st->active_story_cursors;
         }
-        if (stepped && cursors) {
+        if (cursors) {
             std::string post_err;
             (void)handle_post_tick_on_owner(session, active_gen, was_in_battle, live_mode, cfg_copy, *cursors,
                                             post_err);
@@ -968,7 +963,7 @@ void LiveSessionHost::publish_if_paused() {
     if (!owner_) return;
     const uint64_t gen = session_generation();
     (void)owner_->enqueue_session_op([this, gen, cfg_copy = cfg_](GameSession& session) {
-        if (session.paused()) publish_between_ticks_on_owner(session, gen, false, cfg_copy);
+        if (session.stopped()) publish_between_ticks_on_owner(session, gen, false, cfg_copy);
     });
 }
 

@@ -1,6 +1,7 @@
 #include "alamo/ui/orders.hpp"
 
 #include <algorithm>
+#include <array>
 
 #include "alamo/commands/pipeline.hpp"
 #include "alamo/core/dmath.hpp"
@@ -499,17 +500,16 @@ std::vector<UiOrder> OrderTranslator::take_orders() {
     return out;
 }
 
-commands::EventData pause_event(bool pause) {
-    const uint8_t b = pause ? 1 : 0;
-    return ev::port_extension(kPortPauseSubtype, std::span<const uint8_t>(&b, 1));
+commands::EventData pause_event(bool pause, PauseScope scope) {
+    const std::array<uint8_t, 2> b{static_cast<uint8_t>(pause), static_cast<uint8_t>(scope)};
+    return ev::port_extension(kPortPauseSubtype, std::span(b).first(scope == PauseScope::Ticks ? 1 : 2));
 }
 
-bool read_pause_event(const commands::EventData& e, bool& pause) {
-    if (e.type() != commands::EventType::PortExtension || e.u("subtype") != kPortPauseSubtype) return false;
+std::optional<PauseEvent> read_pause_event(const commands::EventData& e) {
+    if (e.type() != commands::EventType::PortExtension || e.u("subtype") != kPortPauseSubtype) return std::nullopt;
     const std::span<const uint8_t> d = e.bytes_view("data");
-    if (d.size() != 1) return false;
-    pause = d[0] != 0;
-    return true;
+    if (d.empty() || d.size() > 2 || (d.size() == 2 && d[1] > static_cast<uint8_t>(PauseScope::GalaxyStory))) return std::nullopt;
+    return PauseEvent{d[0] != 0, d.size() == 2 ? static_cast<PauseScope>(d[1]) : PauseScope::Ticks};
 }
 
 }  // namespace alamo::ui

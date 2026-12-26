@@ -21,14 +21,15 @@ namespace alamo::game {
 // --- N1 / t09: save / load (game_session.hpp file comment) ---
 namespace {
 
+// 6 = #2149: a pause on the campaign map is a level of the galaxy's pause counter, not `paused`;
 // 5 = #1014: the host's story fade and letterbox bars as a section after the build tab (set_overlay_writer);
 // 4 = #1003: the galactic build tab (HUD +0x21ac, GALACTIC_DIALOGS §5.1.1) after banner_sent_; 3 = #921: the linked
 // banner's Begin in flight (banner_sent_) after the presentation section; 2 = ref4 t01: the host's
 // presentation state follows as a section (game_session.hpp, set_presentation_writer); 1 = none. Only the current version
 // is read (docs/DECISIONS.md "Save versions: only the current one until 1.0").
-constexpr uint32_t kGameChunkVersion = 5;
+constexpr uint32_t kGameChunkVersion = 6;
 
-struct GameChunkV5 {
+struct GameChunk {
     bool paused = false;
     bool pause_pending = false;
     bool invaded = false;
@@ -41,7 +42,7 @@ struct GameChunkV5 {
 };
 
 template <class PresFn, class OverlayFn>
-void write_game_chunk_v5(ByteWriter& w, bool paused, bool pause_pending, bool invaded, bool choice_sent,
+void write_game_chunk(ByteWriter& w, bool paused, bool pause_pending, bool invaded, bool choice_sent,
                          uint64_t events_seen, PresFn&& write_presentation, bool banner_sent, bool build_tab_space,
                          OverlayFn&& write_overlay) {
     w.u32(kGameChunkVersion);
@@ -53,7 +54,7 @@ void write_game_chunk_v5(ByteWriter& w, bool paused, bool pause_pending, bool in
     put_section(w, std::forward<OverlayFn>(write_overlay));  // v5 (#1014)
 }
 
-bool read_game_chunk_v5(ByteReader& r, GameChunkV5& out, std::string* err = nullptr) {
+bool read_game_chunk(ByteReader& r, GameChunk& out, std::string* err = nullptr) {
     auto fail = [err](std::string msg) {
         if (err) *err = std::move(msg);
         return false;
@@ -264,8 +265,8 @@ void GameSession::describe_session() {
 }
 
 void GameSession::write_game_state(ByteWriter& w) const {
-    write_game_chunk_v5(
-        w, paused_, pause_pending_, invaded_, choice_sent_, static_cast<uint64_t>(events_seen_),
+    write_game_chunk(
+        w, pause_.stopped, pause_.pending || pause_.galaxy_wanted != pause_.galaxy, invaded_, choice_sent_, static_cast<uint64_t>(events_seen_),
         [this](ByteWriter& s) {
             if (presentation_writer_) presentation_writer_(s);
             else s.raw(loaded_presentation_);
@@ -278,23 +279,23 @@ void GameSession::write_game_state(ByteWriter& w) const {
 }
 
 bool GameSession::read_game_state(ByteReader& r) {
-    GameChunkV5 chunk;
-    if (!read_game_chunk_v5(r, chunk)) return false;
+    GameChunk chunk;
+    if (!read_game_chunk(r, chunk)) return false;
     banner_sent_ = chunk.banner_sent;
     loaded_build_tab_space_ = chunk.build_tab_space;
     loaded_overlay_ = std::move(chunk.overlay);
     overlay_taken_ = false;
     loaded_presentation_ = std::move(chunk.presentation);
     presentation_taken_ = false;
-    paused_ = chunk.paused;
-    pause_pending_ = chunk.pause_pending;
+    pause_.stopped = chunk.paused;
+    pause_.pending = chunk.pause_pending;
     invaded_ = chunk.invaded;
     choice_sent_ = chunk.choice_sent;
     events_seen_ = static_cast<size_t>(std::min<uint64_t>(chunk.events_seen, 0xFFFFFFFFull));  // tap_events clamps to the stream
     return true;
 }
 
-bool patch_game_chunk_v5_presentation(SaveFile& sf, const std::vector<uint8_t>* presentation,
+bool patch_game_chunk_presentation(SaveFile& sf, const std::vector<uint8_t>* presentation,
                                       std::optional<bool> build_tab_space, const std::vector<uint8_t>* overlay,
                                       std::string* err) {
     auto fail = [err](std::string msg) {
@@ -304,14 +305,14 @@ bool patch_game_chunk_v5_presentation(SaveFile& sf, const std::vector<uint8_t>* 
     const SaveChunk* g = sf.find("game");
     if (!g) return fail("game chunk missing");
     ByteReader r(g->data);
-    GameChunkV5 chunk;
-    if (!read_game_chunk_v5(r, chunk, err)) return false;
+    GameChunk chunk;
+    if (!read_game_chunk(r, chunk, err)) return false;
     if (!r.done()) return fail("trailing bytes in game chunk");
     const std::vector<uint8_t>& out_pres = presentation ? *presentation : chunk.presentation;
     const bool out_space_tab = build_tab_space.value_or(chunk.build_tab_space);
     const std::vector<uint8_t>& out_overlay = overlay ? *overlay : chunk.overlay;
     ByteWriter w;
-    write_game_chunk_v5(
+    write_game_chunk(
         w, chunk.paused, chunk.pause_pending, chunk.invaded, chunk.choice_sent, chunk.events_seen,
         [&out_pres](ByteWriter& s) { s.raw(out_pres); }, chunk.banner_sent, out_space_tab,
         [&out_overlay](ByteWriter& s) { s.raw(out_overlay); });
@@ -559,6 +560,13 @@ bool GameSession::start_from_save(const SaveFile& save, std::string* err, const 
                 }
         return fail(e);
     }
+    // The player holds the level of the pause counter that is neither the battle prompt's nor the linked banner's.
+    const int others = battles_ ? int{battles_->conflicts().holds_pause()} + int{battles_->linked_banner_up()} : 0;
+    pause_.galaxy = pause_.galaxy_wanted = galaxy() && galaxy()->pause_count() > others;
+    if (pauses_galaxy()) {
+        pause_.galaxy_wanted = pause_.galaxy != pause_.pending;
+        pause_.pending = false;
+    }
     sync_rate_lock(*host_);  // the loaded story's cinematic lock -> pacing + parity, as after T9
     // #912: the cohesion preference is not in the "game" chunk; a loaded battle holds the local player's setting, so
     // after_tick does not send the default back to it.
@@ -568,7 +576,7 @@ bool GameSession::start_from_save(const SaveFile& save, std::string* err, const 
     if (replay) {
         if (!host_->replay_after_load(replay, load_point_, &e)) return fail("replay: " + e);
         replay_ = true;
-        paused_ = pause_pending_ = false;  // a replay never pauses (port_event)
+        pause_.stopped = pause_.pending = pause_.galaxy_wanted = false;  // a replay never stops (port_event)
     } else if (record) {
         host_->record_after_load(record, load_point_);
     }

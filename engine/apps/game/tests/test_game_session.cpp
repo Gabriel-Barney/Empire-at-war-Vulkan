@@ -991,9 +991,9 @@ bool neutralize_run(const game::GameData& data, const game::SessionSpec& spec, c
     run(2);
     CHECK(s.paused());
     CHECK(!s.neutralize_hero(1) && s.paused() && s.special_dialog());  // not a row: nothing sent, the panel stays open
-    CHECK(s.neutralize_hero(0) && !s.special_dialog() && s.neutralize_rows().empty());
-    CHECK(s.pause_requested());  // ordinary hero picks do not own a coincident story pause
+    CHECK(!s.neutralize_hero(0) && s.special_dialog() && s.paused());  // 0x4b4d70 [H]: no special ability while paused
     CHECK(s.set_paused(false));
+    CHECK(s.neutralize_hero(0) && !s.special_dialog() && s.neutralize_rows().empty());
     run(2);
     std::printf("neutralize: target alive %d, hunter alive %d, credits %.3f -> %.3f\n", alive(mark) ? 1 : 0, alive(hunter) ? 1 : 0, c0,
                 gs->credits(me));
@@ -2984,9 +2984,8 @@ void slot0_consolidation_test(const game::GameData& data, const game::SessionSpe
 }
 
 #ifdef ALAMO_GAME_HAVE_UI
-// #1125: production orders given while paused wait in the command scheduler until the first tick after unpause (no tick
-// runs while paused); game::paused_production previews them at once - the credits, the queues and the pads - as retail
-// shows them (0x3caae0 -> ProductionEvent -> 0x3fff70 runs while paused). The preview equals the sim after the drain.
+// #1125, #2149: a paused player's production orders run at once, as in retail (0x3caae0 -> ProductionEvent -> 0x3fff70): the
+// credits, the queues and the pads change while the campaign clock stands still. A recording with a pause replays.
 // Real data (the synthetic types build nothing): Heart of the Maw as the Empire, at Corellia.
 void paused_production_real_test() {
     const char* foc = std::getenv("ALAMO_FOC_DATA");
@@ -3009,7 +3008,8 @@ void paused_production_real_test() {
     spec.story = false;
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     game::GameSession s(data, js, spec);
-    CHECK(s.start(nullptr, nullptr, nullptr));
+    commands::CommandRecording rec;
+    CHECK(s.start(nullptr, nullptr, &rec));
     sim::GalacticMode* gm = s.started() ? s.host().galactic_mode() : nullptr;
     galactic::GalacticSim* g = gm ? gm->sim() : nullptr;
     CHECK(g != nullptr);
@@ -3032,42 +3032,44 @@ void paused_production_real_test() {
     const uint32_t q = static_cast<uint32_t>(g->queue_kind(type));
     const int32_t cost = g->build_cost_for(me, home, type);
     g->add_credits(me, static_cast<float>(3 * cost), false);  // room for the buys
-    CHECK(s.set_paused(true));
-    s.tick();  // drains the pause
-    CHECK(s.paused() && !s.tick());
+    const bool payg = g->pays_as_you_go(me);
+    CHECK(s.set_paused(true) && s.pause_requested() && !s.paused() && !s.set_paused(true));
+    CHECK(s.tick() && s.paused() && !s.stopped());
     const float credits = g->credits(me);
     const size_t real = g->queue_of(home, q).size();
+    const int32_t frame = g->frame(), day = g->galactic_day();
     const auto home_id = static_cast<uint32_t>(g->store().id(g->planets()[home].object));
-    CHECK(s.submit(commands::ev::production(static_cast<uint16_t>(type), home_id)).ok());
-    CHECK(s.submit(commands::ev::production(static_cast<uint16_t>(type), home_id)).ok());
-    CHECK(g->credits(me) == credits && g->queue_of(home, q).size() == real);  // nothing ran
-    const bool payg = g->pays_as_you_go(me);
-    {
-        const game::PausedProduction pp = game::paused_production(*g, me, s.pending_orders(me));
-        const auto* at = pp.at(home);
-        CHECK(at != nullptr && pp.credits == (payg ? credits : credits - 2.0f * static_cast<float>(cost)));
-        CHECK(at && (*at)[q].size() == real + 2 && (*at)[q][real].pending && (*at)[q][real + 1].pending && (*at)[q][real].type == type);
-        std::vector<ui::GalacticBuildOption> opts = game::galactic_build_options(*g, me, home, {});
-        game::apply_paused_production(pp, *g, me, home, opts);
-        for (const ui::GalacticBuildOption& o : opts)
-            if (o.type_index == type) CHECK(o.queued >= 2);
+    const auto queued = [&] {
+        for (const ui::GalacticBuildOption& o : game::galactic_build_options(*g, me, home, {}))
+            if (o.type_index == type) return o.queued;
+        return 0u;
+    };
+    const uint32_t before = queued();
+    const commands::EventData buy = commands::ev::production(static_cast<uint16_t>(type), home_id);
+    CHECK(s.submit(buy).ok() && s.submit(buy).ok() && s.tick());
+    CHECK(g->queue_of(home, q).size() == real + 2 && queued() == before + 2);
+    CHECK(g->credits(me) == (payg ? credits : credits - 2.0f * static_cast<float>(cost)));
+    CHECK(s.submit(commands::ev::production(static_cast<uint16_t>(type), home_id, true, static_cast<uint8_t>(q), static_cast<uint8_t>(real + 1))).ok());
+    for (int i = 0; i < 60; ++i) CHECK(s.tick());
+    CHECK(g->queue_of(home, q).size() == real + 1 && g->credits(me) == (payg ? credits : credits - static_cast<float>(cost)));
+    CHECK(g->frame() == frame && g->galactic_day() == day);  // the campaign stood still
+    CHECK(s.set_paused(false) && s.tick() && !s.paused() && s.tick() && g->frame() > frame);
+    for (int i = 0; i < 30; ++i) s.tick();
+    const uint64_t ticks = s.ticks();
+    std::printf("paused production (real data): two %s and a cancel ran while paused (credits %.0f)\n", g->rules().types[type].name.c_str(),
+                static_cast<double>(credits));
+    StateHasher live, again;
+    g->hash_state(live);
+    game::GameSession r(data, js, spec);
+    CHECK(r.start(nullptr, &rec, nullptr));
+    if (!r.started()) return;
+    for (int i = 0; i < 3; ++i) r.tick();
+    r.host().galactic_mode()->sim()->add_credits(me, static_cast<float>(3 * cost), false);  // not a command: not recorded
+    while (r.ticks() < ticks && r.tick()) {
     }
-    // a cancel of the second buy, given while still paused, is previewed too (it drains after the buys).
-    CHECK(s.submit(commands::ev::production(static_cast<uint16_t>(type), home_id, true, static_cast<uint8_t>(q),
-                                            static_cast<uint8_t>(real + 1)))
-              .ok());
-    const game::PausedProduction pp = game::paused_production(*g, me, s.pending_orders(me));
-    CHECK(pp.at(home) && (*pp.at(home))[q].size() == real + 1);
-    CHECK(pp.credits == (payg ? credits : credits - static_cast<float>(cost)));
-    CHECK(game::paused_production(*g, me, {}).at(home) == nullptr);
-    // Unpause: the first tick drains the orders; the sim then holds what the preview showed.
-    const int32_t day = g->galactic_day();
-    CHECK(s.set_paused(false) && s.tick());
-    CHECK(g->queue_of(home, q).size() == real + 1 && g->queue_of(home, q)[real].type == type);
-    if (!payg && g->galactic_day() == day) CHECK(g->credits(me) == pp.credits);
-    CHECK(s.pending_orders(me).empty());
-    std::printf("paused production (real data): two %s and a cancel previewed while paused (credits %.0f), the sim agrees "
-                "after unpause\n", g->rules().types[type].name.c_str(), static_cast<double>(pp.credits));
+    CHECK(r.ticks() == ticks && r.galaxy());
+    if (r.galaxy()) r.galaxy()->hash_state(again);
+    CHECK(live.digest() == again.digest());
 }
 #endif
 
@@ -5658,7 +5660,7 @@ void command_admission_1915_test(const game::GameData& data, const game::Session
         const auto c_ai = q.enqueue_control(gen, mode, {game::ControlOpKind::SetAiDifficulty, false, game::SimHold::None, 2});
         CHECK(c_speed.accepted() && c_close.accepted() && c_ai.accepted());
         const auto d_new = q.drain_on_owner(sess, gen, mode);
-        CHECK(d_new.controls_serviced == 3 && d_new.galactic_panels_dirty && d_new.refused == 0);
+        CHECK(d_new.controls_serviced == 3 && d_new.refused == 0);
         sess.host().pacing().select_active(true);
         CHECK(sess.host().pacing().active_speed_index() == 4);
         CHECK(q.enqueue_control(gen, mode, {game::ControlOpKind::PauseForStory, true}).accepted());

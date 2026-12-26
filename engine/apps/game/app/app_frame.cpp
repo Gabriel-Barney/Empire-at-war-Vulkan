@@ -315,7 +315,7 @@ bool App::render_frame() {
         bench_camera(cp, 1, w, h);  // a scenario's scripted camera
         const auto prep0 = Clock::now();
         // #727 0x2be640: the galactic pause, the mode's pause count (GalacticSim::paused: the battle banner, a story block)
-        // or the port's session pause, which stops the ticks.
+        // or the player's pause, from its request on.
         const bool galaxy_paused = galaxy() ? galaxy()->paused()
                                             : (game::live_session_host_ptr(session_ui_.live_sim) &&
                                                session_ui_.live_story.state.galaxy_paused);  // #2061: the owner's

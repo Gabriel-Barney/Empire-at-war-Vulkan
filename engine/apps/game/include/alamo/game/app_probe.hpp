@@ -216,6 +216,7 @@ public:
     // published tick, and the pause it reports back (either mode).
     virtual bool dedicated_live() const = 0;
     virtual uint64_t live_tick() const = 0;
+    virtual uint64_t game_clock() const = 0;  // the frame of the battle, or of the galaxy, which a pause stops (either mode)
     virtual bool sim_paused() const = 0;
     // These two run on the live session, which only inline play may touch: null / "" on the dedicated sim thread.
     virtual const alamo::CrcRegistry* crc_registry() = 0;  // the session's per-tick CRC systems (null: no session)

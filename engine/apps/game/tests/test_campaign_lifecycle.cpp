@@ -152,6 +152,9 @@ const char* kTypes = R"(<GC1937>
   <Population_Value>1</Population_Value><Build_Cost_Credits>50</Build_Cost_Credits>
   <AI_Combat_Power>200</AI_Combat_Power>
  </GroundCompany>
+ <GroundStructure Name="GC_Depot"><Affiliation>Empire, Rebel</Affiliation>
+  <Build_Cost_Credits>200</Build_Cost_Credits><Build_Time_Seconds>60</Build_Time_Seconds>
+ </GroundStructure>
 </GC1937>
 )";
 
@@ -1032,6 +1035,7 @@ void test_land_retreat_dedicated_1821(const CampaignFixture& f, const std::strin
         if (fl.owner == me && fl.planet == planet->row && !fl.moving)
             aboard.push_back(static_cast<size_t>(std::ranges::count_if(fl.members, [](const auto& m) { return m.ground_unit; })));
     CHECK(retreated_in_orbit(aboard) && planet->owner != me && ground_companies(*panels, me) == troops);
+    CHECK(session_paused(host) && host.story_state().pause_requested);  // the story's pause from before the battle
     host.stop_and_join();
 }
 
@@ -1093,6 +1097,20 @@ void test_land_drop_inline_1821(const CampaignFixture& f, bool fight) {
     const auto win_orbit = [&](PlanetIndex from, PlanetIndex to) {  // the space conflict of the arrival, auto-resolved
         CHECK(s.submit(commands::ev::move_object_to_object(fleet_id(from), id(g.planets()[to].object))).ok());
         CHECK(run_until([&] { return s.battle_choice_pending(); }));
+        // 0x31f870 [H]: the prompt holds the campaign already. A story's pause adds its own hold (0x456970), also in a save.
+        CHECK(!s.set_paused(true) && s.pause_for_story());
+        s.tick();
+        std::string save, err;
+        CHECK(s.paused() && game::save_game(s, path_to_utf8(f.saves_dir), "t_story_pause", "", 1000, &save, &err));
+        const auto loaded = game::load_game(f.data, js, save, &err);
+        CHECK(loaded != nullptr);
+        if (loaded) {
+            CHECK(loaded->paused() && loaded->set_paused(false) && loaded->tick());
+            CHECK(!loaded->paused() && loaded->galaxy()->paused() && loaded->battle_choice_pending());
+        }
+        CHECK(s.set_paused(false));
+        s.tick();
+        CHECK(!s.paused() && g.paused());
         // Contested orbit: with that battle pending the drop is ignored.
         CHECK(s.submit(land_drop(id(g.planets()[to].object), fleet_id(to))).ok());
         for (int i = 0; i < 3; ++i) s.tick();
@@ -1130,9 +1148,11 @@ void test_land_drop_inline_1821(const CampaignFixture& f, bool fight) {
     CHECK(run_until(land_prompt, 60));
     CHECK(held() == troops);
     if (fight) {
-        CHECK(s.choose_battle(galactic::BattleChoice::Fight));
+        CHECK(s.pause_for_story());  // #2149: its hold does not reach the battle or its save, and waits for the campaign
+        s.tick();
+        CHECK(s.paused() && s.choose_battle(galactic::BattleChoice::Fight));
         CHECK(run_until([&] { return s.in_battle(); }, 60));
-        CHECK(s.battle() && !s.battle()->is_space());
+        CHECK(s.battle() && !s.battle()->is_space() && !s.paused() && !s.pause_requested());
         CHECK(run_until([&] { return !collect_local_battle_units(s).empty(); }, 5));  // the first company is down
         std::string save, err;
         CHECK(game::save_game(s, path_to_utf8(f.saves_dir), "t_land_battle", "land battle", 1000, &save, &err));
@@ -1146,6 +1166,7 @@ void test_land_drop_inline_1821(const CampaignFixture& f, bool fight) {
                     return g.rules().types[st.type(h)].kind == galactic::UnitKind::GroundUnit;
                 })));
         CHECK(retreated_in_orbit(aboard) && g.planets()[defended].owner != me && held() == troops);
+        CHECK(s.paused() && s.pause_requested() && s.set_paused(false) && s.tick() && !s.paused() && !g.paused());
         return test_land_retreat_dedicated_1821(f, save, me, troops);
     }
     CHECK(s.choose_battle(galactic::BattleChoice::Retreat));  // called off: nobody lands, nobody is lost
@@ -1153,9 +1174,9 @@ void test_land_drop_inline_1821(const CampaignFixture& f, bool fight) {
     CHECK(g.planets()[defended].owner != me && held() == troops && !s.in_battle());
 }
 
-// #1125, #1840: the orders given while paused reach the panels with the next refresh, so the queue and the sale show at once;
-// they run with the first tick after the unpause.
-void test_paused_orders_reach_the_panels(const CampaignFixture& f) {
+// #2149 (0x31f870 [H]): a pause on the campaign map stops the galaxy, not the session. The orders a paused player gives run
+// at once; the campaign clock, the queues' progress and the fleets stand still until the resume.
+void test_paused_campaign_runs_orders(const CampaignFixture& f) {
     jobs::JobSystem js(jobs::JobSystemConfig{2});
     game::CommandAdmissionQueue queue;
     game::LiveSessionConfig cfg;
@@ -1173,49 +1194,151 @@ void test_paused_orders_reach_the_panels(const CampaignFixture& f) {
     auto panels = host.latest_galactic_panels();
     CHECK(panels != nullptr);
     if (!panels) return host.stop_and_join();
-    CHECK(panels->paused_orders.empty());
     uint64_t fid = 0;
     uint32_t clock_ms = 1000;
     const int32_t me = panels->local_player;
     const auto* home = find_planet(*panels, "P_Home");
     const auto troops = ground_companies(*panels, me);
-    const objects::TypeIndex squad = f.data.types.resolve_name("GC_Target_Squad");
-    CHECK(home && !troops.empty() && squad != objects::kNone);
-    if (!home || troops.empty() || squad == objects::kNone) return host.stop_and_join();
+    const objects::TypeIndex depot = f.data.types.resolve_name("GC_Depot");
+    CHECK(home && !troops.empty() && depot != objects::kNone);
+    if (!home || troops.empty() || depot == objects::kNone) return host.stop_and_join();
     const uint32_t sold = troops.front();
-    const commands::EventData buy = commands::ev::production(static_cast<uint16_t>(squad), home->id);
     const auto* sale = panels->find_sale(sold);
     CHECK(sale && sale->refund > 0);
+    const auto queued = [&](const render::GalacticPanelSnapshot& p) {
+        const auto& q = p.queues.planets[home->row];
+        return q.space_queue.size() + q.ground_queue.size();
+    };
+    const auto run = [&](int ticks) {
+        for (int i = 0; i < ticks; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        return host.latest_galactic_panels();
+    };
 
     const uint64_t gen = host.session_generation(), mode = host.mode_instance();
     CHECK(queue.enqueue_control(gen, mode, {game::ControlOpKind::Pause, true}).accepted());
     CHECK(host.wake_controls() && wait_replies(queue, 1).size() == 1);
-    for (int i = 0; i < 10 && !session_paused(host); ++i) (void)step_galactic_poll(host, fid, clock_ms);  // the pause is a command
-    CHECK(session_paused(host));
-    for (const commands::EventData& ev : {buy, commands::ev::galactic_sell(sold)})
+    const auto before = run(2);
+    CHECK(session_paused(host) && host.story_state().pause_requested && host.story_state().galaxy_paused);
+    const auto* fleet = find_player_fleet_at(*panels, me, home->row);
+    CHECK(fleet != nullptr);
+    if (!fleet) return host.stop_and_join();
+    for (const commands::EventData& ev : {commands::ev::production(static_cast<uint16_t>(depot), home->id), commands::ev::galactic_sell(sold),
+                                          commands::ev::move_object_to_object(fleet->id, find_planet(*panels, "P_Auto")->id)})
         CHECK(queue.enqueue(game::build_galactic_order_request(panels.get(), gen, mode, ev)).accepted());
     CHECK(host.wake_controls());
-    const auto acks = wait_replies(queue, 2);
-    CHECK(acks.size() == 2);
-    for (const auto& a : acks) CHECK(a.scheduled());
-    const auto shown = wait_opt([&] {
-        const auto p = host.latest_galactic_panels();
-        return p->paused_orders.size() == 2 ? std::optional(p) : std::nullopt;
-    }, 5000);
-    CHECK(shown.has_value());
-    if (shown) {
-        const render::GalacticPanelSnapshot& p = **shown;
-        CHECK(p.paused_orders[0] == buy);  // game::paused_production previews it (paused_production_real_test)
-        const auto after = game::paused_sales(p, f.data.rules, p.paused_orders);
-        CHECK(p.find_object_type(sold) != galactic::kNoIndex && after && after->find_object_type(sold) == galactic::kNoIndex);
-    }
+    const auto acks = wait_replies(queue, 3);
+    CHECK(acks.size() == 3 && std::ranges::count_if(acks, [](const auto& a) { return a.scheduled(); }) == 2);  // no fleet order
+    const auto paused = run(40);
+    CHECK(queued(*before) == 0 && queued(*paused) == 1);
+    CHECK(paused->economy.local_credits == before->economy.local_credits - 200.0f + static_cast<float>(sale->refund));
+    CHECK(before->find_object_type(sold) != galactic::kNoIndex && paused->find_object_type(sold) == galactic::kNoIndex);
+    CHECK(paused->mode_frame == before->mode_frame && paused->economy.galactic_day == before->economy.galactic_day);
+    std::string save;  // the owner's checkpoint, as the save menu and the autosave write it
+    CHECK(save_checkpoint_now(host, f.saves_dir / "t_paused", "paused", 1000, save));
+    if (const auto s = game::load_game(f.data, js, save, &err); s && s->galaxy())
+        CHECK(s->paused() && !s->stopped() && s->galaxy()->frame() == paused->mode_frame && s->set_paused(false));
+    else
+        CHECK(s != nullptr);
     CHECK(queue.enqueue_control(gen, mode, {game::ControlOpKind::Resume}).accepted());
     CHECK(host.wake_controls() && wait_replies(queue, 1).size() == 1);
-    for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
-    panels = host.latest_galactic_panels();
-    CHECK(panels->paused_orders.empty() && panels->find_object_type(sold) == galactic::kNoIndex);
-    CHECK(ground_companies(*panels, me).size() + 1 >= troops.size());
+    const auto resumed = run(4);
+    CHECK(!session_paused(host) && resumed->mode_frame > paused->mode_frame && queued(*resumed) == 1);
     host.stop_and_join();
+}
+
+// #2149: a paused campaign saves, loads and replays: the pause, a request whose command has not run yet, and the clock.
+void test_paused_campaign_saves_and_replays(const CampaignFixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    const fs::path dir = f.saves_dir / "t_paused_saves";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const auto run = [](game::GameSession& s, int ticks) {
+        for (int i = 0; i < ticks; ++i) CHECK(s.tick());
+    };
+    const auto save = [&](game::GameSession& s, const char* name) {
+        std::string path, err;
+        CHECK(game::save_game(s, path_to_utf8(dir), name, "", 0, &path, &err));
+        return path;
+    };
+    const auto load = [&](const std::string& path, const commands::CommandRecording* replay = nullptr,
+                          commands::CommandRecording* record = nullptr) {
+        std::string err;
+        auto s = game::load_game(f.data, js, path, &err, replay, record);
+        CHECK(s && s->galaxy());
+        return s;
+    };
+    const auto hash = [](const game::GameSession& s) {
+        StateHasher h;
+        s.galaxy()->hash_state(h);
+        return h.digest();
+    };
+    const auto finish = [&](game::GameSession& s) {  // 10 ticks paused, the resume, 40 more
+        run(s, 10);
+        CHECK(s.set_paused(false));
+        run(s, 40);
+        return hash(s);
+    };
+
+    const game::SessionSpec spec = f.make_campaign_spec(2149);
+    commands::CommandRecording rec;
+    game::GameSession a(f.data, js, spec);
+    CHECK(a.start(nullptr, nullptr, &rec));
+    if (!a.started() || !a.galaxy()) return;
+    const galactic::GalacticSim& g = *a.galaxy();
+    const PlanetIndex home = g.fleets().front().planet;
+    const auto id = [&g](objects::ObjectHandle h) { return static_cast<uint32_t>(g.store().id(h)); };
+    CHECK(a.submit(commands::ev::move_object_to_object(id(g.fleets().front().object), id(g.planets()[g.graph().neighbour(g.graph().edge_begin(home))].object))).ok());
+    run(a, 5);
+    CHECK(g.fleets().front().moving);
+    CHECK(a.set_paused(true));
+    const std::string requested = save(a, "requested");
+    run(a, 3);
+    const auto depot = static_cast<uint16_t>(f.data.types.resolve_name("GC_Depot"));
+    CHECK(a.submit(commands::ev::production(depot, id(g.planets()[home].object))).ok());
+    run(a, 3);
+    CHECK(g.queue_of(home, galactic::kGroundQueue).size() == 1);
+    const uint64_t still = hash(a);  // the fleet under way, the build, the credits, the day
+    run(a, 60);
+    CHECK(hash(a) == still);
+    const int32_t frame = g.frame();
+    const std::string paused = save(a, "paused");
+    CHECK(a.set_paused(false));
+    const std::string resuming = save(a, "resuming");
+    CHECK(a.set_paused(true));
+    const uint64_t want = finish(a);
+    CHECK(g.frame() > frame);
+
+    {
+        const auto s = load(requested);
+        if (!s) return;
+        CHECK(s->pause_requested() && !s->paused());
+        run(*s, 2);
+        CHECK(s->paused() && !s->stopped());
+    }
+    {
+        const auto s = load(resuming);
+        if (!s) return;
+        CHECK(!s->pause_requested());
+        run(*s, 2);
+        CHECK(!s->paused() && s->galaxy()->frame() > frame);
+    }
+    commands::CommandRecording tail;
+    {
+        const auto s = load(paused, nullptr, &tail);
+        if (!s) return;
+        CHECK(s->paused() && s->pause_requested() && !s->stopped() && s->galaxy()->frame() == frame);
+        CHECK(!s->set_paused(true));
+        CHECK(finish(*s) == want && s->galaxy()->frame() == g.frame());
+    }
+    if (const auto s = load(paused, &tail)) {
+        run(*s, 50);
+        CHECK(hash(*s) == want);
+    }
+    game::GameSession replay(f.data, js, spec);
+    CHECK(replay.start(nullptr, &rec, nullptr));
+    if (!replay.started()) return;
+    run(replay, static_cast<int>(a.ticks()));
+    CHECK(hash(replay) == want && replay.galaxy()->frame() == g.frame());
 }
 
 // ------------------------------------------------------------------ 2. Transition Saves & Save/Continue Parity
@@ -1843,7 +1966,12 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
         CHECK(!holo_after.empty() && holo_after[0].read);
     }
 
-    // 2. STORY_CLICK_GUI feedback round-trip -> Lua GUI update + LOAD_CAMPAIGN.
+    // 2. STORY_CLICK_GUI feedback round-trip -> Lua GUI update + LOAD_CAMPAIGN, also while the campaign is paused (#2149:
+    // Thrawn's Revenge filters its build pads this way).
+    CHECK(q.enqueue_control(host.session_generation(), host.mode_instance(), {game::ControlOpKind::Pause, true}).accepted());
+    CHECK(host.wake_controls() && wait_replies(q, 1).size() == 1);
+    drain_some(2);
+    CHECK(host.story_state().session_paused);
     batches.clear();
     game::StoryFeedbackEnvelope env;
     env.session_generation = host.session_generation();
@@ -2157,7 +2285,8 @@ int main() {
 
     test_single_owner_full_campaign_cycle_1937(f);
     for (const bool fight : {true, false}) test_land_drop_inline_1821(f, fight);
-    test_paused_orders_reach_the_panels(f);
+    test_paused_campaign_runs_orders(f);
+    test_paused_campaign_saves_and_replays(f);
     test_transition_saves_and_save_continue_parity_1937(f);
     test_dedicated_campaign_story_gui_and_feedback_roundtrip(f);
     test_dedicated_app_entry_points_2046(f);

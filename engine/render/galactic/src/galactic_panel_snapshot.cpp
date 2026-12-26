@@ -132,7 +132,6 @@ void capture_economy(const galactic::GalacticSim& sim, const GalacticPanelCaptur
                      GalacticEconomySnap& out) {
     out = {};
     out.galactic_day = sim.galactic_day();
-    out.max_build_queue = sim.rules().constants.max_build_queue;
     out.max_ground_forces_on_planet = sim.rules().constants.max_ground_forces_on_planet;
     const int32_t cycle_frames = galactic::econ::fiscal_period_frames(sim.rules().constants.fiscal_cycle_seconds);
     if (cycle_frames > 0) {
@@ -146,9 +145,6 @@ void capture_economy(const galactic::GalacticSim& sim, const GalacticPanelCaptur
         out.mining_income = sim.mining_income(me);
         out.pop_used = sim.population_used(me);
         out.pop_cap = sim.population_capacity(me);
-        out.pop_capped = sim.population_capped(me);
-        out.pop_room = out.pop_capped ? sim.population_room(me) : -1;
-        out.pays_as_you_go = sim.pays_as_you_go(me);
         out.local_human = sim.players()[static_cast<size_t>(me)].human;
         out.tech_level = sim.players()[static_cast<size_t>(me)].tech_level;
     }
@@ -240,7 +236,6 @@ void capture_planets(const galactic::GalacticSim& sim, const GalacticPanelCaptur
             pe.space_max = std::min(pt.max_space_base, 5);
             pe.ground_max = std::min(pt.ground_structure_slots, 9);
             pe.ground_structure_slots = pt.ground_structure_slots;
-            pe.orbital_structure_slots = pt.orbital_structure_slots;
             pe.income.destroyed_credit_value = pt.destroyed_credit_value;
         }
         pe.surface_forces = sim.surface_forces(row);
@@ -413,8 +408,6 @@ void capture_queues(const galactic::GalacticSim& sim, const GalacticPanelCapture
         GalacticQueuePanelSnap::PlanetQueueSnap& pq = out.planets[i];
         pq.row = row;
         if (!ps.is_planet) continue;
-        pq.ground_family_count = sim.structure_family_count(row, false);
-        pq.orbital_family_count = sim.structure_family_count(row, true);
         auto copy_queue = [&](uint32_t q, std::vector<GalacticQueuePanelSnap::QueueItemSnap>& dst) {
             for (const galactic::BuildEntry& b : sim.queue_of(row, q))
                 dst.push_back({b.type, b.player, b.start, b.duration, b.remaining, b.build_time, b.cost});
@@ -919,10 +912,7 @@ uint64_t GalacticPanelSnapshot::digest() const {
     h.f32(static_cast<float>(economy.mining_income));
     h.i32(economy.pop_used);
     h.i32(economy.pop_cap);
-    h.i32(economy.pop_room);
-    h.u8(static_cast<uint8_t>((economy.pop_capped ? 1u : 0u) | (economy.pays_as_you_go ? 2u : 0u) |
-                              (economy.local_human ? 4u : 0u)));
-    h.i32(economy.max_build_queue);
+    h.boolean(economy.local_human);
     h.i32(economy.max_ground_forces_on_planet);
     h.i32(economy.tech_level);
     h.f32(economy.fiscal_cycle_fraction);
@@ -953,7 +943,6 @@ uint64_t GalacticPanelSnapshot::digest() const {
         h.i32(p.space_max);
         h.i32(p.ground_max);
         h.i32(p.ground_structure_slots);
-        h.i32(p.orbital_structure_slots);
         h.i32(p.surface_forces);
         h.i32(p.siphon_player);
         h.i32(p.siphon_until);
@@ -1040,8 +1029,6 @@ uint64_t GalacticPanelSnapshot::digest() const {
     h.u32(static_cast<uint32_t>(queues.planets.size()));
     for (const auto& pq : queues.planets) {
         h.u32(pq.row);
-        h.i32(pq.ground_family_count);
-        h.i32(pq.orbital_family_count);
         auto hash_q = [&](const std::vector<GalacticQueuePanelSnap::QueueItemSnap>& q) {
             h.u32(static_cast<uint32_t>(q.size()));
             for (const auto& it : q) {
