@@ -407,6 +407,16 @@ void drop_beacon_and_aim() {
     t.begin_drop(ctx, 13);
     r = update(1, PickClick::Cancel);
     CHECK(r.click_used && !t.picks().any() && cues_are(r, {faction_cue("Reinforcements_Cancelled_SFXEvent")}));
+    CHECK(r.commands.empty() && !r.dropped && !t.drop_blob() && t.drop_units().empty());  // no order, no preview left
+    {   // the drag let go over a panel: the app sends the release with a cancel
+        t.begin_drop(ctx, 13);
+        update(1, PickClick::None);
+        CHECK(t.drop_valid() && t.drop_blob());
+        auto panel = release;
+        panel.click = PickClick::Cancel;
+        r = t.update_world(ctx, panel, q);
+        CHECK(r.commands.empty() && !r.dropped && !t.picks().any() && !t.drop_blob() && t.drop_units().empty());
+    }
     t.begin_drop(ctx, 13);
     for (int i = 0; i < 2; ++i) {
         update(1, PickClick::None);
