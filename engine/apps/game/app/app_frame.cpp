@@ -374,7 +374,7 @@ bool App::render_frame() {
         const uint32_t changes = bview_.camera().overview_changes();
         if (changes > session_ui_.battle.camera.overview_seen) gpu_.frame_fade.request();
         session_ui_.battle.camera.overview_seen = changes;
-        const render::FrameFade::Step fs = gpu_.frame_fade.frame();
+        const render::FrameFade::Step fs = gpu_.frame_fade.frame(dt_);
         const rhi::GpuPassScope fade_gpu_scope(marks, cmd, "fade");
         if (ok && (fs.alpha > 0.0f || fs.capture) &&
             !gpu_.renderer.apply_frame_fade(*f, cmd, slot.color.handle, slot.color.view, slot.color.vk_format(), {w, h},

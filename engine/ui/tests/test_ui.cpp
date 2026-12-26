@@ -1971,11 +1971,13 @@ void test_camera_p1() {
     CHECK(sp.overview_level() == 1);
     for (int i = 0; i < 40; ++i) sp.step(0.05f);
     CHECK(near(sp.distance(), 2200.0f));
-    // halfway through the blend back the pose is between the two
+    // back to the normal view: one more step in the old pose for the dissolve, then the cut
     sp.zoom(1.0f);
     CHECK(sp.overview_level() == 0);
-    sp.step(0.25f);
-    CHECK(sp.distance() < 2200.0f && sp.distance() > 1900.0f);
+    sp.step(0.05f);
+    CHECK(near(sp.distance(), 2200.0f));
+    sp.step(0.05f);
+    CHECK(near(sp.distance(), 1900.0f));
     for (int i = 0; i < 40; ++i) sp.step(0.05f);
     CHECK(near(sp.distance(), 1900.0f) && near(sp.fov_deg(), 55.0f));
     CHECK(near(sp.target_distance(), 1900.0f));  // the normal zoom is untouched by the overview

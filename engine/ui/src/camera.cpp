@@ -365,7 +365,7 @@ void TacticalCameraController::reset() {
     fov_.snap(clampf(c_.fov_default, c_.fov_min, c_.fov_max));
     spl_.snap(1.0f);  // zoomed out (0x2cf800)
     ov_level_ = 0;
-    ov_t_ = 1.0f;
+    ov_hold_ = 0;
     ov_clicks_ = 0.0f;
     pitch_free_ = roll_ = 0.0f;
     manual_pitch_ = false;
@@ -549,22 +549,16 @@ TacticalCameraController::Pose TacticalCameraController::level_pose(int32_t leve
     return {d, p < 0.0f ? n.pitch : clampf(p, -89.0f, 89.0f), f > 0.0f && fov_override_ <= 0.0f ? f : n.fov};
 }
 
-TacticalCameraController::Pose TacticalCameraController::effective_pose() const {
-    const Pose to = level_pose(ov_level_);
-    if (ov_t_ >= 1.0f) return to;
-    const float s = ov_t_ * ov_t_ * (3.0f - 2.0f * ov_t_);
-    const auto lerp = [s](float a, float b) { return a + (b - a) * s; };
-    return {lerp(ov_from_.distance, to.distance), lerp(ov_from_.pitch, to.pitch), lerp(ov_from_.fov, to.fov)};
-}
+TacticalCameraController::Pose TacticalCameraController::effective_pose() const { return level_pose(shown_level()); }
 
 void TacticalCameraController::set_overview(int32_t level) {
     level = level < 0 ? 0 : (level > max_overview_level() ? max_overview_level() : level);
     if (tactical360()) return set_overview_360(level);
     if (level == ov_level_) return;
-    ov_from_ = effective_pose();
+    ov_shown_ = shown_level();
     ov_level_ = level;
+    ov_hold_ = kOverviewHoldFrames;
     ++ov_changes_;
-    ov_t_ = t_.overview_blend_time > 0.0f ? 0.0f : 1.0f;
     ov_clicks_ = 0.0f;
 }
 
@@ -663,8 +657,7 @@ void TacticalCameraController::step(float dt) {
     smooth_cd(dist_.value, dist_.vel, dist_.target, c_.distance_smooth_time, dt);
     smooth_cd(fov_.value, fov_.vel, fov_.target, c_.fov_smooth_time, dt);
     smooth_cd(spl_.value, spl_.vel, spl_.target, c_.spline_smooth_time, dt);
-    if (ov_t_ < 1.0f)
-        ov_t_ = t_.overview_blend_time > 0.0f ? clampf(ov_t_ + dt / t_.overview_blend_time, 0.0f, 1.0f) : 1.0f;
+    if (ov_hold_ > 0) --ov_hold_;
     if (height_ && c_.location_follows_terrain) {
         height_s_.target = height_(look_.x, look_.y);
         const float st = height_s_.target > height_s_.value ? c_.height_up_smooth_time : c_.height_down_smooth_time;
@@ -813,9 +806,11 @@ void TacticalCameraController::bound_delta(Vec3 look, float aspect, float& dx, f
             m = std::max(0.0f, h * std::cos(pr) / sp - h * std::cos(q) / sq);  // h / tan p - h / tan(p + v / 2)
         }
     }
-    const float yr = yaw_ * kDegToRad;
-    const float px = look.x + 0.5f * m * std::sin(yr), py = look.y + 0.5f * m * std::cos(yr);
-    float lo_x = box_.min_x + c_.side_bounds_buffer + m, hi_x = box_.max_x - c_.side_bounds_buffer - m;
+    // An overview keeps the whole view inside: the margin is wider to the sides and stays centred on the look-at.
+    const bool overview = shown_level() > 0;
+    const float yr = yaw_ * kDegToRad, ahead = overview ? 0.0f : 0.5f * m, mx = overview ? m * aspect : m;
+    const float px = look.x + ahead * std::sin(yr), py = look.y + ahead * std::cos(yr);
+    float lo_x = box_.min_x + c_.side_bounds_buffer + mx, hi_x = box_.max_x - c_.side_bounds_buffer - mx;
     float lo_y = box_.min_y + c_.bottom_bounds_buffer + m, hi_y = box_.max_y - c_.top_bounds_buffer - m;
     // [port] a box narrower than its margins collapses to its centre, as limits() does (retail's high-first test would
     // move the look-at between the two bounds on alternate passes).
@@ -842,6 +837,7 @@ CameraParams TacticalCameraController::params(float aspect) const {
     bound_delta(look, aspect, dx, dy);
     look.x += dx;
     look.y += dy;
+    if (land_ && shown_level() > 0) look.z = 0.0f;  // 0x2d0df0 [H]: an overview does not follow the ground
     CameraParams p = make_params(look, yaw_, pitch, e.distance);
     if (land_ && height_) {  // 0x2d0df0: lift the eye and the target straight up by the clearance deficit
         const float lift = height_(p.eye.x, p.eye.y) + c_.min_height_above_terrain - p.eye.z;
