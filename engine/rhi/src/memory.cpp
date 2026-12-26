@@ -150,6 +150,8 @@ bool Allocator::init(Context& ctx) {
     ci.instance = ctx.instance();
     ci.vulkanApiVersion = VK_API_VERSION_1_3;
     ci.pVulkanFunctions = &fns;
+    // VMA then sizes its blocks by the driver's budget instead of 80% of each heap.
+    if (ctx.caps().memory_budget) ci.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     VmaAllocator vma = nullptr;
     if (!vk_check(vmaCreateAllocator(&ci, &vma), "vmaCreateAllocator")) return false;
     vma_ = vma;
