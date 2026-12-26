@@ -68,7 +68,8 @@ set(_expected "SWP_Frigate=" "SWP_Corvette=" "SWP_Dud_Frigate=fired:SWP_Dud_Frig
               "SWP_Misread_Corvette=speed" "SWP_Turbo_Corvette="
               "SWP_Misread_Turbo_Corvette=ability_effect:TURBO/SPEED,ability_duration:TURBO"
               "SWP_Stalled_Frigate=moved,stuck" "SWP_Spawner_Dummy="
-              "SWP_Ghost_Corvette=" "SWP_Warded_Corvette=" "SWP_Assignment=" "SWP_Squadron=" "SWP_Carrier=")
+              "SWP_Ghost_Corvette=" "SWP_Warded_Corvette=" "SWP_Assignment=" "SWP_Squadron=" "SWP_Carrier="
+              "SWP_Choosy_Corvette=")
 foreach(_pair ${_expected})
   string(FIND "${_pair}" "=" _eq)
   string(SUBSTRING "${_pair}" 0 ${_eq} _type)
@@ -111,7 +112,7 @@ function(value_of type key out)
   set(${out} "${_value}" PARENT_SCOPE)
 endfunction()
 foreach(_want "SWP_Ghost_Corvette|plain_target|SWP_Frigate" "SWP_Corvette|plain_target|" "SWP_Squadron|fielded|2"
-              "SWP_Carrier|plain_target|")
+              "SWP_Carrier|plain_target|" "SWP_Choosy_Corvette|plain_target|SWP_Frigate")
   string(REPLACE "|" ";" _parts "${_want}")
   list(GET _parts 0 _type)
   list(GET _parts 1 _key)

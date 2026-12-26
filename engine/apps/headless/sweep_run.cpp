@@ -77,7 +77,8 @@ struct Args {
 // SWP_Misread_Corvette is a plain corvette whose Max_Speed the sweep reads at half (SweepLimits::misread_type);
 // SWP_Turbo_Corvette's TURBO (x1.5 SPEED for 2 s, 3 s recharge) is measured, and SWP_Misread_Turbo_Corvette's, the same
 // ability, is read with half its bonus and duration (SweepLimits::misread_ability_type); SWP_Carrier's flak reaches only
-// the fighters the other carriers launch, which die in one hit and take twice the damage (TAKE_DAMAGE x2) ----
+// the fighters the other carriers launch, which die in one hit and take twice the damage (TAKE_DAMAGE x2);
+// SWP_Choosy_Corvette's second gun does not fire at corvettes, so only the plain target makes it fire ----
 const char* kTypes = R"(<SWP>
  <Planet Name="SWP_Planet"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain></Planet>
  <Projectile Name="SWP_Laser_Proj"><Max_Speed>40</Max_Speed><Projectile_Damage>120</Projectile_Damage>
@@ -115,6 +116,8 @@ const char* kTypes = R"(<SWP>
  </SpaceUnit>
  <SpaceUnit Name="SWP_Ghost_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
   <Collidable_By_Projectile_Living>No</Collidable_By_Projectile_Living></SpaceUnit>
+ <SpaceUnit Name="SWP_Choosy_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <HardPoints>HP_SWP_Laser_B, HP_SWP_Choosy</HardPoints></SpaceUnit>
  <SpaceUnit Name="SWP_Warded_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
   <Behavior>DUMMY_STARSHIP, SELECTABLE, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior>
   <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>INVULNERABILITY</Type><Expiration_Seconds>40</Expiration_Seconds>
@@ -209,6 +212,8 @@ const char* kHardpoints = R"(<HardPoints>
  <HardPoint Name="HP_SWP_Laser_B"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type><Health>100</Health></HardPoint>
  <HardPoint Name="HP_SWP_Dud"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
   <Fire_Range_Distance>1</Fire_Range_Distance></HardPoint>
+ <HardPoint Name="HP_SWP_Choosy"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
+  <Fire_Category_Restrictions>Corvette</Fire_Category_Restrictions></HardPoint>
  <HardPoint Name="HP_SWP_Flak"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
   <Fire_Range_Distance>700</Fire_Range_Distance></HardPoint>
  <HardPoint Name="HP_SWP_Bay"><Type>HARD_POINT_FIGHTER_BAY</Type><Health>200</Health>

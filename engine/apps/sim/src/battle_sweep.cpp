@@ -685,9 +685,10 @@ private:
         return std::max(d, 80.0f);
     }
 
-    bool all_fired(const SweepResult& r) const {
-        return std::all_of(r.weapons.begin(), r.weapons.end(), [](const SweepWeapon& w) { return w.shots > 0; });
+    static auto silent(const SweepResult& r) {
+        return std::count_if(r.weapons.begin(), r.weapons.end(), [](const SweepWeapon& w) { return w.shots == 0; });
     }
+    bool all_fired(const SweepResult& r) const { return silent(r) == 0; }
 
     // The target group in front of the group, then (while a weapon has not fired: a hardpoint whose fire cone faces
     // another way) behind it, on its left and on its right; a new target group when the last one is dead.
@@ -757,11 +758,12 @@ private:
                 if (targets_.empty()) break;
                 arrive(targets_, r);
                 if (!battle() || !mode()) return;
-                const double before = r.damage;
+                const double damage = r.damage;
+                const auto unfired = silent(r);
                 battle()->order_attack(*mode(), player_, live, targets_.front(), rng());
                 for (uint32_t n = 1; n <= lim_.attack_frames && !dealt_with(r) && !living(group_).empty() && tick(r); ++n) {}
                 if (!battle() || !mode()) return;
-                if (r.damage > before) r.plain_target = std::string(mode()->types().name(target));
+                if (r.damage > damage || silent(r) < unfired) r.plain_target = std::string(mode()->types().name(target));
                 if (dealt_with(r)) return;
             }
         }

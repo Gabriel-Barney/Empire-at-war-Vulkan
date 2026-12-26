@@ -1009,7 +1009,7 @@ here. On Forces of Corruption (2026-12-17, the same maps) no ability measurement
 
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
 [{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `shot_damage`, `interval`, `range`}],
-`abilities` [{`ability`, `used`, `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, empty: only the group's own type did), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
+`abilities` [{`ability`, `used`, `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, or that a weapon silent until then fired at; else empty), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
 order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage`,
 `least` when the data gives one. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
@@ -1020,13 +1020,14 @@ setup) takes the setup's stack as `alamo_mod_check --resolve` resolves it, its m
 `land_map` when the stack mounts it, else the first skirmish map of the kind as the corpus runner picks one: the Official
 tab first, the mod's own maps first) and, without `--out`, writes `space.sweep.json` / `land.sweep.json`
 (`space.scripts.sweep.json` with `--scripts`) to the setup's newest corpus folder (`<corpus root>/<date>/<setup>/`,
-today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps twelve types on a box map:
+today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps fifteen types on a box map:
 `SWP_Dud_Frigate` has a weapon that can never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot,
 `SWP_Spawner_Dummy`, as slow, is a `self_destruct` dummy and the sweep reads `SWP_Misread_Corvette`'s `Max_Speed` at half
 (a test-only misread, as a port that misread the tag would), so it fails `speed`; `SWP_Turbo_Corvette`'s `TURBO` (x1.5
 `SPEED` for 2 s, 3 s recharge) passes its ability measurements and `SWP_Misread_Turbo_Corvette`, whose `TURBO` the
 sweep reads with half its bonus and duration, fails `ability_effect` and `ability_duration`; `SWP_Ghost_Corvette` (not
-collidable), `SWP_Warded_Corvette` (`INVULNERABILITY`), `SWP_Assignment` (`galactic`) and `SWP_Squadron` pass (ctest `alamo_headless_sweep`, which also crashes a sweep on
+collidable) and `SWP_Choosy_Corvette` (one gun does not fire at corvettes) pass only with the plain target;
+`SWP_Warded_Corvette` (`INVULNERABILITY`), `SWP_Assignment` (`galactic`) and `SWP_Squadron` pass (ctest `alamo_headless_sweep`, which also crashes a sweep on
 purpose with `--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
 switches on, one that fires at a target class neither the mirror group nor the plain targets are, or one the target
 never comes into the arc of (the nose guns of the Executors, about 2000 units ahead of the hull's middle), fails `fired` without a fault.

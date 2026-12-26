@@ -371,6 +371,8 @@ def load_settled(path: str) -> list[dict]:
             raise ValueError(f"{where}: a port_bug entry, and only one, names its issue number")
         if e.get("match", "exact") not in ("exact", "contains"):
             raise ValueError(f'{where}: match {e["match"]} is not exact or contains')
+        if not isinstance(e.get("types", []), list):
+            raise ValueError(f"{where}: types is not a list")
     return doc.get("entries", [])
 
 

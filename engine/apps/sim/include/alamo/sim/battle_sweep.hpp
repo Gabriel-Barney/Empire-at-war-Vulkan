@@ -80,7 +80,8 @@ struct SweepResult {
     std::vector<SweepWeapon> weapons;  // every weapon the members have, in member type then weapon order
     std::vector<SweepAbility> abilities;
     double damage = 0;       // damage the group's shots dealt to enemies (after multipliers)
-    std::string plain_target;  // the last SweepLimits::plain_targets type that took some; empty: only the group's own type did
+    // The last SweepLimits::plain_targets type that took some, or that a weapon silent until then fired at; else empty.
+    std::string plain_target;
     uint32_t survivors = 0;  // members still alive after the kill step
     bool non_finite = false; // a member's position was not finite at the end of a tick
     uint64_t lua_errors = 0; // object script errors raised while the group was fielded
