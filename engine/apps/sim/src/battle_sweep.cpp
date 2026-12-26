@@ -674,17 +674,13 @@ private:
         return range > 0.0f ? std::clamp(range * 0.7f, 80.0f, 3000.0f) : fallback;
     }
 
-    // reach(), or less when a hard point of `ids` that has not fired yet has a shorter range.
-    float reach_unfired(const std::vector<ObjectId>& ids, const SweepResult& r) {
-        const tc::CombatData& data = battle()->combat().data();
-        float d = reach();
-        for (const ObjectId id : living(ids)) {
-            const tc::UnitDesc& u = data.units[battle()->combat().desc_index(id)];
-            for (const uint32_t hp : u.hardpoints) {
-                const tc::HardpointDesc& hd = data.hardpoints[hp];
-                const auto slot = weapon_index_.find({u.name, hd.name});
-                if (slot != weapon_index_.end() && r.weapons[slot->second].shots == 0) d = std::min(d, hd.fire_range * 0.7f);
-            }
+    // `d`, or less when a hard point of member `id` that has not fired yet has a shorter range.
+    float reach_unfired(float d, ObjectId id, const SweepResult& r) {
+        const tc::UnitDesc& u = battle()->combat().data().units[battle()->combat().desc_index(id)];
+        for (const uint32_t hp : u.hardpoints) {
+            const tc::HardpointDesc& hd = battle()->combat().data().hardpoints[hp];
+            const auto slot = weapon_index_.find({u.name, hd.name});
+            if (slot != weapon_index_.end() && r.weapons[slot->second].shots == 0) d = std::min(d, hd.fire_range * 0.7f);
         }
         return std::max(d, 80.0f);
     }
@@ -735,17 +731,18 @@ private:
     bool dealt_with(const SweepResult& r) const { return r.weapons.empty() || (all_fired(r) && r.damage > 0.0); }
 
     // A group of the own type took no damage, or a weapon does not fire at it (a bomb at fighters): the plain targets in
-    // turn, until every weapon fired and one took damage. They stand beside the group: a fresh one faces +x, and has to turn
-    // or aim its turret to fire, as in play. Each round fields the group anew: the fights before may have cost it members or
-    // hard points, and an ability it has on can hold its fire (locked S-foils). A group the target killed gets two more, and
-    // so does one with a hard point whose range ends short of the target: a unit stops at its longest range, so the target
-    // then stands within the shortest.
+    // turn, until every weapon fired and one took damage: on the group's left, so that it has to turn or aim its turret to
+    // fire, as in play; then on its right and ahead of it, for a gun whose arc never bears on the left. Each round fields the
+    // group anew: the fights before may have cost it members or hard points, and an ability it has on can hold its fire
+    // (locked S-foils). A unit stops at its longest range, so the later rounds put the target within the shortest range of
+    // the hard points that have not fired.
     void attack_plain(uint32_t type, bool company, SweepResult& r) {
         if (!battle() || !mode()) return;
         for (const auto& [target, target_company] : lim_.plain_targets) {
             float d = reach();
-            bool again = true;
-            for (int32_t round = 0; round < 3 && again; ++round) {
+            static constexpr float kSides[][2] = {{0.0f, 1.0f}, {0.0f, -1.0f}, {1.0f, 0.0f}};  // forward, left
+            for (size_t round = 0; round < std::size(kSides); ++round) {
+                const auto [ahead, left] = kSides[round];
                 remove(targets_);
                 targets_.clear();
                 remove(group_);
@@ -753,20 +750,19 @@ private:
                 group_.insert(group_.end(), live.begin(), live.end());
                 arrive(live, r);
                 if (live.empty() || !battle() || !mode()) return;
-                const Vec3 c = centroid(live);
-                targets_ = spawn(target, target_company, place({c.x, c.y + d, c.z}), enemy_);
+                for (size_t i = 0; round > 0 && i < live.size(); ++i) d = reach_unfired(d, live[i], r);
+                const Vec3 c = centroid(live), f = mode()->primary().facing(mode()->primary().find(live.front()));
+                const Vec3 at{c.x + (f.x * ahead - f.y * left) * d, c.y + (f.y * ahead + f.x * left) * d, c.z};
+                targets_ = spawn(target, target_company, place(at), enemy_);
                 if (targets_.empty()) break;
                 arrive(targets_, r);
                 if (!battle() || !mode()) return;
                 const double before = r.damage;
                 battle()->order_attack(*mode(), player_, live, targets_.front(), rng());
-                for (uint32_t f = 1; f <= lim_.attack_frames && !dealt_with(r) && !living(group_).empty() && tick(r); ++f) {}
+                for (uint32_t n = 1; n <= lim_.attack_frames && !dealt_with(r) && !living(group_).empty() && tick(r); ++n) {}
                 if (!battle() || !mode()) return;
                 if (r.damage > before) r.plain_target = std::string(mode()->types().name(target));
                 if (dealt_with(r)) return;
-                const float nearer = reach_unfired(live, r);
-                again = living(group_).empty() || nearer < d;
-                d = nearer;
             }
         }
     }
