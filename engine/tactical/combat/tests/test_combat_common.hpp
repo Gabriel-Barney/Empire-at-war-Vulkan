@@ -175,7 +175,7 @@ void test_inaccuracy_system();
 struct TargetWorld {
     World w;
     uint32_t attacker = 0, capital = 0, fighter = 0, hp_attacker = 0, hp_target = 0;
-    explicit TargetWorld(float low_threshold = 0.0f) {
+    explicit TargetWorld(float low_threshold = 0.0f, uint32_t players = 2) : w(players) {
         w.data.projectiles.push_back(ProjectileDesc{});
         w.data.projectiles[0].max_speed = 10.0f;
         PrioritySet ps;
@@ -216,7 +216,7 @@ struct TargetWorld {
         hp_target = push_unit(w.data, ct);
         CombatConfig cfg;
         cfg.low_health_threshold = low_threshold;
-        w.make(cfg);
+        w.make(cfg, std::vector<PlayerInfo>(players));
     }
 };
 void test_targeting_rules();
@@ -1019,6 +1019,7 @@ void test_own_weapon_target_bones();
 void test_hardpoint_aim_target_bones();
 void test_fire_at_position();
 void test_scan_range_query();
+void test_current_target_kept();
 void test_shared_team_target();
 void test_foc_data();
 void bench_modifiers();

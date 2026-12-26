@@ -1539,6 +1539,63 @@ void test_oi_hunt() {
     CHECK(w.rng.draws() == d0);  // next decision 30 frames later
     w.tick();
     CHECK(w.rng.draws() > d0 && w.count(AbilityEventKind::MoveOrder, 1) == 2);
+    CHECK(w.last(AbilityEventKind::MoveOrder, 1)->type == kHunt);  // the host orders an attack-move for it
+}
+
+// #1820: who hunts and what. The service 0x628b40 lets a fighter decide in its idle state 0x1c, in which it keeps flying.
+// The targets (0x2a9ff0, mode 1) are hostile objects with a locomotor.
+void test_oi_hunt_idle_and_targets() {
+    const auto orders = [](bool idling, bool hostile_ship, SimRng* before = nullptr) {
+        OiWorld w;
+        AbilityObjectDesc ha;
+        ha.unit_abilities = {rec(kHunt, 0.0f, 0.0f)};
+        const uint32_t hu = push(w.cd, w.ad, oi_unit("H", 100.0f), ha);
+        const uint32_t td = push(w.cd, w.ad, oi_unit("T", 100.0f), AbilityObjectDesc{});
+        UnitDesc station = oi_unit("S", 100.0f);
+        station.has_locomotor = false;
+        const uint32_t sd = push(w.cd, w.ad, station, AbilityObjectDesc{});
+        w.make();
+        AbilityHost h;
+        h.map_rect = [](Vec3& lo, Vec3& hi) {
+            lo = {-1000.0f, -1000.0f, 0.0f};
+            hi = {1000.0f, 1000.0f, 0.0f};
+            return true;
+        };
+        h.moving = [](ObjectId) { return true; };
+        h.idling = [idling](ObjectId) { return idling; };
+        w.ab->set_host(std::move(h));
+        w.add(1, hu, 0, {0, 0, 0});
+        w.add(2, td, 0, {900, 900, 0});    // friendly
+        w.add(3, sd, 1, {-900, -900, 0});  // hostile, no locomotor
+        if (hostile_ship) w.add(4, td, 1, {-200, 600, 0});
+        const ObjectId one[] = {1};
+        CHECK(w.ab->set_unit_ability_mode(one, kHunt, true, w.frame) == 1);
+        if (before) *before = w.rng;
+        std::vector<Vec3> out;
+        for (int i = 0; i < 300; ++i) {
+            const size_t n = w.log.size();
+            w.tick();
+            for (size_t k = n; k < w.log.size(); ++k)
+                if (w.log[k].kind == AbilityEventKind::MoveOrder) out.push_back(w.log[k].point);
+        }
+        return out;
+    };
+    CHECK(orders(false, true).empty());
+    const std::vector<Vec3> hunts = orders(true, true);
+    CHECK(hunts.size() == 10);
+    for (const Vec3& p : hunts) CHECK(p.x >= -170.0f && p.x <= 200.0f && p.y >= 630.0f && p.y <= 1000.0f);  // + the 30..400 jitter
+    // nothing to hunt: a random point 500..1000 away, not the friend or the station
+    SimRng pred;
+    const std::vector<Vec3> none = orders(true, false, &pred);
+    if (pred.range_float(0.0f, 1.0f) > 0.5f)
+        for (int i = 0; i < 2 * 99; ++i) pred.range_float(-1000.0f, 1000.0f);
+    const float x = pred.range_float(-1000.0f, 1000.0f), y = pred.range_float(-1000.0f, 1000.0f);
+    const float d = std::sqrt(x * x + y * y);
+    const float k = d >= 500.0f && d <= 1000.0f ? d : pred.range_float(500.0f, 1000.0f);
+    const float jx = pred.range_float(30.0f, 400.0f), jy = pred.range_float(30.0f, 400.0f);
+    CHECK(none.size() == 10);
+    CHECK(!none.empty() && std::fabs(none[0].x - (std::clamp(x / d * k, -1000.0f, 1000.0f) + jx)) < 0.01f &&
+          std::fabs(none[0].y - (std::clamp(y / d * k, -1000.0f, 1000.0f) + jy)) < 0.01f);
 }
 }  // namespace bo3split
 

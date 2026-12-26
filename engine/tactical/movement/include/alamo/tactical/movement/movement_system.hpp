@@ -566,6 +566,7 @@ private:
     void fform_waypoint(const MoveOrder& order, std::vector<uint32_t>& idx);  // removes the appended fighters from idx
     // `serial` != 0 - the order composes at the next update, which sets the first check (frame + FPS + r)
     void fform_order(const MoveOrder& order, const std::vector<uint32_t>& idx, uint32_t frame, uint32_t serial);
+    void fform_replace(ObjectId key, const FighterBlock& b, uint8_t state, uint32_t next);
     F3 fform_centre(const std::vector<ObjectId>& members);  // L (G 3 / I 9)
     bool fobject_moving(ObjectId id);                       // "G moving" (a current path, not complete)
     FighterCell fobject_cell(ObjectId id);                  // the object's dogfight cell (pack +0x1c4 / +0x1c8)
