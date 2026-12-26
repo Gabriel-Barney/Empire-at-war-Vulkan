@@ -439,6 +439,10 @@ private:
     void roll_360(float droll);
     void zoom_360(float notches);
     void bound_delta_360(Vec3 look, float aspect, float& dx, float& dy) const;
+    // The camera distance along `arm` that keeps the eye clear of the ground: the land spring arm. #2171: an overview and
+    // the way back from it keep the full distance over hills; needs_lift when the eye itself is not clear.
+    float clear_distance_360(Vec3 look, Vec3 arm, float distance, bool& needs_lift) const;
+    bool over_hills_360() const { return ov_level_ > 0 || overview_jump_; }
     float pitch_deg_360() const;
     float yaw_deg_360() const;
     float roll_deg_360() const;
@@ -491,11 +495,18 @@ private:
     Vec3 grab_anchor_{};
     // Wheel pointer-anchored zoom-in state
     bool zoom_anchor_active_ = false;
-    Vec3 zoom_anchor_world_{};
-    int32_t zoom_anchor_px_x_ = 0, zoom_anchor_px_y_ = 0;
-    uint32_t zoom_anchor_w_ = 1, zoom_anchor_h_ = 1;
+    struct ZoomAnchor {
+        Vec3 world{};
+        int32_t px_x = 0, px_y = 0;
+        uint32_t w = 1, h = 1;
+    } zoom_anchor_;
     // Easing states (Level Horizon, End, Home)
     bool orient_easing_ = false;
+    // #2171: where the player looked before the margin to the map edge pushed the look-at; empty while nothing is pushed.
+    // The push ends as the camera comes closer, and the ground height is taken here, so a push off a platform moves
+    // nothing up or down.
+    std::optional<Vec3> margin_from_;
+    bool overview_jump_ = false;  // set_overview() until the distance arrives: the level is the chosen one
     CameraQuat orient_from_{};
     CameraQuat orient_to_{};
     Smoothed orient_t_{};
