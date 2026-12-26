@@ -1812,6 +1812,40 @@ void test_s78n_can_hit() {
         CHECK(w.sys->can_hit(1, 99) == CanHit::NoTarget && w.sys->can_hit(99, 2) == CanHit::NoTarget);
     }
 }
+
+// #1837: the min range to an ordered hard point is measured to it, but a team target is retested against the member
+// nearest the attacker, at that member's own position.
+void test_min_range_hardpoint_of_team_member() {
+    for (const bool team : {false, true}) {
+        World w;
+        HardpointDesc hp;
+        hp.attach_offset = {10, 0, 0};
+        w.data.hardpoints.push_back(hp);
+        UnitDesc a;
+        a.tactical_health = 100.0f;
+        a.max_attack_distance = 300.0f;
+        a.min_attack_distance = 30.0f;
+        const uint32_t ad = push_unit(w.data, a);
+        UnitDesc t;
+        t.tactical_health = 100.0f;
+        t.hardpoints = {0};
+        const uint32_t td = push_unit(w.data, t);
+        CombatConfig cfg;
+        cfg.mode = GameMode::Space;
+        w.make(cfg);
+        w.add(1, ad, 0, Vec3{0, 0, 0});
+        for (const ObjectId id : {2, 3}) {
+            UnitSpawn s;
+            s.id = id;
+            s.desc = td;
+            s.owner = 1;
+            s.position = Vec3{id == 2 ? 20.0f : 100.0f, 0, 0};
+            s.team = team ? 7 : 0;
+            CHECK(w.sys->add_unit(s, w.frame, w.rng));
+        }
+        CHECK(w.sys->can_hit_from(1, Vec3{0, 0, 0}, 3, nullptr, 0) == (team ? CanHit::InsideMinRange : CanHit::Yes));
+    }
+}
 }  // namespace bo3split
 
 namespace bo3split {

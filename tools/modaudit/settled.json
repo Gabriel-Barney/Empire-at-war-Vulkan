@@ -325,19 +325,6 @@
   {
    "family": "sweep",
    "kind": "lua",
-   "subject": "ModContentLoader.lua:153: bad argument ## to `lower' (string expected, got nil)",
-   "match": "contains",
-   "verdict": "port_bug",
-   "issue": 1855,
-   "evidence": "Object scripts run their top level before the session GlobalValue table is attached, so GlobalValue.Get(\"MOD_ID\") is nil (object_scripts.cpp ObjectScriptHost::load)",
-   "date": "2026-12-17",
-   "setups": [
-    "1125571106"
-   ]
-  },
-  {
-   "family": "sweep",
-   "kind": "lua",
    "subject": "Vermel_Ascian",
    "verdict": "mod_side",
    "evidence": "#2014: the ceasefire script (Ability_Ceasefire.lua:21) asks for Find_Player(\"Independent_Forces\"), and a two-player battle has none. Retail returns nil without an error (0x1406a4820, 0x294d30), Find_All_Objects_Of_Type(nil) then logs \"unknown filter parameter 1\" and returns nil (0x540b20), and ipairs(nil) fails at line 67, as in the port. In a campaign battle that has the player the script gets it.",

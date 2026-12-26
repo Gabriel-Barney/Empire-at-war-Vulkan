@@ -2247,7 +2247,7 @@ static std::unique_ptr<OsWorld> make_os_world() {
     remove_all_long(w->root, ec);
     write_file(w->root / "Data/XML/GameObjectFiles.xml", "<GameObjectFiles><File>Os.xml</File></GameObjectFiles>\n");
     std::string xml = "<Os>\n";
-    for (const char* n : {"Os_Attach", "Os_Gate", "Os_NoRate", "Os_Exit", "Os_ExitDefs", "Os_BindErr", "Os_ThreadErr", "Os_Death",
+    for (const char* n : {"Os_Attach", "Os_TopRead", "Os_Gate", "Os_NoRate", "Os_Exit", "Os_ExitDefs", "Os_BindErr", "Os_ThreadErr", "Os_Death",
                           "Os_Prox", "Os_Spawner", "Os_Missing", "Os_Pool", "Os_Pool3", "Os_Pool0", "Os_Save"})
         xml += std::string(" <GroundInfantry Name=\"") + n + "\"><Tactical_Health>10</Tactical_Health><Lua_Script>" + n +
                (std::string(n) == "Os_Gate" ? ".lua" : "") + "</Lua_Script></GroundInfantry>\n";
@@ -2266,6 +2266,14 @@ static std::unique_ptr<OsWorld> make_os_world() {
            "function Base_Definitions() ServiceRate = 0 GlobalValue.Set('BD', TopSaw .. '/' .. tostring(Object)) end\n"
            "function main() GlobalValue.Set('Main', Object.Get_Type().Get_Name() .. '/' .. Object.Get_Object_ID()) "
            "while true do coroutine.yield(true) end end\n");
+    // #1855: a file that reads GlobalValue at its top level (0x242570 registers it before 0x245e30 runs the file).
+    script(r, "Os_TopRead",
+           "ScriptPoolCount = 0\n"
+           "GlobalValue.Set('TopRuns', (GlobalValue.Get('TopRuns') or 0) + 1)\n"
+           "Seen = GlobalValue.Get('TopKey')\n"
+           "function Base_Definitions() ServiceRate = 0 end\n"
+           "function main() while true do GlobalValue.Set('TopSeen' .. Object.Get_Object_ID(), tostring(Seen)) "
+           "coroutine.yield(true) end end\n");
     script(r, "Os_Gate",
            "function Base_Definitions() ServiceRate = 1 end\n"
            "function main() while true do GlobalValue.Set('Gate', (GlobalValue.Get('Gate') or '') .. string.format('%d', GetCurrentTime.Frame() * 30 + 0.5) .. ';') "
@@ -2315,7 +2323,7 @@ static std::unique_ptr<OsWorld> make_os_world() {
            "end\n");
     // q6 t19 pool (§1.4, §2.3): no ScriptPoolCount (pool of 1, grows), 3 (preloaded), 0 (no pool), 4 (the type instance's).
     // TopRuns counts this VM's top-level runs; Kept (a number) survives Flush_G; Flush_G / Base_Definitions count in
-    // GlobalValue (absent at the top level: the engine globals are attached after it, §1.3).
+    // GlobalValue.
     const std::string pool_body =
         "TopRuns = (TopRuns or 0) + 1\n"
         "Kept = 0\n"
@@ -2837,10 +2845,57 @@ static void test_presentation_save() {
     remove_all_long(root, ec);
 }
 
+// #1855: the value of the time the file ran, for a fresh object, for one held over a save (its file does not run again)
+// and for one created after the load (the restored value).
+static void test_top_level_global_value(const OsWorld& w) {
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    auto make = [&] {
+        auto h = std::make_unique<SimHost>(w.types, js, os_config(true));
+        h->set_object_script_files(w.files.get());
+        h->start_game(ModeKind::Galactic);
+        return h;
+    };
+    auto create = [&w](SimHost& h) {
+        objects::SpawnParams sp;
+        sp.type = static_cast<objects::TypeIndex>(w.db.find("Os_TopRead"));
+        sp.owner = 0;
+        sp.facing = {1.0f, 0.0f, 0.0f};
+        return h.modes().at(0).primary().create(sp);
+    };
+    auto set_key = [](SimHost& h, const char* text) {
+        lua::AiGlobalValue v;
+        v.kind = lua::AiGlobalValue::String;
+        v.text = text;
+        h.global_values()->set("TopKey", v);
+    };
+    auto seen = [](SimHost& h, ObjectHandle o) {
+        return gv_text(h, ("TopSeen" + std::to_string(h.modes().at(0).primary().id(o))).c_str());
+    };
+    auto a = make();
+    set_key(*a, "first");
+    const ObjectHandle held = create(*a);
+    a->run_fast(3);
+    CHECK(seen(*a, held) == "first" && gv_num(*a, "TopRuns") == 1.0);
+    set_key(*a, "second");
+    SaveFile save;
+    std::string why;
+    CHECK(a->save(save, &why));
+
+    auto b = make();
+    CHECK(b->load(save, &why));
+    b->run_fast(3);
+    CHECK(seen(*b, held) == "first" && gv_num(*b, "TopRuns") == 1.0);
+    const ObjectHandle later = create(*b);
+    b->run_fast(3);
+    CHECK(seen(*b, later) == "second" && gv_num(*b, "TopRuns") == 2.0);
+    CHECK(b->object_scripts()->stats().load_failures == 0);
+}
+
 static void test_object_scripts() {
     test_presentation_save();
     const auto w = make_os_world();
     test_attach_and_gate(*w);
+    test_top_level_global_value(*w);
     test_release(*w);
     test_proximity_and_spawner(*w);
     test_pool(*w);

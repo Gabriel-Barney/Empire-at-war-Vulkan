@@ -52,6 +52,7 @@ int main(int argc, char** argv) {
     test_land_obstacle_and_weapon_index();
     test_s78n_min_range_slot46();  // s78n t02
     test_s78n_can_hit();  // s78n t20 stage A
+    test_min_range_hardpoint_of_team_member();
     test_fog_filter();
     test_attack_move_object();
     test_hardpoint_fire_routing();
