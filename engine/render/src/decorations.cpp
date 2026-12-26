@@ -577,7 +577,7 @@ uint32_t RendererCore::ff_geometry_draws(rhi::Frame& frame, VkCommandBuffer cmd,
             if (pipeline_binds) ++*pipeline_binds;
         }
         if (&d.pass->dynamic != dyn_bound) {
-            cmd_set_dynamic_state(fn, cmd, d.pass->dynamic, rhi::from_vk(ds_format_));
+            cmd_set_dynamic_state(*ctx_, cmd, d.pass->dynamic, rhi::from_vk(ds_format_));
             dyn_bound = &d.pass->dynamic;
         }
         fn.vkCmdBindVertexBuffers(cmd, 0, 1, &d.vb, &d.vb_offset);

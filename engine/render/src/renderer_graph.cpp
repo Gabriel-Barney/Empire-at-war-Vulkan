@@ -273,7 +273,7 @@ uint32_t RendererCore::translated_textures(const PostSpec& s, const GeoState& g,
 void RendererCore::bind_geometry_state(VkCommandBuffer cmd, const PostSpec& s, const GeoState& g, VkBuffer vb, VkBuffer ib) {
     const rhi::DeviceFns& fn = ctx_->vkd();
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.pipe);
-    cmd_set_dynamic_state(fn, cmd, s.pass->dynamic, rhi::from_vk(ds_format_));
+    cmd_set_dynamic_state(*ctx_, cmd, s.pass->dynamic, rhi::from_vk(ds_format_));
     const VkBuffer vbs[2] = {vb, zero_vb_.handle};
     const VkDeviceSize offs[2] = {0, 0};
     fn.vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
@@ -372,7 +372,7 @@ bool RendererCore::post_translated(rhi::Frame& frame, VkCommandBuffer cmd, const
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.pipe);
     const VkDescriptorSet xs[2] = {s0, s1};
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 2, xs, 0, nullptr);
-    cmd_set_dynamic_state(fn, cmd, s.pass->dynamic, rhi::from_vk(ds_format_));
+    cmd_set_dynamic_state(*ctx_, cmd, s.pass->dynamic, rhi::from_vk(ds_format_));
     VkBuffer vb0 = s.prim ? prim_vb_.handle : quad_vb_.handle;
     VkDeviceSize off0 = s.prim ? static_cast<VkDeviceSize>(frame.slot() % 4) * 2 * 6 * 24 : 0;
     if (geometry) {
@@ -479,7 +479,7 @@ bool RendererCore::post_darken(rhi::Frame& frame, VkCommandBuffer cmd, const mat
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
     const VkDescriptorSet sets[2] = {s0, bindless_};
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
-    cmd_set_dynamic_state(fn, cmd, pass->dynamic, rhi::from_vk(ds_format_));
+    cmd_set_dynamic_state(*ctx_, cmd, pass->dynamic, rhi::from_vk(ds_format_));
     const VkDeviceSize off = static_cast<VkDeviceSize>(block) * 6 * 24;
     fn.vkCmdBindVertexBuffers(cmd, 0, 1, &prim_vb_.handle, &off);
     materials::PushConstants pc = pass->push;
