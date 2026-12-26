@@ -1,7 +1,6 @@
 #include "alamo/game/live_session_host.hpp"
 
 #include <algorithm>
-#include <deque>
 #include <mutex>
 #include <utility>
 
@@ -447,11 +446,9 @@ struct LiveSessionHost::State {
     std::string autosave_path;
     std::string autosave_error;
     bool loaded_different_data = false;
-    size_t last_conflict_log_size = 0;
     std::optional<LiveBattleEnterSnapshot> battle_enter;
     std::optional<LiveBattleEnterSnapshot> pending_battle_enter;
     std::optional<LiveBattleEndSnapshot> battle_end;
-    std::deque<LiveAutoResolveSnapshot> auto_resolves;
     std::optional<LiveCampaignEndSnapshot> campaign_end;
     LiveStoryState story_state;
     LiveStoryBatch pending_story;
@@ -459,7 +456,6 @@ struct LiveSessionHost::State {
     std::optional<std::vector<uint8_t>> loaded_presentation;
     std::shared_ptr<OwnerStoryCursors> active_story_cursors;
     std::optional<LoadedSessionSnapshot> staged_replace_snapshot;
-    size_t staged_replace_log_size = 0;
     std::shared_ptr<const render::GalacticPanelSnapshot> staged_replace_panels;
     std::optional<LiveBattleEnterSnapshot> staged_replace_enter;
     LiveStoryState staged_replace_story_state;
@@ -495,13 +491,11 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
                                                 uint64_t prev_mode, const LiveSessionConfig& cfg,
                                                 OwnerStoryCursors& cursors, std::string& err) {
     int32_t local_player = 0;
-    size_t seen_log = 0;
     bool have_campaign_end = false;
     {
         std::lock_guard<std::mutex> lk(state_->mu);
         if (state_->session_generation != my_gen) return true;
         local_player = state_->local_player;
-        seen_log = state_->last_conflict_log_size;
         have_campaign_end = state_->campaign_end.has_value();
     }
 
@@ -571,7 +565,6 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
             state_->in_battle = false;
             state_->battle_enter.reset();
             state_->pending_battle_enter.reset();
-            if (cb) state_->last_conflict_log_size = cb->conflicts().log().size();
         }
         const bool hold_owner = !(session.spec().kind == SessionKind::Campaign && skipped);
         record_battle_end_on_owner(session, my_gen, prev_mode, hold_owner);
@@ -591,19 +584,8 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
         return true;
     }
 
-    // 4. Campaign galactic steady-state: update mode_instance, auto-resolve results, and campaign end / LOAD_CAMPAIGN.
+    // 4. Campaign galactic steady-state: update mode_instance and campaign end / LOAD_CAMPAIGN.
     if (session.spec().kind == SessionKind::Campaign && !now_in_battle) {
-        std::vector<LiveAutoResolveSnapshot> new_auto;
-        size_t updated_log_size = seen_log;
-        if (const sim::CampaignBattles* cb = session.battles()) {
-            const auto& log = cb->conflicts().log();
-            updated_log_size = log.size();
-            for (size_t i = seen_log; i < log.size(); ++i) {
-                if (log[i].how == 1) {
-                    new_auto.push_back(LiveAutoResolveSnapshot{true, session.host().frame(), now_mode, log[i]});
-                }
-            }
-        }
         std::optional<LiveCampaignEndSnapshot> camp_end;
         if (!have_campaign_end) {
             camp_end = check_campaign_end_on_owner(session, local_player, now_mode);
@@ -612,10 +594,6 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
         if (state_->session_generation != my_gen) return true;
         state_->mode_instance = now_mode;
         state_->in_battle = false;
-        state_->last_conflict_log_size = updated_log_size;
-        for (auto& ar : new_auto) {
-            if (state_->auto_resolves.size() < 64) state_->auto_resolves.push_back(std::move(ar));
-        }
         if (camp_end && !state_->campaign_end.has_value()) {
             state_->campaign_end = std::move(camp_end);
         }
@@ -701,7 +679,6 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
         capture_story_delta_on_owner(session, cfg_copy.story_text, initial_loaded_pres.has_value(), *cursors,
                                      initial_story_state, initial_story_batch, initial_holocron, initial_holo_valid);
 
-        const size_t initial_log_size = session.battles() ? session.battles()->conflicts().log().size() : 0;
         if (staged_snap) *staged_snap = ready_snap;
         if (staged_snap != nullptr) {
             std::lock_guard<std::mutex> lk(st->mu);
@@ -714,7 +691,6 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
             st->autosave_path = as_path;
             st->autosave_error = as_err;
             st->loaded_different_data = ready_snap.loaded_with_different_data;
-            st->last_conflict_log_size = initial_log_size;
             st->latest_galactic_panels = initial_panels;
             st->story_state = initial_story_state;
             st->pending_story = std::move(initial_story_batch);
@@ -726,11 +702,10 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
                 st->pending_battle_enter = initial_enter;
             }
         } else {
-            // Replacement save candidate succeeded on_battle_ready: stash initial panels/log_size/enter/story only when
+            // Replacement save candidate succeeded on_battle_ready: stash initial panels/enter/story only when
             // committed by replace_from_save(); never overwrite active outgoing session state before promotion!
             std::lock_guard<std::mutex> lk(st->mu);
             st->staged_replace_snapshot = ready_snap;
-            st->staged_replace_log_size = initial_log_size;
             st->staged_replace_panels = initial_panels;
             st->staged_replace_enter = initial_enter;
             st->staged_replace_story_state = initial_story_state;
@@ -842,11 +817,9 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
         state_->autosave_path.clear();
         state_->autosave_error.clear();
         state_->loaded_different_data = false;
-        state_->last_conflict_log_size = 0;
         state_->battle_enter.reset();
         state_->pending_battle_enter.reset();
         state_->battle_end.reset();
-        state_->auto_resolves.clear();
         state_->campaign_end.reset();
         state_->story_state = LiveStoryState{};
         state_->pending_story = LiveStoryBatch{};
@@ -1092,14 +1065,6 @@ bool LiveSessionHost::resume_after_battle_enter() {
     return true;
 }
 
-std::optional<LiveAutoResolveSnapshot> LiveSessionHost::take_auto_resolve() {
-    std::lock_guard<std::mutex> lk(state_->mu);
-    if (state_->auto_resolves.empty()) return std::nullopt;
-    LiveAutoResolveSnapshot out = std::move(state_->auto_resolves.front());
-    state_->auto_resolves.pop_front();
-    return out;
-}
-
 std::optional<LiveCampaignEndSnapshot> LiveSessionHost::campaign_end() const {
     std::lock_guard<std::mutex> lk(state_->mu);
     return state_->campaign_end;
@@ -1257,9 +1222,7 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
         state_->autosave_error.clear();
         state_->loaded_different_data = out_snap.loaded_with_different_data;
         // #2041: the candidate's on_battle_ready staged these; promote them with the rest (a save taken in a battle
-        // comes back through battle_enter, the conflict log resumes past the restored entries).
-        state_->last_conflict_log_size = state_->staged_replace_log_size;
-        state_->staged_replace_log_size = 0;
+        // comes back through battle_enter).
         state_->latest_galactic_panels = std::move(state_->staged_replace_panels);
         state_->staged_replace_panels.reset();
         state_->battle_enter = state_->staged_replace_enter;
@@ -1273,7 +1236,6 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
         state_->staged_replace_loaded_presentation.reset();
         state_->active_story_cursors = std::move(state_->staged_replace_story_cursors);
         state_->battle_end.reset();
-        state_->auto_resolves.clear();
         state_->campaign_end.reset();
         state_->step_pub.reset();
         state_->step_seq = 0;

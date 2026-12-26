@@ -301,6 +301,7 @@ game::AdmissionAck App::drain_and_reconcile_admission(game::RequestId track) {
     for (const game::AdmissionAck& ack : replies) {
         session_ui_.panels.on_rename_ack(ack);
         if (!session_) session_ui_.live_story.pending.on_ack(ack);  // #2061: a refused pause / fast mode stops showing
+        session_ui_.transition.on_ack(ack);
         if (plt && !session_) {
             if (ack.scheduled()) plt->record_request_scheduled(ack.id, ack.effect_tick);
             else if (ack.refused()) plt->record_request_refused(ack.id);
