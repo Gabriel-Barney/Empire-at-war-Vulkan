@@ -247,7 +247,7 @@ struct StoryUiNotification {
     std::string name;         // explicit name (GUI element, speech, movie, tech, type / planet name)
     // L1/S4 wave 1 (tactical): raised on the battle screen. SelectUnit (object = an ObjectId in the BATTLE's store),
     // ClickGui (tactical HUD component) and SpeechDone go to the attached tactical plot set as TacticalStoryEvent
-    // SelectUnit / ClickGui / SpeechDone (notify_tactical), for every plot of the set (0x32e5f0 [H]).
+    // SelectUnit / ClickGui / SpeechDone (notify_tactical) of the battle's local player, or -1, for every plot (0x32e5f0 [H]).
     // SelectUnit / ClickGui never reach the galactic plot sets (dropped without a tactical plot set); SpeechDone and the
     // other kinds also go the galactic way [inferred: a galactic plot's speech can end after the tactical push].
     bool tactical = false;

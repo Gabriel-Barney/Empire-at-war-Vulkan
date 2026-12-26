@@ -132,7 +132,8 @@ void StorySession::notify_ui(const StoryUiNotification& n) {
         else if (n.kind == StoryUiEvent::ClickGui) k = TacticalStoryEvent::ClickGui;
         else if (n.kind == StoryUiEvent::SpeechDone) k = TacticalStoryEvent::SpeechDone;
         else if (n.kind == StoryUiEvent::Generic) k = TacticalStoryEvent::Generic;  // the battle plot set hears it too
-        const bool attached = tactical_ && tactical_->set;
+        // the local player's own actions, heard by every plot of the set (0x32e5f0 [H])
+        const bool attached = tactical_ && tactical_->set && (n.player < 0 || n.player == tactical_player());
         if (attached && k != TacticalStoryEvent::Count) {
             TacticalStoryNotification tn;
             tn.kind = k;
