@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <initializer_list>
 #include <iterator>
 #include <map>
@@ -30,6 +31,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "alamo/core/ascii.hpp"
@@ -550,6 +552,27 @@ bool live_run(const game::GameData& data, const game::SessionSpec& spec, command
     for (int i = 0; i < 3; ++i) s.tick();
     t += 6;
     CHECK(s.host().selection(static_cast<uint8_t>(s.local_player())).size() == mine.size());
+    // #2155: an order given while the owner thread is in a long tick, with feedback that will change the selection still
+    // waiting. It is admitted and acts on the selection of its turn, as a direct submit does.
+    {
+        const uint64_t mode = s.active_mode_instance();
+        game::CommandAdmissionQueue q;
+        std::promise<void> tick_ends;
+        std::thread owner([&] {
+            tick_ends.get_future().wait();
+            (void)q.drain_on_owner(s, 1, mode);
+        });
+        CHECK(q.enqueue_gameplay_feedback(1, mode, commands::ev::select({mine[0]})).accepted());
+        CHECK(q.enqueue_command(1, mode, commands::ev::control_group(4, true)).accepted());
+        tick_ends.set_value();
+        owner.join();
+        for (int i = 0; i < 3; ++i) s.tick();
+        CHECK(s.host().control_group(static_cast<uint8_t>(s.local_player()), 4) ==
+              std::vector<objects::ObjectId>{static_cast<objects::ObjectId>(mine[0])});
+        CHECK(s.submit(commands::ev::select(mine)).ok());
+        for (int i = 0; i < 3; ++i) s.tick();
+        t += 6;
+    }
     // MoveToPositionFacing (id 47: point + facing in degrees, explicit units) through the order hook.
     {
         commands::EventData mf(commands::EventType::MoveToPositionFacing);
