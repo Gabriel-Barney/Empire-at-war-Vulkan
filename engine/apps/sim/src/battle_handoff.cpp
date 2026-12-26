@@ -121,7 +121,25 @@ void BattleStartInputs::bind_galaxy(TacticalBattle& battle) {
     battle.set_fog_globals(fog.active, fog.render);  // fog: the original's global flag survives battles
 }
 
-// BT §3.1 / §4.5. Tactical deaths come first, then the galaxy resolver reports any additional losses.
+std::vector<BattleHostState::RemovalRecord> battle_losses(const TacticalBattle& battle, const GalacticMode* galaxy) {
+    if (!galaxy) return battle.unit_losses();
+    std::vector<BattleHostState::RemovalRecord> out;
+    const galactic::BattleResult& result = battle.result();
+    const objects::ObjectStore& store = galaxy->sim()->store();
+    const auto add = [&](objects::ObjectHandle h) {
+        if (!store.alive(h)) return;
+        const uint32_t type = store.type(h);
+        out.push_back({store.owner(h), type, type, false});
+    };
+    // 0x2bff60 takes the ground buildings of a planet that falls away without a death signal (0x4b7350), so they are no loss.
+    const bool planet_fell = !battle.is_space() && result.winner == battle.request().info.attacker;
+    for (const objects::ObjectHandle h : result.destroyed)
+        if (!planet_fell || !galaxy->sim()->is_live_ground_structure(h)) add(h);
+    if (result.starbase_destroyed) add(galaxy->sim()->planets()[battle.request().info.planet].starbase);
+    return out;
+}
+
+// BT §3.1 / §4.5. The battle's losses come first, then the galaxy resolver reports any additional ones.
 void BattleWriteback::apply(BattleOutcome outcome, const BattleEndActions& actions) {
     losses = std::move(outcome.losses);
     if (outcome.automatic) {

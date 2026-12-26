@@ -48,6 +48,31 @@ tactical-built type (first matching category and the land total) and takes no pa
   so a deferred weakest combatant then dies. The space starbase downgrade 0x3f88b0 is space only.
 - The pick's hero test 0x38fa20 is recursive over the object's contents [M for a planet: its surface units].
 
+## Who fights in space (#1492, #2151)
+
+- From the galactic map (0x2b92e0) the unit lists come from 0x2ad100: the planet's orbit list (D +0xc0), so fleets only.
+  Add_Object 0x608080 makes the planet one combatant, its primary starbase, and in space never walks the orbital
+  structures (D +0x170) [H].
+- From inside a battle (0x609270, tactical flag +0x3e) the combatants are the battle's own objects, where shipyards and
+  secondary stations stand on the map [M]; matched against a retail battle at Eiattu 6 (#1492).
+- On either path a losing side's primary base clears the whole orbital list as it dies (0x60a140 -> 0x3f7440 ->
+  0x4b7450) [H], so retail lists a shipyard as destroyed that never fought. A winner's base that is lowered or removed
+  (0x3fe750) leaves the list alone, and gets no loss record (#2156). Inside a battle the station is an ordinary unit
+  there (no planet interface), so it does get one.
+- Port: `auto_setup` adds orbital structures only with `from_tactical`; `auto_finish` clears and records them.
+- A transport of an orbiting fleet is a combatant. It fights as the company it carries (0x60c710 -> 0x4f3bb0), or as
+  the Unique_Space_Unit (type +0x1b50) of the company's first member that has one. That type's P goes into its own row
+  and the space total, and it fires its one shot. A shot without a target comes off the land total when a ground company
+  fires it (Company_Units, 0x60ad90), so it costs nothing in space; any other type pays from the space total. When the transport's own P is higher the transport stands in, and a
+  type with TRANSPORT (behaviour 5) adds neither P nor shot (0x60b0d0, 0x60d2a0) [H].
+- The survival roll never charges a transport and counts it as a survivor (0x60a140), so a winner that has one does not
+  keep its weakest ship; 0x60aac0 decides the loser's transports [H].
+- Port: `make_ar_cargo`, `AutoResolveInput::Cargo`. [port] Companies fire after their side's ships, and
+  take no pick from the survival roll, so the random draws differ from retail's. Their Unit_Strength bonuses are left
+  out; no shipped data sets any.
+- Check: ctest `parity_autoresolve_tr`, two retail battles of one Thrawn's Revenge fleet at Bakura. After the fire the
+  port has 18,268 against 18,109, a margin of 0.9 percent; without the two companies it has 17,731 and loses.
+
 ## A type with members [H / M]
 
 - A galactic company or squadron is one combatant: Add_Object 0x608080 recurses only into fleets and planets [H].
@@ -68,5 +93,4 @@ tactical-built type (first matching category and the land total) and takes no pa
   defender's structures when the planet dies. Conflict save v6 carries the planet flag. [port] the planet fights for the
   defender even when another player owns it; it holds no hero; each structure counts as a defender loss in the log (the
   retail result screens list them). Tiers in the code comments.
-- [port] Not modelled: the space TRANSPORT shot skip (the port has no transport objects; tier 1: no combatant it would
-  apply to exists).
+- Conflict save v8 carries the stand-ins of the carried companies (#2151).
