@@ -916,7 +916,7 @@ std::vector<objects::ObjectHandle> script_objects(const objects::ObjectStore& st
     std::vector<objects::ObjectHandle> out;
     out.reserve(st.all_objects().size());
     for (const objects::ObjectHandle h : st.all_objects())
-        if ((st.flags(h) & objects::kFlagMapDecoration) == 0) out.push_back(h);
+        if (script_visible(st, h)) out.push_back(h);
     return out;
 }
 
