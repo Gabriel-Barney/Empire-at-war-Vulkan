@@ -1013,9 +1013,11 @@ void GalacticCameraController::update(const InputState& in, const Bindings& keys
                keys.matches_key(in, Action::GalacticMapZoomOut, wk);
     };
     const bool wheel_up_claimed = wheel_claimed(vk::kWheelUp);
-    const bool wheel_down_claimed = wheel_claimed(vk::kWheelDown);
-    const bool gzoom_in = !dragging_ && keys.pressed(in, Action::GalacticMapZoomIn);
-    const bool gzoom_out = !dragging_ && keys.pressed(in, Action::GalacticMapZoomOut);
+    // #2158: in a planet's close-up the plain wheel down leaves it, whatever it is bound to.
+    const bool wheel_leaves = zoomed_ && in.wheel() < 0.0f && !in.shift() && !in.ctrl() && !in.alt();
+    const bool wheel_down_claimed = !wheel_leaves && wheel_claimed(vk::kWheelDown);
+    const bool gzoom_in = !dragging_ && !wheel_leaves && keys.pressed(in, Action::GalacticMapZoomIn);
+    const bool gzoom_out = !dragging_ && !wheel_leaves && keys.pressed(in, Action::GalacticMapZoomOut);
     if (gzoom_in != gzoom_out) {
         const bool from_wheel = (in.wheel() > 0.0f && wheel_up_claimed) || (in.wheel() < 0.0f && wheel_down_claimed);
         const float steps = from_wheel ? std::max(1.0f, std::fabs(in.wheel())) : 1.0f;

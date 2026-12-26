@@ -604,6 +604,19 @@ void test_camera() {
             frame(r, in, keys, s.f, 0.0f);
         }
         CHECK(near(r.fov_deg(), kGalacticFovMaxDeg, 1e-4f));
+        // #2158: in a planet's close-up the default wheel down leaves it and keeps the FOV, back on the galaxy it widens again.
+        r.set_fov_deg(30.0f);
+        r.zoom_to_planet({10.0f, 20.0f, 0.0f}, 5.0f);
+        r.step(100.0f);
+        CHECK(r.zoom_state() == 3);
+        s.wheel(-1.0f);
+        frame(r, in, keys, s.f, 0.0f);
+        CHECK(!r.zoomed() && near(r.fov_deg(), 30.0f, 1e-4f));
+        r.step(100.0f);
+        CHECK(r.zoom_state() == 0);
+        s.wheel(-1.0f);
+        frame(r, in, keys, s.f, 0.0f);
+        CHECK(near(r.fov_deg(), 30.0f + kGalacticFovStepDeg, 1e-4f));
         // Rebind to PageUp / PageDown: wheel no longer changes FOV, new keys do.
         keys.bind(Action::GalacticMapZoomIn, 0, {vk::kPageUp, kModNone});
         keys.bind(Action::GalacticMapZoomOut, 0, {vk::kPageDown, kModNone});
