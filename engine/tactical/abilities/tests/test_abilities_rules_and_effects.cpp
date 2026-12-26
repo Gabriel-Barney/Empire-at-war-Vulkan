@@ -1749,8 +1749,8 @@ void test_oi_death_draws() {
     UnitDesc u = oi_unit("Bike", 100.0f);
     u.object_type = 11;
     u.destruction_survivors = {{21, 0.5f}, {22, 1.0f}};
-    u.min_survivors = 2;
-    u.max_survivors = 3;
+    u.survivor_count.min = 2;
+    u.survivor_count.max = 3;
     u.spin_away_on_death = true;
     u.spin_away_chance = 0.5f;
     u.tactical_respawn_secs = 2.0f;

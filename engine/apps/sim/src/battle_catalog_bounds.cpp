@@ -52,6 +52,7 @@ bool BattleCatalog::ModelInfo::carries(int32_t root, int32_t bone) const {
 bool BattleCatalog::turret_mount(uint32_t type, bool space, tactical::combat::TurretMount& out) const {
     const ModelInfo* m = model_info(type, space);
     const int32_t b = m ? m->find(types_->get(type, objects::tags::Turret_Bone_Name)) : -1;
+    out.missing = m && b < 0;
     if (b < 0) return false;
     // ALO model space (nose -Y, left +X, up +Z) -> the combat unit-local frame, as target_bones.
     float scale = types_->columns().scale_factor[type];
