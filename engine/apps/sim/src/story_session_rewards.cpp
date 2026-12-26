@@ -172,16 +172,14 @@ std::vector<std::string_view> StorySession::reward_names() {
 }
 
 void StorySession::apply_reward(Set& s, uint32_t plot, const std::string& type, const std::vector<std::string>& params) {
-    const int32_t outer = std::exchange(reward_player_, s.model.player_of(plot));  // a reward can fire further events
+    const lua::StoryNotification* fired_by = s.model.firing_notification();  // the dispatcher's second argument
+    // A reward can fire further events, whose rewards nest here.
+    RewardSource outer = std::exchange(reward_, {s.model.player_of(plot), fired_by ? fired_by->planet : std::string()});
     dispatch_reward(s, type, params);
-    reward_player_ = outer;
+    reward_ = std::move(outer);
 }
 
 void StorySession::dispatch_reward(Set& s, const std::string& type, const std::vector<std::string>& params) {
-    {  // the dispatcher's second argument (STATISTIC_CHANGE): the planet of the notification firing this event
-        const lua::StoryNotification* fn = s.model.firing_notification();
-        reward_firing_planet_ = fn ? fn->planet : std::string();
-    }
     static const auto kDispatch = [] {
         std::unordered_map<std::string_view, void (StorySession::*)(Set&, const std::string&, const std::vector<std::string>&)> m;
         for (const RewardHandler& h : reward_handlers()) m.emplace(h.name, h.fn);
@@ -215,7 +213,7 @@ void StorySession::reward_set_tech_level(Set& /*s*/, const std::string& /*type*/
 // CREDITS
 void StorySession::reward_credits(Set& /*s*/, const std::string& /*type*/, const std::vector<std::string>& params) {
     const auto at = [&params](size_t i) { return i < params.size() ? params[i] : std::string(); };
-    if (reward_player_ >= 0) sim_->add_credits(reward_player_, static_cast<float>(to_int(at(0), 0)), true);  // 0x456970: notify on (A2K_T10 Q3)
+    if (reward_.player >= 0) sim_->add_credits(reward_.player, static_cast<float>(to_int(at(0), 0)), true);  // 0x456970: notify on (A2K_T10 Q3)
 }
 
 // LINK_TACTICAL: wave 2a: recorded for the battle host / begin_battle (not applied here)
@@ -290,7 +288,7 @@ void StorySession::reward_set_tactical_map(Set& /*s*/, const std::string& /*type
 void StorySession::reward_give_black_market(Set& /*s*/, const std::string& /*type*/, const std::vector<std::string>& params) {
     const auto at = [&params](size_t i) { return i < params.size() ? params[i] : std::string(); };
     const std::string item = at(0);
-    if (reward_player_ >= 0) sim_->bm_give_item(reward_player_, ascii_trim(item));
+    if (reward_.player >= 0) sim_->bm_give_item(reward_.player, ascii_trim(item));
 }
 
 // SABOTAGE_STRUCTURE
@@ -328,7 +326,7 @@ void StorySession::reward_invade_planet(Set& /*s*/, const std::string& /*type*/,
     if (!p1.empty() && row == kInvalidPlanet)  // [port] the original logs and then crashes on the null planet
         lua_messages_.push_back(std::to_string(frame_) + " story: INVADE_PLANET unable to find planet " + p1);
     else if (row != kInvalidPlanet)
-        invade_planet_reward(reward_player_, row, p2);
+        invade_planet_reward(reward_.player, row, p2);
 }
 
 // --- OI lua (P4_SIM_SYSTEMS 3.3 / 6.4) ---
@@ -339,7 +337,7 @@ void StorySession::reward_lock_unit(Set& /*s*/, const std::string& /*type*/, con
     // hack and Lua Lock_Tech (GalacticSim::lock_type). Unknown type: logged, ignored [port message].
     const std::string p1 = at(0);
     const uint32_t type_index = sim_->rules().find_type(ascii_trim(p1));
-    if (reward_player_ >= 0 && type_index != galactic::kNoIndex) sim_->lock_type(reward_player_, type_index, true);
+    if (reward_.player >= 0 && type_index != galactic::kNoIndex) sim_->lock_type(reward_.player, type_index, true);
     else if (type_index == galactic::kNoIndex)
         lua_messages_.push_back(std::to_string(frame_) + " story: LOCK_UNIT failed due to unknown unit type '" + p1 + "'");
 }
@@ -353,7 +351,7 @@ void StorySession::reward_buildable_unit(Set& /*s*/, const std::string& type, co
     const std::string p1 = at(0), p2 = at(1);
     const uint32_t type_index = sim_->rules().find_type(ascii_trim(p1));
     const uint32_t obsolete = ascii_trim(p2).empty() ? galactic::kNoIndex : sim_->rules().find_type(ascii_trim(p2));
-    if (reward_player_ >= 0 && type_index != galactic::kNoIndex) sim_->buildable_unit_reward(reward_player_, type_index, obsolete);
+    if (reward_.player >= 0 && type_index != galactic::kNoIndex) sim_->buildable_unit_reward(reward_.player, type_index, obsolete);
     else if (type_index == galactic::kNoIndex)
         lua_messages_.push_back(std::to_string(frame_) + " story: " + type + " failed due to unknown unit type '" + p1 + "'");
 }
@@ -365,7 +363,7 @@ void StorySession::reward_enable_buildable(Set& /*s*/, const std::string& type, 
     // AI production only; not buildability, not an unlock).
     const std::string p1 = at(0);
     const uint32_t type_index = sim_->rules().find_type(ascii_trim(p1));
-    if (reward_player_ >= 0 && type_index != galactic::kNoIndex) sim_->set_production_disabled(reward_player_, type_index, false);
+    if (reward_.player >= 0 && type_index != galactic::kNoIndex) sim_->set_production_disabled(reward_.player, type_index, false);
     else if (type_index == galactic::kNoIndex)
         lua_messages_.push_back(std::to_string(frame_) + " story: " + type + " failed due to unknown unit type '" + p1 + "'");
 }
@@ -448,7 +446,7 @@ void StorySession::reward_disable_buildable(Set& /*s*/, const std::string& /*typ
     // AI production only; buildability ignores it). ENABLE_BUILDABLE removes it.
     const std::string p1 = at(0);
     const uint32_t type_index = sim_->rules().find_type(ascii_trim(p1));
-    if (reward_player_ >= 0 && type_index != galactic::kNoIndex) sim_->set_production_disabled(reward_player_, type_index, true);
+    if (reward_.player >= 0 && type_index != galactic::kNoIndex) sim_->set_production_disabled(reward_.player, type_index, true);
     else if (type_index == galactic::kNoIndex)
         lua_messages_.push_back(std::to_string(frame_) + " story: DISABLE_BUILDABLE failed due to unknown unit type '" + p1 + "'");
 }
@@ -472,7 +470,7 @@ void StorySession::reward_unique_unit(Set& /*s*/, const std::string& type, const
     if (!pn.empty())
         for (PlanetIndex i = 0; i < planets.size() && row == kInvalidPlanet; ++i)
             if ((i < names.size() && ascii_iequals(names[i], pn)) || ascii_iequals(planet_type_name(i), pn)) row = i;
-    const int32_t pl = reward_player_;
+    const int32_t pl = reward_.player;
     auto owned = [&](PlanetIndex i) { return planets[i].is_planet && !planets[i].destroyed && planets[i].owner == pl; };
     if (row == kInvalidPlanet && pl >= 0)
         for (PlanetIndex i = 0; i < planets.size() && row == kInvalidPlanet; ++i)

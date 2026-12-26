@@ -780,10 +780,13 @@ private:
     std::vector<uint8_t> retreat_off_;    // per player: DISABLE_RETREAT (1 = cannot retreat), ui2 t06 (save v5); sized on first write
     std::optional<StoryLoadCampaign> load_campaign_;
     std::function<void(const std::string&, const std::vector<std::string>&)> tactical_reward_;
-    // the planet (type name) of the notification firing the rewarded event (STATISTIC_CHANGE without P3), set by
-    // apply_reward for each reward; definition edits (PICK_PLANET, RANDOM_STORY) and the RANDOM_STORY plot counter.
-    std::string reward_firing_planet_;
-    int32_t reward_player_ = -1;  // the player of the plot whose reward is being applied
+    // The reward being applied (apply_reward).
+    struct RewardSource {
+        int32_t player = -1;  // the player of its plot
+        std::string planet;   // the planet (type name) of the notification that fired its event (STATISTIC_CHANGE without P3)
+    };
+    RewardSource reward_;
+    // definition edits (PICK_PLANET, RANDOM_STORY) and the RANDOM_STORY plot counter.
     std::vector<DefinitionEdit> def_edits_;
     // What each applied edit changed (parallel to def_edits_; not saved: a load rebuilds it as it applies): a PICK_PLANET
     // substitution's previous parameter texts, model = the galactic set's index in sets_ or kTacticalModel.
