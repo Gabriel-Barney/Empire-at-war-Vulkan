@@ -22,6 +22,14 @@ void TacticalHudConfig::load(const data::GameConstants& gc) {
     if (gc.element) reticles.parse(gc.element);  // HUD_GAPS §1.5: reticle textures from the already parsed root
 }
 
+ui::TacticalHudFrame begin_hud_frame(const ui::TacticalCameraController& camera, const ui::CameraParams& params, uint32_t width,
+                                     uint32_t height) {
+    ui::TacticalHudFrame frame;
+    frame.world.view = ui::make_view(params, width, height);
+    frame.overview = ui::overview_hides_interface(camera);
+    return frame;
+}
+
 ui::DragBoxColors TacticalHudState::drag_colors(ui::Rgba8 color) {
     // #734 0x02ee40: alpha flickers by 0..0.12 per update [port: per frame, UI random only].
     drag_flicker_seed_ = drag_flicker_seed_ * 1664525u + 1013904223u;

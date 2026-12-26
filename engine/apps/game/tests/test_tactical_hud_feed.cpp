@@ -969,6 +969,25 @@ void radar_lifetime() {
     CHECK(radar.take_update(true, 1));
 }
 
+// #1817: both ways to build the HUD, from a live battle and from a published one, start here.
+void hud_frame_in_overview() {
+    ui::TacticalCameraController camera;
+    const auto begin = [&] { return game::begin_hud_frame(camera, camera.params(16.0f / 9.0f), 1920, 1080); };
+    CHECK(!begin().overview);
+    camera.toggle_overview();
+    const ui::TacticalHudFrame hf = begin();
+    CHECK(hf.overview);
+    ui::ComponentTable table;
+    ui::TextureAtlas atlas;
+    const auto raster = ui::make_box_rasterizer();
+    ui::FontCache fonts(*raster);
+    ui::TacticalHud hud;
+    hud.init(table, atlas, fonts, nullptr);
+    hud.resize(1920, 1080);
+    hud.build(hf, {}, {});
+    CHECK(hud.screen_hidden());
+}
+
 int main() {
     encyclopedia_lifetime();
     camera_lifetime();
@@ -976,6 +995,7 @@ int main() {
     battle_hud();
     hud_group_digits();
     hud_hover();
+    hud_frame_in_overview();
     battle_observers();
     battle_view_queries();
     battle_scene_facts();

@@ -8,6 +8,7 @@
 #include "alamo/game/battle_input.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/world_pick.hpp"
+#include "alamo/ui/camera.hpp"
 
 namespace alamo::data {
 struct GameConstants;
@@ -49,6 +50,10 @@ struct HudCopySample {
     float ms = 0;
     size_t bytes = 0;
 };
+
+// The part of a HUD frame that needs only the camera, the same whether the battle is live or published by its own thread.
+ui::TacticalHudFrame begin_hud_frame(const ui::TacticalCameraController& camera, const ui::CameraParams& params, uint32_t width,
+                                     uint32_t height);
 
 // One battle's HUD. The frame borrows storage until the next step. The caller keeps
 // the read view and the selection alive through TacticalHud::build.

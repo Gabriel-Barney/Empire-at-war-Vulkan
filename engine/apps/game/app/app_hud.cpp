@@ -400,8 +400,7 @@ void App::build_tactical_hud() {
         // Decision B / #1924: Full tactical HUD built strictly from immutable PublishedSnapshot + BattleView::StartInfo
         // with zero live GameSession / TacticalBattle / GalacticSim / ObjectStore reads.
         const auto& si = bview_.start_info();
-        ui::TacticalHudFrame hf;
-        hf.world.view = ui::make_view(bview_.camera_params(w, h), w, h);
+        ui::TacticalHudFrame hf = game::begin_hud_frame(bview_.camera(), bview_.camera_params(w, h), w, h);
         hf.world.land = !bview_.space();
         hf.world.local_player = local_player();
         if (si.bounds.max.x - si.bounds.min.x < 1.0e5f) {
@@ -422,7 +421,6 @@ void App::build_tactical_hud() {
         }
         hf.faction_alt = ui_.faction_alt();
         hf.shells_loaded = ui_.tactical_shells_ok;
-        hf.overview = ui::overview_hides_interface(bview_.camera());
         hf.time = now_s_;
         hf.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
         hf.drag_select = controls_.world.button(ui::Button::Left).dragging && !hud.input.dragged();
@@ -527,8 +525,7 @@ void App::build_tactical_hud() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     const auto live = sim::live_battle_view(battle());  // providers borrow it through TacticalHud::build
     const sim::BattleReadView* view = live ? &*live : nullptr;
-    ui::TacticalHudFrame hf;
-    hf.world.view = ui::make_view(bview_.camera_params(w, h), w, h);
+    ui::TacticalHudFrame hf = game::begin_hud_frame(bview_.camera(), bview_.camera_params(w, h), w, h);
     hf.world.land = !bview_.space();
     hf.world.local_player = local_player();
     if (tm && tm->bounds().max.x - tm->bounds().min.x < 1.0e5f) {  // #320: the radar rect (radar_world_box)
@@ -651,7 +648,6 @@ void App::build_tactical_hud() {
     }
     // Pause look, radar picture (fog of war).
     hf.paused = pause_requested_now();
-    hf.overview = ui::overview_hides_interface(bview_.camera());
     hf.dialog_has_focus = ui_.gui.has_focus();
     update_radar();
     hf.radar_image = radar_.picture(session_ui_.battle.radar);
