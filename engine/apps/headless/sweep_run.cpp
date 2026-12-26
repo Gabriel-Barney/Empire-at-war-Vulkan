@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -109,6 +110,19 @@ const char* kTypes = R"(<SWP>
   <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>SELF_DESTRUCT</Type><Expiration_Seconds>600</Expiration_Seconds>
    <Recharge_Seconds>600</Recharge_Seconds></Unit_Ability></Unit_Abilities_Data>
  </SpaceUnit>
+ <SpaceUnit Name="SWP_Ghost_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <Collidable_By_Projectile_Living>No</Collidable_By_Projectile_Living></SpaceUnit>
+ <SpaceUnit Name="SWP_Warded_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <Behavior>DUMMY_STARSHIP, SELECTABLE, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior>
+  <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>INVULNERABILITY</Type><Expiration_Seconds>40</Expiration_Seconds>
+   <Recharge_Seconds>60</Recharge_Seconds><Mod_Multiplier>TAKE_DAMAGE_MULTIPLIER, 0.0</Mod_Multiplier></Unit_Ability></Unit_Abilities_Data>
+ </SpaceUnit>
+ <SpaceUnit Name="SWP_Assignment"><Behavior>DUMMY_STARSHIP</Behavior><Tactical_Health>100</Tactical_Health>
+  <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>DEFEND</Type><Expiration_Seconds>10</Expiration_Seconds>
+   <Recharge_Seconds>10</Recharge_Seconds></Unit_Ability></Unit_Abilities_Data>
+ </SpaceUnit>
+ <Squadron Name="SWP_Squadron"><Behavior>DUMMY_SPACE_FIGHTER_SQUADRON</Behavior>
+  <Squadron_Units>SWP_Corvette, SWP_Corvette</Squadron_Units></Squadron>
 </SWP>
 )";
 // #1858: scripted markers for --sweep synthetic --sweep-scripts, the scoring script that sets SWP_MOD_ID and their scripts.
@@ -278,6 +292,7 @@ bool make_galaxy(Data& d, const Args& a, std::string& err) {
     for (const uint32_t f : sides) {
         galactic::PlayerSetup p;
         p.faction = f;
+        p.human = g.players.empty();  // the side the sweep gives its orders for is a person's: the AI's abilities run themselves
         g.players.push_back(p);
     }
     galactic::PlayerSetup n;
@@ -364,6 +379,53 @@ bool script_fits(const Data& d, uint32_t t) {
     return !(d.land ? space : land);
 }
 
+// The units a company or squadron type fields; empty for a single unit.
+std::vector<objects::TypeIndex> group_members(const Data& d, uint32_t t) {
+    std::vector<objects::TypeIndex> out;
+    for (const objects::ListTag* tag : {&objects::tags::Company_Units, &objects::tags::Squadron_Units})
+        for (const objects::TypeIndex m : d.types.get_type_refs(t, *tag))
+            if (m != objects::kNone) out.push_back(m);
+    return out;
+}
+bool is_group(const Data& d, uint32_t t) { return !group_members(d, t).empty(); }
+
+// SweepLimits::plain_targets: the toughest type whose every unit a shot can hit and which is no hero and has no ability,
+// one that flies and one that does not.
+std::vector<std::pair<uint32_t, bool>> plain_targets(const Data& d) {
+    std::pair<uint32_t, bool> best[2];
+    float health[2] = {0.0f, 0.0f};
+    for (uint32_t t = 0; t < d.rules.types.size() && t < d.types.size(); ++t) {
+        if (!unit_fits(d, t)) continue;
+        std::vector<objects::TypeIndex> units = group_members(d, t);
+        const bool group = !units.empty();
+        units.push_back(t);
+        const auto plain = [&](objects::TypeIndex u) {
+            return !d.types.get(u, objects::tags::Is_Named_Hero) && d.types.sub_objects(u, objects::tags::Unit_Abilities_Data).empty() &&
+                   d.types.sub_objects(u, objects::tags::Abilities).empty();
+        };
+        if (!std::all_of(units.begin(), units.end(), plain)) continue;
+        if (group) units.pop_back();
+        const auto solid = [&](objects::TypeIndex u) {
+            return d.types.get(u, objects::tags::Collidable_By_Projectile_Living) && d.types.get(u, objects::tags::Is_Valid_Target);
+        };
+        if (!std::all_of(units.begin(), units.end(), solid)) continue;
+        const float h = d.types.columns().tactical_health[units.front()];
+        const std::span<const std::string_view> behaviors =
+            d.types.get(units.front(), d.land ? objects::tags::LandBehavior : objects::tags::SpaceBehavior);
+        const size_t air = std::any_of(behaviors.begin(), behaviors.end(), [](std::string_view b) {
+            return ascii_iequals(b, "FLYING_LOCOMOTOR") || ascii_iequals(b, "FIGHTER_LOCOMOTOR");
+        });
+        if (h > health[air]) {
+            health[air] = h;
+            best[air] = {t, group};
+        }
+    }
+    std::vector<std::pair<uint32_t, bool>> out;
+    for (const size_t air : {size_t{0}, size_t{1}})
+        if (health[air] > 0.0f) out.push_back(best[air]);
+    return out;
+}
+
 // The types of the sweep (the scripted types with --sweep-scripts), in type order: {type, company}. A --sweep-types
 // pattern that names none of them is an error (`err`), not an empty sweep; --sweep-limit applies after the patterns.
 std::vector<std::pair<uint32_t, bool>> sweep_types(const Data& d, const Args& a, std::string& err) {
@@ -378,7 +440,7 @@ std::vector<std::pair<uint32_t, bool>> sweep_types(const Data& d, const Args& a,
                 matched[i] = 1;
                 wanted = true;
             }
-        if (wanted && (!a.limit || out.size() < a.limit)) out.emplace_back(t, !ti.company_units.empty());
+        if (wanted && (!a.limit || out.size() < a.limit)) out.emplace_back(t, is_group(d, t));
     }
     for (size_t i = 0; i < a.types.size(); ++i)
         if (!matched[i]) {
@@ -410,6 +472,8 @@ struct Session {
         bo.battle.max_frames = 0;
         bo.battle.order_interval = 0;      // no stand-in orders: the sweep gives every order
         bo.battle.reinforce_interval = 0;
+        bo.battle.menu_demo = false;
+        bo.battle.settings.space_steering = true;  // as the game plays (GameData::enable_live_play_modes)
         const terrain::MapData* mp = &d.map;
         so.map_loader = [mp](const std::string&, terrain::MapData& m) {
             m = *mp;
@@ -508,7 +572,7 @@ std::string result_json(const sim::SweepResult& r) {
     }
     char dmg[48];
     std::snprintf(dmg, sizeof dmg, "%.1f", r.damage);
-    o += std::string("], \"damage\": ") + dmg + ", \"survivors\": " + std::to_string(r.survivors) + ", \"non_finite\": " +
+    o += std::string("], \"damage\": ") + dmg + ", \"plain_target\": " + json_string(r.plain_target) + ", \"survivors\": " + std::to_string(r.survivors) + ", \"non_finite\": " +
          (r.non_finite ? "true" : "false") + ", \"lua_errors\": " + std::to_string(r.lua_errors) + ", \"lua_texts\": " +
          json_strings(r.lua_texts);
     return o + ", \"error\": " + json_string(r.error) + ", \"failed\": " + json_strings(r.failed) + "}";
@@ -913,7 +977,7 @@ int story_sweep(Data& d, const Args& a) {
         for (size_t i = 0; i < v.size(); ++i) o += (i ? ",\n    " : "\n    ") + v[i];
         return o + (v.empty() ? "]" : "\n  ]");
     };
-    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 3,\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
+    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 4,\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
                             json_string(a.kind) + ",\n  \"map\": " + json_string(a.map) + ",\n  \"types\": [],\n  \"scripts\": [],\n  \"campaigns\": " +
                             list(campaign_entries) + ",\n  \"events\": " + list(events) + "\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);
@@ -981,6 +1045,7 @@ int run(const Args& a) {
     uint32_t in_battle = 0;  // groups fielded in the current battle
     sim::SweepLimits lim;
     lim.group = a.group;
+    if (!a.scripts) lim.plain_targets = plain_targets(d);
     if (d.synthetic) {  // the planted misreads (SweepLimits::misread_type): the sweep reads their data at half
         lim.misread_type = "SWP_Misread_Corvette";
         lim.misread_ability_type = "SWP_Misread_Turbo_Corvette";
@@ -1039,7 +1104,7 @@ int run(const Args& a) {
         for (size_t i = 0; mine && i < entries.size(); ++i) o += (i ? ",\n    " : "\n    ") + entries[i];
         return o + (mine && !entries.empty() ? "\n  ]" : "]");
     };
-    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 3,\n  \"run\": " +
+    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 4,\n  \"run\": " +
                             json_string("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name) + ",\n  \"kind\": " +
                             json_string(a.kind) + ",\n  \"map\": " + json_string(d.map_name) + ",\n  \"types\": " + list(!a.scripts) +
                             ",\n  \"scripts\": " + list(a.scripts) + ",\n  \"campaigns\": [],\n  \"events\": []\n}\n";
