@@ -180,7 +180,9 @@ void test_space_fov_override() {
     TacticalCameraController classic(c);
     classic.set_distance(c.distance_max);
     const float normal_speed = classic.scroll_speed();
+    CHECK(!overview_hides_interface(classic));
     classic.toggle_overview();
+    CHECK(overview_hides_interface(classic));
     CHECK(nearf(classic.scroll_speed() / normal_speed, c.overview_distance / c.distance_max, 0.001f));
     classic.set_fov_override(90);
     settle(classic);
@@ -205,7 +207,7 @@ void test_space_fov_override() {
             }
         }
         settle(cam);
-        CHECK(nearf(cam.fov_deg(), 90) && cam.overview_level() == 2);
+        CHECK(nearf(cam.fov_deg(), 90) && cam.overview_level() == 2 && !overview_hides_interface(cam));
     }
 }
 
@@ -227,6 +229,23 @@ void test_space_zoom_transition() {
         CHECK(cam.overview_level() == 0);
         cam.zoom(-1);
         CHECK(cam.overview_level() == 1);
+    }
+
+    {  // #1817: one notch in from the farther overview goes to the closer one. From there slow notches out stay (0x2cf2f0
+       // drops the count after Tactical_Overview_Click_Time), and fast ones go back.
+        TacticalCameraController cam(c);
+        cam.toggle_overview();
+        cam.toggle_overview();
+        CHECK(cam.overview_level() == 2);
+        cam.zoom(1);
+        CHECK(cam.overview_level() == 1);
+        for (int i = 0; i < 30; ++i) {
+            cam.zoom(-1);
+            cam.step(c.overview_click_time + 0.1f);
+        }
+        CHECK(cam.overview_level() == 1);
+        for (int i = 0; i < c.overview_clicks; ++i) cam.zoom(-1);
+        CHECK(cam.overview_level() == 2);
     }
 
     // The lockout itself (0x2ce520): 26 logic frames from the last notch below the maximum distance.

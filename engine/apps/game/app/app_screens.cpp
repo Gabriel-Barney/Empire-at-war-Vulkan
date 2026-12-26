@@ -354,26 +354,11 @@ void App::show_battle_end(const game::BattleEndFacts& end, bool dialog) {
     session_ui_.tally.losses += kills.losses;
     // the battle time (TEXT_BATTLE_TIME, the battle's frames / 30), salvage (#1150: the bounty credits the battle paid the
     // local player, TEXT_SUMMARY_BOUNTY_COLLECTED), each side's lost credit value, the efficiency and the lost named
-    // heroes' portraits (5 per side), by the auto-resolve screen's rules (battle_summary.hpp); types costing 0 are not
-    // listed (§3.1).
+    // heroes' portraits (5 per side), by the auto-resolve screen's rules (battle_summary.hpp).
     std::vector<game::ArUnitRecord> records;
-    game::BattleLosses lost;
-    for (const game::BattleLossRecord& d : dead) {
-        if (d.owner < 0) continue;
-        game::ArUnitRecord r;
-        r.owner = d.owner;
-        r.destroyed = true;
-        r.cost = d.type < data_.rules.types.size() ? static_cast<int64_t>(data_.rules.types[d.type].build_cost) : 0;
-        r.power = d.type < data_.rules.types.size() ? data_.rules.types[d.type].ai_combat_power : 0.0f;
-        records.push_back(r);
-        if (std::find(end.named_hero_types.begin(), end.named_hero_types.end(), d.type) != end.named_hero_types.end()) {
-            std::vector<std::string>& heroes = d.owner == me ? info.your_heroes : info.enemy_heroes;
-            const std::string icon = type_icon(d.type);
-            if (!icon.empty() && heroes.size() < 5 && std::find(heroes.begin(), heroes.end(), icon) == heroes.end()) heroes.push_back(icon);
-        }
-        if (r.cost > 0) ++lost[d.owner][d.type];
-    }
-    add_loss_rows(info, lost, me);
+    for (const game::BattleLossRecord& d : dead)
+        if (d.owner >= 0) records.push_back(summary_record(d.owner, d.type, true));
+    add_losses(info, dead, me);
     const game::ArSummary sum = game::summarize_auto_resolve(records, me);
     info.battle_seconds = end.valid ? static_cast<int64_t>(end.frames / 30u) : -1;
     info.bounty = game::battle_end_bounty_shown(end.local_bounty, end.local_benefits_from_corruption);
@@ -404,27 +389,15 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     info.planet = planet_label(data_, ui_.text, *panels, e.planet);
     std::vector<game::ArUnitRecord> records;
     records.reserve(session_ui_.transition.auto_units.size());
-    game::BattleLosses lost;
+    std::vector<game::BattleLossRecord> dead;
     for (const BattleTransition::AutoUnit& u : session_ui_.transition.auto_units) {
         const uint32_t t = static_cast<uint32_t>(u.type);
         const bool gone = u.id == 0 || panels->find_object_type(u.id) == galactic::kNoIndex;
-        game::ArUnitRecord r;
-        r.owner = u.owner;
-        r.destroyed = gone;
-        r.cost = t < data_.rules.types.size() ? static_cast<int64_t>(data_.rules.types[t].build_cost) : 0;
-        r.power = t < data_.rules.types.size() ? data_.rules.types[t].ai_combat_power : 0.0f;
-        records.push_back(r);
-        if (!gone) continue;
-        if (t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero)) {
-            std::vector<std::string>& heroes = u.owner == me ? info.your_heroes : info.enemy_heroes;
-            const std::string icon = type_icon(t);
-            if (!icon.empty() && heroes.size() < 5) heroes.push_back(icon);
-        }
-        if (r.cost <= 0) continue;  // §3.1: types costing 0 are not listed
-        ++lost[u.owner][u.type];
+        records.push_back(summary_record(u.owner, t, gone));
+        if (gone) dead.push_back({u.owner, t});
     }
     session_ui_.transition.auto_units.clear();
-    add_loss_rows(info, lost, me);
+    add_losses(info, dead, me);
     const game::ArSummary sum = game::summarize_auto_resolve(records, me);
     // #1150 (0x89cca..0x89d18 [H]): every auto-resolve shows 00:00:00; the salvage is what this auto-resolve paid you.
     info.battle_seconds = 0;
@@ -455,15 +428,24 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
                 attacker ? e.attacker_losses : e.defender_losses, attacker ? e.defender_losses : e.attacker_losses);
 }
 
-void App::add_loss_rows(ui::BattleEndInfo& info, const game::BattleLosses& lost, int32_t me) const {
-    for (const auto& [owner, types] : lost)
-        for (const auto& [t, n] : types) {
-            ui::BattleEndUnit u;
-            u.name = type_label(data_, ui_.text, t);
-            u.icon = type_icon(t);
-            u.count = n;
-            (owner == me ? info.your_losses : info.enemy_losses).push_back(std::move(u));
-        }
+game::ArUnitRecord App::summary_record(int32_t owner, uint32_t type, bool destroyed) const {
+    const bool known = type < data_.rules.types.size();
+    return {owner, destroyed, known ? data_.types.columns().score_cost_credits[type] : 0, known ? data_.rules.types[type].ai_combat_power : 0.0f};
+}
+
+void App::add_losses(ui::BattleEndInfo& info, std::span<const game::BattleLossRecord> dead, int32_t me) const {
+    const auto lists = game::list_battle_losses(dead, me, [this](uint32_t t) {
+        const bool hero = t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero);
+        return game::LostType{summary_record(-1, t, true).cost, hero, type_label(data_, ui_.text, t)};
+    });
+    std::vector<ui::BattleEndUnit>* const rows[2] = {&info.your_losses, &info.enemy_losses};
+    std::vector<std::string>* const heroes[2] = {&info.your_heroes, &info.enemy_heroes};
+    for (size_t side = 0; side < 2; ++side) {
+        for (const game::LossRow& r : lists[side].units)
+            rows[side]->push_back({type_icon(r.type), type_label(data_, ui_.text, r.type), r.count});
+        for (const game::LossRow& r : lists[side].heroes)
+            if (std::string icon = type_icon(r.type); !icon.empty() && heroes[side]->size() < 5) heroes[side]->push_back(std::move(icon));
+    }
 }
 
 std::u32string App::txt(std::string_view id, std::u32string_view fallback) const {

@@ -54,12 +54,7 @@ BattleEndFacts capture_battle_end_facts(const GameSession& session, int32_t me) 
         const int32_t other = end.winner == me ? (end.winner == end.attacker ? end.defender : end.attacker) : end.winner;
         f.music_faction = resolve_winner_faction(session, other);
     }
-    for (const sim::BattleHostState::RemovalRecord& r : cb->last_battle_losses()) {
-        f.losses.push_back({r.owner, r.object_type});
-        if (g && is_named_hero(*g, r.object_type) &&
-            std::find(f.named_hero_types.begin(), f.named_hero_types.end(), r.object_type) == f.named_hero_types.end())
-            f.named_hero_types.push_back(r.object_type);
-    }
+    for (const sim::BattleHostState::RemovalRecord& r : cb->last_battle_losses()) f.losses.push_back({r.owner, r.object_type});
     f.local_benefits_from_corruption = g && benefits_from_corruption(*g, me);
     return f;
 }
