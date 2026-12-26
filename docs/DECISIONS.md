@@ -245,7 +245,8 @@ the game host; marked `[port: Gabriel]` in code.
   ticks and goes through the command stream (port event 63, subtype `kPortPauseSubtype` "PA"), so replays stay valid: a
   pause changes when ticks run, never what they compute.
 - **Camera FOV:** adjustable field of view for the galactic and the tactical camera, separate settings. Presentation
-  only, never read by the sim.
+  only, never read by the sim. A chosen tactical FOV also holds in the overview levels, and keyboard and edge
+  panning scales with it, so the view moves across the screen as fast as with the data's FOV (2026-12-25, #1816, #1817).
 - **Galactic map FOV zoom (2026-12-11, #1526):** rebindable **Galactic Map Zoom In** and **Galactic Map Zoom Out**
   actions in Camera Controls, defaulting to mouse wheel up and down, narrow and widen the galactic camera FOV within
   its existing `[15°, 60°]` range during play. When a wheel direction is bound to galactic map FOV zoom, it adjusts

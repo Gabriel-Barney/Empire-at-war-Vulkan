@@ -56,6 +56,16 @@ Both tactical battle end (`0x878e2`) and galactic auto-resolve end (`0x88050`, r
   **`eff_you = 0.0f`** (`0x8b349..0x8b36e`, giving `0%` / `100%` even on a zero-loss victory).
 - Formatted as `floor(eff_you + 0.5f)` and `floor((100.0f - eff_you) + 0.5f)`.
 
+### 1.4 Loss rows and layout (`0x88fe0`, `0x8b840`, #1818)
+
+- `0x88fe0` writes text, images and visibility only. No control is moved, so the rows stay under the divider with or
+  without heroes, and the loss values and efficiencies appear only in their own controls (FoC's and TR's templates have
+  none). The loss headings keep their caption.
+- `0x8b840` fills 12 rows a side from the scroll offset: the icon, the bare type name, and for a count above 1 `x%d` as
+  the icon's own text (`0x1c3b00` -> `0x1eb600`: right edge on the icon's right edge, bottom on its bottom [M: y down]).
+- Names wrap down from the template's top edge: in the TR captures of 2026-12-11 and 2026-12-17 one-line and two-line
+  names start level.
+
 **Port differences:** filed in #1150 (`battle_summary.hpp`, `battle_summary.cpp`, `app_screens.cpp`, `gui_screens.cpp`).
 
 ## 2. Galactic fleet slots and fleet organiser (`q1`/`q2`/`q3`) [H]

@@ -345,7 +345,7 @@ void test_camera() {
     // Scroll smoothing (§2.2), per-second form at 30 updates / s: +0.08 x T per update up to T, then / 1.5 per update,
     // 0 once below 0.1 speed units per update (3 / s).
     {
-        ScrollConstants sc = UiConstants{}.tactical;
+        const ScrollConstants sc;
         const float u = 1.0f / 30.0f;
         float vx = 0, vy = 0;
         scroll_smooth(2500.0f, 0.0f, u, sc, vx, vy);
@@ -365,7 +365,7 @@ void test_camera() {
         scroll_smooth(0.0f, 1000.0f, u, sc, vx, vy);  // a zero component of a non-zero T is cut at once
         CHECK(vx == 0.0f && near(vy, 80.0f, 1e-3f));
         // The tactical camera drifts after the key is released, then stops.
-        TacticalCameraController c;
+        TacticalCameraController c(space_mode_defaults(), sc);
         Bindings keys;
         InputState in;
         Script s;

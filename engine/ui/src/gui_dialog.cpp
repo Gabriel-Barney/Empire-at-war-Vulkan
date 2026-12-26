@@ -272,15 +272,12 @@ std::u32string gui_no_asset_name(std::u32string s) {
 }
 
 std::vector<std::u32string> fit_text_lines(FontCache& fonts, int32_t font, std::u32string_view text, float max_width_px,
-                                           int32_t max_lines, size_t keep_tail) {
+                                           int32_t max_lines) {
     std::vector<std::u32string> lines = wrap_text(fonts, font, text, max_width_px);
     const auto keep = static_cast<size_t>(std::max(1, max_lines));
     if (lines.size() <= keep) return lines;
-    keep_tail = std::min(keep_tail, text.size());
-    const std::u32string cut = U"..." + std::u32string(text.substr(text.size() - keep_tail));
-    if (keep_tail > 0) lines = wrap_text(fonts, font, text.substr(0, text.size() - keep_tail), max_width_px);
-    if (lines.empty()) lines.emplace_back();
-    if (lines.size() > keep) lines.resize(keep);
+    const std::u32string cut = U"...";
+    lines.resize(keep);
     std::u32string& last = lines.back();
     auto wide = [&](const std::u32string& t) { return static_cast<float>(fonts.measure(font, t + cut)) > max_width_px; };
     while (!last.empty() && wide(last)) last.pop_back();
@@ -1531,13 +1528,12 @@ void GuiManager::draw_fit_text(HudDrawList& dl, uint32_t layer, const GuiDialog&
     if (s.font < 0) return;
     s.align = c.def->align;
     std::u32string block;
-    for (const std::u32string& line : fit_text_lines(*fonts_, s.font, c.text, wrap_width_px(canvas_, r.width(), 1.0f), c.fit_lines, c.fit_keep_tail)) {
+    for (const std::u32string& line : fit_text_lines(*fonts_, s.font, c.text, wrap_width_px(canvas_, r.width(), 1.0f), c.fit_lines)) {
         if (!block.empty()) block.push_back(U'\n');
         block += line;
     }
     const float ax = s.align == TextAlign::Left ? r.min.x : s.align == TextAlign::Right ? r.max.x : 0.5f * (r.min.x + r.max.x);
-    const TextBlock b = measure_text_block(*fonts_, canvas_, block, 0.0f, s);
-    add_text_block(dl, layer, HudList::Text, *fonts_, canvas_, block, {ax, 0.5f * (r.min.y + r.max.y) + 0.5f * b.height}, 0.0f, s);
+    add_text_block(dl, layer, HudList::Text, *fonts_, canvas_, block, {ax, r.max.y}, 0.0f, s);
 }
 
 void GuiManager::draw_scroll_bar(HudDrawList& dl, uint32_t layer, const GuiDialog& d, size_t i, const ScrollBar& sb) const {
@@ -1863,6 +1859,14 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
         case GuiGadgetType::CustomImage:
             if (!c.image.empty()) quad(dl, layer, c.image, r, c.tint);
             if (c.image_frame && !c.image.empty()) frame9(dl, layer, d, c.id(), r, false);  // #1489: the shown border
+            if (!c.text.empty() && fonts_) {  // #1818 (0x1eb600): a text of its own sits in the lower right corner
+                HudTextStyle s = text_style(d, i, false);
+                if (s.font >= 0) {
+                    s.align = TextAlign::Right;
+                    const float top = r.min.y + measure_text_block(*fonts_, canvas_, c.text, 0.0f, s).height;
+                    add_text_block(dl, layer, HudList::Text, *fonts_, canvas_, c.text, {r.max.x, top}, 0.0f, s);
+                }
+            }
             if (c.scanlines && scan_dialog_ == &d && scan_control_ == static_cast<int32_t>(i)) scanlines(dl, layer, d, i, r, now);
             {  // legacy docs/re/UI.md 9.6.1: each label centred on its point, in the control's font, inside the rect inset by 5 %
                 const float ax = r.min.x + 0.05f * r.width(), ay = r.max.y - 0.05f * r.height();

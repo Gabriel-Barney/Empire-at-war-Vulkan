@@ -65,9 +65,7 @@ struct BattleEndInfo {
     // Playtest 2 t13 (auto-resolve results): TEXT_BATTLE_TIME + hh:mm:ss when `time` is empty and this is >= 0.
     int64_t battle_seconds = -1;
     int64_t bounty = -1;    // < 0: hidden; shown through TEXT_SUMMARY_BOUNTY_COLLECTED ("Salvage collected: $ %d")
-    // Credit value of each side's losses (IDC_YOUR/ENEMY_LOSS_VAL_STATIC; appended to the loss header when the dialog
-    // template has no such control) and the combat efficiency in percent (IDC_EFFICIENCY_STATIC / STATIC2; appended
-    // after TEXT_COMBAT_EFFICIENCY to the loss header otherwise). < 0: not shown.
+    // Loss values and efficiency appear only in their dedicated controls. Negative values are hidden.
     int64_t your_loss_value = -1, enemy_loss_value = -1;
     int32_t your_efficiency = -1, enemy_efficiency = -1;
     std::vector<BattleEndUnit> your_losses, enemy_losses;
@@ -109,7 +107,6 @@ struct PlanetInfoData {
     std::string weather_icon, map_icon, native_icon;
 };
 inline constexpr Rgba8 kPlanetInfoTacticalColor{50, 200, 255, 255};
-inline constexpr float kBattleEndRowsUp = 89.0f;  // [port] loss rows without a hero row: y 259 -> 170, below the header (y 147..162)
 // "i_pa_weather_rain.tga" -> "load_weather_rain.tga" (first 4 characters replaced by "load"); "" stays "".
 std::string planet_info_weather_icon(std::string_view encyclopedia_weather_icon);
 // "Kuat.ted" -> "Kuat.dds" (any-case .ted suffix replaced, else ".dds" appended); "" stays "". Directory: the host's
@@ -211,7 +208,6 @@ public:
 private:
     GuiDialog* open(const char* name);
     void fill_battle_end_units(GuiDialog& d);
-    void layout_battle_end_rows(GuiDialog& d, const BattleEndInfo& info);
     void fill_battle_end_values(GuiDialog& d, const BattleEndInfo& info);
     std::u32string text(std::string_view key, std::u32string_view fallback) const;
     void on_click(const GuiEvent& e, std::vector<ScreenAction>& out, std::vector<commands::EventData>& cmds);
@@ -222,7 +218,6 @@ private:
     std::vector<std::string> msg_buttons_;  // control id per button index
     BattleEndInfo end_;
     int32_t end_off_[2] = {0, 0};
-    std::u32string end_tail_[2];  // text appended to the battle-end loss headers (removed when the dialog is filled again)
     std::vector<SkirmishMapInfo> maps_;
     uint32_t planet_info_ = 0;
 };
