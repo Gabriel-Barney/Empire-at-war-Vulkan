@@ -40,6 +40,9 @@ inline tactical::Ray pixel_ray(const View& v, int32_t px, int32_t py) {
 bool project(const View& v, Vec3 p, float& sx, float& sy);
 // Intersection with the horizontal plane z = plane_z (t >= 0, within max_t).
 bool ray_plane_z(const tactical::Ray& r, float plane_z, Vec3& hit);
+// The first point where the ray goes below the ground, z = the ground height there: the ground the cursor covers, also on
+// maps with drops. False when the ray meets no ground. [port] retail's own ground pick is not traced.
+bool ray_ground(const tactical::Ray& r, const std::function<float(float x, float y)>& height, Vec3& hit);
 
 struct PickHit {
     uint32_t id = tactical::kNoEntity;

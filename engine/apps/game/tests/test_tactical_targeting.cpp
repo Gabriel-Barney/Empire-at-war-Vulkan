@@ -395,6 +395,15 @@ void drop_beacon_and_aim() {
         CHECK(r.commands.front().type() == commands::EventType::Reinforce && near(r.commands.front().f("z"), 5));
         CHECK(cues_are(r, {faction_cue("Reinforcements_Enroute_SFXEvent")}));
     }
+    {   // #2165: a platform 800 up over a pit (as Nkllon's): the drop is tested and ordered under the cursor, not in the pit behind it
+        t.begin_drop(ctx, 13);
+        auto slant = release;
+        slant.ray = {{100.0f, -500.0f, 1300.0f}, {0.0f, 2000.0f, -2000.0f}, 1.0f};  // meets the platform at (100, 0)
+        slant.ground_height = [](float, float y) { return std::fabs(y) < 400.0f ? 800.0f : -200.0f; };
+        r = t.update_world(ctx, slant, q);
+        CHECK(r.dropped && r.commands.size() == 1);
+        if (!r.commands.empty()) CHECK(near(r.commands.front().f("y"), 0) && near(r.commands.front().f("z"), 800));
+    }
     t.begin_drop(ctx, 13);
     r = update(1, PickClick::Cancel);
     CHECK(r.click_used && !t.picks().any() && cues_are(r, {faction_cue("Reinforcements_Cancelled_SFXEvent")}));

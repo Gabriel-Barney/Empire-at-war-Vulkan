@@ -78,6 +78,34 @@ bool ray_plane_z(const tactical::Ray& r, float plane_z, Vec3& hit) {
     return true;
 }
 
+bool ray_ground(const tactical::Ray& r, const std::function<float(float x, float y)>& height, Vec3& hit) {
+    const auto at = [&](float t) { return r.origin + r.dir * t; };
+    const auto above = [&](float t) {
+        const Vec3 p = at(t);
+        return p.z > height(p.x, p.y);
+    };
+    constexpr float kStep = 10.0f;  // world units along the ground: half a terrain cell
+    const float steps = std::clamp(std::ceil(std::hypot(r.dir.x, r.dir.y) * r.max_t / kStep), 1.0f, 4096.0f);
+    float lo = 0.0f;
+    bool was_above = above(lo);
+    for (float i = 1.0f; i <= steps; i += 1.0f) {
+        float hi = r.max_t * i / steps;
+        const bool now = above(hi);
+        if (was_above && !now) {
+            for (int k = 0; k < 24; ++k) {
+                const float mid = 0.5f * (lo + hi);
+                (above(mid) ? lo : hi) = mid;
+            }
+            hit = at(lo);
+            hit.z = height(hit.x, hit.y);
+            return true;
+        }
+        was_above = now;
+        lo = hi;
+    }
+    return false;
+}
+
 std::optional<PickHit> pick(const tactical::SpatialTree& tree, const tactical::Ray& ray, tactical::QueryFilter filter,
                             tactical::QueryContext& ctx, uint32_t ignore) {
     tactical::RayHit h;

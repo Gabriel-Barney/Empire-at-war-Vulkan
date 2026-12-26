@@ -18,18 +18,7 @@ namespace alamo::game {
 namespace {
 
 bool ground_point(const TargetingInput& in, ui::Vec3& gp) {
-    // The ground point under the cursor: the terrain is not flat, so re-intersect at the height found.
-    bool have = false;
-    if (in.ground_height) {
-        float gh = 0.0f;
-        for (int i = 0; i < 4; ++i) {
-            have = ui::ray_plane_z(in.ray, gh, gp);
-            if (!have) break;
-            gh = in.ground_height(gp.x, gp.y);
-        }
-        if (have) gp.z = gh;
-    }
-    return have;
+    return in.ground_height && ui::ray_ground(in.ray, in.ground_height, gp);
 }
 
 void tint(TargetBlob& blob, ui::Rgba8 color) {
@@ -308,15 +297,7 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
         return r;
     }
     ui::Vec3 p{};
-    bool have = ui::ray_plane_z(in.ray, 0.0f, p);
-    if (have && in.ground_height) {
-        float gh = in.ground_height(p.x, p.y);
-        for (int i = 0; i < 4 && have; ++i) {
-            have = ui::ray_plane_z(in.ray, gh, p);
-            if (have) gh = in.ground_height(p.x, p.y);
-        }
-        p.z = gh;
-    }
+    const bool have = in.ground_height ? ground_point(in, p) : ui::ray_plane_z(in.ray, 0.0f, p);
     if (have) {
         if (q.drop_ok) {
             drop_valid_ = q.drop_ok(key, p.x, p.y);
