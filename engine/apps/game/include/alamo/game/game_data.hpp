@@ -106,6 +106,8 @@ struct GameData {
     sim::BattleSettings battle_settings;
     // N1 / t09: sim::fingerprint_types of `types`, computed on first use (saves / loads only; one process-wide cache).
     uint64_t types_fingerprint() const;
+    // Lazily parsed Movies.xml table (populated on first MovieSlot::open in game_movies.cpp).
+    mutable std::shared_ptr<const void> movies_cache_;
 
 private:
     mutable uint64_t types_fp_ = 0;

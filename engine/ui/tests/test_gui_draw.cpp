@@ -229,6 +229,174 @@ void test_synthetic(Gpu& g, render::Renderer& rr, const std::string& src_dir) {
     g.hud.clear_image_page(ui::kHudPageImageBase);
 }
 
+void test_image_page_staging(Gpu& g, render::Renderer& rr) {
+    constexpr uint32_t W = 128, H = 128;
+    constexpr uint16_t kPage = ui::kHudPageImageBase + 1;
+    constexpr uint16_t kPadPage = ui::kHudPageImageBase + 2;
+    const ui::HudCanvas cv = ui::HudCanvas::make(W, H);
+    const float hw = cv.cameras[ui::kHudCameraComponents].half_width;
+    const float hh = cv.cameras[ui::kHudCameraComponents].half_height;
+    auto raster = ui::make_system_rasterizer();
+    ui::FontCache fonts(*raster);
+
+    auto make_solid = [](uint32_t w, uint32_t h, uint8_t r, uint8_t gr, uint8_t b) {
+        std::vector<uint8_t> buf(static_cast<size_t>(w) * h * 4);
+        for (size_t i = 0; i < buf.size(); i += 4) {
+            buf[i] = r;
+            buf[i + 1] = gr;
+            buf[i + 2] = b;
+            buf[i + 3] = 255;
+        }
+        return buf;
+    };
+    auto full_quad = [&](uint16_t page) {
+        ui::HudDrawList dl;
+        ui::HudQuad q;
+        q.min = {-hw, -hh};
+        q.max = {hw, hh};
+        q.color = {255, 255, 255, 255};
+        q.page = page;
+        dl.add(0, ui::HudList::Opaque, q);
+        return dl;
+    };
+
+    // (a) set_image_rgba in-place reuse across two frames (same dimensions, updated pixels).
+    const ui::HudDrawList dl = full_quad(kPage);
+    CHECK(g.hud.set_image_rgba(kPage, 2, 2, make_solid(2, 2, 255, 0, 0)));
+    ui::HudDrawStats hs1{};
+    const std::vector<uint8_t> px1 = render_frame(g, rr, W, H, cv, dl, nullptr, fonts, {}, {}, &hs1);
+    const uint8_t* c1 = pixel(px1, W, H, {64.0f, 64.0f});
+    CHECK(hs1.page_uploads == 1 && c1[0] > 240 && c1[1] < 15 && c1[2] < 15);
+
+    CHECK(g.hud.set_image_rgba(kPage, 2, 2, make_solid(2, 2, 0, 255, 0)));
+    ui::HudDrawStats hs2{};
+    const std::vector<uint8_t> px2 = render_frame(g, rr, W, H, cv, dl, nullptr, fonts, {}, {}, &hs2);
+    const uint8_t* c2 = pixel(px2, W, H, {64.0f, 64.0f});
+    CHECK(hs2.page_uploads == 1 && c2[0] < 15 && c2[1] > 240 && c2[2] < 15);
+
+    // No update on the third frame: no re-upload, green image remains bound.
+    ui::HudDrawStats hs3{};
+    const std::vector<uint8_t> px3 = render_frame(g, rr, W, H, cv, dl, nullptr, fonts, {}, {}, &hs3);
+    const uint8_t* c3 = pixel(px3, W, H, {64.0f, 64.0f});
+    CHECK(hs3.page_uploads == 0 && c3[0] < 15 && c3[1] > 240 && c3[2] < 15);
+
+    // (b) set_image_rgba resize across consecutive in-flight frames (retires old images safely).
+    {
+        Offscreen o[2];
+        CHECK(o[0].create(g, W, H) && o[1].create(g, W, H));
+        const struct {
+            uint32_t dim;
+            uint8_t r, gr, b;
+        } steps[] = {{2, 0, 0, 255}, {4, 255, 255, 0}, {8, 0, 255, 255}, {16, 255, 0, 255}};
+        uint32_t last_slot = 0;
+        for (const auto& st : steps) {
+            CHECK(g.hud.set_image_rgba(kPage, st.dim, st.dim, make_solid(st.dim, st.dim, st.r, st.gr, st.b)));
+            rhi::Frame* f = g.ring.begin_frame();
+            CHECK(f != nullptr);
+            if (!f) break;
+            last_slot = f->slot() % 2u;
+            Offscreen& tgt = o[last_slot];
+            VkCommandBuffer cmd = f->cmd();
+            const rhi::DeviceFns& fn = g.ctx.vkd();
+            const rhi::AcquireResult acq = g.up.record_acquires(cmd);
+            render::PassTarget pt;
+            pt.color = tgt.color.handle;
+            pt.color_view = tgt.color.view;
+            pt.depth = tgt.depth.handle;
+            pt.depth_view = tgt.depth.view;
+            pt.extent = {W, H};
+            pt.color_after = rhi::ImageState::TransferSrc;
+            render::RecordOptions ro;
+            ro.shadows = false;
+            ro.space = true;
+            CHECK(rr.render(*f, cmd, pt, ui::hud_ortho_view(cv, ui::kHudCameraComponents), {}, render::DrawMode::Unlit, ro, nullptr));
+            ui::HudTarget ht;
+            ht.color = tgt.color.handle;
+            ht.color_view = tgt.color.view;
+            ht.depth = tgt.depth.handle;
+            ht.depth_view = tgt.depth.view;
+            ht.extent = {W, H};
+            ht.before = ht.after = rhi::ImageState::TransferSrc;
+            ui::HudDrawStats hs{};
+            CHECK(g.hud.record(*f, cmd, ht, cv, dl, &fonts, {}, &hs));
+            CHECK(hs.page_uploads == 1);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = {W, H, 1};
+            fn.vkCmdCopyImageToBuffer(cmd, tgt.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tgt.readback.handle, 1, &copy);
+            const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(tgt.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT,
+                                                                  VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                                                                  VK_ACCESS_2_HOST_READ_BIT);
+            rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
+            VkSemaphoreSubmitInfo wait = rhi::semaphore_info(g.up.timeline(), acq.wait_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+            rhi::FrameSubmit fs;
+            if (acq.wait_value) fs.waits = {&wait, 1};
+            CHECK(g.ring.end_frame(*f, fs));
+        }
+        g.ring.wait_idle();
+        g.alloc.invalidate(o[last_slot].readback.alloc);
+        const auto* px = static_cast<const uint8_t*>(o[last_slot].readback.mapped());
+        const std::vector<uint8_t> final_px(px, px + static_cast<size_t>(W) * H * 4);
+        const uint8_t* cf = pixel(final_px, W, H, {64.0f, 64.0f});
+        CHECK(cf[0] > 240 && cf[1] < 15 && cf[2] > 240);  // last resize (16x16 magenta)
+        o[0].destroy(g);
+        o[1].destroy(g);
+    }
+
+    // (c) Multi-mip set_image_page upload + draw, alongside a 1x1 (4-byte) page to exercise 16-byte staging alignment.
+    {
+        CHECK(g.hud.set_image_rgba(kPadPage, 1, 1, make_solid(1, 1, 128, 128, 128)));
+        assets::TextureAsset tex;
+        tex.name = "synthetic_mips";
+        tex.format = assets::TextureFormat::RGBA8;
+        tex.width = 8;
+        tex.height = 8;
+        tex.mip_levels = 4;
+        const uint8_t mip_rgb[4][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {0, 255, 255}};
+        for (uint32_t m = 0; m < 4; ++m) {
+            const uint32_t dim = 8u >> m;
+            assets::TextureLevel lvl;
+            lvl.layer = 0;
+            lvl.mip = m;
+            lvl.width = dim;
+            lvl.height = dim;
+            lvl.offset = tex.data.size();
+            lvl.size = static_cast<uint64_t>(dim) * dim * 4;
+            const std::vector<uint8_t> bytes = make_solid(dim, dim, mip_rgb[m][0], mip_rgb[m][1], mip_rgb[m][2]);
+            tex.data.insert(tex.data.end(), bytes.begin(), bytes.end());
+            tex.levels.push_back(lvl);
+        }
+        CHECK(g.hud.set_image_page(kPage, tex));
+        ui::HudDrawList mip_dl;
+        ui::HudQuad left;
+        left.min = {-hw, -hh};
+        left.max = {0.0f, hh};
+        left.uv0 = {0.0f, 0.0f};
+        left.uv1 = {1.0f, 1.0f};
+        left.color = {255, 255, 255, 255};
+        left.page = kPage;
+        mip_dl.add(0, ui::HudList::Opaque, left);
+        ui::HudQuad right = left;
+        right.min = {0.0f, -hh};
+        right.max = {hw, hh};
+        right.uv1 = {512.0f, 512.0f};  // high UV derivative selects mip 3 (1x1 cyan)
+        mip_dl.add(0, ui::HudList::Opaque, right);
+
+        ui::HudDrawStats hs{};
+        const std::vector<uint8_t> px = render_frame(g, rr, W, H, cv, mip_dl, nullptr, fonts, {}, {}, &hs);
+        const uint8_t* pl = pixel(px, W, H, {32.0f, 64.0f});
+        const uint8_t* pr = pixel(px, W, H, {96.0f, 64.0f});
+        std::printf("gui image staging: mips left %u %u %u, right %u %u %u, uploads %u\n",
+                    pl[0], pl[1], pl[2], pr[0], pr[1], pr[2], hs.page_uploads);
+        CHECK(hs.page_uploads == 2);
+        CHECK(pl[0] > 240 && pl[1] < 15 && pl[2] < 15);
+        CHECK(pr[0] < 15 && pr[1] > 240 && pr[2] > 240);
+    }
+
+    g.hud.clear_image_page(kPage);
+    g.hud.clear_image_page(kPadPage);
+}
+
 #ifdef ALAMO_UI_HAVE_VFS
 void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
     const char* root = std::getenv("ALAMO_FOC_DATA");
@@ -1386,6 +1554,7 @@ void run(const std::string& src_dir) {
         CHECK(rr.init(g.ctx, g.alloc, g.up, rd));
         rr.set_frame_ring(&g.ring);
         test_synthetic(g, rr, src_dir);
+        test_image_page_staging(g, rr);
         g.ring.wait_idle();
         rr.shutdown();
         test_real(g, src_dir);
