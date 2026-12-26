@@ -745,11 +745,11 @@ inline std::string fighter_types(bool fog = false) {
                  "<SpaceBehavior>STARSHIP_LOCOMOTOR, SPAWN_SQUADRON</SpaceBehavior>"
                  "<Starting_Spawned_Units_Tech_0>S10_TIE_Squadron, 1</Starting_Spawned_Units_Tech_0>"
                  "<Spawned_Squadron_Delay_Seconds>1.0</Spawned_Squadron_Delay_Seconds></SpaceUnit>\n");
-    // fog: a 2100 attack range, so an ordered attack stops the squadron at 0.7 x 2100 = 1470, outside the frigates' 1400 (no
-    // shots at it, so no attacker flash reveals the target).
+    // fog: a 2300 attack range, so an ordered attack stops the squadron at 0.7 x 2300 = 1610, outside the frigates' 1400 + the
+    // fighter's radius (#1837): no shots at it, so no attacker flash reveals the target.
     if (fog)
         if (const size_t p = t.find("<CategoryMask>Fighter</CategoryMask><Targeting_Max_Attack_Distance>900"); p != std::string::npos)
-            t.replace(p, 70, "<CategoryMask>Fighter</CategoryMask><Targeting_Max_Attack_Distance>2100");
+            t.replace(p, 70, "<CategoryMask>Fighter</CategoryMask><Targeting_Max_Attack_Distance>2300");
     return t;
 }
 
