@@ -771,12 +771,19 @@ void test_orbit_hero_brings_company(const game::GameData& m, bool in_orbit) {
     if (fleet == g.fleets().end()) return;
     const objects::ObjectHandle ship =
         *std::find_if(fleet->contents.begin(), fleet->contents.end(), [&](objects::ObjectHandle h) { return g.store().type(h) == ackbar; });
+    const auto in_orbit_now = [&] {
+        const std::vector<uint32_t> fleets = g.fleets_at(at, me);
+        return std::any_of(fleets.begin(), fleets.end(), [&](uint32_t f) {
+            const auto& contents = g.fleets()[f].contents;
+            return std::find(contents.begin(), contents.end(), ship) != contents.end();
+        });
+    };
     clear_orbit(g, at);
     if (in_orbit) {
         CHECK(g.move_fleet_direct(me, static_cast<uint32_t>(fleet - g.fleets().begin()), at) == commands::RejectReason::None);
-        for (int i = 0; i < 6000 && g.planet_of(ship) != at; ++i) s.tick();
+        for (int i = 0; i < 6000 && !in_orbit_now(); ++i) s.tick();
     }
-    CHECK((g.planet_of(ship) == at) == in_orbit);
+    CHECK(in_orbit_now() == in_orbit);
     attack_surface(s, g, me, at);
     CHECK(fight_at(s, at));
     if (!s.in_battle()) return;
