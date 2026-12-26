@@ -728,7 +728,7 @@ of one file never ran (`run_coverage`; same-named functions of different scripts
 kind (`quirk_comments`); the same (class, tag) (`value_census`, `reader_sites`, already one finding each). A swept
 type with Lua errors and other failed invariants gives one finding per Lua error (weighted by its stage, as a `script`
 finding is) and one for the rest. `subject_count` sums `count` (the findings before grouping); `audit.md` shows it beside a family's count when
-the two differ. On Thrawn's Revenge the 28 types whose scripts fail at `ModContentLoader.lua:153` (#1855) are one finding.
+the two differ.
 
 **Settled verdicts** (#1868). `tools/modaudit/settled.json` (`alamo.audit_settled` version 1, `entries`) records
 findings someone has checked against the port and docs/re, so no audit of any mod ranks them again. An entry:
@@ -1047,9 +1047,9 @@ scripted-object sweep's `types` are empty. The audit makes one finding per disti
 or sweep raised it, with its file and line, the scripts and the types (`count`): a script that does not load or whose
 `Base_Definitions` fails weighs 4, a thread error or a `SCRIPT ERROR` message 3, an error of the release only 2; a type
 that crashed the process or threw is one finding of its own. `--sweep synthetic --sweep-scripts` sweeps five scripted
-markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (it fails to load
-while #1855 is open), two types sharing a script whose `Base_Definitions` fails, one whose `main` fails at its first
-resume, and a clean one (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map
+markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (#1855), two types
+sharing a script whose `Base_Definitions` fails, one whose `main` fails at its first resume, and a clean one
+(`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map
 object or a story its battle does not have fails here without a fault: on Thrawn's Revenge (2026-12-17) the main-menu
 battle controllers and the instant-action spawners do.
 
