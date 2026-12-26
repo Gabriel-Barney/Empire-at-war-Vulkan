@@ -32,6 +32,8 @@
 #include "alamo/game/game_audio_host.hpp"
 #endif
 #include "alamo/game/game_session.hpp"
+#include "alamo/lua/lua_vm.hpp"
+#include "alamo/lua/story_model.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/movement/collision.hpp"
@@ -589,9 +591,156 @@ void test_fire_audio(const game::GameData& data) {
 }
 #endif
 
+game::SessionSpec tr_campaign() {
+    game::SessionSpec spec;
+    spec.kind = game::SessionKind::Campaign;
+    spec.campaign = "KnownSmall_Era_1_Rebel";
+    spec.faction = "Rebel";
+    return spec;
+}
+
+// Starts it and lets its scripts set the galaxy up.
+bool start_tr_campaign(game::GameSession& s) {
+    CHECK(s.start());
+    for (int i = 0; i < 300 && s.started(); ++i) s.tick();
+    return s.started();
+}
+
+PlanetIndex planet_named(const galactic::GalacticSim& g, std::string_view name) {
+    const auto& names = g.map().planets.name;
+    const auto it = std::find_if(names.begin(), names.end(), [&](const std::string& n) { return ascii_iequals(n, name); });
+    CHECK(it != names.end());
+    return it == names.end() ? kInvalidPlanet : static_cast<PlanetIndex>(it - names.begin());
+}
+
+// #1819: the mod's own script gives AI planets their structures and moves a planet to another owner. Bakura starts as retail
+// shows it. When the Empire takes Thyferra, the Warlords' starbase there goes (retail has no object the script could move to
+// another Warlords planet, 0x400b40) and the script builds the Empire's own.
+void test_ai_planet_structures(const game::GameData& m) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, tr_campaign());
+    if (!start_tr_campaign(s)) return;
+    const galactic::GalacticSim& g = *s.galaxy();
+    const PlanetIndex bakura = planet_named(g, "Bakura"), thyferra = planet_named(g, "Thyferra"), rintonne = planet_named(g, "Rintonne");
+    if (std::max({bakura, thyferra, rintonne}) == kInvalidPlanet) return;
+
+    std::multiset<std::string> orbit;
+    for (const objects::ObjectHandle h : g.planets()[bakura].structures)
+        if (!g.is_live_ground_structure(h)) orbit.insert(m.rules.types[g.store().type(h)].name);
+    CHECK(g.planets()[bakura].starbase_level == 3 && g.ground_structure_count(bakura) == 3);
+    CHECK(orbit.count("Greater_Maldrood_Shipyard_Level_Two") == 1 && orbit.count("Secondary_Golan_One") == 1);
+
+    const int32_t warlords = g.player_of_faction("Warlords"), empire = g.player_of_faction("Empire");
+    CHECK(g.planets()[thyferra].owner == warlords && g.planets()[thyferra].starbase_level == 4);
+    CHECK(g.planets()[rintonne].owner == warlords && g.planets()[rintonne].starbase_level == 3);
+    std::vector<uint32_t> bases;
+    for (PlanetIndex p = 0; p < g.planets().size(); ++p) bases.push_back(g.starbase_type(p));
+
+    // regime-isard.lua's call, in the first campaign script that has the mod's planet library.
+    bool ran = false;
+    sim::StorySession& story = *s.host().story();
+    for (size_t set = 0; set < story.plot_set_count() && !ran; ++set)
+        for (uint32_t plot = 0; plot < story.model(set).plot_count() && !ran; ++plot) {
+            lua::LuaVm* vm = story.model(set).script_vm(plot);
+            if (!vm || !vm->run("assert(ChangePlanetOwnerAndPopulate)", "probe")) continue;
+            std::string err;
+            ran = vm->run("local e = Find_Player('Empire') ChangePlanetOwnerAndPopulate(FindPlanet('Thyferra'), e, 2000, e, false)", "handover", &err);
+            if (!ran) std::printf("TR handover: %s\n", err.c_str());
+        }
+    CHECK(ran);
+    s.tick();
+    CHECK(g.planets()[thyferra].owner == empire && g.planets()[thyferra].starbase_owner == empire && g.planets()[thyferra].starbase_level == 4);
+    for (PlanetIndex p = 0; p < g.planets().size(); ++p)
+        if (p != thyferra) CHECK(g.starbase_type(p) == bases[p]);
+}
+
+// The type of a unit the player starts with.
+uint32_t own_type(const galactic::GalacticSim& g, int32_t me, galactic::UnitKind kind) {
+    const auto& types = g.rules().types;
+    for (const objects::ObjectHandle h : g.store().owned_by(me)) {
+        const uint32_t t = g.store().type(h);
+        if (t < types.size() && types[t].kind == kind && !types[t].named_hero) return t;
+    }
+    return galactic::kNoIndex;
+}
+
+// Sends one ship from a planet of the player's: an arrival starts the battle.
+void attack_orbit(galactic::GalacticSim& g, int32_t me, PlanetIndex at) {
+    const auto home = std::find_if(g.planets().begin(), g.planets().end(), [&](const galactic::PlanetState& p) { return p.is_planet && p.owner == me; });
+    const objects::ObjectHandle ship =
+        g.spawn_unit(me, static_cast<PlanetIndex>(home - g.planets().begin()), own_type(g, me, galactic::UnitKind::SpaceUnit));
+    const auto fleet = std::find_if(g.fleets().begin(), g.fleets().end(), [&](const galactic::FleetState& f) {
+        return f.alive && std::find(f.contents.begin(), f.contents.end(), ship) != f.contents.end();
+    });
+    CHECK(ship && fleet != g.fleets().end() &&
+          g.move_fleet_direct(me, static_cast<uint32_t>(fleet - g.fleets().begin()), at) == commands::RejectReason::None);
+}
+
+// Empties the orbit, so that one company can invade.
+void attack_surface(game::GameSession& s, galactic::GalacticSim& g, int32_t me, PlanetIndex at) {
+    for (const uint32_t f : g.fleets_at(at, g.planets()[at].owner)) {
+        const std::vector<objects::ObjectHandle> ships = g.fleets()[f].contents;
+        for (const objects::ObjectHandle h : ships) g.destroy_object(h);
+    }
+    CHECK(g.replace_starbase(at, galactic::kNoIndex));
+    const objects::ObjectHandle company = g.spawn_unit(me, at, own_type(g, me, galactic::UnitKind::GroundUnit));
+    CHECK(g.launch_units(me, at, std::vector<objects::ObjectHandle>{company}) == commands::RejectReason::None);
+    s.tick();
+    commands::EventData invade(commands::EventType::Invade);
+    invade.set("planet", static_cast<uint32_t>(g.store().id(g.planets()[at].object)));
+    CHECK(s.submit(std::move(invade)).ok());
+}
+
+// #1819: what stands on an AI planet is what its battle gets: the starbase and the orbital structures in space, the ground
+// buildings on land.
+void test_ai_planet_battle_entry(const game::GameData& m, std::string_view name, bool space) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, tr_campaign());
+    if (!start_tr_campaign(s)) return;
+    galactic::GalacticSim& g = *s.host().galactic_mode()->sim();
+    const objects::ObjectStore& galaxy = g.store();
+    const PlanetIndex at = planet_named(g, name);
+    if (at == kInvalidPlanet) return;
+    const galactic::PlanetState& planet = g.planets()[at];
+    const int32_t me = s.local_player();
+    if (space) attack_orbit(g, me, at);
+    else attack_surface(s, g, me, at);
+    for (int i = 0; i < 3000 && !s.in_battle(); ++i) {
+        if (s.battle_choice_pending()) (void)s.choose_battle(galactic::BattleChoice::Fight);
+        s.tick();
+    }
+    CHECK(s.in_battle() && s.battles()->conflicts().active_request().info.planet == at);
+    if (!s.in_battle()) return;
+
+    const auto type_name = [&](objects::ObjectHandle h) { return m.rules.types[galaxy.type(h)].name; };
+    std::multiset<std::string> on_planet, in_battle;
+    if (space) on_planet.insert(type_name(planet.starbase));
+    for (const objects::ObjectHandle h : planet.structures)  // but not the mod's bookkeeping markers, which have no battle model
+        if (const std::string n = type_name(h); g.is_live_ground_structure(h) != space && n != "AI_Category_Dummy" && !n.starts_with("INFLUENCE_"))
+            on_planet.insert(n);
+    std::set<objects::ObjectId> sources;
+    const objects::ObjectStore& battle = s.host().modes().top_tactical()->primary();
+    for (const objects::ObjectHandle h : battle.all_objects())
+        if (battle.alive(h)) sources.insert(battle.parent_mode_id(h));
+    for (const objects::ObjectId id : sources)
+        if (const objects::ObjectHandle h = galaxy.find(id);
+            h && (h == planet.starbase || std::find(planet.structures.begin(), planet.structures.end(), h) != planet.structures.end()))
+            in_battle.insert(type_name(h));
+    std::printf("TR %.*s, %s battle: %zu structures on the planet, %zu in the battle\n", static_cast<int>(name.size()), name.data(), space ? "space" : "land",
+                on_planet.size(), in_battle.size());
+    CHECK(on_planet.size() >= 2 && in_battle == on_planet);
+}
+
+void test_ai_planets(const game::GameData& m) {
+    test_ai_planet_structures(m);
+    for (const char* planet : {"Bakura", "Duro"})
+        for (const bool space : {true, false}) test_ai_planet_battle_entry(m, planet, space);
+}
+
 // The buy list on the shipped data (SKIRMISH_SETUP §2.7 "What the filter gives on shipped data") and, when the mod is
-// installed next to the Steam FoC (or ALAMO_TR_DATA), on Thrawn's Revenge with and without the [port interim rule].
-void test_shipped_lists_and_flybys() {
+// installed next to the Steam FoC (or ALAMO_TR_DATA), on Thrawn's Revenge with and without the [port interim rule]; the mod's
+// flybys, fire sounds and AI planets on the same load.
+void test_shipped_data_and_tr() {
     const char* foc = std::getenv("ALAMO_FOC_DATA");
     if (!foc || !fs::exists(fs::path(foc) / "Data")) {
         std::printf("buy list (shipped data): skipped (ALAMO_FOC_DATA not set)\n");
@@ -632,6 +781,7 @@ void test_shipped_lists_and_flybys() {
     err.clear();
     CHECK(game::load_game_data(foc, {"MODPATH=" + tr}, m, &err));
     if (!err.empty()) std::printf("TR load: %s\n", err.c_str());
+    test_ai_planets(m);
     test_menu_flybys(m);
 #ifdef ALAMO_GAME_HAVE_AUDIO
     test_fire_audio(m);
@@ -801,7 +951,7 @@ int main() {
     test_shipped_data();
     test_fotr();
     test_buy_list_synthetic();  // q6
-    test_shipped_lists_and_flybys();    // q6
+    test_shipped_data_and_tr();    // q6
     std::printf(g_fail ? "alamo_game_mod_faction_tests: %d FAILED\n" : "alamo_game_mod_faction_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

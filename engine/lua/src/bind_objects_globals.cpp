@@ -152,7 +152,7 @@ int g_find_all_objects_of_type(Call& c) {
                 const std::span<const ObjectHandle> all = st->all_objects();
                 for (size_t k = all.size(); k-- > 0;) {
                     const ObjectHandle h = all[k];
-                    if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;
+                    if (!detail::script_visible(*st, h) || !st->alive(h)) continue;
                     const TypeIndex rep = representative_type(c, b, h);
                     if (rep != objects::kNone) q.by_rep_type[rep].push_back({h, objects::kNone});
                     if (!members) continue;
@@ -169,11 +169,11 @@ int g_find_all_objects_of_type(Call& c) {
             }
         }
     } else {
-        // Newest first, map decorations skipped (as script_objects), without a copy: pushing wrappers does not change the store.
+        // Newest first, as script_objects, without a copy: pushing wrappers does not change the store.
         const std::span<const ObjectHandle> all = st->all_objects();
         for (size_t k = all.size(); k-- > 0;) {
             const ObjectHandle h = all[k];
-            if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;  // [port] killed, not yet flushed
+            if (!detail::script_visible(*st, h) || !st->alive(h)) continue;  // [port] killed, not yet flushed
             if (f.have_owner && st->owner(h) != f.owner) continue;
             if (type_filters_pass(*ty, f, representative_type(c, b, h))) hits.push_back({h, objects::kNone});
             if (!members) continue;
@@ -226,7 +226,7 @@ int find_first(Call& c) {
             q.own_seen = true;
             for (size_t k = all.size(); k-- > 0;) {
                 const ObjectHandle h = all[k];
-                if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;
+                if (!detail::script_visible(*st, h) || !st->alive(h)) continue;
                 if (st->type(h) == t) {
                     detail::push_object(c.L, *c.vm, h);
                     return 1;
@@ -244,7 +244,7 @@ int find_first(Call& c) {
         q.own_built = true;
         for (size_t k = all.size(); k-- > 0;) {
             const ObjectHandle h = all[k];
-            if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;
+            if (!detail::script_visible(*st, h) || !st->alive(h)) continue;
             q.first_own_type.try_emplace(st->type(h), LuaVm::Impl::QueryEntry{h, objects::kNone});
             if (!members) continue;
             const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
