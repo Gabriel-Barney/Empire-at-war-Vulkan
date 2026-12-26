@@ -849,6 +849,31 @@ void test_orbit_hero_brings_company(const game::GameData& m, bool in_orbit) {
     CHECK(moved > 50.0f);
 }
 
+// #2179: the mod names a plots file for each fighting faction and one for every space battle: all of them run, each for the
+// player whose galactic plot named it, and none of their scripts fails.
+void test_space_battle_plots(const game::GameData& m) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, tr_campaign());
+    if (!start_tr_campaign(s)) return;
+    galactic::GalacticSim& g = *s.host().galactic_mode()->sim();
+    const PlanetIndex at = planet_named(g, "Duro");
+    if (at == kInvalidPlanet) return;
+    attack_orbit(g, s.local_player(), at);
+    CHECK(fight_at(s, at));
+    if (!s.in_battle()) return;
+    const sim::StorySession& story = *s.host().story();
+    const size_t before = story.lua_messages().size();
+    std::set<std::string> files;
+    for (const sim::TacticalPlots& f : story.tactical_plots()) {
+        std::printf("TR space battle: player %d runs %s\n", f.player, f.file.c_str());
+        files.insert(ascii_upper(f.file.substr(f.file.find_last_of('\\') + 1)));
+    }
+    CHECK(files.count("STORY_PLOTS_GENERIC_SPACE_REBEL.XML") == 1 && files.count("STORY_PLOTS_TACTICAL_UNIVERSAL_SPACE.XML") == 1 && files.size() > 2);
+    for (int i = 0; i < 600 && s.in_battle(); ++i) s.tick();
+    for (size_t i = before; i < story.lua_messages().size(); ++i) std::printf("  story: %s\n", story.lua_messages()[i].c_str());
+    CHECK(s.in_battle() && story.lua_messages().size() == before);
+}
+
 void test_ai_planets(const game::GameData& m) {
     test_ai_planet_structures(m);
     for (const char* planet : {"Bakura", "Duro"})
@@ -947,6 +972,7 @@ void test_shipped_data_and_tr() {
     if (!err.empty()) std::printf("TR load: %s\n", err.c_str());
     test_ai_planets(m);
     for (const bool in_orbit : {true, false}) test_orbit_hero_brings_company(m, in_orbit);
+    test_space_battle_plots(m);
     test_menu_flybys(m);
 #ifdef ALAMO_GAME_HAVE_AUDIO
     test_fire_audio(m);

@@ -185,10 +185,10 @@ void StorySession::reward_remove_unit(Set& /*s*/, const std::string& /*type*/, c
 }
 
 // NEW_POWER_FOR_ALL / REMOVE_POWER_FROM_ALL
-void StorySession::reward_new_power_for_all(Set& s, const std::string& type, const std::vector<std::string>& params) {
+void StorySession::reward_new_power_for_all(Set& /*s*/, const std::string& type, const std::vector<std::string>& params) {
     const std::string p1 = trimmed(params, 0);
     const std::string p2 = trimmed(params, 1);
-    const int32_t plot_player = set_player(s);
+    const int32_t plot_player = reward_player_;
     // §1.5: the plot player's (type, ability) table; the table value changes only when it differs (retail logs "may
     // already have been granted / revoked"). Units of the type read it through GalacticSim::ability_ready.
     const bool revoke = type == "REMOVE_POWER_FROM_ALL";
@@ -221,11 +221,11 @@ void StorySession::reward_new_power_for_all(Set& s, const std::string& type, con
 }
 
 // MOVE_FLEET
-void StorySession::reward_move_fleet(Set& s, const std::string& /*type*/, const std::vector<std::string>& params) {
+void StorySession::reward_move_fleet(Set& /*s*/, const std::string& /*type*/, const std::vector<std::string>& params) {
     const std::string p1 = trimmed(params, 0);
     const std::string p2 = trimmed(params, 1);
     const std::string p3 = trimmed(params, 2);
-    const int32_t plot_player = set_player(s);
+    const int32_t plot_player = reward_player_;
     // §1.6: all three parameters required (silent otherwise). Only FILTER_FRIENDLY_ONLY (1) and FILTER_ENEMY_ONLY (3)
     // select fleets; they merge and travel along a found route (no teleport).
     if (p1.empty() || p2.empty() || p3.empty()) return;

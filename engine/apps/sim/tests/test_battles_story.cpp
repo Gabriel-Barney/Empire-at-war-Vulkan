@@ -32,7 +32,7 @@ struct StoryRun {
     std::vector<std::string> unwired;
     bool hooks_checked = false;
     int32_t tactical_player = -1;  // the running battle's story plots: their player and file
-    std::string tactical_plots;
+    std::vector<TacticalPlots> tactical_plots;
     // the parent galaxy the story scripts see (Evaluate_In_Galactic_Context): its target planet in the battle (-2: none
     // seen), and whether it is still set once the battle has ended
     int32_t parent_target = -2;
@@ -93,7 +93,7 @@ StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t work
             const lua::TacticalGalacticContext* parent = host.story()->player_world()->tactical_galactic();
             if (battles.battle()) {
                 out.tactical_player = host.story()->tactical_player();
-                out.tactical_plots = host.story()->tactical_plots_file();
+                out.tactical_plots = {host.story()->tactical_plots().begin(), host.story()->tactical_plots().end()};
                 if (parent) out.parent_target = parent->target;
             }
             out.parent_after = parent != nullptr;
@@ -1331,11 +1331,11 @@ void test_story_battle(const Data& d) {
     CHECK(parent.log.find("BattleEnded") != std::string::npos);
     CHECK(parent.parent_target == 1 && !parent.parent_after);  // S10_B; gone with the battle
 #endif
-    // Every player's galactic plots get the battle's start (0x32e5f0, 0x455710 [H]): the neutral player's name the battle's
-    // plots, for that player, unless a fighting player's do.
-    CHECK(a.tactical_player == 0 && a.tactical_plots == "Story_Plots_S10_Tac.xml");
+    // Every player's galactic plots get the battle's start (0x32e5f0, 0x455710 [H]): the neutral player's name plots too, for
+    // that player.
+    CHECK(a.tactical_player == 0 && a.tactical_plots == std::vector<TacticalPlots>({{0, "Story_Plots_S10_Tac.xml"}}));
     const StoryRun bystander = run_story_battle(d, files, 0, {{2, "Story_Plots_S10.xml"}});
-    CHECK(bystander.tactical_player == 2 && bystander.tactical_plots == "Story_Plots_S10_Tac.xml");
+    CHECK(bystander.tactical_player == 0 && bystander.tactical_plots == std::vector<TacticalPlots>({{2, "Story_Plots_S10_Tac.xml"}}));
     CHECK(bystander.log.find(" Go_Space ") != std::string::npos && bystander.log.find(" Script_Saw ") != std::string::npos);
     write_file(x / "Story_Plots_S10_Other.xml", "<Story_Mode_Plots><Active_Plot>Story_S10_Other.xml</Active_Plot></Story_Mode_Plots>\n");
     write_file(x / "Story_S10_Other.xml",
@@ -1344,7 +1344,7 @@ void test_story_battle(const Data& d) {
     const DirectoryProvider both(path_to_utf8(d.root));
     const StoryRun first = run_story_battle(d, both, 0, {{2, "Story_Plots_S10_Other.xml"}, {0, "Story_Plots_S10.xml"}});
     CHECK(first.log.find(" Other_Space ") != std::string::npos);
-    CHECK(first.tactical_player == 0 && first.tactical_plots == "Story_Plots_S10_Tac.xml");
+    CHECK(first.tactical_player == 0 && first.tactical_plots == std::vector<TacticalPlots>({{0, "Story_Plots_S10_Tac.xml"}}));
 #ifdef ALAMO_LUA_HAVE_FOG
     // fog follow-up: FogOfWar.Reveal from the tactical script -> STORY_FOG_POSITION_REVEAL -> ENABLE_FOW 0.
     std::printf("  fog: Script_Fog %d, Fog_Point %d, Fog_Object %d, FOW active seen %d / off seen %d\n", fired("Script_Fog") ? 1 : 0,

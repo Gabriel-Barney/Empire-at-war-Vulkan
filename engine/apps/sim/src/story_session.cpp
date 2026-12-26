@@ -132,7 +132,7 @@ void StorySession::notify_ui(const StoryUiNotification& n) {
         else if (n.kind == StoryUiEvent::ClickGui) k = TacticalStoryEvent::ClickGui;
         else if (n.kind == StoryUiEvent::SpeechDone) k = TacticalStoryEvent::SpeechDone;
         else if (n.kind == StoryUiEvent::Generic) k = TacticalStoryEvent::Generic;  // the battle plot set hears it too
-        const bool attached = tactical_ && tactical_->set && (n.player < 0 || n.player == tactical_->set->player);
+        const bool attached = tactical_ && tactical_->set;
         if (attached && k != TacticalStoryEvent::Count) {
             TacticalStoryNotification tn;
             tn.kind = k;
@@ -298,11 +298,11 @@ bool StorySession::start(const StoryStart& st, std::vector<std::string>* diagnos
         set->model.text_lookup = text_lookup_;                  // Lua Add_Dialog_Text (the game's text table)
         Set* raw = set.get();
         // Rewards the model leaves to the game, applied synchronously at Fire step 5 (legacy docs/re/STORY.md §6.1).
-        set->model.on_reward = [this, raw](uint32_t, uint32_t, const std::string& type,
+        set->model.on_reward = [this, raw](uint32_t plot, uint32_t, const std::string& type,
                                            const std::vector<lua::StoryParam>& params) {
             std::vector<std::string> rp;
             for (size_t i = 0; i < params.size(); ++i) rp.push_back(param_text(params, i));
-            apply_reward(*raw, type, rp);
+            apply_reward(*raw, plot, type, rp);
         };
         sets_.push_back(std::move(set));
     }

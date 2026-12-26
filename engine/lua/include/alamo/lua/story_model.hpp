@@ -255,6 +255,7 @@ struct StoryPlot {
     uint32_t name_crc = 0;   // precomputed crc32(name) for O(1) find_plot comparisons
     std::string lua_script;  // <Lua_Script> paired with this plot ("" = none)
     bool active = false;     // false = suspended
+    int32_t player = -1;     // the plot's player, set by the host after loading; -1 = the model's (StoryModel::set_player)
     // q6 t03 (legacy docs/re/STORY.md §2.1): false when a later-loaded plot of the same file name (same model, or a later model of the
     // StoryTable) replaced it in the story manager's table: no walk, dispatch, T9 service or name lookup reaches it.
     bool in_table = true;
@@ -354,6 +355,7 @@ public:
     // ---- host: owner, clock, T9 service ----
     void set_player(int32_t player) { player_ = player; }  // the plot set's player (FILTER_*)
     int32_t player() const { return player_; }
+    int32_t player_of(uint32_t plot) const { return plots_[plot].player >= 0 ? plots_[plot].player : player_; }
     // Story clock (mode seconds) for everything that follows; paused = galactic pause (ELAPSED).
     void set_clock(uint32_t frame, double seconds, bool paused = false);
     // T9 step 2: STORY_ELAPSED for every active plot.
@@ -546,7 +548,7 @@ private:
     void reset_event(uint32_t p, uint32_t e);  // vf4
     bool fire(uint32_t p, uint32_t e, bool forced = false);
     bool evaluate(uint32_t p, uint32_t e, std::string_view type, const StoryNotification& n);
-    bool same_side(int32_t owner) const;  // FILTER "friendly": same faction (faction_of) / player
+    bool same_side(uint32_t plot, int32_t owner) const;  // FILTER "friendly": same faction (faction_of) / player
     bool tick_timer(StoryEventState& st, double threshold);
     void apply_reward(uint32_t p, uint32_t e);
     // the rewards the model applies itself, one handler per Reward_Type name (story_model.cpp reward_handlers()).

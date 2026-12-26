@@ -103,7 +103,10 @@ uint32_t StorySession::handle_esc() {
     return calls;
 }
 int32_t StorySession::tactical_player() const { return tactical_ && tactical_->set ? tactical_->set->player : -1; }  // S4
-std::string StorySession::tactical_plots_file() const { return tactical_ && tactical_->set ? tactical_->set->file : std::string(); }
+std::span<const TacticalPlots> StorySession::tactical_plots() const {
+    return tactical_ && tactical_->set ? std::span<const TacticalPlots>(tactical_->set->files) : std::span<const TacticalPlots>();
+}
+std::string StorySession::tactical_plots_file() const { return tactical_plots().empty() ? std::string() : tactical_plots().back().file; }
 const lua::StoryModel* StorySession::tactical_model() const { return tactical_ && tactical_->set ? &tactical_->set->model : nullptr; }
 lua::StoryModel* StorySession::tactical_model() { return tactical_ && tactical_->set ? &tactical_->set->model : nullptr; }
 
@@ -129,10 +132,10 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
         tactical_->sandbox_paid = res.sandbox_paid;
         if (!res.has_set) return false;
         if (!s.store || !files_) {
-            note("story: the resumed battle's tactical plots " + res.file + " cannot load (no store / file provider)");
+            note("story: the resumed battle's tactical plots cannot load (no store / file provider)");
             return false;
         }
-        if (!load_tactical(res.file, res.player, diagnostics, res.number, true)) return false;  // #954: no script runs
+        if (!load_tactical(res.files, res.player, diagnostics, res.number, true)) return false;  // #954: no script runs
         return res.sandbox_plot.empty() || add_sandbox_plot(res.player, diagnostics, res.number, true, res.sandbox_plot);  // #1214 / #1239
     }
     battle_.reset();
@@ -183,56 +186,48 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
     triggers_.push_back(t);
     const std::string via = "trigger:BattleStarted#" + std::to_string(t.index);
     const std::string type = space ? "STORY_SPACE_TACTICAL" : "STORY_LAND_TACTICAL";
-    std::string plots = s.plots_file;
-    int32_t owner = s.local_player;
-    int32_t named_by = -1;
+    const int32_t local = s.local_player >= 0 ? s.local_player : sim_->local_player();
+    std::vector<TacticalPlots> plots;
     bool linked = false;  // the plots came from a LINK_TACTICAL reward (the story's linked battle, state 9)
     if (s.request) {
         lua::StoryNotification n;
         n.planet = planet_type_name(b->planet);
         n.location = b->kind;
         // Wave 2b (legacy docs/re/SCRIPT_GAPS.md §4.1): single player only; Param2 planets or no battle planet; Param1 = the plots
-        // file for the plot's player. Every active plot gets the event, also those of a player who does not fight (0x32e5f0,
-        // 0x455710 [H]). [port] one tactical plot set where retail loads every file named (#2179): the first one a fighting
-        // player's plot names, else the linked battle's, else the first one of any other plot.
-        std::string bystander_plots;
-        int32_t bystander = -1;
+        // file for the plot's player. Every active plot gets the event, also those of a player who does not fight, and every
+        // file named loads (0x32e5f0, 0x455710 [H]).
         for (size_t si = 0; si < sets_.size() && !s.multiplayer; ++si) {
             Set& set = *sets_[si];
-            const bool fights = std::find(participants.begin(), participants.end(), set.player) != participants.end();
             const size_t before = set.model.fired().size();
             set.model.dispatch(type, n);
             const auto& fired = set.model.fired();
             for (size_t i = before; i < fired.size(); ++i) {
-                if (fired[i].event_type != type || !(fights ? plots : bystander_plots).empty()) continue;
+                if (fired[i].event_type != type) continue;
                 const auto& ep = set.model.plot(fired[i].plot).events[fired[i].event].event_params;
-                const std::string file = ep.empty() ? std::string() : std::string(ascii_trim(ep[0].text));
-                if (!file.empty()) {
-                    (fights ? plots : bystander_plots) = file;
-                    (fights ? named_by : bystander) = set.player;
-                }
+                const std::string_view file = ep.empty() ? std::string_view() : ascii_trim(ep[0].text);
+                if (!file.empty()) plots.push_back({set.player, std::string(file)});
             }
             collect(si, via);
         }
-        // A LINK_TACTICAL reward for this planet and kind (Param1 planet, Param2 SPACE / LAND / GROUND, Param7 plots).
-        if (plots.empty())
+        // A LINK_TACTICAL reward for this planet and kind (Param1 planet, Param2 SPACE / LAND / GROUND, Param7 plots). A
+        // battle that is not marked as the story's takes one only when nothing else names plots [port].
+        if (s.plots_file.empty() && (s.request->linked || plots.empty()))
             for (StoryLinkedTactical& l : linked_) {
                 if (l.used || l.params.size() < 7 || ascii_trim(l.params[6]).empty()) continue;
                 const std::string_view where = ascii_trim(l.params[0]), kind = ascii_trim(l.params[1]);
                 const bool kind_ok = space ? ascii_iequals(kind, "SPACE") : (ascii_iequals(kind, "LAND") || ascii_iequals(kind, "GROUND"));
                 if (!kind_ok || !(ascii_iequals(where, n.planet) || ascii_iequals(where, t.planet))) continue;
-                plots = std::string(ascii_trim(l.params[6]));
+                const bool set_known = l.plot_set >= 0 && static_cast<size_t>(l.plot_set) < sets_.size();
+                plots.push_back({local >= 0 || !set_known ? local : sets_[static_cast<size_t>(l.plot_set)]->player,
+                                 std::string(ascii_trim(l.params[6]))});
                 l.used = true;
                 linked = true;
-                if (l.plot_set >= 0 && static_cast<size_t>(l.plot_set) < sets_.size()) named_by = sets_[static_cast<size_t>(l.plot_set)]->player;
                 break;
             }
-        if (plots.empty()) {
-            plots = bystander_plots;
-            named_by = bystander;
-        }
     }
-    if (owner < 0) owner = named_by;
+    if (!s.plots_file.empty()) plots.push_back({local, s.plots_file});
+    int32_t owner = local;
+    if (owner < 0 && !plots.empty()) owner = plots.back().player;
     if (owner < 0)
         for (const auto& set : sets_)
             if (std::find(participants.begin(), participants.end(), set->player) != participants.end()) {
@@ -250,7 +245,7 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
     tactical_->sandbox_player = sim_->local_player();
     bool loaded = false;
     if (!plots.empty() && s.store) {
-        if (!files_) note("story: no file provider for the tactical plots " + plots);
+        if (!files_) note("story: no file provider for the tactical plots");
         else loaded = load_tactical(plots, owner, diagnostics);
     }
     // #1214: the sandbox plot itself, in space and on land (its objectives 1 / 3 / 4; SET_SANDBOX_OBJECTIVES fills them).
@@ -318,19 +313,25 @@ void StorySession::set_text_lookup(std::function<bool(std::string_view id, std::
     if (tactical_ && tactical_->set) tactical_->set->model.text_lookup = text_lookup_;
 }
 
-bool StorySession::load_tactical(const std::string& plots, int32_t player, std::vector<std::string>* diagnostics,
+bool StorySession::load_tactical(const std::vector<TacticalPlots>& files, int32_t player, std::vector<std::string>* diagnostics,
                                  uint32_t number_override, bool from_save) {
     auto set = std::make_unique<Set>();
     set->player = player;
     set->number = number_override != UINT32_MAX ? number_override : static_cast<uint32_t>(sets_.size() + tactical_headers_.size());
-    set->file = plots;
-    std::string err;
-    if (!plots.empty() && !set->model.load_plots(*files_, plots, &err)) {  // "" = a set without plots (#1214 sandbox)
-        if (diagnostics) diagnostics->push_back("story: " + err);
-        return false;
+    for (const TacticalPlots& f : files) {
+        const uint32_t first = static_cast<uint32_t>(set->model.plot_count());
+        const size_t warned = set->model.warnings().size();
+        std::string err;
+        const bool ok = set->model.load_plots(*files_, f.file, &err);
+        for (uint32_t p = first; p < set->model.plot_count(); ++p) set->model.plot(p).player = f.player;
+        if (diagnostics) {
+            for (size_t i = warned; i < set->model.warnings().size(); ++i)
+                diagnostics->push_back("story " + f.file + ": " + set->model.warnings()[i]);
+            if (!ok) diagnostics->push_back("story: " + err);
+        }
+        if (ok || set->model.plot_count() > first) set->files.push_back(f);
     }
-    if (diagnostics)
-        for (const std::string& w : set->model.warnings()) diagnostics->push_back("story " + plots + ": " + w);
+    if (!files.empty() && set->files.empty()) return false;  // an empty list: a set for the sandbox plot (#1214)
     // The tactical story shares the galactic flag table (legacy docs/re/STORY.md §0 [H]): a mission's SET_FLAG <mission>_WIN is what the
     // campaign plot's STORY_FLAG waits for.
     if (!sets_.empty()) {
@@ -353,16 +354,16 @@ bool StorySession::load_tactical(const std::string& plots, int32_t player, std::
         return false;
     };
     Set* raw = set.get();
-    set->model.on_reward = [this, raw](uint32_t, uint32_t, const std::string& type, const std::vector<lua::StoryParam>& params) {
+    set->model.on_reward = [this, raw](uint32_t plot, uint32_t, const std::string& type, const std::vector<lua::StoryParam>& params) {
         std::vector<std::string> rp;
         for (size_t i = 0; i < params.size(); ++i) rp.push_back(param_text(params, i));
-        apply_reward(*raw, type, rp);
+        apply_reward(*raw, plot, type, rp);
     };
     tactical_->set = std::move(set);
     Set& s = *tactical_->set;
     for (uint32_t p = 0; p < s.model.plot_count(); ++p) {
         const std::string& script = s.model.plot(p).lua_script;
-        if (script.empty()) continue;
+        if (script.empty() || !s.model.plot(p).in_table) continue;  // a plot file named twice runs once
         Script sc;
         sc.plot = p;
         sc.name = script;
@@ -400,8 +401,10 @@ bool StorySession::load_tactical(const std::string& plots, int32_t player, std::
         collect_set(s, s.number, "load");
         start_threads_at_load(s, s.number, s.scripts.back(), 0.0);  // tactical story time starts at 0
     }
-    tactical_headers_.push_back("# tactical plot set " + std::to_string(s.number) + ": player " + std::to_string(player) + " " +
-                                plots + " (" + std::to_string(s.model.plot_count()) + " plots, " +
+    std::string named;
+    for (const TacticalPlots& f : s.files) named += (named.empty() ? "player " : ", player ") + std::to_string(f.player) + " " + f.file;
+    if (named.empty()) named = "player " + std::to_string(player) + " ";
+    tactical_headers_.push_back("# tactical plot set " + std::to_string(s.number) + ": " + named + " (" + std::to_string(s.model.plot_count()) + " plots, " +
                                 std::to_string(s.scripts.size()) + " scripts) from frame " + std::to_string(frame_));
     return true;
 }
@@ -858,7 +861,7 @@ void StorySession::poll_tactical() {
     Set& s = *tac.set;
     const objects::ObjectStore* st = tac.store;
     if (!st) return;
-    const int32_t local = s.player;
+    const int32_t local = s.player;  // the battle's local player, whichever plot asks
     auto upper_eq = [](std::string_view a, std::string_view b) { return ascii_iequals(a, b); };
     auto in_list = [&](std::string_view list, std::string_view name) {
         std::string_view rest = list;

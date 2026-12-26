@@ -24,6 +24,7 @@ void StorySession::end_battle(int32_t, uint64_t) {}
 void StorySession::set_corruption_mission(int32_t, int32_t) {}  // L1/S4 wave 2b
 bool StorySession::battle_attached() const { return false; }
 int32_t StorySession::tactical_player() const { return -1; }  // S4
+std::span<const TacticalPlots> StorySession::tactical_plots() const { return {}; }
 std::string StorySession::tactical_plots_file() const { return {}; }  // L1/S4 wave 1
 void StorySession::load_tactical_map(PlanetIndex, bool, uint64_t) {}  // S4
 std::string StorySession::take_tactical_map(bool) { return {}; }   // S4
