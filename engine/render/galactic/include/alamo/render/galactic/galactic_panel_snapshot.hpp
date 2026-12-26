@@ -407,6 +407,14 @@ struct GalacticActionAvailabilitySnap {
 };
 
 // ------------------------------------------------------------------------------- Aggregate immutable panel snapshot
+// #1840: an object the local player may sell (GalacticSim::sell_offer).
+struct GalacticSaleSnap {
+    uint32_t id = 0;
+    uint32_t type = galactic::kNoIndex;
+    int32_t refund = 0;
+    bool in_production = false;
+};
+
 struct GalacticPanelSnapshot {
     uint64_t tick = 0;
     int32_t mode_frame = 0;
@@ -419,6 +427,10 @@ struct GalacticPanelSnapshot {
     GalacticHeroPanelSnap heroes;
     GalacticAdvisorPromptSnap advisor;
     GalacticActionAvailabilitySnap actions;
+    std::vector<commands::EventData> paused_orders;  // the local player's orders that wait for the unpause, drain order
+    std::vector<GalacticSaleSnap> sales;  // planet order (structures, surface), then the fleets' units
+
+    const GalacticSaleSnap* find_sale(uint32_t object_id) const;
 
     // Lookup any object's type across fleets, fleet members, planet surfaces, structures, and planets.
     uint32_t find_object_type(uint32_t object_id) const;
@@ -440,6 +452,7 @@ struct GalacticPanelCaptureContext {
     };
     struct LinkedBannerInput {
         bool up = false;
+        bool pending = false;  // it waits for Begin: planet, land and map hold its record
         PlanetIndex planet = kInvalidPlanet;
         bool land = false;
         std::string map;

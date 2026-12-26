@@ -876,11 +876,6 @@ void App::step_dedicated_live_session() {
         }
     }
 
-    // Auto-resolve results captured on the owner thread.
-    while (const auto ar = live->take_auto_resolve()) {
-        if (const auto panels = galactic_panels()) auto_resolve_result(*panels, ar->entry);
-    }
-
     // Campaign end / LOAD_CAMPAIGN captured on the owner thread (#1938 19b.1).
     if (const auto cend = live->campaign_end()) {
 #ifdef ALAMO_SIM_HAVE_STORY

@@ -67,7 +67,23 @@ The ground half (the port's `ConflictManager::retreat_ground`):
   of the player in orbit the destination is the planet itself and the fleet stays there [M: the controller test of the
   new fleet's state 0x4327b0 < 3 was not traced].
 
+## The end of a battle: 0x28bf10 [H] (#1821)
+
+- **Space.** The retreating player's fleets (without one, the loser's) go home through 0x2ba6c0.
+- **Land.** Only 0x2ba850 runs, for the retreating player, attacker or defender. No fleet is sent home.
+- **Who is on the ground.** The company that opens the battle (0x2bc6a0) and each reinforcement (0x2b5fe0) leave their
+  fleet for the planet's surface list (0x4f3bd0). A company never brought down stays aboard.
+- So an attacker's retreat puts the landed survivors into one new fleet. The attacker controls the orbit, which makes the
+  planet itself the destination: that fleet stays beside the others. Seen live at Bakura (TR 3.5.1), after a retreat and,
+  for the fleet and the company aboard, after a lost battle.
+- [M] The flag that picks the first finder is `DAT_140b30545`; its value at this point was not traced. With it set, the
+  nearest own base would come first and the new fleet would leave, which is not what the live run showed.
+- A won battle lands the invasion's companies afterwards (0x2a7580).
+
 ## Port rule
+
+- The port leaves landed companies in their fleets during the battle, so `BattleResult::landed` names them for the
+  write-back. `GalacticSim::lift_into_new_fleet` makes the new fleet for both sides.
 
 - `GalacticSim::change_owner` on a planet follows steps 1, 2, 4, 5 and 7. The local branch calls
   `ConflictHooks::evacuate_owner_change`, which `ConflictManager` implements as `retreat_fleets`, then `retreat_ground`.
