@@ -255,6 +255,25 @@ void test_tactical_controls() {
     CHECK(hud.toggle_reinforce_list(true) == RL::Opened && hud.reinforce_list_open());
     hud.build(fr, units, types);
     CHECK(hud.stats().reinforcements == 1);
+    {  // #1817 (0x30efc0 [H]): an overview level hides the screen HUD with its hit boxes and the open list, which comes
+       // back afterwards; the units' own icons and bars stay (0x300c00)
+        const uint32_t hits = hud.stats().hit_boxes, bars = hud.stats().world.bars;
+        CHECK(hits > 0);
+        CHECK(!hud.screen_hidden());
+        fr.world.overview = true;
+        hud.build(fr, units, types);
+        CHECK(hud.screen_hidden() && hud.radar_models().empty());
+        CHECK(hud.hit_boxes().empty() && hud.stats().world.bars == bars && !hud.reinforce_list_open());
+        CHECK(hud.toggle_reinforce_list(true) == RL::Refused && hud.order_button_live(2));
+        const size_t world_only = hud.draw_list().total();
+        fr.world.interface_hidden = true;
+        hud.build(fr, units, types);
+        CHECK(hud.draw_list().total() <= world_only && hud.hit_boxes().empty());
+        fr.world.interface_hidden = false;
+        fr.world.overview = false;
+        hud.build(fr, units, types);
+        CHECK(hud.stats().hit_boxes == hits && hud.reinforce_list_open() && hud.stats().reinforcements == 1);
+    }
     CHECK(hud.toggle_reinforce_list(false) == RL::Closed && !hud.reinforce_list_open());
     hud.build(fr, units, types);
     CHECK(hud.stats().reinforcements == 0);

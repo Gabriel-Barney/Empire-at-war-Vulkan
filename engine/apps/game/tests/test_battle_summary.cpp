@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "alamo/game/battle_summary.hpp"
@@ -135,10 +136,19 @@ void test_data(const char* foc) {
 
 // Playtest QA D1 / V1: one battle's records only, per owner and type.
 void test_losses() {
-    const game::BattleLossRecord dead[] = {{1, 7}, {1, 7}, {0, 3}, {1, 9}};
-    const game::BattleLosses l = game::tally_battle_losses(dead);
-    CHECK(l.size() == 2 && l.at(1).at(7) == 2 && l.at(1).at(9) == 1 && l.at(0).at(3) == 1);
-    CHECK(game::tally_battle_losses({}).empty());
+    // #1818: by name whatever the type order, one row per name, no row for a type without a score cost or for a named hero,
+    // and nobody's units on neither side.
+    const std::vector<game::LostType> types = {{100, false, U"Quasar"}, {100, false, U"Armored Freerunner"}, {0, false, U"Fighter"},
+                                               {100, true, U"Hero"},    {50, false, U"Heavy Tracker"},      {60, false, U"Quasar"}};
+    const game::BattleLossRecord dead[] = {{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}, {1, 4}, {0, 4}, {2, 1}, {-1, 0}};
+    const auto lists = game::list_battle_losses(dead, 1, [&](uint32_t type) { return types.at(type); });
+    const auto is = [](const std::vector<game::LossRow>& rows, std::vector<std::pair<uint32_t, uint32_t>> want) {
+        return std::equal(rows.begin(), rows.end(), want.begin(), want.end(),
+                          [](const game::LossRow& r, const auto& w) { return r.type == w.first && r.count == w.second; });
+    };
+    CHECK(is(lists[0].units, {{1, 1}, {4, 2}, {0, 2}}) && is(lists[0].heroes, {{3, 1}}));
+    CHECK(is(lists[1].units, {{1, 1}, {4, 1}}) && lists[1].heroes.empty());
+    CHECK(game::list_battle_losses({}, 1, [&](uint32_t type) { return types.at(type); })[0].units.empty());
     // t41: the campaign score counts from the same records (owner -1 is nobody's kill).
     const game::BattleLossRecord mixed[] = {{1, 7}, {1, 7}, {0, 3}, {2, 9}, {-1, 4}};
     const game::BattleKillCount k = game::count_battle_kills(mixed, 0);

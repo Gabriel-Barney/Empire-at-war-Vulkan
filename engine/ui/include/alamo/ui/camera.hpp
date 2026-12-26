@@ -508,6 +508,10 @@ private:
     bool spring_arm_active_ = false;
 };
 
+// 0x2cf2f0 -> 0x30efc0 [H]: retail hides the screen HUD in the overview levels. [port] Tactical 360 keeps it: its overview
+// is part of the normal zoom range.
+inline bool overview_hides_interface(const TacticalCameraController& c) { return !c.tactical360() && c.overview_level() > 0; }
+
 // Galactic map camera (legacy docs/re/RENDER.md §3.5 [M], SPACE_AND_OPEN B.8): looks north (+Y) pitched down by
 // -GMC_InitialPitchAngleDegrees, pulled back GMC_InitialPullbackDistance; zooming onto a planet blends
 // (smoothstep over GMC_ZoomTime) to pitch -GMC_ZoomedPitch and pullback radius * fraction around

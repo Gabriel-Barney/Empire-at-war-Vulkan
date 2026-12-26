@@ -1,5 +1,7 @@
 #include "battle_overlays.hpp"
 
+#include <cmath>
+
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/game/game_data.hpp"
@@ -245,7 +247,12 @@ const BattleOverlayFrame& BattleOverlays::frame(const TacticalTargeting& targeti
                                          targeting.picks().is(WorldPick::Reinforcement));
     frame_.preview.reset();
     frame_.rings.clear();
+    frame_.drop_models.clear();
     if (in.battle) {
+        for (const DropUnit& u : targeting.drop_units()) {
+            const float yaw = u.yaw_deg * 0.017453292f;
+            frame_.drop_models.push_back({u.type, u.owner, u.position, {std::cos(yaw), std::sin(yaw), 0.0f}, {u.light[0], u.light[1], u.light[2], 1.0f}});
+        }
         frame_.preview = jam_blob(targeting.picks().strike() ? targeting.strike_blob() : targeting.drop_blob());
         for (const auto& ring : targeting.rings()) frame_.rings.push_back(jam_blob(ring));
     }
