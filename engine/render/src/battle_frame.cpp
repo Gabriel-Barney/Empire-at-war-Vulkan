@@ -70,7 +70,7 @@ std::span<const Laser> BattleFrameComposer::instances(const Inputs& in, SimInsta
         instance.transform = object_transform(p.position, p.facing, types[p.type].scale);
         instance.light_scale = p.light_scale;
         instance.team_color_override = true;
-        instance.team_color = types.team_color(p.owner, types[p.type], palette);
+        instance.team_color = types.hull_color(p.owner, p.type, palette);
         main.push_back(instance);
     }
     if (in.flags.empty() || waypoint_flag_model_.empty()) return builder.lasers();

@@ -671,11 +671,13 @@ static void test_simplified_colors(const render::GalacticWorld& w) {
     const auto unset = render::simplified_owner_colors(*s.sim(), 0, fo);
     CHECK(unset.size() == 4 && !unset[0] && !unset[1]);
     // #1537: campaign tactical battles take Factions.xml <Color> when simplified colours are off, and Player/Enemy when on
-    // (neutral stays nullopt so No_Colorization_Color applies).
-    const auto bat_off = render::battle_owner_display_colors(*s.sim(), w.faction_colors, 1, fo);
+    // (the neutral player keeps none: its No_Colorization_Color applies).
+    std::vector<uint32_t> player_factions;
+    for (const auto& p : s.sim()->players()) player_factions.push_back(p.faction);
+    const auto bat_off = render::battle_owner_display_colors(s.sim()->rules(), player_factions, w.faction_colors, 1, fo);
     CHECK(bat_off.size() == 4 && bat_off[0] && same(*bat_off[0], w.faction_colors[0].color) && bat_off[1] &&
           same(*bat_off[1], w.faction_colors[1].color) && bat_off[2] && same(*bat_off[2], w.faction_colors[2].color) && !bat_off[3]);
-    const auto bat_on = render::battle_owner_display_colors(*s.sim(), w.faction_colors, 1, on);
+    const auto bat_on = render::battle_owner_display_colors(s.sim()->rules(), player_factions, w.faction_colors, 1, on);
     CHECK(bat_on.size() == 4 && bat_on[0] && same(*bat_on[0], on.enemy) && bat_on[1] && same(*bat_on[1], on.player) && bat_on[2] &&
           same(*bat_on[2], on.enemy) && !bat_on[3]);
     // routes: an allied owner's same-owner route is Ally, an enemy's Enemy

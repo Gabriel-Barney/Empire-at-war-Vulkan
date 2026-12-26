@@ -2429,7 +2429,7 @@ static void test_stealth_builder() {
             CHECK(shown_main.size() == main.size() + 1);  // a type without a model adds nothing
             const render::Instance& shown = shown_main.back();
             uint8_t palette = 0;
-            const auto team = bt.team_color(1, bt[bf.objects[0].type], palette);
+            const auto team = bt.hull_color(1, bf.objects[0].type, palette);
             const auto placed = render::object_transform({10, 20, 30}, {0, 1, 0}, bt[bf.objects[0].type].scale);
             CHECK(shown.model && shown.light_scale.y == 0.75f && shown.light_scale.x == 0.0f && shown.team_color_override);
             CHECK(shown.team_color.x == team.x && shown.team_color.y == team.y && shown.team_color.z == team.z);
@@ -3025,7 +3025,9 @@ static void test_occlusion_silhouette() {
     render::InterpolatedFrame f;
     f.tick = 1;
     f.objects = {sobj(9, 0)};
-    f.objects[0].team_color = {0.25f, 0.5f, 0.75f, 1.0f};
+    f.objects[0].owner = 0;
+    f.objects[0].team_color = {1.0f, 1.0f, 1.0f, 1.0f};  // the hull's
+    table.set_owner_display_colors({materials::float4{0.25f, 0.5f, 0.75f, 1.0f}});
     std::vector<render::Instance> main, bg;
     render::SimInstanceStats st;
     b.build(f, models, main, bg, &st);  // the type flag is off

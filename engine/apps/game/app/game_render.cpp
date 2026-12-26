@@ -666,6 +666,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
         mutable_table->build(data.types, start_info_.space ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get(), env);
     }
     mutable_table->set_owner_colours(info.skirmish_colors);  // p4uia t02
+    mutable_table->set_faction_hulls(!info.standalone);      // #2189
     const std::vector<uint32_t>& factions = info.owner_factions;
     if (!factions.empty()) mutable_table->set_owner_factions(factions);
     const std::string& map = info.map;

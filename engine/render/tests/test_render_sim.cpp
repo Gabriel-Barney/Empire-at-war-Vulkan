@@ -495,30 +495,39 @@ static void test_synthetic(const render::SyntheticSimWorld& w) {
     CHECK(table[frig].scale == 60.0f && table[corv].scale == 40.0f && table[frig].lod_bias == 4.0f && table[frig].max_health == 1200.0f);
     {   // set_owner_colours replaces owner % 9 for the owners it lists
         uint8_t idx = 0;
-        table.team_color(1, table[frig], idx);
+        table.hull_color(1, frig, idx);
         CHECK(idx == 1);
         table.set_owner_colours({5, 2});
-        table.team_color(0, table[frig], idx);
+        table.hull_color(0, frig, idx);
         CHECK(idx == 5);
-        const materials::float4 c1 = table.team_color(1, table[frig], idx);
+        const materials::float4 c1 = table.hull_color(1, frig, idx);
         CHECK(idx == 2 && c1.x == table.palette()[2].x && c1.y == table.palette()[2].y);
-        table.team_color(4, table[frig], idx);
+        table.hull_color(4, frig, idx);
         CHECK(idx == 4);  // past the list: owner % 9
         table.set_owner_colours({40});
-        table.team_color(0, table[frig], idx);
+        table.hull_color(0, frig, idx);
         CHECK(idx == 40 % 9);
         table.set_owner_colours({});
-        table.team_color(0, table[frig], idx);
+        table.hull_color(0, frig, idx);
         CHECK(idx == 0);
         // #468: a display colour replaces the palette entry (the index stays); nullopt and later owners keep the palette
         const materials::float4 green{50 / 255.0f, 209 / 255.0f, 63 / 255.0f, 1};
         table.set_owner_display_colors({green, std::nullopt});
-        const materials::float4 d0 = table.team_color(0, table[frig], idx);
+        const materials::float4 d0 = table.hull_color(0, frig, idx);
         CHECK(idx == 0 && d0.x == green.x && d0.y == green.y && d0.z == green.z);
-        const materials::float4 d1 = table.team_color(1, table[frig], idx);
+        const materials::float4 d1 = table.hull_color(1, frig, idx);
         CHECK(idx == 1 && d1.x == table.palette()[1].x && d1.y == table.palette()[1].y);
-        const materials::float4 d2 = table.team_color(2, table[frig], idx);
+        const materials::float4 d2 = table.hull_color(2, frig, idx);
         CHECK(d2.x == table.palette()[2].x);
+        // #2189 (0x3935b0): in a campaign battle every owner's hull takes No_Colorization_Color, while the owner's own colour
+        // (radar, icons, silhouette) and the palette index stay.
+        table.set_faction_hulls(true);
+        const materials::float4 h0 = table.hull_color(0, frig, idx), o0 = table.owner_color(0, frig);
+        CHECK(idx == 0 && h0.x == 1.0f && h0.y == 1.0f && h0.z == 1.0f && o0.x == green.x && o0.y == green.y && o0.z == green.z);
+        const materials::float4 h1 = table.hull_color(1, frig, idx), o1 = table.owner_color(1, frig);
+        CHECK(idx == 1 && h1.x == 1.0f && h1.y == 1.0f && h1.z == 1.0f && o1.x == table.palette()[1].x && o1.y == table.palette()[1].y);
+        table.set_faction_hulls(false);
+        CHECK(table.hull_color(0, frig, idx).x == green.x);
         table.set_owner_display_colors({});
         // set_owner_factions: the neutral check reads the owner's faction, not faction[owner] (a skirmish's Neutral player
         // sits after the slots: Thrawn's Revenge's player 2 is the Neutral faction 3).

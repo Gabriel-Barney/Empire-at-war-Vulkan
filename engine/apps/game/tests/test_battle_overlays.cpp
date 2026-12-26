@@ -376,7 +376,7 @@ static void health_bar_follows_hardpoints() {
         if (alpha == 1.0f) previous = current;
         const std::vector<uint32_t> selection{1, 2, 3};
         std::vector<ui::HudUnit> units;
-        ui::hud_units_from_frame(frame, selection, {}, 0, {}, units);
+        ui::hud_units_from_frame(frame, [](const auto&) { return materials::float4{1.0f, 1.0f, 1.0f, 1.0f}; }, selection, {}, 0, {}, units);
         std::array<float, 3> bars{};
         for (size_t i = 0; i < units.size() && i < bars.size(); ++i) {
             ui::HudDrawList dl;

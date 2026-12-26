@@ -407,7 +407,7 @@ public:
     // The publication this frame draws, pinned by pre_frame().
     const std::shared_ptr<const render::PublishedSnapshot>& drawn_publication() const { return active_frame_.curr; }
     const render::SnapshotTypeTable& table() const { return *table_; }
-    // #1537: per-player hull colour override (campaign Factions.xml <Color>, or simplified Player_Color / Enemy_Color);
+    // #1537: per-player owner colours (campaign Factions.xml <Color>, or simplified Player_Color / Enemy_Color; not the hulls);
     // empty leaves skirmish MP_Color_* / neutral fallback in place. Copy-on-write so pinned tables stay immutable.
     void set_owner_display_colors(std::vector<std::optional<materials::float4>> c);
     const render::MapScene* scene() const { return scene_.get(); }

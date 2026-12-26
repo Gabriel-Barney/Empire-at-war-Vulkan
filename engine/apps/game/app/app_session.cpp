@@ -810,6 +810,7 @@ void App::step_dedicated_live_session() {
         session_ui_.orders.set_selection({});
         session_ui_.admission.selection.reset();
     }
+    sync_simplified_colors();  // #468
     drain_live_story(*live);
     drain_and_reconcile_admission();
     if (screen() == Screen::Galactic) {
@@ -837,6 +838,8 @@ void App::step_dedicated_live_session() {
         dedicated_battle_entered(*enter);  // #2066
         if (si && bview_.start_from_info(gpu_, data_, *si, targets_.width, targets_.height, &berr, {}, ui_.hud_types,
                                          &hud_consts_)) {
+            session_ui_.battle.battle_simplified.reset();
+            sync_simplified_colors();  // before the owner's capture takes the view's type table
             preload_battle_assets();
             if (!bview_.space()) build_radar_terrain();
             audio_.set_player_factions(si->player_factions);

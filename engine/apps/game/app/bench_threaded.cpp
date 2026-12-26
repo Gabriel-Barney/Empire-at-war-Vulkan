@@ -513,6 +513,7 @@ struct SharedCampaignCapture {
     const render::GalacticTypeTable* galactic_types = nullptr;
     std::vector<render::FactionColor> faction_colors;
     render::SimplifiedColors simplified_colors;
+    bool simplified_requested = false;  // main thread: simplified_colors.on as last asked for
     render::CorruptionPathSettings corruption_path;
     Vec3 default_start{};
     std::vector<int32_t> route_owners;
@@ -628,6 +629,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
     st->galactic_types = cfg.galactic_types;
     st->faction_colors = cfg.faction_colors;
     st->simplified_colors = cfg.simplified_colors;
+    st->simplified_requested = cfg.simplified_colors.on;
     st->corruption_path = cfg.corruption_path;
     st->default_start = cfg.default_galactic_start;
     st->shot_z_adjust = cfg.shot_z_adjust;
@@ -796,6 +798,7 @@ bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const rende
     auto st = std::static_pointer_cast<SharedCampaignCapture>(live.host_context());
     SimOwner* owner = live.owner();
     if (!st || !owner) return false;
+    if (std::exchange(st->simplified_requested, colors.on) == colors.on) return true;
     return owner->enqueue_session_op([st, colors](GameSession& session) {
         // Owner thread: the capture hooks read these on this thread too.
         st->simplified_colors = colors;

@@ -142,8 +142,9 @@ std::vector<std::optional<materials::float4>> simplified_owner_colors(const gala
                                                                       const SimplifiedColors& s);
 // #1537: per player id for campaign tactical battles (SnapshotTypeTable::set_owner_display_colors): simplified colour when
 // `simplified.on` applies to that faction, else the faction's Factions.xml <Color> (nullopt for neutral owners or factions
-// without <Color>, which keep No_Colorization_Color / MP fallback).
-std::vector<std::optional<materials::float4>> battle_owner_display_colors(const galactic::GalacticSim& sim,
+// without <Color>, which keep No_Colorization_Color / MP fallback). `player_factions` = each player's index in `rules`.
+std::vector<std::optional<materials::float4>> battle_owner_display_colors(const galactic::GalacticRules& rules,
+                                                                          std::span<const uint32_t> player_factions,
                                                                           std::span<const FactionColor> factions,
                                                                           int32_t local_player, const SimplifiedColors& simplified);
 // `local_player` (< 0: none) and `simplified` apply simplified_owner_colors to every non-neutral owner (#468).

@@ -152,26 +152,27 @@ void test_cpu() {
         o.owner = static_cast<int32_t>(i % 2);
         o.position = {static_cast<float>(i), 2.0f, 3.0f};
         o.health_fraction = 0.25f * static_cast<float>(i);
-        o.team_color = {1.0f, 0.5f, 0.0f, 1.0f};
+        o.team_color = {0.0f, 0.0f, 0.0f, 1.0f};  // the hull's: no HUD colour
         if (i == 3) o.flags = render::kSnapDying;
         fr.objects.push_back(o);
     }
     const uint32_t sel[2] = {2, 4};
     std::vector<ui::HudUnit> hu;
+    const auto owner_color = [](const render::SnapshotObject& o) { return materials::float4{1.0f, o.owner == 1 ? 0.5f : 0.0f, 0.0f, 1.0f}; };
     ui::hud_units_from_frame(
-        fr, sel, [](uint32_t oid) { return static_cast<int8_t>(oid == 4 ? 7 : -1); }, 1,
+        fr, owner_color, sel, [](uint32_t oid) { return static_cast<int8_t>(oid == 4 ? 7 : -1); }, 1,
         [](objects::TypeIndex t) { return t == 0 ? 12.0f : 30.0f; }, hu);
     CHECK(hu.size() == 3 && hu[0].id == 1 && hu[0].hovered && !hu[0].selected && hu[1].selected && hu[2].id == 4);
     CHECK(hu.size() == 3 && hu[2].control_group == 7 && hu[2].radius == 12.0f && hu[0].radius == 30.0f &&
           hu[1].health == 0.5f && hu[0].team_color == (ui::Rgba8{255, 128, 0, 255}) && hu[0].shield < 0.0f);
     // R5 sensor jamming: the snapshot's Is_Jammed ids reach HudUnit::jammed (the radar filter's input).
     fr.jamming.jammed = {2, 4};
-    ui::hud_units_from_frame(fr, sel, {}, 0, [](objects::TypeIndex) { return 1.0f; }, hu);
+    ui::hud_units_from_frame(fr, owner_color, sel, {}, 0, [](objects::TypeIndex) { return 1.0f; }, hu);
     CHECK(hu.size() == 3 && !hu[0].jammed && hu[1].jammed && hu[2].jammed);
     // R5 stealth: the snapshot's hostile-stealthed ids reach HudUnit::stealthed (same radar filter).
     CHECK(!hu[0].stealthed && !hu[1].stealthed && !hu[2].stealthed);
     fr.jamming.stealthed = {1, 4};
-    ui::hud_units_from_frame(fr, sel, {}, 0, [](objects::TypeIndex) { return 1.0f; }, hu);
+    ui::hud_units_from_frame(fr, owner_color, sel, {}, 0, [](objects::TypeIndex) { return 1.0f; }, hu);
     CHECK(hu.size() == 3 && hu[0].stealthed && !hu[1].stealthed && hu[2].stealthed);
 #endif
 }

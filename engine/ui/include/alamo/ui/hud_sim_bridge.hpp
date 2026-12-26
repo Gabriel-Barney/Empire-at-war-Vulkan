@@ -2,7 +2,7 @@
 // only from code that links alamo_render_sim (the app); alamo_ui_hud itself does not depend on render.
 //
 //   render::interpolate(prev, curr, alpha, mode, frame);                 // the frame the renderer draws
-//   ui::hud_units_from_frame(frame, selection, groups, hovered, radius, units);
+//   ui::hud_units_from_frame(frame, owner_color, selection, groups, hovered, radius, units);
 //   hud.build(hud_frame, units, hud_types);                              // hud_types = build_hud_type_table(types)
 //
 // Read-only: the snapshot is an immutable copy of a finished tick; `selection` is the synced selection the host
@@ -22,8 +22,11 @@ namespace alamo::ui {
 
 // Shield fraction source until R1 exposes shields in the snapshot (open item): -1 = no bar.
 using HudShieldFn = std::function<float(const render::SnapshotObject&)>;
+// The colour of the object's owner (SnapshotTypeTable::owner_color), not its hull's (SnapshotObject::team_color).
+using HudOwnerColorFn = std::function<materials::float4(const render::SnapshotObject&)>;
 
-inline void hud_units_from_frame(const render::InterpolatedFrame& frame, std::span<const uint32_t> selection,
+inline void hud_units_from_frame(const render::InterpolatedFrame& frame, const HudOwnerColorFn& owner_color,
+                                 std::span<const uint32_t> selection,
                                  const std::function<int8_t(uint32_t)>& control_group, uint32_t hovered,
                                  const std::function<float(objects::TypeIndex)>& radius, std::vector<HudUnit>& out,
                                  const HudShieldFn& shield = {}) {
@@ -44,7 +47,8 @@ inline void hud_units_from_frame(const render::InterpolatedFrame& frame, std::sp
         u.control_group = control_group ? control_group(oid) : int8_t{-1};
         u.selected = std::binary_search(selection.begin(), selection.end(), oid);
         u.hovered = oid == hovered;
-        u.team_color = {to8(o.team_color.x), to8(o.team_color.y), to8(o.team_color.z), 255};
+        const materials::float4 owner = owner_color(o);
+        u.team_color = {to8(owner.x), to8(owner.y), to8(owner.z), 255};
         u.yaw_deg = static_cast<float>(std::atan2(o.facing.y, o.facing.x) * 57.29577951308232);  // radar icon turn
         u.jammed = frame.jamming.is_jammed(o.id);  // R5: the radar drops hostile jammed blips (tactical_hud.cpp)
         u.stealthed = frame.jamming.is_stealthed(o.id);  // R5: ... and hostile stealthed ones
