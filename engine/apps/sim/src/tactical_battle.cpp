@@ -276,9 +276,13 @@ const BattleTables::UnitVisuals* TacticalBattle::visuals_of_type(uint32_t type) 
     return nullptr;
 }
 
-TacticalBattle::Unit* TacticalBattle::unit_by_id(objects::ObjectId id) {
+const TacticalBattle::Unit* TacticalBattle::unit_by_id(objects::ObjectId id) const {
     const auto it = std::lower_bound(units_.begin(), units_.end(), id, [](const Unit& u, objects::ObjectId v) { return u.id < v; });
     return (it == units_.end() || it->id != id) ? nullptr : &*it;
+}
+
+TacticalBattle::Unit* TacticalBattle::unit_by_id(objects::ObjectId id) {
+    return const_cast<Unit*>(std::as_const(*this).unit_by_id(id));
 }
 
 // ---- setup ---------------------------------------------------------------------------------------------------------

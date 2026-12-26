@@ -155,12 +155,13 @@ float TacticalBattle::garrison_respawn(int32_t player) const {
     return -1.0f;
 }
 
+bool TacticalBattle::unit_bribed(objects::ObjectId id) const { return abilities_ && unit_by_id(id) && abilities_->bribed(id); }
+
 TacticalBattle::UnitHudStatus TacticalBattle::unit_hud_status(objects::ObjectId id) const {
     UnitHudStatus s;
-    const auto it = std::lower_bound(units_.begin(), units_.end(), id, [](const Unit& x, objects::ObjectId v) { return x.id < v; });
-    if (it == units_.end() || it->id != id) return s;
-    const Unit* u = &*it;
-    s.bribed = abilities_ && abilities_->bribed(id);
+    const Unit* u = unit_by_id(id);
+    if (!u) return s;
+    s.bribed = unit_bribed(id);
     // [port] retail sets +0x3a2 bit 2 when the start force spawns (0x2a1eb0 -> 0x2a00b0); the port keeps the flag for the
     // hangar / DEPLOY_TROOPERS spawns it reads elsewhere and finds the start force in the garrison lists instead.
     s.garrison_flag = (u->flags_3a2 & 2u) != 0;
@@ -173,10 +174,10 @@ TacticalBattle::UnitHudStatus TacticalBattle::unit_hud_status(objects::ObjectId 
     // remote bomb. A team member counts the bombs on every member of its team container.
     const bool team = u->container < teams_.containers.size() && teams_.containers[u->container].team;
     if (combat_) {
-        if (!team) s.bombs = combat_->stuck_bombs(id);
-        else
-            for (const Unit& m : units_)
-                if (m.container == u->container) s.bombs += combat_->stuck_bombs(m.id);
+        s.bombs = !team ? combat_->stuck_bombs(id) : combat_->stuck_bombs([&](objects::ObjectId host) {
+            const Unit* m = unit_by_id(host);
+            return m && m->container == u->container;
+        });
     }
     // #296 lt_weather_icon inputs (0x2f9950 [H]): the weapon at obj +0x324 in the type's Projectile_Types (+0xc48), its
     // Projectile_Category (weapon +0x1fe8) 4 / 6 / 7 -> 0x468750 accuracy; TURRET (behaviour 0x0b) -> category 4's; then
