@@ -101,7 +101,7 @@ BattleNoticeTickBatch capture_battle_notices_tick(const sim::BattleReadView& rv,
         n.tick = batch.tick;
         n.kind = BattleNoticeKind::RadarPing;
         n.position = p;
-        n.seconds = 4.0f;
+        n.seconds = kBaseAttackPingSeconds;
         batch.notices.push_back(std::move(n));
     }
 

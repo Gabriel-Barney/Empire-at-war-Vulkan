@@ -22,7 +22,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/game/external_hologram.hpp"
 #include "alamo/game/game_audio_host.hpp"
-#include "alamo/game/battle_audio_batch.hpp"
+#include "alamo/game/battle_audio_capture.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/tactical/combat/hero_clash.hpp"
@@ -978,13 +978,11 @@ int starts(GameAudioHost& h, std::string_view ev) {
 // is heard unless it is fogged for the local player.
 void test_object_mute() {
     using H = GameAudioHost;
-    H::ObjectMute m = H::object_mute(true, false, false);  // stealthed, not fogged
-    CHECK(!m.inaudible && !m.hidden);
-    m = H::object_mute(true, false, true);  // stealthed and fogged: muted as fogged
+    H::ObjectMute m = H::object_mute(false, true);  // fogged
     CHECK(m.inaudible && !m.hidden);
-    m = H::object_mute(false, true, false);  // Lua Hide
+    m = H::object_mute(true, false);  // Lua Hide
     CHECK(m.inaudible && m.hidden);
-    m = H::object_mute(false, false, false);
+    m = H::object_mute(false, false);
     CHECK(!m.inaudible && !m.hidden);
 }
 
@@ -1035,8 +1033,7 @@ void test_battle_hookups_aud1() {
     const H::AnimSound stomp[] = {{5, "Anim_Stomp", p}};
     CHECK(h.animation_sounds(stomp) == 1 && h.stats().anim_sounds == 1);
     // A hardpoint shot plays the hardpoint's Fire_SFXEvent, not the ship's SFXEvent_Fire.
-    CHECK(h.weapon_fired(6, "HP_Turbolaser", "Ship_Fire", p) != 0);
-    CHECK(starts(h, "HP_Turbolaser") == 1 && starts(h, "Ship_Fire") == 0);
+    CHECK(H::fire_event("HP_Turbolaser", "Ship_Fire") == "HP_Turbolaser" && H::fire_event("", "Ship_Fire") == "Ship_Fire");
     // Combat involving the local player: battle music from the Temperate row (mode 7).
     h.combat(true, false);
     CHECK(cur(h) == "Bat_Temperate" && mode(h) == audio::music_mode::kTacticalBattle);
@@ -1079,7 +1076,7 @@ void test_battle_hookups_aud1() {
     h.combat(true, false);
     CHECK(cur(h) == "Bat_Space" && mode(h) == audio::music_mode::kTacticalBattle);
     // A hyperspace arrival: the owner faction's SFXEvent_Arrive_From_Hyperspace, attached to the ship (§9.6).
-    CHECK(h.hyperspace_arrival(6, "Rebel", p) != 0 && starts(h, "Hyper_Arrive") == 1 && h.hyperspace_sfx_played() == 1);
+    CHECK(h.hyperspace_arrival(6, "Rebel", p) != 0 && starts(h, "Hyper_Arrive") == 1 && h.stats().object_sfx == 1);
     CHECK(h.hyperspace_arrival(6, "", p) == 0);  // no owner faction: nothing
     // #67 t02 (legacy docs/re/ABILITY_VISUALS.md §1.4, 0x592ae0 [H]): a stealthed unit revealed by detection plays
     // SFX_Stealth_Reveal by name, 2D (0x2d5010), whoever owns it. The fixture is 3D-only like the shipped event
@@ -1401,12 +1398,58 @@ void test_start_gates_50() {
     h.set_tutorial_player(false);
     h.faction_sfx("SFXEvent_Hud_Test");
     CHECK(starts(h, "Hud_Line") == 2);
-    // gate 9: object 7 is fogged; the shooter decides, a parent-less start (a land damage / impact) is not tested.
-    h.set_fog_test([](uint64_t object) { return object == 7; });
-    CHECK(h.weapon_fired(7, "Gun_Shot", "", Vec3{10, 0, 0}) == 0);
-    CHECK(h.weapon_fired(8, "Gun_Shot", "", Vec3{10, 0, 0}) != 0);
-    h.set_fog_test({});
-    CHECK(h.weapon_fired(7, "Gun_Shot", "", Vec3{10, 0, 0}) != 0);  // no test set: plays
+#endif
+}
+
+// #44 t08 gate 9: a shot whose shooter the local player cannot see at the tick is silent, whatever is visible when it is
+// played. The battle's projectiles and shots go through the capture to the player.
+void test_fogged_shot() {
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>G.xml</File></L>");
+    files.add("Data\\XML\\G.xml", "<L><SpaceUnit Name=\"Gun\"><SFXEvent_Fire>Gun_Shot</SFXEvent_Fire></SpaceUnit></L>");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    objects::SpawnParams sp;
+    sp.type = types.resolve_name("Gun");
+    sp.owner = 1;
+    const objects::ObjectId seen = store.id(store.create(sp)), hidden = store.id(store.create(sp));
+    test::StubBattleView view;
+    view.space = true;
+    view.unit(hidden).fog_hidden = true;
+    BattleAudioCapture capture;
+    capture.begin({}, {});
+    const auto shot = [&](uint32_t serial, objects::ObjectId shooter) {
+        tactical::combat::ProjectileView v{};
+        v.serial = serial;
+        v.shooter = shooter;
+        v.owner = 1;
+        v.alive = true;
+        view.projectiles.push_back(v);
+    };
+    view.frame_value = 1;
+    shot(1, hidden);
+    shot(2, seen);
+    const BattleAudioTickBatch first = capture.tick(view, store, types, {});
+    view.frame_value = 2;  // the shooter comes into view: its next shot is heard
+    view.unit(hidden).fog_hidden = false;
+    shot(3, hidden);
+    const BattleAudioTickBatch second = capture.tick(view, store, types, {});
+#ifdef ALAMO_GAME_HAVE_AUDIO
+    GameData data;
+    auto tree = make_tree(true);
+    tree->add("Data\\XML\\SFXEventsTest.xml",
+              "<SFXEvents><SFXEvent Name=\"Gun_Shot\"><Is_3D>Yes</Is_3D><Max_Instances>9</Max_Instances><Samples>GUN.WAV</Samples></SFXEvent></SFXEvents>");
+    data.files = std::move(tree);
+    GameAudioHost h;
+    CHECK(h.init(data, AudioBackendKind::Null, 3));
+    if (!h.active()) return;
+    BattleAudioPlayer::play_batch(h, first, types);
+    CHECK(starts(h, "Gun_Shot") == 1 && h.stats().fires == 1);
+    BattleAudioPlayer::play_batch(h, second, types);
+    CHECK(starts(h, "Gun_Shot") == 2 && h.stats().fires == 2);
 #endif
 }
 
@@ -1474,8 +1517,6 @@ void test_object_sfx_t05() {
     CHECK(H::ability_record_line(types, hero, ta::kEnergyWeapon, "SFXEvent_Special_Ability_Loop") == "Beam_Loop");
     CHECK(H::unit_ability_line(types, hero, ta::kEnergyWeapon, "SFXEvent_Special_Ability_Loop").empty());
     CHECK(H::ability_record_line(types, healer, ta::kEnergyWeapon, "SFXEvent_Special_Ability_Loop").empty());
-    CHECK(H::special_ability_loop_user(ta::kTractorBeam) && H::special_ability_loop_user(ta::kLeechShields) &&
-          H::special_ability_loop_user(ta::kForceSight) && !H::special_ability_loop_user(ta::kStealth));
     CHECK(H::special_ability_loop_on_target(ta::kEnergyWeapon) && H::special_ability_loop_on_target(ta::kSuperLaser) &&
           !H::special_ability_loop_on_target(ta::kTractorBeam));
     // "Laser_Defense_Ability.Zap_SFXEvent" / "Tactical_Bribe_Ability.SFXEvent_Success family": the ability element's field.
@@ -1505,9 +1546,6 @@ void test_object_sfx_t05() {
     CHECK(H::shield_transition(1, 0.0f) == 1 && H::shield_transition(1, 0.5f) == 0);
     CHECK(H::shield_transition(0, 0.01f) == 2 && H::shield_transition(0, 0.0f) == 0);
 
-    GameAudioHost off;  // never initialised: no-op
-    off.ability_effect(types, healer, ta::kAreaEffectHeal, 5, Vec3{}, 6, Vec3{});
-    CHECK(off.ability_sfx_played() == 0);
 #ifdef ALAMO_GAME_HAVE_AUDIO
     GameData data;
     auto tree = make_tree(true);
@@ -1522,21 +1560,9 @@ void test_object_sfx_t05() {
     CHECK(h.init(data, AudioBackendKind::Null, 3));
     if (!h.active()) return;
     h.set_listener(Vec3{0, 0, 100}, Vec3{0, 0, 0});
-    h.ability_effect(types, healer, ta::kAreaEffectHeal, 5, Vec3{10, 0, 0}, 6, Vec3{20, 0, 0});
-    CHECK(h.ability_sfx_played() == 2);
-    bool user = false, target = false;
-    for (const audio::LogEntry& e : h.system()->log()) {
-        if (e.op != audio::LogOp::SfxStart) continue;
-        user = user || (e.event == "Heal_On" && e.owner == 5);
-        target = target || (e.event == "Heal_Target" && e.owner == 6);
-    }
-    CHECK(user && target);
-    h.ability_effect(types, healer, ta::kAreaEffectHeal, 5, Vec3{10, 0, 0}, 0, Vec3{});  // no target: the activation only
-    CHECK(h.ability_sfx_played() == 3);
-
-    // object_events reads AbilitySystem::activation_events (the EffectOn copy kept after the battle's tick clears
-    // events(); the battle side: alamo_sim_battle_tests fog_effect_kept) once each, by serial: an entry whose user is
-    // gone plays nothing, a smaller newest serial (a new battle's system) starts over.
+    // The capture reads AbilitySystem::activation_events (the EffectOn copy kept after the battle's tick clears events();
+    // the battle side: alamo_sim_battle_tests fog_effect_kept) once each, by serial: an entry whose user is gone plays
+    // nothing, a smaller newest serial (a new battle's system) starts over.
     objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
     objects::SpawnParams sp;
     sp.type = healer;
@@ -1546,21 +1572,29 @@ void test_object_sfx_t05() {
     sp.type = hero;
     sp.position = Vec3{20, 0, 0};
     const objects::ObjectId victim = store.id(store.create(sp));
-    std::vector<ta::AbilityActivation> log = {{30, ta::kAreaEffectHeal, static_cast<ta::ObjectId>(healer_id), static_cast<ta::ObjectId>(victim), 1},
-                                              {30, ta::kAreaEffectHeal, 999, ta::kNoObject, 2}};
-    h.update(5.0);
-    h.ability_activations(log, store, types);
-    CHECK(h.ability_sfx_played() == 5);  // activation + target; the unknown user: nothing
-    h.ability_activations(log, store, types);
-    CHECK(h.ability_sfx_played() == 5);  // already played
-    log.push_back({31, ta::kAreaEffectHeal, static_cast<ta::ObjectId>(healer_id), ta::kNoObject, 3});
-    h.update(5.0);
-    h.ability_activations(log, store, types);
-    CHECK(h.ability_sfx_played() == 6);  // only the new one
-    log = {{1, ta::kAreaEffectHeal, static_cast<ta::ObjectId>(healer_id), ta::kNoObject, 1}};
-    h.update(5.0);
-    h.ability_activations(log, store, types);
-    CHECK(h.ability_sfx_played() == 7);  // a new system's serial 1
+    test::StubBattleView view;
+    BattleAudioCapture capture;
+    capture.begin(h.battle_rules(), {});
+    const auto play_tick = [&] {
+        ++view.frame_value;
+        h.update(5.0);
+        BattleAudioPlayer::play_batch(h, capture.tick(view, store, types, {}), types);
+        return h.stats().object_sfx;
+    };
+    view.activation_log = {{30, ta::kAreaEffectHeal, healer_id, victim, 1}, {30, ta::kAreaEffectHeal, 999, ta::kNoObject, 2}};
+    CHECK(play_tick() == 2);  // activation + target; the unknown user: nothing
+    bool user = false, target = false;
+    for (const audio::LogEntry& e : h.system()->log()) {
+        if (e.op != audio::LogOp::SfxStart) continue;
+        user = user || (e.event == "Heal_On" && e.owner == static_cast<uint64_t>(healer_id));
+        target = target || (e.event == "Heal_Target" && e.owner == static_cast<uint64_t>(victim));
+    }
+    CHECK(user && target);
+    CHECK(play_tick() == 2);  // already played
+    view.activation_log.push_back({31, ta::kAreaEffectHeal, healer_id, ta::kNoObject, 3});
+    CHECK(play_tick() == 3);  // only the new one, no target
+    view.activation_log = {{1, ta::kAreaEffectHeal, healer_id, ta::kNoObject, 1}};
+    CHECK(play_tick() == 4);  // a new system's serial 1
 #endif
 }
 
@@ -1656,7 +1690,6 @@ void test_death_end_sfx() {
     const objects::ObjectHandle persisting = spawn(clone, Vec3{5, 0, 0}, true);
     GameAudioHost off;  // inactive host: nothing
     CHECK(off.unit_died(types, store.id(unit), walker, Vec3{5, 0, 0}, true, static_cast<int32_t>(walker)) == 0);
-    CHECK(off.death_clone_ends(store, types, false) == 0);
 #ifdef ALAMO_GAME_HAVE_AUDIO
     GameData data;
     auto tree = make_tree(true);
@@ -1671,18 +1704,28 @@ void test_death_end_sfx() {
     CHECK(h.init(data, AudioBackendKind::Null, 3));
     if (!h.active()) return;
     h.set_listener(Vec3{0, 0, 100}, Vec3{0, 0, 0});
+    test::StubBattleView view;
+    BattleAudioCapture capture;
+    capture.begin(h.battle_rules(), {});
+    const auto ends = [&](bool battle_over) {  // the End_Die lines of one tick
+        ++view.frame_value;
+        view.done = battle_over;
+        const uint64_t before = h.stats().death_ends;
+        BattleAudioPlayer::play_batch(h, capture.tick(view, store, types, {}), types);
+        return h.stats().death_ends - before;
+    };
     // the tick of the death: the unit's start-die line; its clone runs its death sequence (no end yet)
     CHECK(h.unit_died(types, store.id(unit), walker, Vec3{5, 0, 0}, false, static_cast<int32_t>(walker)) != 0);
     store.destroy(unit);
-    CHECK(h.death_clone_ends(store, types, false) == 0);
+    CHECK(ends(false) == 0);
     CHECK(starts(h, "Walker_Start") == 1 && starts(h, "Walker_End") == 0);
     h.update(1.0);
     // the countdown ends: the clone is removed (dead until the next flush) - its end-die line, once
     store.destroy(persisting);
-    CHECK(h.death_clone_ends(store, types, false) == 1);
-    CHECK(h.death_clone_ends(store, types, false) == 0);
+    CHECK(ends(false) == 1);
+    CHECK(ends(false) == 0);
     store.flush();
-    CHECK(h.death_clone_ends(store, types, false) == 0);
+    CHECK(ends(false) == 0);
     CHECK(starts(h, "Walker_End") == 1 && h.stats().death_ends == 1);
     int start_at = -1, end_at = -1, i = 0;
     for (const audio::LogEntry& e : h.system()->log()) {
@@ -1693,21 +1736,21 @@ void test_death_end_sfx() {
     CHECK(start_at >= 0 && end_at > start_at);  // the end of the death after its start
     // a clone removed at once (Remove_Upon_Death, no clip): seen dead on its first tick, still voiced
     store.destroy(spawn(clone, Vec3{7, 0, 0}, true));
-    CHECK(h.death_clone_ends(store, types, false) == 1);
+    CHECK(ends(false) == 1);
     // a clone gone between two ticks (removed and flushed): voiced from its last known state
     const objects::ObjectHandle quick = spawn(clone, Vec3{9, 0, 0}, true);
-    CHECK(h.death_clone_ends(store, types, false) == 0);
+    CHECK(ends(false) == 0);
     store.destroy(quick);
     store.flush();
-    CHECK(h.death_clone_ends(store, types, false) == 1);
+    CHECK(ends(false) == 1);
     // a clone without the tag: nothing; the battle's end drops the clones left: nothing
     store.destroy(spawn(walker, Vec3{}, true));
-    CHECK(h.death_clone_ends(store, types, false) == 0);
+    CHECK(ends(false) == 0);
     store.flush();
     const objects::ObjectHandle left = spawn(clone, Vec3{}, true);
-    CHECK(h.death_clone_ends(store, types, false) == 0);
+    CHECK(ends(false) == 0);
     store.destroy(left);
-    CHECK(h.death_clone_ends(store, types, true) == 0);
+    CHECK(ends(true) == 0);
     CHECK(starts(h, "Walker_End") == 3 && h.stats().death_ends == 3);
 #endif
 }
@@ -2566,13 +2609,12 @@ void test_ordered_battle_audio_05a() {
         b.anim_sounds.push_back(std::move(anim));
 
         if (include_fire) {
-            CapturedWeaponFireCue wf;
-            wf.shooter = 101;
-            wf.hardpoint_fire = "SFX_Turbolaser_" + std::to_string(tick);
-            wf.position = unit_pos;
-            wf.visible = unit_visible;
-            wf.inaudible = !unit_visible;
-            b.weapon_fires.push_back(std::move(wf));
+            BattleAudioCue& fire = b.cues.emplace_back();
+            fire.call = BattleAudioCue::Call::WeaponFire;
+            fire.object = 101;
+            fire.event = "SFX_Turbolaser_" + std::to_string(tick);
+            fire.position = unit_pos;
+            fire.fogged = !unit_visible;
         }
         if (include_spin) {
             b.spin_deaths.push_back({101, objects::kNone, unit_pos});
@@ -2661,9 +2703,10 @@ void test_ordered_battle_audio_05a() {
         CHECK(async_trace[i] == inline_trace[i]);
     }
 
-    // 3. End-to-end capture_battle_audio_tick + full StubBattleView/ObjectStore teardown BEFORE playback:
+    // 3. End-to-end BattleAudioCapture + full StubBattleView/ObjectStore teardown BEFORE playback:
     //    verifies positional data and hidden-source filtering survive source teardown!
     OrderedBattleAudioStream live_stream;
+    BattleAudioCapture capture;
     uint64_t teardown_cursor = 0;
     {
         auto stub = std::make_unique<test::StubBattleView>();
@@ -2677,22 +2720,20 @@ void test_ordered_battle_audio_05a() {
         // Tick 10: unit visible (not fogged, not script-hidden).
         const GameAudioHost::AnimSound as10[] = {{static_cast<uint64_t>(oid), "SFX_Alive_Pos", Vec3{0, 0, 0}}};
         BattleAudioCaptureInput in10;
-        in10.tick = 10;
         in10.local_player = 0;
         in10.anim_sounds = as10;
         in10.script_hidden = [](objects::ObjectId) { return false; };
-        (void)live_stream.publish(capture_battle_audio_tick(*stub, *store, types, in10));
+        (void)live_stream.publish(capture.tick(*stub, *store, types, in10));
 
         // Tick 11: unit becomes script-hidden at a new position (MUST be filtered as hidden at tick 11!).
         store->set_position(h, Vec3{999.0f, 888.0f, 0.0f});
         stub->frame_value = 11;
         const GameAudioHost::AnimSound as11[] = {{static_cast<uint64_t>(oid), "SFX_Hidden_Unit", Vec3{0, 0, 0}}};
         BattleAudioCaptureInput in11;
-        in11.tick = 11;
         in11.local_player = 0;
         in11.anim_sounds = as11;
         in11.script_hidden = [oid](objects::ObjectId id) { return id == oid; };
-        teardown_cursor = live_stream.publish(capture_battle_audio_tick(*stub, *store, types, in11));
+        teardown_cursor = live_stream.publish(capture.tick(*stub, *store, types, in11));
 
         // Destroy both StubBattleView and ObjectStore completely before main playback!
         store.reset();
@@ -2967,6 +3008,7 @@ int main() {
     test_ordered_battle_audio_05a();  // #1912 (05a)
     test_delayed_fire_sounds();  // trl2 t08
     test_cinematic_engine_loop();  // #564
+    test_fogged_shot();
     test_object_sfx_t05();
     test_start_gates_50();  // #50 t08
     test_unit_lost_sighting_50();  // #50 t01 / t03
