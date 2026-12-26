@@ -279,7 +279,7 @@ bool TacticalBattle::mv_squad_add(TacticalMode& mode, size_t ci, uint32_t object
     for (const Unit& u : units_) {  // ascending id = the chunk's list order (team index order)
         if (u.container != ci) continue;
         if (!u.alive || u.retreated || !u.movable || !movement_->has_unit(u.id) || u.type >= types.size()) return false;
-        if (movement_->view(u.id).locomotor != mv::LocomotorKind::Default || types.get(u.type, objects::tags::Uses_Multiple_Locomotors))
+        if (movement_->locomotor_of(u.id) != mv::LocomotorKind::Default || types.get(u.type, objects::tags::Uses_Multiple_Locomotors))
             return false;
         ids.push_back(u.id);
         mem.push_back(&u);

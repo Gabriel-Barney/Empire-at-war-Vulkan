@@ -8,9 +8,10 @@
 // Intensity, Diffuse and Radius sit in the table run the field-table export filed under the tactical camera
 // (docs/re/XML_FIELD_TABLE_SEGMENTS.md).
 //
-// A light is cloned by name (0x488e00) for two GameObjectType fields only: Explosion_Light_Source_Name (at the spawn
+// A light is cloned by name (0x488e00) for two GameObjectType fields: Explosion_Light_Source_Name (at the spawn
 // position, 0x29f810) and Muzzle_Light_Source_Name (copied onto the model's <Muzzle_Bone>_NN_LIGHT lights, 0x54cb00).
-// No FoC type sets either field, so stock data never creates one; the port reads the file (mods) and draws nothing yet.
+// No FoC type sets either field. Models carry lights too (chunk 0x1300), which light their object only where
+// GraphicDetails.xml turns DynamicLighting on (no stock setting does). The port draws neither and does not load the file.
 // What a live light does, for when a mod reaches it (0x12be50 / 0x14b660 / 0x14ac20): colour Intensity x Diffuse folded
 // into each object's light set with a linear falloff (full to Falloff_Start, zero at Radius); a ground blob of
 // Blob_Radius when it is above 0; removed after Auto_Destruct_Time seconds, fading over the last Auto_Destruct_Fade_Time

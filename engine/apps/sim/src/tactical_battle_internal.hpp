@@ -230,6 +230,10 @@ public:
         if (!b_->movement_ || !b_->movement_->has_unit(id)) return b_->structure_turret_aim(id);
         return b_->movement_->view(id).turret_aim;
     }
+    float turret_yaw(tc::ObjectId id) const override {
+        if (!b_->movement_ || !b_->movement_->has_unit(id)) return b_->structure_turret_yaw(id);
+        return b_->movement_->view(id).turret_yaw;
+    }
     // the pending targeted ability (TD +0x148: AbilitySystem's pending order) and the deploy request 0x391260
     // (the Walk locomotor's Deploy(true), as the DEPLOY ability's; the change reaches the abilities through oi_deploy_sync).
     tc::ObjectId pending_ability_target(tc::ObjectId id) const override {

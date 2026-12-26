@@ -850,7 +850,6 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         unsigned long auto_pushes = 0, auto_pops = 0, guard_repaths = 0, guard_rechecks = 0, guard_unseen = 0, guard_drops = 0;
         unsigned long step10 = 0;  // MovingVsStopped step 10 attack blocks issued
     };
-    constexpr uint32_t kBattleFrames = 30 * 480;  // [port] the 15-min battle limit (S10)
     std::string log_text;
     auto run_one = [&](int32_t workers, Out& out, bool write_trace = false) -> bool {
         jobs::JobSystem js(jobs::JobSystemConfig{workers});
@@ -891,7 +890,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         sim::CampaignBattleOptions& bo = so.battle;
         bo.conflict.human_choice = galactic::BattleChoice::Fight;
         bo.conflict.fight_ai_battles = true;
-        bo.battle.max_frames = s.map_host ? 0 : kBattleFrames;  // skai: a skirmish has no time limit (it ends at --ticks)
+        bo.battle.max_frames = s.map_host ? 0 : opt.battle_max_frames;  // skai: a skirmish has no time limit (it ends at --ticks)
         bo.battle.skirmish = s.skirmish;
         bo.battle.skirmish_map = s.map_host;        // skai: team markers, income, skirmish victory
         bo.battle.control_point_domination = s.map_host && s.land && opt.control_points;  // ccpgt t02
@@ -1338,7 +1337,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
     }
     if (opt.expect_battle_end) {  // S10 land outcome: a real result before the frame limit
         // q6 land end chain: a skirmish has no battle time limit (max_frames 0), so its limit is the run's tick count.
-        const unsigned long limit = s.map_host ? static_cast<unsigned long>(max_ticks) : static_cast<unsigned long>(kBattleFrames);
+        const unsigned long limit = s.map_host ? static_cast<unsigned long>(max_ticks) : static_cast<unsigned long>(opt.battle_max_frames);
         const bool ended_ok = first.ended && first.battle_frames < limit && first.winner != "-";
         std::printf("battle outcome: %s, winner %s, victory %s, %lu of %lu frames\n", ended_ok ? "ended" : "NOT ENDED",
                     first.winner.c_str(), first.victory.c_str(), first.battle_frames, limit);

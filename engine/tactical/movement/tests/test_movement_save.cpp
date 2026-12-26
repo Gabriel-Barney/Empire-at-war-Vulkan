@@ -452,10 +452,18 @@ struct Scenario {
     uint32_t frames = 0;
 };
 
+// locomotor_of (a copy beside the units) says what view() says.
+bool locomotors_agree(const MovementSystem& sys) {
+    for (const ObjectId id : sys.unit_ids())
+        if (sys.locomotor_of(id) != sys.view(id).locomotor) return false;
+    return true;
+}
+
 void step(const Scenario& s, World& w, uint32_t f, const ParallelFor& pf) {
     s.before(w, f);
     w.sys.tick(f, w.rng, pf);
     s.after(w, f);
+    CHECK(locomotors_agree(w.sys));
 }
 
 uint64_t world_crc(const World& w) {

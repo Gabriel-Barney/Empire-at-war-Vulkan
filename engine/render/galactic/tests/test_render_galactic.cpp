@@ -202,7 +202,7 @@ static void test_r2_records() {
         CHECK(near(dflt.line_radius, 12.5f) && near(dflt.line_offset, 18.0f) && near(dflt.line_grow_seconds, 7.0f) && near(dflt.neighbour_distance, 100.0f));
     }
     const render::Lighting def = render::galactic_lighting();
-    CHECK(near(def.sun.intensity, 0.5f) && near(def.sun.color.x, 1.0f) && near(def.ambient.y, 0.05f));
+    CHECK(near(def.sun.intensity, 0.5f) && near(def.sun.color.x, 1.0f) && near(def.ambient.y, 0.05f) && def.fill[0].intensity == 0.0f);
 }
 
 // ----------------------------------------------------------------------------------------- primitives

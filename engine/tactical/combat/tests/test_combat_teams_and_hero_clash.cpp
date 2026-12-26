@@ -1333,7 +1333,7 @@ void test_charge_up_slew() {
             d.units[0].turret_rotate_speed = 4.0f;
             d.units[0].turret_extent = extent;
             d.units[0].turret_elevate_extent = 85.0f;
-            d.units[0].turret_rest_pitch = -45.0f;
+            d.units[0].turret_rest.pitch = -45.0f;
         };
         return std::make_unique<OwnWorld>(opt, Vec3{100, 0, 0});
     };

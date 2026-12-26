@@ -277,7 +277,7 @@ bool MovementSystem::f_avoid(Unit& u, F3& aim, float& tb, float& thb, float& lb)
     f_avoid_args(u, p, centre, half, e);
     F3 hit;
     bool avoided = false;
-    const size_t ui = static_cast<size_t>(&u - units_.data());
+    const auto ui = static_cast<size_t>(find(u.d.id));
     if (ui < favoid_memo_.size() && favoid_memo_[ui].valid && same_bits(favoid_memo_[ui].c, centre) &&
         same_bits(favoid_memo_[ui].h, half) && same_bits(favoid_memo_[ui].a, p) && same_bits(favoid_memo_[ui].b, e)) {
         avoided = favoid_memo_[ui].ret != 0;
@@ -844,8 +844,9 @@ void MovementSystem::fighter_removed(ObjectId id) {
             fgrids_.parking.leave(id, u->fs.park);
         }
     }
-    for (Unit& o : units_) {
-        if (o.d.locomotor != LocomotorKind::Fighter) continue;
+    for (size_t i = 0; i < units_.size(); ++i) {
+        if (columns_.locomotor[i] != LocomotorKind::Fighter) continue;
+        Unit& o = units_[i];
         if (o.fs.lock == id) o.fs.lock = -1;
         if (!o.fs.target.point && o.fs.target.id == id) o.fs.target.dying = true;
     }

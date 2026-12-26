@@ -684,6 +684,7 @@ bool App::start_session(const SessionSpec& spec) {
             if (start_dedicated_live_skirmish(dcfg, rt, &err)) {
                 if (bview_.start_from_info(gpu_, data_, rt.start_info, targets_.width, targets_.height, &err, {},
                                            ui_.hud_types, &hud_consts_)) {
+                    preload_battle_assets();
                     if (!bview_.space()) build_radar_terrain();
                     ui_.set_faction(rt.start_info.local_faction, data_.rules.constants.good_side_name,
                                     data_.rules.constants.evil_side_name);
@@ -836,6 +837,7 @@ void App::step_dedicated_live_session() {
         dedicated_battle_entered(*enter);  // #2066
         if (si && bview_.start_from_info(gpu_, data_, *si, targets_.width, targets_.height, &berr, {}, ui_.hud_types,
                                          &hud_consts_)) {
+            preload_battle_assets();
             if (!bview_.space()) build_radar_terrain();
             audio_.set_player_factions(si->player_factions);
             // #2062: a Fight answer's load screen stays up until its Begin (inline BattleLoad): the owner holds the
@@ -1190,23 +1192,7 @@ void App::start_battle_view() {
             audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
         }
     } else if (!demo_session()) {
-        // Preload move-ack particles and radar event models during battle load so first right-click / ping never stalls gameplay.
-        bview_.preload_move_acks(ui_.tactical_config.ack_fx);
-        if (ui_.radar_models_ok) {
-            std::vector<ui::HudModelDraw> preload;
-            preload.reserve(radar_.settings.events.size());
-            for (const auto& [name, ev] : radar_.settings.events) {
-                if (ev.model.empty()) continue;
-                ui::HudModelDraw d;
-                d.model = ev.model;
-                preload.push_back(std::move(d));
-            }
-            std::string merr;
-            if (!preload.empty()) {
-                (void)ui_.radar_drawer.prepare(gpu_.renderer, preload, &merr);
-                ui_.radar_drawer.make_resident(gpu_.renderer);
-            }
-        }
+        preload_battle_assets();
     }
     gpu_.renderer.reset_taa_history();  // a new map: nothing to reproject from
     bview_.camera().set_fov_override(menu_.options.tactical_fov_set ? menu_.options.camera.tactical_fov_deg : 0.0f);  // options: tactical FOV (0 = the data's)
@@ -1223,6 +1209,26 @@ void App::start_battle_view() {
     audio_.battle_reset();
     cinematic_reset();  // refixf t05
     if (!demo_session()) build_radar_terrain();  // #69 t04: snapshot passability before the first simulation tick
+}
+
+void App::preload_battle_assets() {
+    // Preload move-ack particles and radar event models during battle load so first right-click / ping never stalls gameplay.
+    bview_.preload_move_acks(ui_.tactical_config.ack_fx);
+    if (ui_.radar_models_ok) {
+        std::vector<ui::HudModelDraw> preload;
+        preload.reserve(radar_.settings.events.size());
+        for (const auto& [name, ev] : radar_.settings.events) {
+            if (ev.model.empty()) continue;
+            ui::HudModelDraw d;
+            d.model = ev.model;
+            preload.push_back(std::move(d));
+        }
+        std::string merr;
+        if (!preload.empty()) {
+            (void)ui_.radar_drawer.prepare(gpu_.renderer, preload, &merr);
+            ui_.radar_drawer.make_resident(gpu_.renderer);
+        }
+    }
 }
 
 void App::stop_battle_view() {

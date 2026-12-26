@@ -605,11 +605,12 @@ def parse_sync_args(args: list[str]) -> tuple[str, bool]:
 
 
 def sync_refusal(branch: str, status: str) -> str | None:
-    """Why dev.cmd sync must not touch the working tree, or None."""
+    """Why dev.cmd sync must not touch the working tree, or None. Untracked files are no reason: the
+    fast-forward leaves them alone, and cmd_sync has git refuse it when one is in the way of an incoming file."""
     if branch != "main":
         return f"checked out on '{branch}', not 'main': switch to main first (git switch main)"
-    if status.strip():
-        return "the tree has uncommitted changes; commit, stash or discard them before syncing main"
+    if any(not line.startswith("??") for line in status.splitlines()):
+        return "tracked files have uncommitted changes; commit, stash or discard them before syncing main"
     return None
 
 
@@ -666,10 +667,10 @@ def cmd_sync(r: Runner, args: list[str]) -> None:
     r.run("git fetch", ["git", "fetch", "origin", "--prune"])
     before = git_out(["rev-parse", "HEAD"], "sync")
     try:
-        r.run("git merge --ff-only", ["git", "merge", "--ff-only", "origin/main"])
+        r.run("git merge --ff-only", ["git", "merge", "--ff-only", "--no-overwrite-ignore", "origin/main"])
     except StepFailed as e:
-        e.remediation = ("local main has diverged from origin/main; inspect with 'git status' and "
-                         "'git log --oneline main..origin/main'")
+        e.remediation = ("move any untracked file git names above out of the way; otherwise local main has diverged "
+                         "from origin/main: inspect with 'git log --oneline --left-right main...origin/main'")
         raise
     after = git_out(["rev-parse", "HEAD"], "sync")
     note = (f"dev.cmd: updated main {before[:12]} -> {after[:12]}" if before != after
@@ -1540,6 +1541,8 @@ class _Tests(unittest.TestCase):
         self.assertIsNone(sync_refusal("main", ""))
         self.assertIn("not 'main'", sync_refusal("feature/x", ""))
         self.assertIn("uncommitted", sync_refusal("main", " M tools/dev.py"))
+        self.assertIsNone(sync_refusal("main", '?? notes.txt\n?? "more notes.txt"'))
+        self.assertIn("uncommitted", sync_refusal("main", "?? notes.txt\n M tools/dev.py"))
 
 
 def selftest() -> int:

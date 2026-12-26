@@ -7,6 +7,7 @@
 #include "alamo/render/bombard_flash.hpp"
 #include "alamo/render/frame_fade.hpp"
 #include "alamo/render/weather_fx.hpp"
+#include "alamo/test/memory_files.hpp"
 
 namespace test_render_t {
 
@@ -960,6 +961,7 @@ void test_ted() {
         CHECK(near_eq(e.light_color[0][1], 0.6f) && near_eq(e.intensity[0], 0.8f) && near_eq(e.bloom_strength, 0.0f));
         CHECK(near_eq(e.fog_start, 100.0f) && near_eq(e.fog_end, 500.0f));      // stored min / max
         CHECK(near_eq(e.intensity[1], 0.5f) && near_eq(e.bloom_cutoff, 0.9f));  // constructor defaults
+        CHECK(near_eq(e.clear_color[0], 0.3f) && near_eq(e.clear_color[2], 1.0f));  // the TEE reader's own default
         const render::Lighting l = render::Lighting::from_environment(e, me.space);
         CHECK(near_eq(l.sun.direction.x, 1.0f) && near_eq(l.sun.direction.y, 0.0f, 1e-3f));  // yaw 90, elev 0 -> +X
         CHECK(l.fill[0].intensity == 0.0f && near_eq(l.ambient.z, 0.3f) && near_eq(l.sun.intensity, 0.8f));
@@ -970,7 +972,8 @@ void test_ted() {
     CHECK(render::map_path("_MP_SPACE_KUAT") == "DATA\\ART\\MAPS\\_MP_SPACE_KUAT.TED");
     const render::Lighting k = render::Lighting::space_default();
     CHECK(near_eq(k.sun.intensity, 0.646f) && near_eq(k.ambient.x, 0.027f) && k.fill[0].intensity == 0.0f);
-    CHECK(near_eq(render::Lighting::land_default().fill[1].intensity, 0.5f));
+    const render::Lighting endor = render::Lighting::land_default();
+    CHECK(near_eq(endor.fill[1].intensity, 0.5f) && near_eq(endor.bloom_strength, 1.0f) && near_eq(k.bloom_strength, 1.0f));
 }
 // World CPU helpers: placement transform, cloud matrices, mirrored reflection camera, oblique clip plane.
 void test_world() {
@@ -1207,6 +1210,63 @@ void test_scene_wind() {
     world.update(1.0f);
     CHECK(near_eq(world.cloud_scale(), 800.0f) && near_eq(world.cloud_velocity_x(), 1.0f) && near_eq(world.cloud_velocity_y(), -2.0f));
     CHECK(near_eq(world.cloud_offset_x(), 6.0f) && near_eq(world.cloud_offset_y(), 3.0f) && world.cloud_texture_name() == nullptr);
+}
+
+// The scene constructor's lights (0x272100 [H]): a white sun at 0.5 from yaw 0 / elevation 45 degrees and two bluish fills.
+bool is_scene_default(const render::Lighting& l) {
+    const Float3 d = render::light_direction(0.0f, 0.7853982f);
+    bool ok = near_eq(l.sun.intensity, 0.5f) && near_eq(l.sun.color.x, 1.0f) && near_eq(l.sun.color.z, 1.0f) &&
+              near_eq(l.sun.specular.y, 1.0f) && near_eq(l.sun.direction.x, d.x) && near_eq(l.sun.direction.y, d.y) &&
+              near_eq(l.sun.direction.z, d.z) && l.ambient.x == 0.0f && l.ambient.z == 0.0f;
+    const float yaw[2] = {2.0943951f, 3.6651914f};
+    for (int i = 0; i < 2; ++i) {
+        const Float3 f = render::light_direction(yaw[i], -0.1745329f);
+        ok = ok && near_eq(l.fill[i].intensity, 1.0f) && near_eq(l.fill[i].color.x, 0.25f) && near_eq(l.fill[i].color.y, 0.25f) &&
+             near_eq(l.fill[i].color.z, 0.5f) && l.fill[i].specular.x == 0.0f && near_eq(l.fill[i].direction.x, f.x) &&
+             near_eq(l.fill[i].direction.y, f.y) && near_eq(l.fill[i].direction.z, f.z);
+    }
+    return ok && l.bloom_strength == 0.0f && near_eq(l.clear_color.z, 0.7f) && !l.fog_enabled && !l.space && l.skydome[0].empty() && l.skydome[1].empty();
+}
+
+// A map without an environment is lit by the scene's default; a map's own environment is used as it is.
+void test_scene_without_environment() {
+    CHECK(is_scene_default(render::Lighting::engine_default()));
+    terrain::MapData space, land;
+    space.playable.present = space.playable.has_outer_box = space.playable.has_box = true;
+    terrain::Terrain& t = land.terrain;
+    t.present = true;
+    t.width = t.height = t.header.width = t.header.height = 32;
+    t.heights.assign(32 * 32, 0);
+    t.material.assign(32 * 32, 0);
+    t.brightness.assign(32 * 32, 0xFF);
+    test::MemoryFiles files;
+    const auto add = [&files](std::string_view path, const terrain::MapData& m) {
+        const std::vector<uint8_t> b = terrain::write_ted(m);
+        files.add(path, std::string_view(reinterpret_cast<const char*>(b.data()), b.size()));
+    };
+    add(render::map_path("SPACE_BARE"), space);
+    add(render::map_path("LAND_BARE"), land);
+    terrain::Environment e;
+    e.name = "Own";
+    e.light_color[1][0] = 0.9f;
+    e.intensity[1] = 0.7f;
+    e.ambient[2] = 0.3f;
+    e.bloom_strength = 0.6f;
+    space.environments.environments.push_back(e);
+    land.environments.environments.push_back(e);
+    add(render::map_path("SPACE_OWN"), space);
+    add(render::map_path("LAND_OWN"), land);
+    for (const char* mode : {"SPACE", "LAND"}) {
+        std::string err;
+        render::MapScene bare, own;
+        CHECK(bare.load(files, std::string(mode) + "_BARE", nullptr, serial_for, &err));
+        CHECK(bare.environment() == nullptr && is_scene_default(bare.lighting()));
+        CHECK(own.load(files, std::string(mode) + "_OWN", nullptr, serial_for, &err));
+        const render::Lighting& l = own.lighting();
+        CHECK(l.environment == "Own" && near_eq(l.fill[0].color.x, 0.9f) && near_eq(l.fill[0].intensity, 0.7f) &&
+              near_eq(l.ambient.z, 0.3f) && near_eq(l.bloom_strength, 0.6f) && near_eq(l.sun.intensity, 0.75f));
+        if (!err.empty()) std::printf("  %s: %s\n", mode, err.c_str());
+    }
 }
 
 // cu8g t03 (real data): MapScene::set_environment before start() switches the active environment of a loaded land map:
@@ -1580,6 +1640,7 @@ int main() {
     test_type_resolution();
     test_cloud_slots();
     test_scene_wind();
+    test_scene_without_environment();
     test_scene_environment_real();
     std::printf("cpu: %s\n", g_fail ? "FAILED" : "ok");
     const int gpu = run_gpu(ALAMO_RENDER_SOURCE_DIR);

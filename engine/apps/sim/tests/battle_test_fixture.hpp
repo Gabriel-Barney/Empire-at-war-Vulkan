@@ -755,8 +755,8 @@ inline std::string fighter_types(bool fog = false) {
 
 // S8 t10 follow-up (LOB_SOLVER §3.5 "MARKER removal"): the troopers carry Remote_Bomb (PLACE_REMOTE_BOMB 64, Bomb_Type a
 // sticky GRENADE, Toss_Anim without clip data: the toss 12 frames after the stop) and the map knows Dummy_Barrage_Target.
-inline std::string bomb_types() {
-    std::string t = kTypes;
+inline std::string bomb_types(bool team) {
+    std::string t = team ? team_types() : std::string(kTypes);
     const std::string at = "<Custom_Hard_YExtent>6</Custom_Hard_YExtent>\n";
     const size_t p = t.find(at);
     if (p != std::string::npos)
@@ -814,7 +814,7 @@ inline std::unique_ptr<Data> make_data(const BattleWorldOptions& options = {}, c
                                            : options.convert     ? "_team_convert"  // s78k t04
                                            : options.sprint      ? "_team_sprint"  // s78j t03 / t04
                                            : options.landing     ? "_landing"  // a1i t04
-                                           : options.bomb ? "_bomb"  // S8 t10 follow-up
+                                           : options.bomb ? (options.team ? "_bomb_team" : "_bomb")  // S8 t10 follow-up
                                            : options.fighters && options.fog ? "_fighters_fog"  // S7 t22
                                            : options.fighters    ? "_fighters"  // S7 t12
                                            : options.fog_setup ? "_fog_setup"  // FOWF t05
@@ -843,7 +843,7 @@ inline std::unique_ptr<Data> make_data(const BattleWorldOptions& options = {}, c
                                    : options.convert ? convert_types()  // s78k t04
                                    : options.sprint ? sprint_types()  // s78j t03 / t04
                                    : options.landing ? landing_types()  // a1i t04
-                                   : options.bomb ? bomb_types()  // S8 t10 follow-up
+                                   : options.bomb ? bomb_types(options.team)  // S8 t10 follow-up
                                    : options.fighters ? fighter_types(options.fog)  // S7 t12 / t22
                                     : options.fog_setup ? fog_types()
                                    : options.fog_bm ? fog_bm_types()
@@ -951,7 +951,9 @@ inline uint32_t type_of(const Data& d, const char* name) { return static_cast<ui
 
 // #44 t02: a skeleton-only ALO (chunk 0x200: header 0x201, one 0x202 per bone with its name 0x203 and 0x206 = parent,
 // visible, billboard, row-major 3 x 4 bind matrix; then an empty connections chunk 0x600).
-inline std::vector<uint8_t> skeleton_alo(const std::vector<std::pair<std::string, std::array<float, 12>>>& bones) {
+// `parents`: a parent index per bone; empty = every bone after the first hangs off it.
+inline std::vector<uint8_t> skeleton_alo(const std::vector<std::pair<std::string, std::array<float, 12>>>& bones,
+                                         const std::vector<int32_t>& parents = {}) {
     using Bytes = std::vector<uint8_t>;
     auto put = [](Bytes& b, const void* p, size_t n) { b.insert(b.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
     auto chunk = [&put](uint32_t id, const Bytes& payload, bool children) {
@@ -966,8 +968,9 @@ inline std::vector<uint8_t> skeleton_alo(const std::vector<std::pair<std::string
     const uint32_t count = static_cast<uint32_t>(bones.size());
     std::memcpy(hdr.data(), &count, 4);
     Bytes skel = chunk(0x201, hdr, false);
-    int32_t parent = -1;
-    for (const auto& [name, m] : bones) {
+    for (size_t b = 0; b < bones.size(); ++b) {
+        const auto& [name, m] = bones[b];
+        const int32_t parent = b < parents.size() ? parents[b] : b == 0 ? -1 : 0;
         Bytes info;
         const uint32_t visible = 1, billboard = 0;
         put(info, &parent, 4);
@@ -981,7 +984,6 @@ inline std::vector<uint8_t> skeleton_alo(const std::vector<std::pair<std::string
         bone.insert(bone.end(), i.begin(), i.end());
         const Bytes c = chunk(0x202, bone, true);
         skel.insert(skel.end(), c.begin(), c.end());
-        parent = 0;  // every later bone hangs off the root
     }
     Bytes out = chunk(0x200, skel, true);
     // connections 0x600: header 0x601 with mini chunks 1 (object count 0) and 4 (proxy count 0)

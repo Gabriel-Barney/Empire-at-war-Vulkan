@@ -196,7 +196,9 @@ bool ObjectStore::remove_behavior(ObjectHandle h, uint32_t index) {
         BehaviorTable& t = tables_[id];
         const auto it = std::lower_bound(t.members.begin(), t.members.end(), s);
         if (it != t.members.end() && *it == s) t.members.erase(it);
-        t.insertion.erase(std::remove(t.insertion.begin(), t.insertion.end(), h), t.insertion.end());
+        // From the back: a death clone gives up its behaviours right after it was created.
+        const auto last = std::find(t.insertion.rbegin(), t.insertion.rend(), h);
+        if (last != t.insertion.rend()) t.insertion.erase(std::next(last).base());
     }
     return true;
 }

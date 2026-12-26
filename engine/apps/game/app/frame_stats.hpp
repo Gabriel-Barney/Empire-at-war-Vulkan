@@ -43,6 +43,9 @@ private:
     size_t counted_ = 0;  // the newest frames that stats() covers
     bool counting_ = false;
     alamo::profile::Mode mode_ = alamo::profile::Mode::Menu;
+    mutable bool stats_dirty_ = true;
+    mutable FpsStats cached_stats_;
+    mutable std::vector<double> scratch_;
 };
 
 }  // namespace alamo_game_app

@@ -529,7 +529,7 @@ void TacticalBattle::hg_ability_host(tactical::abilities::AbilityHost& h) {
 bool TacticalBattle::hg_engine_unit(const Unit& u) const {
     // SimpleSpace locomotor service (§3.3): space, movable, not a fighter / squadron member / hangar launch.
     if (!space_ || !u.movable || !movement_ || !movement_->has_unit(u.id)) return false;
-    if (movement_->view(u.id).locomotor == mv::LocomotorKind::Fighter) return false;
+    if (movement_->locomotor_of(u.id) == mv::LocomotorKind::Fighter) return false;
     if ((u.flags_3a2 & 2u) != 0) return false;
     return rules_->type(parts_[u.participant].type).members.empty();
 }
@@ -537,7 +537,7 @@ bool TacticalBattle::hg_engine_unit(const Unit& u) const {
 bool TacticalBattle::hg_walk_engine_unit(const Unit& u) const {
     // cu8g t01 (§3.3 last row): the land Walk locomotor (LocomotorKind::Default on land) calls the same switch.
     if (space_ || !u.movable || !movement_ || !movement_->has_unit(u.id)) return false;
-    return movement_->view(u.id).locomotor == mv::LocomotorKind::Default;
+    return movement_->locomotor_of(u.id) == mv::LocomotorKind::Default;
 }
 
 void TacticalBattle::saber_throw_service(TacticalMode& mode) {
