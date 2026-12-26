@@ -311,9 +311,11 @@ void GalacticSim::arrive(uint32_t fleet) {
         return;
     }
     // Merge partner (no conflict, requested slot 1 or 2 only): the first fleet in orbit order holding that slot (0x3f9370,
-    // any owner); merged (0x433dd0) only when it has the same owner. A requested slot 0 is a notification only, and no
-    // request or a conflict never merges.
-    uint32_t into = kNoFleet;
+    // any owner); merged (0x433dd0) only when it has the same owner. No request or a conflict never merges.
+    // #1838: at a requested slot 0 retail raises "merge_fleets", lets the owner's fleets share the slot, shows them as one
+    // and merges them on their next use (0x3d5050). [port] merged on arrival, because a port slot holds one fleet: the
+    // player sees one fleet there and orders it as one in both (tier 1 outcome; the count of fleet objects is tier 3).
+    uint32_t into = want == 0 ? slot_occupant(at, mover, 0, fleet) : kNoFleet;
     if (want == 1 || want == 2) {
         for (uint32_t g : p.orbit) {
             const FleetState& o = fleets_[g];

@@ -60,7 +60,7 @@ enum class AdmissionRefusal : uint8_t {
     None = 0,
     InboxFull,           // bounded inbox or reply slot capacity saturated; request was not enqueued
     PayloadBudgetFull,   // bounded inbox or reply payload byte budget saturated; request was not enqueued
-    FeedbackPending,     // pending gameplay feedback must drain/be consumed before newer player orders
+    FeedbackPending,     // published gameplay feedback must be acknowledged before newer player orders
     Cancelled,           // out-of-band cancellation requested; queue closed to new requests
     NoSession,           // session missing or not started
     ReplayActive,        // replay stream owns commands; live submits refused
@@ -235,8 +235,8 @@ public:
     bool cancel_requested() const noexcept;
 
     // Explicit gameplay feedback barrier (synced with published/acknowledged gameplay feedback cursors).
-    // While published > acknowledged (or any is_gameplay_feedback item is in-flight or unread), newer player orders
-    // are explicitly refused with AdmissionRefusal::FeedbackPending so they cannot overtake pending feedback.
+    // While published > acknowledged, newer player orders are explicitly refused with AdmissionRefusal::FeedbackPending so
+    // they cannot overtake that feedback. Feedback already in this queue refuses nothing: the FIFO keeps it first.
     void note_published_feedback_cursor(uint64_t cursor);
     void acknowledge_feedback_cursor(uint64_t cursor);
     size_t pending_gameplay_feedback_count() const;

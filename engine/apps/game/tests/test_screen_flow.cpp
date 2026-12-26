@@ -151,6 +151,58 @@ void transitions() {
     t.start_pending(host);
     CHECK(host.starts == 4 && t.load_begin(host) && t.finish(host, Transition::Mode::Skirmish, false) == Transition::End::Skirmish);
 }
+
+// The published panels trail the player's answer in dedicated play (the panels before the answer come once more).
+void battle_prompts() {
+    using namespace alamo;
+    const auto log_of = [](size_t n) { return std::vector<galactic::ConflictLogEntry>(n); };
+    Transition t;
+    render::GalacticAdvisorPromptSnap a;
+    CHECK(!t.prompt_due(a));
+    a.prompt.pending = true;
+    a.prompt.planet = 4;
+    a.prompt.attacker = 0;
+    a.prompt.defender = 1;
+    const auto open = [&] {
+        t.prompt = {};
+        t.prompt.linked = a.prompt.linked;
+        t.open_prompt();
+    };
+    CHECK(t.prompt_due(a));
+    open();
+    CHECK(!t.prompt_due(a) && t.choosing());
+    CHECK(t.answer(true) == Transition::Choice::AutoResolve);
+    t.answer_sent(12);
+    CHECK(!t.prompt_due(a) && !t.choosing());  // the old panels once more
+    game::AdmissionAck ack;
+    ack.stage = game::AckStage::Refused;
+    ack.id = 11;
+    t.on_ack(ack);
+    CHECK(!t.prompt_due(a));  // another request's refusal
+    ack.id = 12;
+    t.on_ack(ack);
+    CHECK(t.prompt_due(a));  // the answer was refused: asked again
+    open();
+    CHECK(t.answer(false) == Transition::Choice::Fight);
+    t.answer_sent(13);
+    a.conflict_log = log_of(1);
+    CHECK(t.prompt_due(a));  // the next conflict, at the same planet
+    open();
+    a.prompt = {};
+    CHECK(!t.prompt_due(a) && !t.choosing());  // the conflict went away
+    a.prompt.pending = a.prompt.linked = a.linked_banner_up = true;
+    a.prompt.planet = 2;
+    CHECK(t.prompt_due(a));
+    open();
+    CHECK(!t.prompt_due(a) && t.choosing() && t.answer(false) == Transition::Choice::Linked);
+    t.answer_sent(14);
+    CHECK(!t.prompt_due(a));
+    a.prompt = {};  // answered: the banner stays up until the battle starts, but asks nothing
+    CHECK(!t.prompt_due(a));
+
+    CHECK(t.new_results(log_of(3)).empty());  // a loaded save's old battles
+    CHECK(t.new_results(log_of(3)).empty() && t.new_results(log_of(5)).size() == 2 && t.new_results(log_of(5)).empty());
+}
 }  // namespace
 
 #ifdef ALAMO_GAME_HAVE_UI
@@ -227,6 +279,7 @@ int main() {
     script_driver();
 #endif
     transitions();
+    battle_prompts();
     table();
     campaign_run();
     return ::alamo::test::report("alamo_game_screen_flow_tests");

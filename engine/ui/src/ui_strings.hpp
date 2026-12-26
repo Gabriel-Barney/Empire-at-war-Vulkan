@@ -16,6 +16,13 @@ inline std::u32string ascii32(std::string_view s) {
     return o;
 }
 
+// Upper-cases ASCII letters (the original draws the banner / header captions in capitals).
+inline std::u32string upper32(std::u32string s) {
+    for (char32_t& c : s)
+        if (c >= U'a' && c <= U'z') c = static_cast<char32_t>(c - U'a' + U'A');
+    return s;
+}
+
 // Decimal text of `v` ("-12") as UTF-32.
 inline std::u32string num32(int64_t v) {
     char b[32];

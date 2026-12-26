@@ -382,9 +382,9 @@ public:
     // over the look-at, p = the pose pitch, v = FOV / aspect (x 1.25 when wider than 4:3); the point m/2 ahead of the
     // look-at (along the heading) is clamped to the limits shrunk by m, high side first, and the correction moves the
     // stored look-at. Space: the plain limits. Idempotent; the host runs it once a frame after update(). [port] p, the FOV
-    // and the distance are the effective pose (overview blend, FOV setting, free rotation); no margin outside pitch
+    // and the distance are the effective pose (overview level, FOV setting, free rotation); no margin outside pitch
     // (0, 90] (free rotation) and never a negative one; bounds narrower than 2 m collapse to the box centre.
-    // The record flag +0x8c (x margin x aspect, no forward shift, z 0) is not traced [L] and taken as off.
+    // An overview level (flag +0x8c, set by 0x2cf2f0 [H]) has aspect x m to the sides and no forward shift.
     void bound_look_at(float aspect);
 
     // Pose for the renderer / picking, with the look-at bound of the view (bound_look_at). Land with terrain: when the eye

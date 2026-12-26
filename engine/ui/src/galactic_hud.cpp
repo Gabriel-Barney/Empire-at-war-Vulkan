@@ -136,6 +136,7 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     scroll_left_ = f("b_scroll_left");
     scroll_right_ = f("b_scroll_right");
     build_icon_ = f("g_build");
+    sell_.component = f("g_ground_sell");
     smuggled_ = f("g_smuggled");
     corruption_icon_ = f("g_corruption_icon");
     corruption_text_ = f("g_corruption_text");
@@ -675,6 +676,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
     // at alpha 0x80 when the structures cannot be seen; the rest are hidden.
     {
         const std::span<const std::string> icons = f.structures_seen ? f.structure_icons : std::span<const std::string>{};
+        sell_.structures.assign(f.structure_objects.begin(), f.structure_objects.end());
         const int32_t n = static_cast<int32_t>(structure_pad_.size());
         const int32_t shown = galactic_structure_pads_shown(static_cast<int32_t>(icons.size()), f.structure_slots, n);
         for (int32_t k = 0; k < n; ++k) {
@@ -1378,13 +1380,13 @@ void GalacticHud::drag_update(const RoutedInput& routed, std::vector<commands::E
     for (const HudPointerEvent& e : routed.hud) {
         if (e.button != Button::Left) continue;
         if (e.kind == HudPointerEvent::Kind::Press) {
-            press_component_ = draggable(e.component) ? e.component : -1;
-            press_px_ = {static_cast<float>(e.x), static_cast<float>(e.y)};
-            press_stack_ = {};
-            if (press_component_ >= 0 && !pad_of(press_component_)) {
-                const StackHit* sh = stack_at(press_component_, press_px_.x, press_px_.y);
-                if (sh && sh->draggable) press_stack_ = *sh;
-                else press_component_ = -1;
+            press_.component = draggable(e.component) ? e.component : -1;
+            press_.px = {static_cast<float>(e.x), static_cast<float>(e.y)};
+            press_.stack = {};
+            if (press_.component >= 0 && !pad_of(press_.component)) {
+                const StackHit* sh = stack_at(press_.component, press_.px.x, press_.px.y);
+                if (sh && sh->draggable) press_.stack = *sh;
+                else press_.component = -1;
             }
         } else if (e.kind == HudPointerEvent::Kind::Release) {
             if (drag_.active) {
@@ -1413,9 +1415,9 @@ void GalacticHud::drag_update(const RoutedInput& routed, std::vector<commands::E
             cancel_drag();
         }
     }
-    if (press_component_ >= 0 && !drag_.active && routed.owner[static_cast<size_t>(Button::Left)] == PointerTarget::Hud &&
-        std::hypot(cur.x - press_px_.x, cur.y - press_px_.y) > static_cast<float>(kDragThresholdPx)) {
-        if (const PadSlot* p = pad_of(press_component_)) {
+    if (press_.component >= 0 && !drag_.active && routed.owner[static_cast<size_t>(Button::Left)] == PointerTarget::Hud &&
+        std::hypot(cur.x - press_.px.x, cur.y - press_.px.y) > static_cast<float>(kDragThresholdPx)) {
+        if (const PadSlot* p = pad_of(press_.component)) {
             drag_.active = true;
             drag_.component = p->component;
             drag_.fleet_index = p->fleet_index;
@@ -1429,18 +1431,18 @@ void GalacticHud::drag_update(const RoutedInput& routed, std::vector<commands::E
             const CommandBarComponent& pc = (*table_)[static_cast<size_t>(p->component)];
             drag_.stackable = data::parse_flag_char(pc.raw_value("STACKABLE"));
             drag_.can_drag_stack = data::parse_flag_char(pc.raw_value("CAN_DRAG_STACK"));  // +0x3e4 bit 0x02
-        } else if (press_stack_.component == press_component_) {
+        } else if (press_.stack.component == press_.component) {
             drag_.active = true;
-            drag_.component = press_stack_.component;
-            const bool garrison = press_stack_.component == planet_land_;  // #1822: every land unit of the planet
+            drag_.component = press_.stack.component;
+            const bool garrison = press_.stack.component == planet_land_;  // #1822: every land unit of the planet
             drag_.fleet_index = garrison ? -1 : kMapFleetIndex;
-            drag_.fleet = garrison ? 0 : press_stack_.fleet;
+            drag_.fleet = garrison ? 0 : press_.stack.fleet;
             drag_.unit = 0;
-            drag_.planet = press_stack_.planet;
-            drag_.icon = press_stack_.icon;
-            drag_.layers = press_stack_.layers;
-            drag_.tint = press_stack_.tint;
-            drag_.merged_fleets = press_stack_.merged_fleets;
+            drag_.planet = press_.stack.planet;
+            drag_.icon = press_.stack.icon;
+            drag_.layers = press_.stack.layers;
+            drag_.tint = press_.stack.tint;
+            drag_.merged_fleets = press_.stack.merged_fleets;
         }
     }
     if (!drag_.active) return;
@@ -1968,6 +1970,7 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     set_shell(organize_, organize);
     set_shell(pending_shell_, prompt2);
     set_shell(story_pending_shell_, prompt1);
+    show_pause_banner(f.paused && !f.battle.active);
     // ui4 t04 (GALACTIC_PLANET_MAP §1.2 / §1.3): the planet map replaces the command bar (and the organiser, above).
     map_open_ = f.advanced_map_open;
     set_shell(commandbar_, !map_open_);
@@ -1987,7 +1990,9 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     build_day_pips(f);
     build_fleets(f);
     build_objectives(f);
+    build_sell(f);
     build_battle_prompt(f);
+    stats_.pause_banner = build_pause_banner(f.shells_loaded);
     build_screen_text(f);
     stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, f.advisor, constants_);
     // Planet screen discs for drop picking.
@@ -2174,12 +2179,13 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             }
         }
     for (const ButtonClick& k : clicks) {
+        if (sell_click(k, out)) continue;
         bool handled = false;
         for (const PadSlot& s : pads_) {
             if (s.component != k.component) continue;
             handled = true;
             if (s.foreign) break;  // legacy docs/re/UI.md §7.2 [port]: a foreign fleet's pads are drawn, not clickable
-            if (s.empty) break;    // an empty organiser pad (a drop target, #515's empty header pad included) has no click
+            if (s.empty || (k.button == Button::Right && !s.select.empty())) break;  // a drop target; 0x347170 only sells
             if (s.is_queue) {
                 if (k.button == Button::Left) {
                     out.push_back(galactic_queue_cancel(s.queue));
@@ -2266,6 +2272,8 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         const std::string& cname = (*table_)[static_cast<size_t>(k.component)].name;
         if (k.component == planet_info_) {
             act(HudAction(hud_act::PlanetInfo{selected_id_}, k.component, cname));
+        } else if (k.component == pause_banner_.resume) {
+            if (k.button == Button::Left && pause_banner_.shown) act(HudAction(hud_act::ResumeGame{}, k.component, cname));
         } else if (k.button == Button::Left && (k.component == choice_left_ || k.component == single_button_)) {
             act(HudAction(hud_act::BattleBegin{}, k.component, cname));  // GALACTIC_DIALOGS §1.5
         } else if (k.button == Button::Left && k.component == choice_right_) {

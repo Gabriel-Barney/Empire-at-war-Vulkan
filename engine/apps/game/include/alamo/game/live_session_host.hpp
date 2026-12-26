@@ -70,13 +70,6 @@ struct LiveBattleEndSnapshot {
 // #2044: the battle-end facts of the session's last ended battle for `local_player` (owner or inline host thread).
 BattleEndFacts capture_battle_end_facts(const GameSession& session, int32_t local_player);
 
-struct LiveAutoResolveSnapshot {
-    bool valid = false;
-    uint64_t frame = 0;
-    uint64_t mode_instance = 0;
-    galactic::ConflictLogEntry entry{};
-};
-
 // Immutable story/presentation state snapshot captured strictly on the simulation owner thread.
 struct LiveStoryState {
     bool story_running = false;
@@ -335,7 +328,6 @@ public:
     // #2063: the App's sim gate hold (inline sim_tick_plan's pause menu, dialogs, pause movies, ...) for the owner's
     // battle ticks; sent to the owner when it changes (a promoted save-load owner starts unheld and gets it again).
     void set_gate_hold(bool held);
-    std::optional<LiveAutoResolveSnapshot> take_auto_resolve();
     std::optional<LiveCampaignEndSnapshot> campaign_end() const;
     std::shared_ptr<const render::GalacticPanelSnapshot> latest_galactic_panels() const;
     bool resume_galaxy_after_battle_end();

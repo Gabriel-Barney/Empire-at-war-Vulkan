@@ -576,6 +576,8 @@ void test_cursor();
 void test_credits_roll();
 void test_anim_hack_drag();
 void test_drag_over_planet_index();
+void test_galactic_sell_button();
+void test_galactic_pause_banner();
 void test_controls();
 void test_build_tab_art();
 void test_camera_hotkeys();

@@ -48,7 +48,7 @@ bool capture_galactic_session_panels(const GameSession& session, const GalacticS
         }
     }
     if (const sim::CampaignBattles::LinkedRecord* lr = session.linked_banner_record()) {
-        ctx.linked_banner.up = true;
+        ctx.linked_banner.up = ctx.linked_banner.pending = true;
         ctx.linked_banner.planet = lr->planet;
         ctx.linked_banner.land = lr->kind == galactic::ConflictKind::Land;
         ctx.linked_banner.map = lr->map;
@@ -56,6 +56,7 @@ bool capture_galactic_session_panels(const GameSession& session, const GalacticS
         ctx.linked_banner.up = true;
     }
     render::build_galactic_panel_snapshot(*g, ctx, out);
+    if (session.paused()) out.paused_orders = session.pending_orders(ctx.local_player);
     return true;
 }
 

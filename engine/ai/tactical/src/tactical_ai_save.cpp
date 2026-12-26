@@ -765,6 +765,8 @@ bool TacticalAiWorld::read(ByteReader& r) {
     }
 
     // ---- commit ----
+    for (auto& a : m.ai)
+        if (a) a->accept_cancel();  // a running solve reads the types moved below (#2154)
     m.now = saved_now;
     m.mode_frame = saved_mode_frame;
     m.current_plan = saved_current_plan;
@@ -822,9 +824,8 @@ bool TacticalAiWorld::read(ByteReader& r) {
         pa.paths = sp.paths_built ? std::move(sp.paths) : ZoneGraph{};
         pa.path_pend = std::move(sp.path_pend);
         if (sp.path_in_flight) pa.start_paths_job(sp.path_kick, sp.path_ready, {});  // again, inline
-        pa.accept_cancel();  // the saved results stand in for the solves
         pa.pp_plans = std::move(sp.pp_plans);
-        pa.pp_out = std::move(sp.pp_out);
+        pa.pp_out = std::move(sp.pp_out);  // the saved results stand in for the solves
         pa.pp_out_ready = sp.pp_pending;
         // #911: after the goal system (its sleep frames are not saved); a world already at the level keeps its values
         if (new_difficulty[i] >= 0 && new_difficulty[i] != pa.difficulty) m.apply_difficulty(pa, new_difficulty[i]);

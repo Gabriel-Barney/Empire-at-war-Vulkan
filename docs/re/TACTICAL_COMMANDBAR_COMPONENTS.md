@@ -149,7 +149,7 @@ Port (#477):
   This is code 4 (the right button up) dispatching action 10 to 0x41f70 case 9 (see "The right click"; #477 had the
   left click, which selects in retail). [port] Any other world click closes it (retail's close path besides death is not
   traced), and so do the sell click, the offer ending (sold, dead, changed owner) and a new battle.
-- **Draw.** `TacticalHud::build_sell` draws tactical_sell at the projected point with the caption `tactical_sell_text`
+- **Draw.** `TacticalHud::build_sell` draws tactical_sell at the projected point with the caption `sell_button_text`
   (" TEXT_BUTTON_SELL <Text_ID name> ($ <refund>) ") in the component's font, colour and outline. [port] the button is the
   Icon_Texture_Name (Mouse_Over_Texture_Name while hovered) stretched to the text's width at its atlas height x Scale; the
   drag offset is not ported.

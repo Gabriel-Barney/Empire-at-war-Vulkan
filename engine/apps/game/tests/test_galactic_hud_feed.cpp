@@ -953,6 +953,7 @@ int main() {
     rules.types[1].kind = UnitKind::SpaceUnit;
     rules.types[1].hyperspace = true;
     rules.types[1].hyperspace_speed = 1.0f;
+    rules.types[1].build_cost = 1050;
     rules.types[2].kind = UnitKind::StarBase;
     rules.types[2].base_level = 1;
     rules.types[3].kind = UnitKind::GroundUnit;
@@ -963,6 +964,7 @@ int main() {
     rules.types[1].squadron_capacity = 1;
     rules.types[6].kind = rules.types[7].kind = UnitKind::GroundStructure;
     rules.types[6].dummy = kDummyGroundStructure;
+    rules.types[6].build_cost = 750;
     rules.types[7].dummy = kDummyOrbitalStructure;
     rules.special.types.resize(8);
     rules.special.types[1].ability_entry_names = {"Destroy"};
@@ -1126,6 +1128,40 @@ int main() {
     CHECK(!frame.planet_map.foreign && frame.planet_map.units == 1 && frame.planet_map.structure_cap == 4);
     CHECK(frame.planet_map.structures == 1);  // #1819: the shipyard is no surface building
     CHECK(frame.structure_icons.size() == 1 && frame.structure_icons.front() == "barracks");
+    {  // #1840: the sell offers, and sales made while paused show at once
+        CHECK(frame.structure_objects.size() == 1);
+        const uint32_t structure = frame.structure_objects.front();
+        const auto barracks = store.find(static_cast<objects::ObjectId>(structure));
+        const auto offer = frame.providers.sell_offer(structure);
+        CHECK(offer && offer->refund == 375);
+        CHECK(!frame.providers.sell_offer(commands::kNoObject));
+        const int64_t credits = frame.credits;
+        const int32_t pop = frame.pop;
+        std::vector<ui::GalacticFleet> before;
+        frame.providers.fleets(view.selected_planet, before);
+        CHECK(!before.empty());
+        auto paused = view;
+        paused.paused_orders.push_back(commands::ev::galactic_sell(structure));
+        int32_t refund = offer->refund;
+        for (const auto& u : before.front().units)
+            if (const auto o = frame.providers.sell_offer(u.object)) {
+                refund += o->refund;
+                paused.paused_orders.push_back(commands::ev::galactic_sell(u.object));
+                paused.paused_orders.push_back(commands::ev::galactic_sell(u.object));  // a second click sells nothing more
+            }
+        CHECK(paused.paused_orders.size() == 1 + 2 * before.front().units.size());
+        ui::GalacticHudFrame after;
+        std::vector<ui::GalacticPlanetInfo> after_planets;
+        feed.fill(&sim, shown, paused, after_planets, after);
+        CHECK(after.structure_icons.empty() && after.structure_objects.empty() && !after.providers.sell_offer(structure));
+        CHECK(after.credits == credits + refund && after.pop <= pop);
+        std::vector<ui::GalacticFleet> left;
+        after.providers.fleets(view.selected_planet, left);
+        CHECK(left.size() + 1 == before.size());
+        CHECK(store.alive(barracks));  // the preview changes no simulation state
+        feed.fill(&sim, shown, view, planets, frame);
+        CHECK(frame.credits == credits && frame.structure_icons.size() == 1);
+    }
     CHECK(frame.planet_map.orbit.size() == 1);
     CHECK(frame.planet_map.orbit.front().icon == "transport");
     const auto* fleet = game::fleet_by_id(sim, view.selected_fleet);
