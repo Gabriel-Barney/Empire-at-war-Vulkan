@@ -861,9 +861,9 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
             if (st >= 0) u.destruction_survivors.emplace_back(st, cum);
         }
         if (!ascii_trim(ty.get_string(t, objects::tags::Minimum_Destruction_Survivor_Count)).empty())
-            u.min_survivors = ty.get(t, objects::tags::Minimum_Destruction_Survivor_Count);
+            u.survivor_count.min = ty.get(t, objects::tags::Minimum_Destruction_Survivor_Count);
         if (!ascii_trim(ty.get_string(t, objects::tags::Maximum_Destruction_Survivor_Count)).empty())
-            u.max_survivors = ty.get(t, objects::tags::Maximum_Destruction_Survivor_Count);
+            u.survivor_count.max = ty.get(t, objects::tags::Maximum_Destruction_Survivor_Count);
     }
     u.tactical_respawn_secs = ty.get(t, objects::tags::Tactical_Respawn_Time_In_Secs);
     static const objects::BehaviorTypeId kStunnable = objects::behavior_type_id("STUNNABLE");

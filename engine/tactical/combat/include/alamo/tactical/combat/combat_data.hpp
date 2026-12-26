@@ -323,6 +323,10 @@ struct GarrisonFireBone {
 // garrison_muzzle and the abilities' Remote_Bomb toss.
 bool garrison_bone_within(float bone_yaw_deg, Vec3 host, Vec3 target);
 
+struct SurvivorCount {
+    int32_t min = 1, max = 1;
+};
+
 struct UnitDesc {
     std::string name;
     int32_t object_type = -1;  // host TypeIndex (priority-set Type entries)
@@ -433,7 +437,7 @@ struct UnitDesc {
     std::vector<std::pair<int32_t, float>> destruction_survivors;  // (host TypeIndex, cumulative weight), list order
     // Minimum / Maximum_Destruction_Survivor_Count; ctor defaults 1 / 1 [inferred: shipped one-survivor lists such as
     // Scout_Trooper_No_Bike give no count]
-    int32_t min_survivors = 1, max_survivors = 1;
+    SurvivorCount survivor_count;
     float tactical_respawn_secs = 0.0f;           // Tactical_Respawn_Time_In_Secs (+0x21d0)
     bool stunnable = false;                       // has STUNNABLE (0x38)
     bool ion_stun_effect = false;                 // has ION_STUN_EFFECT (0x45): only such units are ion stunned (#92)
