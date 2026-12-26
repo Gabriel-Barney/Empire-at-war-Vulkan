@@ -1787,6 +1787,33 @@ void test_auto_resolve_loss_list() {
         CHECK(w.store.alive(w.sim.planets()[rB].starbase));
         CHECK(log.size() == 1 && log.front().losses == Losses(1, {pUnder, tCorvette}));
     }
+    {  // A company lost with its transport is listed once, as the company.
+        World w({{pEmpire, rB, tFrigate}, {pEmpire, rB, tFrigate}, {pUnder, rC, tCorvette}, {pUnder, rC, tInfantry}}, true);
+        w.cm->config().human_choice = BattleChoice::AutoResolve;
+        w.rules.types[tInfantry].company_transport = tUpgrade;
+        CHECK(w.sim.launch_units(pUnder, rC, w.sim.planets()[rC].surface) == commands::RejectReason::None);
+        for (const uint32_t f : w.sim.fleets_at(rC, pUnder)) CHECK(w.sim.move_fleet(pUnder, f, rB) == commands::RejectReason::None);
+        for (int n = 0; n < 4000 && w.cm->log().empty(); ++n) w.sim.update();
+        CHECK(w.cm->log().size() == 1 && w.cm->log().front().winner == pEmpire);
+        if (w.cm->log().empty()) return;
+        Losses under;
+        for (const auto& loss : w.cm->log().front().losses)
+            if (loss.first == pUnder) under.push_back(loss);
+        std::ranges::sort(under);
+        CHECK(under == (tCorvette < tInfantry ? Losses{{pUnder, tCorvette}, {pUnder, tInfantry}} : Losses{{pUnder, tInfantry}, {pUnder, tCorvette}}));
+    }
+    {  // The ground buildings that fall with an invaded planet are listed.
+        World w({{pEmpire, rB, tBarracks}, {pEmpire, rB, tBarracks}, {pUnder, rB, tInfantry}}, true);
+        w.cm->config().human_choice = BattleChoice::AutoResolve;
+        std::vector<ObjectHandle> mine;
+        for (const ObjectHandle h : w.sim.planets()[rB].surface)
+            if (w.store.owner(h) == pUnder) mine.push_back(h);
+        CHECK(w.sim.launch_units(pUnder, rB, mine) == commands::RejectReason::None);
+        CHECK(w.sim.invade(pUnder, rB, mine) == commands::RejectReason::None);
+        for (int n = 0; n < 4000 && w.cm->log().empty(); ++n) w.sim.update();
+        CHECK(w.cm->log().size() == 1 && w.cm->log().front().kind == ConflictKind::Land && w.cm->log().front().winner == pUnder);
+        CHECK(!w.cm->log().empty() && w.cm->log().front().losses == Losses(2, {pEmpire, tBarracks}));
+    }
     // The defender wins and keeps only its weakest unit, a frigate.
     World w({{pEmpire, rB, tSB1}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tFrigate}, {pUnder, rC, tFrigate}}, true);
     w.cm->config().human_choice = BattleChoice::AutoResolve;
