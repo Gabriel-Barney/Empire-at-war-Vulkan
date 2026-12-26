@@ -386,9 +386,10 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
         std::vector<uint8_t> carried;
         if (whole_garrison) {
             if (dest == p && combine_locked) return RejectReason::NotAllowed;  // 0x3d5530 tests it for this planet's slots
-            std::vector<PlanetIndex> route;  // [port] no way there: the garrison stays down
-            if (const RejectReason r = dest == p ? RejectReason::None : order_path(player, p, dest, route); r != RejectReason::None) return r;
             launched = garrison_of(p);
+            std::vector<PlanetIndex> route;  // [port] no way there: the garrison stays down
+            const bool unseen = !launched.empty() && std::ranges::all_of(launched, [this](ObjectHandle u) { return hidden(u); });
+            if (const RejectReason r = dest == p ? RejectReason::None : order_path(player, p, dest, unseen, route); r != RejectReason::None) return r;
         } else {
             if (!static_cast<bool>(unit) || !store_->alive(unit) || store_->owner(unit) != player) return RejectReason::InvalidUnit;
             if (const uint32_t from = holder_at(p, unit); from != kNoFleet) take(from, unit, moved, carried);

@@ -14,6 +14,14 @@ PathRequest PathRequest::for_fleet_move_mode(PlanetIndex src, PlanetIndex dst, i
     return r;
 }
 
+PathRequest PathRequest::for_player_order(PlanetIndex src, PlanetIndex dst, bool hidden) {
+    PathRequest r;
+    r.source = src;
+    r.destination = dst;
+    r.allow_unknown_or_neutral = r.allow_enemy_owned = r.skip_danger_check = hidden;
+    return r;
+}
+
 PathRequest PathRequest::for_ai_mode(PlanetIndex src, PlanetIndex dst, int m) {
     PathRequest r;
     r.source = src;

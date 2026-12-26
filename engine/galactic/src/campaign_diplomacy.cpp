@@ -211,6 +211,22 @@ PlayerView GalacticSim::player_view(int32_t player, bool for_path) const {
             v.local_orbit_visible.set(i, (m & kVisFleetPresence) != 0);
         }
     }
+    // Is_Planet_Dangerous (0x3f18c0) for a mover without AI perception: a base not held by the mover or an ally; else, where the
+    // local player sees the orbit, any fleet of someone else (a hidden one too). An AI's danger is perceived: engine/ai fills it.
+    // [port] retail asks the perception too for a human whom the campaign gives an AI type.
+    if (v.is_human || !v.has_ai_system) {
+        v.dangerous.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            const PlanetState& p = planets_[i];
+            if (!p.is_planet) continue;
+            v.dangerous.set(i, p.starbase_level != 0
+                                   ? !v.held_by_ally.test(i)
+                                   : PlayerView::bit(v.local_orbit_visible, static_cast<PlanetIndex>(i), true) &&
+                                         std::ranges::any_of(p.orbit, [&](uint32_t f) {
+                                             return fleets_[f].alive && !allied(player, fleets_[f].owner);
+                                         }));
+        }
+    }
     // S10: planets in the conflict list (only set while conflicts are attached; empty => none).
     for (size_t i = 0; i < n; ++i)
         if (planets_[i].in_battle) {
