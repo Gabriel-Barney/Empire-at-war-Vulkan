@@ -307,6 +307,25 @@ void test_auto_resolve_rules() {
             CHECK(w.survives[2] == 1);  // weakest (800)
         }
     }
+    {  // #2151: a carried company counts and fires in space; one whose transport stands in (no pieces) does neither
+        AutoResolveInput in;
+        in.space = true;
+        in.attacker = 1;
+        in.combatants = {unit(0, 500.0f, kCatCapital), unit(1, 500.0f, kCatCapital)};
+        in.cargo = {{1, false, unit(1, 100.0f, kCatInfantry, "Inf")}, {1, false, {}}};
+        SimRng rng(17u);
+        const AutoResolveResult r = auto_resolve(in, ct, k, rng);
+        CHECK(r.vec[1][1] == 600.0 && r.vec[1][4] == 100.0 && r.vec[0][1] == 500.0);
+        // The ships destroy each other. The company finds no infantry or structure to fire at: retail takes that shot from
+        // the land total, so the space total stays. The company itself is left, in its row and in the total.
+        CHECK(r.rem[0][1] == 0.0 && r.rem[1][1] == 100.0 && r.rem[1][4] == 100.0);
+        CHECK(r.strength[1] == 200.0 && r.strength[0] == 0.0 && r.winner == 1);
+        CHECK(r.cargo_survives[0] == 1 && r.cargo_survives[1] == 1);
+        // It fires at a target it has a contrast against.
+        in.combatants = {unit(0, 500.0f, kCatStructure, "Wall"), unit(1, 500.0f, kCatCapital)};
+        const AutoResolveResult s = auto_resolve(in, ct, k, rng);
+        CHECK(s.rem[0][5] == 400.0);
+    }
     {  // transports (space, loser cargo) and starbase downgrade
         AutoResolveInput in;
         in.space = true;
@@ -1613,6 +1632,29 @@ void test_orbital_auto_resolve() {
     run(kDummyOrbitalStructure, 0.0f, pUnder, 0);
 }
 
+// #2151 (0x60c710): the company a transport carries can decide a space battle. It counts for nothing when its transport has
+// the higher power, and with the power of its first Unique_Space_Unit when a member has one.
+void test_passengers_auto_resolve() {
+    enum class Case { Company, StrongTransport, UniqueUnit };
+    for (const auto kind : {Case::Company, Case::StrongTransport, Case::UniqueUnit}) {
+        // Two corvettes (800) lose to the frigate (1000) by 0 to 400 without help.
+        World w({{pEmpire, rB, tFrigate}, {pUnder, rC, tCorvette}, {pUnder, rC, tCorvette}, {pUnder, rC, tInfantry}}, false);
+        w.rules.types[tInfantry].ai_combat_power = 700.0f;
+        w.rules.types[tInfantry].company_transport = tUpgrade;
+        w.rules.types[tUpgrade].ai_combat_power = kind == Case::StrongTransport ? 800.0f : 250.0f;
+        if (kind == Case::UniqueUnit) {
+            w.crules.types[tInfantry].members = {{tBarracks, 1}};  // 200, not enough on its own
+            w.crules.types[tBarracks].unique_space_unit = tCorvette;
+        }
+        CHECK(w.sim.launch_units(pUnder, rC, w.sim.planets()[rC].surface) == commands::RejectReason::None);
+        for (const uint32_t f : w.sim.fleets_at(rC, pUnder))
+            CHECK(w.sim.move_fleet(pUnder, f, rB) == commands::RejectReason::None);
+        for (int n = 0; n < 2000 && w.cm->log().empty(); ++n) w.sim.update();
+        const auto& log = w.cm->log();
+        CHECK(log.size() == 1 && log.front().winner == (kind == Case::StrongTransport ? pEmpire : pUnder));
+    }
+}
+
 // #2151: resolved from the map, the shipyard and the second station add no strength and take no roll (0x2ad100 lists the
 // orbiting fleets, 0x608080 makes a planet its primary base only). A lost base takes both with it and all three count as
 // losses (retail at Bakura: Golan-II, Golan-I, Heavy Frigate Shipyard). A base that holds keeps them.
@@ -2547,6 +2589,7 @@ int main() {
     test_orbital_structure_is_no_ground_base();
     test_orbital_auto_resolve();
     test_orbital_map_auto_resolve();
+    test_passengers_auto_resolve();
     test_p4_resolve_battle();  // P4 sim
     std::printf("oi transitions\n");
     test_oi_transitions();  // OI galactic

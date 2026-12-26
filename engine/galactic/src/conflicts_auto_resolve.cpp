@@ -121,14 +121,30 @@ ArCombatant make_ar_planet(const GalacticRules& galactic, const ConflictRules& r
     return c;
 }
 
+ArCombatant make_ar_passenger(const GalacticRules& galactic, const ConflictRules& rules, uint32_t company, int32_t owner,
+                              int32_t tech) {
+    uint32_t fights = company;
+    for (const auto& member : rules.type(company).members)
+        if (const uint32_t unique = rules.type(member.first).unique_space_unit; unique < galactic.types.size()) {
+            fights = unique;
+            break;
+        }
+    ArCombatant c = make_ar_combatant(galactic, rules, fights, owner, true, tech);
+    const uint32_t transport = galactic.types[company].company_transport;
+    if (transport < galactic.types.size() && c.pieces.front().power < galactic.types[transport].ai_combat_power) return {};
+    return c;
+}
+
 ArCombatant ConflictManager::combatant_of(ObjectHandle h, bool space) const {
     const auto& store = sim_->store();
     const int32_t owner = store.owner(h);
-    const int32_t tech = owner >= 0 && static_cast<size_t>(owner) < sim_->players().size()
-                             ? sim_->players()[static_cast<size_t>(owner)].tech_level
-                             : -1;
-    return make_ar_combatant(sim_->rules(), *rules_, static_cast<uint32_t>(store.type(h)), owner, space, tech,
+    return make_ar_combatant(sim_->rules(), *rules_, static_cast<uint32_t>(store.type(h)), owner, space, tech_of(owner),
                              sim_->company_survivors(h));
+}
+
+int32_t ConflictManager::tech_of(int32_t player) const {
+    const auto& players = sim_->players();
+    return player >= 0 && static_cast<size_t>(player) < players.size() ? players[static_cast<size_t>(player)].tech_level : -1;
 }
 
 void ConflictManager::auto_setup(const ConflictInfo& head, bool from_tactical) {
@@ -181,7 +197,9 @@ void ConflictManager::auto_setup(const ConflictInfo& head, bool from_tactical) {
             for (ObjectHandle h : orbit_cargo(head.planet, p)) {
                 AutoResolveInput::Cargo cg;
                 cg.owner = p;
-                cg.hero = rules_->type(static_cast<uint32_t>(sim_->store().type(h))).hero;
+                const auto company = static_cast<uint32_t>(sim_->store().type(h));
+                cg.hero = rules_->type(company).hero;
+                if (!from_tactical) cg.stand_in = make_ar_passenger(sim_->rules(), *rules_, company, p, tech_of(p));
                 ar_in_.cargo.push_back(cg);
                 ar_cargo_.push_back(h);
             }

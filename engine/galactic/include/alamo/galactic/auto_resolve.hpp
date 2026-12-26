@@ -163,6 +163,9 @@ struct AutoResolveInput {
     struct Cargo {
         int32_t owner = -1;
         bool hero = false;
+        // #2151 (0x60c710, 0x60b0d0, 0x60d2a0 [H]): what the carried company adds to the strength and the exchange of
+        // fire. No pieces: its transport stands in for it, and a TRANSPORT neither counts nor fires.
+        ArCombatant stand_in{};
     };
     std::vector<Cargo> cargo;
 };

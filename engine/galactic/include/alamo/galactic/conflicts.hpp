@@ -73,6 +73,12 @@ bool company_team_lost(const ConflictRules& rules, uint32_t company_type, std::s
 ArCombatant make_ar_combatant(const GalacticRules& galactic, const ConflictRules& rules, uint32_t type, int32_t owner,
                               bool space, int32_t tech, const std::vector<uint32_t>* survivors = nullptr);
 
+// #2151 (0x60c710 [H]): what a transport in orbit fights as: the `company` it carries, or the Unique_Space_Unit of the
+// company's first member that has one. When the transport's own power is higher the transport stands in, and a TRANSPORT
+// adds nothing in space (0x60b0d0, 0x60d2a0): no pieces then.
+ArCombatant make_ar_passenger(const GalacticRules& galactic, const ConflictRules& rules, uint32_t company, int32_t owner,
+                              int32_t tech);
+
 // #558: the land planet combatant of `owner` (0x60b0d0 / 0x60d2a0 [H]): one piece per persisted tactical-built object type
 // in `built` (list order: that type's AI_Combat_Power and CategoryMask), no own or spawned piece; its shot is the first.
 // Ground structures are not land combatants (Add_Object 0x608080: no TRANSPORT); they fall with the planet.
@@ -386,6 +392,7 @@ private:
     bool has_hero(const std::vector<ObjectHandle>& units) const;
     // auto-resolve
     void auto_setup(const ConflictInfo& head, bool from_tactical);
+    int32_t tech_of(int32_t player) const;
     void auto_finish(const ConflictInfo& head, const ReportLoss& report_loss = {});
     // one object lost in a battle, for every resolve path (a fought battle's end, a corruption mission's end, the
     // tactical Auto-resolve button, a galactic auto-resolve): the hero's respawn first, then the removal. Decided in

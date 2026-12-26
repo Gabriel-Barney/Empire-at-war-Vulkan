@@ -150,6 +150,8 @@ bool load_conflict_rules(const FileProvider& provider, const data::GameDatabase&
         i.prevents_story_autoresolve = types.get(t, objects::tags::Prevents_Story_Campaign_Autoresolve);
         i.respawn_whole_team = types.get(t, objects::tags::Respawn_Whole_Team_When_Killed);  // mcx4 t05 (§9 / §13)
         i.company = !types.get(t, objects::tags::Company_Units).empty();
+        if (const auto u = types.resolve_name(trimmed(types.get(t, objects::tags::Unique_Space_Unit))); u != objects::kNone)
+            i.unique_space_unit = static_cast<uint32_t>(u);
         // MCX4_T09_RE_ANSWERS Q9 (0x374010 over the type's <Abilities>): an ability with a non-zero
         // Unit_Strength_Category mask and a non-zero Unit_Strength_Factor gives one (bit, factor) pair per set low bit.
         // Shipped data sets no factor, so every pair list is empty in base FoC.
