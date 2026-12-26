@@ -143,7 +143,7 @@ struct CampaignBattleOptions {
     // its AI participants (the S10 stand-in orders / reinforcement cadence are switched off; sides without a
     // tactical AI keep the stand-in), CRC system "battle.ai" registered. Null (default): unchanged S10 behaviour.
     std::shared_ptr<const TacticalAiSetup> tactical_ai;
-    // a1j t07 (A1_READINGS §38): the parent galaxy of the battle's AI scripts (lua::TacticalGalacticContext:
+    // a1j t07 (A1_READINGS §38): the parent galaxy of the battle's scripts (lua::TacticalGalacticContext:
     // Evaluate_In_Galactic_Context 0x69e1b0, Release_Credits_For_Tactical 0x603c70). galactic_resolver is called at each
     // battle start and returns the galaxy's perception resolver: a GalacticAiWorld's resolver(), or a GalacticSimTokenResolver
     // over the galaxy that the host refreshes. Unset or null: no context (both bindings keep their sim-less behaviour).

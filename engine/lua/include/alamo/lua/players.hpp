@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -160,13 +161,11 @@ public:
     const PerceptionSource& galactic_perception() const { return galactic_ctx_; }
     void set_tactical_galactic(TacticalGalacticContext c) {
         tactical_galactic_ = std::move(c);
-        has_tactical_galactic_ = true;
     }
     void clear_tactical_galactic() {
-        tactical_galactic_ = {};
-        has_tactical_galactic_ = false;
+        tactical_galactic_.reset();
     }
-    const TacticalGalacticContext* tactical_galactic() const { return has_tactical_galactic_ ? &tactical_galactic_ : nullptr; }
+    const TacticalGalacticContext* tactical_galactic() const { return tactical_galactic_ ? &*tactical_galactic_ : nullptr; }
 
     // ---- facts (sim when attached, else setup) ----
     std::string faction_name(int32_t p) const;  // as written
@@ -227,8 +226,7 @@ private:
     int32_t local_ = -1;
     bool ai_suspended_ = false;
     PerceptionSource current_, galactic_ctx_;
-    TacticalGalacticContext tactical_galactic_;
-    bool has_tactical_galactic_ = false;
+    std::optional<TacticalGalacticContext> tactical_galactic_;
 };
 
 // Makes `world` reachable from `vm`'s bindings (nullptr detaches). Owner thread only.

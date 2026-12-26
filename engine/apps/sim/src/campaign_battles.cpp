@@ -90,6 +90,7 @@ CampaignBattles::CampaignBattles(SimHost& host, const galactic::ConflictRules& r
 CampaignBattles::~CampaignBattles() {
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (lua_close_wait_) lua_close_wait_();
+    galactic_context_end();
 #endif
     if (cm_) {  // N1: the save participants attach() registered
         host_->remove_save_participant("galactic.conflicts");

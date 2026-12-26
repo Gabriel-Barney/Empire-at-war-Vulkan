@@ -59,7 +59,7 @@ void CampaignBattles::ai_begin(SimHost& host, GameMode& mode) {
 // transfer: amount < 0 or not below what is left (saved - released) = all of it; Add_Credits with aiGain 0 (no
 // Credit_Multiplier); released += amount, capped at saved. [port] A player without a transfer releases nothing.
 // Evaluate_In_Galactic_Context (0x69e1b0) asks the mode manager for the parent galaxy, whichever script calls it: story
-// and object scripts get the context as the AI's do, in a battle without a tactical AI too.
+// and object scripts get the context as the AI's do, in a battle without an AI player too.
 // #752: none in a skirmish battle. Retail evaluates only in a tactical mode spawned from a campaign (elsewhere the call
 // warns, bind_players.cpp g_evaluate_in_galactic_context [H]); the port's skirmish galaxy is not a parent galaxy.
 std::optional<lua::TacticalGalacticContext> CampaignBattles::parent_galaxy(ModeKind kind) {

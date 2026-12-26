@@ -193,10 +193,10 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
         n.location = b->kind;
         // Wave 2b (legacy docs/re/SCRIPT_GAPS.md §4.1): single player only; Param2 planets or no battle planet; Param1 = the plots
         // file for the plot's player. Every active plot gets the event, also those of a player who does not fight (0x32e5f0,
-        // 0x455710 [H]). [port] one tactical plot set where retail loads every file named: the first one a fighting player's plot
-        // names, else the first one of any other plot.
-        const bool preset = !plots.empty();
-        bool by_participant = false;
+        // 0x455710 [H]). [port] one tactical plot set where retail loads every file named (#2179): the first one a fighting
+        // player's plot names, else the linked battle's, else the first one of any other plot.
+        std::string bystander_plots;
+        int32_t bystander = -1;
         for (size_t si = 0; si < sets_.size() && !s.multiplayer; ++si) {
             Set& set = *sets_[si];
             const bool fights = std::find(participants.begin(), participants.end(), set.player) != participants.end();
@@ -204,13 +204,12 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
             set.model.dispatch(type, n);
             const auto& fired = set.model.fired();
             for (size_t i = before; i < fired.size(); ++i) {
-                if (fired[i].event_type != type || preset || by_participant || (!fights && !plots.empty())) continue;
+                if (fired[i].event_type != type || !(fights ? plots : bystander_plots).empty()) continue;
                 const auto& ep = set.model.plot(fired[i].plot).events[fired[i].event].event_params;
                 const std::string file = ep.empty() ? std::string() : std::string(ascii_trim(ep[0].text));
                 if (!file.empty()) {
-                    plots = file;
-                    named_by = set.player;
-                    by_participant = fights;
+                    (fights ? plots : bystander_plots) = file;
+                    (fights ? named_by : bystander) = set.player;
                 }
             }
             collect(si, via);
@@ -228,6 +227,10 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
                 if (l.plot_set >= 0 && static_cast<size_t>(l.plot_set) < sets_.size()) named_by = sets_[static_cast<size_t>(l.plot_set)]->player;
                 break;
             }
+        if (plots.empty()) {
+            plots = bystander_plots;
+            named_by = bystander;
+        }
     }
     if (owner < 0) owner = named_by;
     if (owner < 0)

@@ -604,7 +604,8 @@ void test_linked_map_objects(const Data& d) {
 // dies) whose tactical plot holds the victory monitor at its start (ENABLE_VICTORY 0), names an unknown faction at 1 s
 // (logged, nothing) and ends with VICTORY Underworld (Param2 1: 1 s, silent) at 12 s, past the 300-frame time limit, which
 // does not run while the monitor is held. The tactical script calls Resume_Hyperspace_In after 20 services: the P9 = 2
-// reinforcement hold is up at the start (TacticalBattle::arrival_held) and cleared by the script.
+// reinforcement hold is up at the start (TacticalBattle::arrival_held) and cleared by the script. The neutral player's plot
+// names plots for the battle too: the linked battle keeps its own.
 struct StoryRewardRun {
     bool started = false, held_at_start = false, hold_at_start = false, resumed = false, ended = false;
     int32_t hold = -1;
@@ -626,6 +627,10 @@ StoryRewardRun run_story_rewards(const Data& d) {
                "<Reward_Param6></Reward_Param6><Reward_Param7>Story_Plots_VTac.xml</Reward_Param7><Reward_Param8>0</Reward_Param8>"
                "<Reward_Param9>2</Reward_Param9></Event>\n"
                "</Story>\n");
+    write_file(x / "Story_Plots_VOther.xml", "<Story_Mode_Plots><Active_Plot>Story_VOther.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(x / "Story_VOther.xml",
+               "<Story><Event Name=\"Other\"><Event_Type>STORY_SPACE_TACTICAL</Event_Type>"
+               "<Event_Param1>Story_Plots_VOther_Tac.xml</Event_Param1></Event></Story>\n");
     write_file(x / "Story_Plots_VTac.xml",
                "<Story_Mode_Plots><Lua_Script>Story_VTac</Lua_Script><Active_Plot>Story_VTac.xml</Active_Plot></Story_Mode_Plots>\n");
     write_file(x / "Story_VTac.xml",
@@ -651,7 +656,7 @@ StoryRewardRun run_story_rewards(const Data& d) {
     if (!gs) return out;
     StoryStart st;
     st.files = &files;
-    st.plot_sets = {{0, "Story_Plots_VLink.xml"}};
+    st.plot_sets = {{0, "Story_Plots_VLink.xml"}, {2, "Story_Plots_VOther.xml"}};
     std::vector<std::string> diag;
     CHECK(host.start_story(st, &diag));
     CampaignBattleOptions opt;
