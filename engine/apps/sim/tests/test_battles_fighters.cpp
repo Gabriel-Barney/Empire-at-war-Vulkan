@@ -2394,7 +2394,13 @@ std::string late_types(std::string t) {
     const size_t p = t.find(at);
     CHECK(p != std::string::npos);
     if (p == std::string::npos) return t;
-    return t.insert(p, "<SpaceUnit Name=\"S10_Bomber\"><Variant_Of_Existing_Type>S10_TIE</Variant_Of_Existing_Type>"
+    // The marker's survivors name one another further than one pass over the abilities follows them.
+    std::string pods;
+    for (int i = 0; i < 12; ++i)
+        pods += "<SpaceUnit Name=\"S10_Pod_" + std::to_string(i) + "\"><Variant_Of_Existing_Type>S10_TIE</Variant_Of_Existing_Type>" +
+                (i < 11 ? "<Destruction_Survivors>S10_Pod_" + std::to_string(i + 1) + ", 1.0</Destruction_Survivors>" : "") + "</SpaceUnit>";
+    return t.insert(p, pods +
+                       "<SpaceUnit Name=\"S10_Bomber\"><Variant_Of_Existing_Type>S10_TIE</Variant_Of_Existing_Type>"
                        "<CategoryMask>Bomber</CategoryMask></SpaceUnit>"
                        "<Squadron Name=\"S10_Bombers\"><Squadron_Units>S10_Bomber, S10_Bomber</Squadron_Units></Squadron>"
                        "<SpaceUnit Name=\"S10_Late_Carrier\"><Variant_Of_Existing_Type>S10_Carrier</Variant_Of_Existing_Type>"
@@ -2402,6 +2408,7 @@ std::string late_types(std::string t) {
                        "<Tactical_Build_Cost_Campaign>40</Tactical_Build_Cost_Campaign><Tactical_Build_Time_Seconds>1</Tactical_Build_Time_Seconds>"
                        "<Tactical_Production_Queue>Tactical_Units</Tactical_Production_Queue></SpaceUnit>"
                        "<SpaceUnit Name=\"S10_Late_Marker\"><Variant_Of_Existing_Type>S10_Corvette</Variant_Of_Existing_Type>"
+                       "<Destruction_Survivors>S10_Pod_0, 1.0</Destruction_Survivors>"
                        "<Tactical_Buildable_Objects_Campaign> Empire, S10_Late_Carrier </Tactical_Buildable_Objects_Campaign></SpaceUnit>\n ");
 }
 

@@ -1047,8 +1047,9 @@ scripted-object sweep's `types` are empty. The audit makes one finding per disti
 or sweep raised it, with its file and line, the scripts and the types (`count`): a script that does not load or whose
 `Base_Definitions` fails weighs 4, a thread error or a `SCRIPT ERROR` message 3, an error of the release only 2; a type
 that crashed the process or threw is one finding of its own. `--sweep synthetic --sweep-scripts` sweeps five scripted
-markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (#1855), two types sharing a script whose `Base_Definitions` fails, one whose `main` fails at its first
-resume, and a clean one (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map
+markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (#1855), two types
+sharing a script whose `Base_Definitions` fails, one whose `main` fails at its first resume, and a clean one
+(`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map
 object or a story its battle does not have fails here without a fault: on Thrawn's Revenge (2026-12-17) the main-menu
 battle controllers and the instant-action spawners do.
 

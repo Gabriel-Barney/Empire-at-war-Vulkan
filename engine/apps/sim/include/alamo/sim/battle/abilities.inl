@@ -34,7 +34,7 @@
     objects::ObjectId oi_spawn_unit(TacticalMode& mode, int32_t type, Vec3 pos, Vec3 facing, int32_t owner, bool l1_props = false);
     // script-spawned types (and, for a company, its members and TEAM types) join the battle tables mid-battle:
     // appended to tables_state_.types_used and built onto the live tables (tables_extend on the kept setup build), then the ability /
-    // survivor types they name (oi_add_ability_types) and what they build or launch (hg_add_script_types).
+    // survivor types they name and what they build or launch (hg_add_script_types).
     void script_add_types(std::span<const uint32_t> types);
     // script_add_types for a galactic type a script brings in whole (Spawn_Unit of a company, Reinforce_Unit): its spawn
     // members, the type itself and, for a company, its TEAM object / behaviour types (as the constructor adds them).

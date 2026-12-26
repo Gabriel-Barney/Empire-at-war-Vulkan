@@ -2266,7 +2266,7 @@ static std::unique_ptr<OsWorld> make_os_world() {
            "function Base_Definitions() ServiceRate = 0 GlobalValue.Set('BD', TopSaw .. '/' .. tostring(Object)) end\n"
            "function main() GlobalValue.Set('Main', Object.Get_Type().Get_Name() .. '/' .. Object.Get_Object_ID()) "
            "while true do coroutine.yield(true) end end\n");
-    // #2167: a file that reads GlobalValue at its top level (0x242570 registers it before 0x245e30 runs the file).
+    // #1855: a file that reads GlobalValue at its top level (0x242570 registers it before 0x245e30 runs the file).
     script(r, "Os_TopRead",
            "ScriptPoolCount = 0\n"
            "GlobalValue.Set('TopRuns', (GlobalValue.Get('TopRuns') or 0) + 1)\n"
@@ -2845,7 +2845,7 @@ static void test_presentation_save() {
     remove_all_long(root, ec);
 }
 
-// #2167: the value of the time the file ran, for a fresh object, for one held over a save (its file does not run again)
+// #1855: the value of the time the file ran, for a fresh object, for one held over a save (its file does not run again)
 // and for one created after the load (the restored value).
 static void test_top_level_global_value(const OsWorld& w) {
     jobs::JobSystem js(jobs::JobSystemConfig{0});

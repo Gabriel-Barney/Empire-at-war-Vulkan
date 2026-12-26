@@ -338,13 +338,14 @@ void TacticalBattle::hg_use_reachable(std::vector<uint32_t>& used, uint32_t type
 
 void TacticalBattle::hg_add_script_types(size_t first) {
     std::vector<uint32_t>& used = tables_state_.types_used;
-    // Until nothing is added, so a load, which adds the saved types at once, ends with the same list and hangar indices.
-    for (size_t i = first; i < used.size();) {
-        const size_t before = used.size();
+    // Until neither step adds a type, so a load, which adds the saved types at once, ends with the same list and hangar
+    // indices.
+    for (size_t i = first, before = 0; before != used.size();) {
+        before = used.size();
+        oi_add_ability_types();
+        const size_t extended = used.size();
         for (; i < used.size(); ++i) hg_use_reachable(used, used[i]);
-        if (used.size() == before) break;
-        tables_extend();
-        oi_add_ability_types();  // of the added types, as in the setup
+        if (used.size() != extended) tables_extend();
     }
     if (hangars_)
         for (th::HangarDesc& d : hg_describe(first)) hangars_->add_desc(std::move(d));

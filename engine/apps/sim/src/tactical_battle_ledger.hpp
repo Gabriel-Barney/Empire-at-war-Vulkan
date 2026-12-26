@@ -268,7 +268,7 @@
     REBUILT(economy_.absent_upgrades, "#542: set by the host that starts the battle, the same on a rebuild (bounty holders, no objects)") \
     SAVED(hangars_, part, hashed) \
     REBUILT(hangar_runtime_.hangar_desc, "made by setup() from the battle inputs; read_types adds the script-added types' in the saved order") \
-    REBUILT(hangar_runtime_.hg_land_bones, "made by setup() from the battle inputs, the same on a rebuild") \
+    REBUILT(hangar_runtime_.hg_land_bones, "made with hangar_desc") \
     REBUILT(hg_host_, "#822: the hangar_rules() host adapter, made by the constructor") \
     SAVED(engine_loops_, part, "unhashed: follow-up candidate (#797): engine loop / holster state") \
     DERIVED(services_.tick, "the tick context; read_part resumes it (resume_tick_context)") \
