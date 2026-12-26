@@ -73,17 +73,19 @@ int32_t CombatSystem::mesh_hardpoint(const Unit& v, Vec3 impact) const {
 bool CombatSystem::pick_aim_point(const Unit& u, const Hardpoint& h, const Unit& t, Vec3 ref, float range, SimRng& rng,
                                   Vec3& out) const {
     // TACTICAL_COMBAT §2.9 Q2 step 3, 0x383f70 [H unless tagged]: candidates accepted when their 3D distance from the
-    // fire-bone reference <= Get_Fire_Range (+ the target radius when the shooter type has a weapon list +0xc48) and the
-    // point passes the cone. S8 t27 (§3.1.1 "Hardpoint aim for comparison"): first the target type's Target_Bones in
+    // fire-bone reference <= Get_Fire_Range (+ the target radius when the shooter type has a weapon list +0xc48; for the
+    // position, the last one, always: #1837, retail TR's Nebulon B fires at a dummy of radius 814 from 3345) and the point
+    // passes the cone. S8 t27 (§3.1.1 "Hardpoint aim for comparison"): first the target type's Target_Bones in
     // list order (no draw); then the hardpoints from a synced random start (one Get_Int(0, n - 1); no draw without
     // hardpoints), wrapping, skipping destroyable dead ones; last the position + Ranged_Target_Z_Adjust (0x398440).
     // [port] Every unit has a "model instance" (retail: none -> position + z adjust, no draw).
     const UnitDesc& sd = desc_of(u);
-    const float lim = range + ((sd.weapon_projectile >= 0 || !sd.weapon_projectiles.empty()) ? desc_of(t).radius : 0.0f);
-    auto ok = [&](Vec3 p) { return distance3(ref, p) <= lim && in_cone(u, h, p); };
+    const float wide = range + desc_of(t).radius;
+    const float lim = sd.weapon_projectile >= 0 || !sd.weapon_projectiles.empty() ? wide : range;
+    auto ok = [&](Vec3 p, float within) { return distance3(ref, p) <= within && in_cone(u, h, p); };
     for (const Vec3& b : desc_of(t).target_bones) {
         const Vec3 p = local_to_world(t, b);
-        if (ok(p)) {
+        if (ok(p, lim)) {
             out = p;
             return true;
         }
@@ -94,13 +96,13 @@ bool CombatSystem::pick_aim_point(const Unit& u, const Hardpoint& h, const Unit&
             const Hardpoint& th = hps_[t.hp_begin + (start + k) % t.hp_count];
             if (hp_dead(th)) continue;
             const Vec3 p = hp_world(t, data_->hardpoints[th.desc]);
-            if (ok(p)) {
+            if (ok(p, lim)) {
                 out = p;
                 return true;
             }
         }
     }
-    if (const Vec3 p = lob_target_point(t); ok(p)) {
+    if (const Vec3 p = lob_target_point(t); ok(p, wide)) {
         out = p;
         return true;
     }
