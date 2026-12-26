@@ -409,6 +409,12 @@ void apply_paused_production(const PausedProduction& pp, const render::GalacticP
                              const galactic::GalacticRules& rules, PlanetIndex planet,
                              std::vector<ui::GalacticBuildOption>& options);
 
+// #1840: `snap` as it will be once the paused player's sales among `orders` ran (retail sells at once, paused or not):
+// the sold objects gone, their refunds and population counted. Null when no order sells anything.
+std::shared_ptr<const render::GalacticPanelSnapshot> paused_sales(const render::GalacticPanelSnapshot& snap,
+                                                                  const galactic::GalacticRules& rules,
+                                                                  std::span<const commands::EventData> orders);
+
 // #1243, 0x3d18f0 [H] (docs/re/stored_gameobject_rows.md): the g_planet_fleet Icon_Alternate index of an object.
 //   galactic_faction_emblem  by the owner faction's name against GameConstants: Good_Side_Name 0, Evil_Side_Name 1,
 //                            "Pirate" 2, Corrupt_Side_Name 3, any other faction 4 (FoC: Rebel, Empire, Pirates,

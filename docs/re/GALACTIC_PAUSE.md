@@ -31,3 +31,22 @@ an empty organiser fleet stayed in its fleet; unpaused, the same drops worked.
 **Port:** no tick runs while the session is paused, so an accepted order waits for the resume. `GameSession::submit` refuses
 those orders, and `MoveObjectToObject` (the port's fleet drag), while the galactic map is paused. Inline and dedicated play
 both submit there.
+
+## The Game Paused banner [H]
+
+0x31f870 shows pause_shell (component 0x2ab) with TEXT_GAME_PAUSED on text_attack (0x2ac), in
+`Battle_Pending_Message_Color` (GameConstants +0x534), and TEXT_BUTTON_RESUME_GAME on attack_button (0x2ad). It serves the
+galactic map and the battles alike: the mode only chooses the play button it lights (0x26a / 0x26d). 0x31fcd0 takes it down.
+
+**Port:** `CommandBar::build_pause_banner`, used by `GalacticHud` and `TacticalHud`. The battle prompt has the same place and
+goes first on the galactic map.
+
+## Purchases given while paused, in the port
+
+An accepted order waits for the resume. `GalacticPanelSnapshot::paused_orders` carries the local player's waiting orders to
+the HUD in dedicated play; inline play reads `GameSession::pending_orders`. `game::paused_production` (#1125) and
+`game::paused_sales` (#1840) show what they will do.
+
+The previews do not see each other: while paused, a sale does not unlock a pad that lacked the money, the population or
+the slot, and a purchase does not disable the sell button of the building it needs. #2149 replaces them: a pause will stop
+the galaxy only, as in retail, and the orders run at once.

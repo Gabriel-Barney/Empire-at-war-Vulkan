@@ -2737,7 +2737,8 @@ struct SaveSession {
     MockHost host{store, rng};
     std::unique_ptr<TacticalAiWorld> world;
 
-    explicit SaveSession(int variant, SaveProbe probe = SaveProbe::None, bool amortize = false, ParallelFor pf = serial_for) {
+    explicit SaveSession(int variant, SaveProbe probe = SaveProbe::None, bool amortize = false, ParallelFor pf = serial_for,
+                         BackgroundStart background = {}) {
         // The store saves type indices guarded by the type count: one bare SpaceUnit per SynType.
         std::string xml = "<SpaceUnits>";
         for (int32_t t = 0; t < tTypes; ++t) xml += "<SpaceUnit Name=\"Syn_Type_" + std::to_string(t) + "\"/>";
@@ -2766,6 +2767,7 @@ struct SaveSession {
         TacticalAiConfig cfg;
         cfg.mode = g_land ? TacticalMode::Land : TacticalMode::Space;
         cfg.ai_lane = g_ai_lane;  // sp3
+        cfg.background = std::move(background);
         cfg.players = {{0, "SynEmpire", 1}, {1, "SynRebel", 1}};
         // Easy's build time multiplier is read only after a Set_Difficulty (test_set_difficulty_save, #911)
         cfg.difficulties = {{"Easy_Default", 15.0f, 15.0f, 0.67f, 0.75f, 1.5f, 1.5f}, {"Normal_Default", 0.0f, 0.0f, 1.0f, 1.0f}};
@@ -3850,6 +3852,38 @@ void test_pp_pending_save() {
     if (save_at > 0) test_save_load(0, save_at, save_at + 30 * 30);
 }
 
+// #2154: a world that is destroyed, or loads a save, while a planner solve runs. The solve here starts only when it is
+// waited for, as on a busy machine; the world must wait before it takes anything apart.
+void test_end_during_solve(bool load) {
+    int waited = 0;
+    const TacticalAiWorld* world = nullptr;
+    const auto pending = [&world] {
+        for (int32_t p = 0; p < 2; ++p)
+            if (const AiContext* c = world->context(p); c && c->goals.accept_pending()) return true;
+        return false;
+    };
+    const BackgroundStart late = [&](std::function<void()> work) {
+        return [&, work = std::move(work)] {
+            ++waited;
+            CHECK(pending() && !world->world().types.empty());
+            work();
+        };
+    };
+    SaveSession s(0, SaveProbe::None, false, serial_for, late);
+    world = s.world.get();
+    for (int32_t f = 1; f <= 30 * 60 && !pending(); ++f) s.step(f);
+    CHECK(pending());
+    waited = 0;
+    if (load) {
+        SaveSession saved(0);
+        for (int32_t f = 1; f <= 30; ++f) saved.step(f);
+        CHECK(s.restore_host(saved) && s.load_ai(saved.ai_bytes()));
+    } else {
+        s.world.reset();
+    }
+    CHECK(waited > 0);
+}
+
 void test_ability_order_replaced() {
     int32_t act_frame = -1;
     size_t activated = 0, failed = 0;
@@ -4527,6 +4561,8 @@ int main(int argc, char** argv) {
     scenario("save_load_3", [] { test_save_load(3, 30 * 40, 30 * 80); });   // Script_ evaluator VMs
     scenario("unit_target_contrast", test_unit_target_contrast);
     scenario("pp_pending_save", test_pp_pending_save);  // OPT2 t10
+    scenario("teardown_during_solve", [] { test_end_during_solve(false); });  // #2154
+    scenario("load_during_solve", [] { test_end_during_solve(true); });
     scenario("ai_lane_save", test_ai_lane_save);        // sp3
     scenario("escrow_save", test_escrow_save);          // b0147
     scenario("order_results_bounded_0", [] { test_order_results_bounded(0, 30 * 120); });

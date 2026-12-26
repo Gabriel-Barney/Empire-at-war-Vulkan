@@ -121,6 +121,9 @@ public:
     RejectReason move_fleet_direct(int32_t player, uint32_t fleet, PlanetIndex destination);
     // Lua Launch_Units stand-in: the player's surface units at `planet` join the player's orbiting fleet.
     RejectReason launch_units(int32_t player, PlanetIndex planet, std::span<const ObjectHandle> units);
+    // The battle retreat's lift-off (0x2ba850 [H]): `units`, on the surface or in the player's fleets in orbit, form one new
+    // fleet above `planet`. A fleet left empty is gone. kNoFleet: none of them is alive.
+    uint32_t lift_into_new_fleet(int32_t player, PlanetIndex planet, std::span<const ObjectHandle> units);
     // Invade stand-in: the player's ground units in orbit land (empty list = all of them). Refused when
     // hostile surface forces are present (that needs a tactical battle) [L].
     RejectReason invade(int32_t player, PlanetIndex planet, std::span<const ObjectHandle> units);
@@ -145,6 +148,14 @@ public:
     // is removed with what it carries, and `player` (the issuer) gets back round(paid / 2) when paid > 1, nothing when
     // 0 < paid <= 1, else Build_Cost_Credits / 2 (integer halving). InvalidUnit when no live object has the id.
     RejectReason sell(int32_t player, ObjectHandle object);
+    int32_t sell_refund(ObjectHandle object) const;
+    // What the sell button offers `player` for an object at `planet` (0x2e8fb0 [H], docs/re/GALACTIC_SELL.md); nullopt: it
+    // cannot be sold. in_production: an item in that planet's queues requires the structure, so the button is disabled.
+    struct SellOffer {
+        int32_t refund = 0;
+        bool in_production = false;
+    };
+    std::optional<SellOffer> sell_offer(int32_t player, ObjectHandle object, PlanetIndex planet) const;
     const std::vector<uint32_t>* company_survivors(ObjectHandle company) const;  // nullptr = the full company
     // The company's current members: its survivor record, else its type's Company_Units (empty for a plain unit).
     std::vector<uint32_t> company_members(ObjectHandle company) const;

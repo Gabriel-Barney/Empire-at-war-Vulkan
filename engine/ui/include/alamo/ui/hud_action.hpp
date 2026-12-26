@@ -98,7 +98,7 @@ struct BlackMarketBuy {
     int32_t row = -1;
     uint32_t planet = 0;
 };
-struct ResumeGame {};         // "Resume Game" on the tactical Game Paused banner
+struct ResumeGame {};         // "Resume Game" on the Game Paused banner
 struct BattleBegin {};        // "Begin" on the battle-pending prompt
 struct BattleAutoResolve {};  // "Auto-Resolve"
 struct HeroFocusPlanet {      // galactic single click: centre on the hero's planet and select it
