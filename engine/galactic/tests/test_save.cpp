@@ -832,7 +832,8 @@ void test_synthetic() {
     // #1392: a pay-as-you-go head finishes one service after its timer runs out (0x498f70): the galactic digest moves.
     // #1778: space battle requests record the starting ships in deployment order.
     // #1616: galactic v19 adds the attached-particle count to the save.
-    sc.pin = 0xbeba015433f4b5c9ull;
+    // #2151: conflict save v8 adds each carried company's stand-in to the save part; the state digests are unchanged.
+    sc.pin = 0x68a2cc90f2b6359bull;
     run_scenario(sc);
 }
 
@@ -1329,7 +1330,8 @@ void test_foc() {
     // #1392: a pay-as-you-go head finishes on the tick its cached remaining reaches 0 (0x498f70), one tick sooner.
     // #1412: a departed generic hero (the Underworld saboteur) is not queued for respawn (0x48eb10).
     // #1616: galactic v19 adds the attached-particle count to the save.
-    sc.pin = 0x9a81bb82093805ffull;  // FoC data
+    // #2151: conflict save v8 (the carried companies' stand-ins) in the save part only.
+    sc.pin = 0xa6aba784b72cf8a6ull;  // FoC data
     run_scenario(sc);
 }
 

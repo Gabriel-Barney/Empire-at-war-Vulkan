@@ -21,9 +21,8 @@ bool company_team_lost(const ConflictRules& rules, uint32_t company_type, std::s
     return false;
 }
 
-// `space`: [port] the space-only rule that a TRANSPORT combatant fires no own shot (0x60d2a0) is not modelled (the port has
-// no transport objects; tier 1: no combatant it would apply to exists), so the battle kind no longer changes the
-// combatant.
+// `space`: [port] the space-only rule that a TRANSPORT combatant fires no own shot (0x60d2a0) lives in make_ar_cargo (the
+// port has no transport objects), so the battle kind no longer changes the combatant.
 ArCombatant make_ar_combatant(const GalacticRules& galactic, const ConflictRules& rules, uint32_t t, int32_t owner,
                               [[maybe_unused]] bool space, int32_t tech, const std::vector<uint32_t>* survivors) {
     const auto& ti = galactic.types;
@@ -121,22 +120,42 @@ ArCombatant make_ar_planet(const GalacticRules& galactic, const ConflictRules& r
     return c;
 }
 
+AutoResolveInput::Cargo make_ar_cargo(const GalacticRules& galactic, const ConflictRules& rules, uint32_t company, int32_t owner,
+                                      int32_t tech) {
+    AutoResolveInput::Cargo cargo{owner, rules.type(company).hero};
+    uint32_t fights = company;
+    for (const auto& member : rules.type(company).members)
+        if (const uint32_t unique = rules.type(member.first).unique_space_unit; unique < galactic.types.size()) {
+            fights = unique;
+            break;
+        }
+    ArCombatant c = make_ar_combatant(galactic, rules, fights, owner, true, tech);
+    const uint32_t transport = galactic.types[company].company_transport;
+    if (transport < galactic.types.size() && c.pieces.front().power < galactic.types[transport].ai_combat_power) return cargo;
+    cargo.ground_shot = fights == company && c.spawned.empty();
+    cargo.stand_in = std::move(c);
+    return cargo;
+}
+
 ArCombatant ConflictManager::combatant_of(ObjectHandle h, bool space) const {
     const auto& store = sim_->store();
     const int32_t owner = store.owner(h);
-    const int32_t tech = owner >= 0 && static_cast<size_t>(owner) < sim_->players().size()
-                             ? sim_->players()[static_cast<size_t>(owner)].tech_level
-                             : -1;
-    return make_ar_combatant(sim_->rules(), *rules_, static_cast<uint32_t>(store.type(h)), owner, space, tech,
+    return make_ar_combatant(sim_->rules(), *rules_, static_cast<uint32_t>(store.type(h)), owner, space, tech_of(owner),
                              sim_->company_survivors(h));
 }
 
-void ConflictManager::auto_setup(const ConflictInfo& head) {
+int32_t ConflictManager::tech_of(int32_t player) const {
+    const auto& players = sim_->players();
+    return player >= 0 && static_cast<size_t>(player) < players.size() ? players[static_cast<size_t>(player)].tech_level : -1;
+}
+
+void ConflictManager::auto_setup(const ConflictInfo& head, bool from_tactical) {
     ar_in_ = AutoResolveInput{};
     ar_objects_.clear();
     ar_cargo_.clear();
     const bool space = head.kind == ConflictKind::Space;
     ar_in_.space = space;
+    ar_in_.from_tactical = from_tactical;  // +0x3e
     ar_in_.attacker = head.attacker;
     for (int32_t p : {head.defender, head.attacker}) {
         ArSideInfo s;
@@ -154,15 +173,17 @@ void ConflictManager::auto_setup(const ConflictInfo& head) {
     if (space) {
         for (int32_t p : {head.defender, head.attacker})
             for (ObjectHandle h : orbit_units(head.planet, p)) add(h);
-        // #1492: secondary defenses and shipyards share the structure list with
-        // ground buildings and zero-power campaign markers. The primary base rolls separately.
         const auto& store = sim_->store();
         const auto& types = sim_->rules().types;
-        for (ObjectHandle h : planet.structures) {
-            if (!store.alive(h) || (store.owner(h) != head.defender && store.owner(h) != head.attacker)) continue;
-            const auto t = static_cast<uint32_t>(store.type(h));
-            if (t < types.size() && is_orbital_structure_type(types[t]) && types[t].ai_combat_power > 0.0f) add(h);
-        }
+        // #1492, #2151: shipyards and secondary stations fight only inside a battle (0x609270). From the map, 0x2ad100
+        // lists the orbiting fleets and 0x608080 adds the planet as its primary base alone. The structure list
+        // also holds ground buildings and zero-power campaign markers. The primary base rolls separately.
+        if (from_tactical)
+            for (ObjectHandle h : planet.structures) {
+                if (!store.alive(h) || (store.owner(h) != head.defender && store.owner(h) != head.attacker)) continue;
+                const auto t = static_cast<uint32_t>(store.type(h));
+                if (t < types.size() && is_orbital_structure_type(types[t]) && types[t].ai_combat_power > 0.0f) add(h);
+            }
         if (sim_->store().alive(planet.starbase) && planet.starbase_level > 0 &&
             (planet.starbase_owner == head.defender || planet.starbase_owner == head.attacker)) {
             ArCombatant c = combatant_of(planet.starbase, true);
@@ -176,10 +197,9 @@ void ConflictManager::auto_setup(const ConflictInfo& head) {
         }
         for (int32_t p : {head.defender, head.attacker})
             for (ObjectHandle h : orbit_cargo(head.planet, p)) {
-                AutoResolveInput::Cargo cg;
-                cg.owner = p;
-                cg.hero = rules_->type(static_cast<uint32_t>(sim_->store().type(h))).hero;
-                ar_in_.cargo.push_back(cg);
+                const auto company = static_cast<uint32_t>(sim_->store().type(h));
+                if (from_tactical) ar_in_.cargo.push_back({p, rules_->type(company).hero});
+                else ar_in_.cargo.push_back(make_ar_cargo(sim_->rules(), *rules_, company, p, tech_of(p)));
                 ar_cargo_.push_back(h);
             }
     } else {
@@ -212,9 +232,12 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
     const PlanetIndex planet = head.planet;
     ConflictLogEntry e = log_entry(head, 1);
     // Record the type before destruction or starbase replacement invalidates the handle.
+    const bool listed = human(head.attacker) || human(head.defender);
     const auto record_loss = [&](int32_t owner, ObjectHandle h) {
         (owner == head.attacker ? e.attacker_losses : e.defender_losses)++;
-        if (report_loss) report_loss(owner, static_cast<uint32_t>(sim_->store().type(h)));
+        const auto type = static_cast<uint32_t>(sim_->store().type(h));
+        if (listed) e.losses.emplace_back(owner, type);
+        if (report_loss) report_loss(owner, type);
     };
     e.winner = r.winner;
     e.loser = r.loser;
@@ -227,7 +250,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
                 on_survival_roll(ar_in_.combatants[i].owner, static_cast<uint32_t>(sim_->store().type(ar_objects_[i])), r.survives[i] != 0);
     pay_auto_resolve_bounty(head, e);  // a2m r2, before the objects are removed
     // #558, #1617 (0x60a140): losing a planet's base clears its structures without the
-    // death handler. In space the orbital combatants have already rolled. Only charge
+    // death handler. Inside a battle the orbital combatants have already rolled. Only charge
     // losses still present in the list, and leave the ground garrison alone.
     const auto clear_structures = [&](int32_t owner) {
         const auto& store = sim_->store();
@@ -257,10 +280,13 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
             continue;
         }
         if (!r.survives[i]) {
-            record_loss(ar_in_.combatants[i].owner, h);
+            const int32_t owner = ar_in_.combatants[i].owner;
+            // #2156 (0x60a140 -> 0x3fe750 [H]): from the map a winner's base goes without a loss record. Inside a battle
+            // the base is a unit like the others.
+            if (!is_starbase || owner == r.loser || ar_in_.from_tactical) record_loss(owner, h);
             if (is_starbase) {
                 sim_->replace_starbase(planet, kNoIndex);
-                if (ar_in_.combatants[i].owner == r.loser) clear_structures(r.loser);
+                if (owner == r.loser) clear_structures(owner);
             } else {
                 // mcx4 t05 (MCX4_RE_ANSWERS_TACTICAL §13): an auto-resolve kill runs Die 0x39bdb0 in galactic mode, whose
                 // step 6 schedules the hero's respawn (0x48eb10, default time, the hero's planet). Q4: the tactical
@@ -273,7 +299,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
     }
     // Loss records (BT §4.4 "Loss records for carried units", 0x60da50): a destroyed transport records one entry
     // per carried unit and none for its hull. The port has no transport objects (auto_resolve.hpp: each carried
-    // ground unit is its own one-unit transport, ar_cargo_), and no space combatant carries cargo, so the
+    // ground unit is its own one-unit transport, ar_cargo_), and no entry of `combatants` carries cargo, so the
     // survival-roll kills above count 1 each and every cargo unit killed by the transport roll counts 1 here.
     for (size_t i = 0; i < ar_cargo_.size(); ++i)
         if (!r.cargo_survives[i]) {

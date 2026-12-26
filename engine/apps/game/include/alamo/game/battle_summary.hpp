@@ -37,16 +37,15 @@ using galactic::bounty_of;
 using galactic::load_bounty_table;
 using galactic::type_bounty;
 
-// One unit of the auto-resolve's forces (recorded when it started; `destroyed` evaluated after it ended).
+// One destroyed unit.
 struct ArUnitRecord {
     int32_t owner = -1;
-    bool destroyed = false;
     int64_t cost = 0;    // Score_Cost_Credits (0: not listed / valued, as the original skips such types)
     float power = 0.0f;  // #1150: the type's AI_Combat_Power
 };
 
 struct ArSummary {
-    uint32_t units_total = 0, units_lost[2] = {0, 0};  // [0] = local player, [1] = the other side
+    uint32_t units_lost[2] = {0, 0};  // [0] = local player, [1] = the other side
     int64_t loss_value[2] = {0, 0};   // credit value of the destroyed units with cost > 0: [0] yours, [1] the enemy's
     double power_lost[2] = {0.0, 0.0};  // #1150: combat power of the destroyed units with cost > 0
     int32_t efficiency[2] = {0, 0};   // percent: [0] yours, [1] the enemy's
