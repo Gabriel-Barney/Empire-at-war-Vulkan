@@ -61,6 +61,22 @@ All in the tactical camera controller (`TacticalCameraControllerClass`, the over
 The camera change itself waits 2 frames (+0x9c / +0xa0 / +0xa4 count down in the camera update), so the captured
 frame shows the old view.
 
+## The HUD in the overview [H] (#1817)
+
+The camera update `0x2cf2f0` calls `0x30efc0(HUD, 0)` when the overview is entered from level 0 in a tactical mode, and
+`0x30efc0(HUD, 1)` when it is left. That function counts HUD +0x26a0 up or down. On the first count and the last it sets
+the hidden flag of `i_main_skirmish` (0xe1), `i_main_reinforce` (0x218, brought back only when it was shown before) and
+`pause_shell` (0x2ab).
+
+- While +0x26a0 is above 0, the HUD draw `0x2ff5a0` skips its passes, and R / `b_reinforcement` (`0x2e5580`) do nothing.
+- The reinforcement rings need the list shown (REINFORCE_REGION.md), so they go as well.
+- The world pass `0x300c00`, which draws the unit icons (`0x3120c0`), does not test +0x26a0. Unit icons and bars stay. This
+  rests on the decompile: the TR captures of 2026-12-25 show an empty screen, with no unit selected.
+
+Port: `TacticalHudFrame::overview` (`ui::overview_hides_interface`). The hidden HUD is still built, so ability and order
+hotkeys follow the selection; its quads and hit boxes are dropped. [port] Tactical 360 keeps the HUD: its overview is part
+of the normal zoom range.
+
 ## The port
 
 - `render::FrameFade` (`engine/render/include/alamo/render/frame_fade.hpp`): the request, the 0.1 step, the 0.25 s

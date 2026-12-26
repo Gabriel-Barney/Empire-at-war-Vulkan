@@ -623,6 +623,12 @@ void test_land_pick_squad_fog_and_targeting_1934() {
     CHECK(pv.land_targeting.bombing_run_available && pv.land_targeting.bombing_run_bomber_type == t_trooper);
     CHECK(pv.land_targeting.bombardment_shown && pv.land_targeting.bombardment_ship_type == t_bunker);
     CHECK(near(pv.land_targeting.player_drop_yaw, 90.0f, 1e-3f));
+    {  // #1824: a space battle publishes the entry facing for the drop preview
+        battle.space = true;
+        const auto space = game::capture_pick_view(mode, &battle, types, radii, 0, {}, 20, 1, 3);
+        CHECK(space.space && near(space.land_targeting.player_drop_yaw, 90.0f, 1e-3f) && space.find_reserve(901));
+        battle.space = false;
+    }
     CHECK(pv.land_targeting.reserves.size() == 1 && pv.land_targeting.reserves[0].galactic_id == 901);
     CHECK(pv.land_targeting.base_shields.size() == 1 && near(pv.land_targeting.base_shields[0].radius, 120.0f, 1e-3f));
     CHECK(pv.land_targeting.bombing_preventions.size() == 1 && near(pv.land_targeting.bombing_preventions[0].radius, 180.0f, 1e-3f));

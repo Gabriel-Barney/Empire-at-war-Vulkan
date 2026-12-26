@@ -650,6 +650,7 @@ void App::build_tactical_hud() {
     }
     // Pause look, radar picture (fog of war).
     hf.paused = pause_requested_now();
+    hf.overview = ui::overview_hides_interface(bview_.camera());
     hf.dialog_has_focus = ui_.gui.has_focus();
     update_radar();
     hf.radar_image = radar_.picture(session_ui_.battle.radar);
@@ -747,12 +748,16 @@ void App::build_tactical_hud() {
     if (ui_.tactical_hud.stats().reticles > 0) ++totals_.tactical.reticle_frames;
 }
 
+bool App::tactical_interface_hidden() {
+    return session_ui_.battle.interface_hidden || ui::overview_hides_interface(bview_.camera());
+}
+
 bool App::over_tactical_ui() {
     const int32_t mx = controls_.world.mouse_x(), my = controls_.world.mouse_y();
     // #1038 (0x2fbc70 -> 0x2f680 [H]): the command bar's pickable shell geometry (the solid faceplate, the slot
     // placeholders) stops the world hover pick too, not only a component's hit box; the top light strip's see-through
     // rows do not.
-    const bool over_shell = ui_.tactical_shells_ok && !session_ui_.battle.interface_hidden &&
+    const bool over_shell = ui_.tactical_shells_ok && !tactical_interface_hidden() &&
                             ui::shells_block_world(ui_.tactical_shells, ui_.tactical_hud.layout(), ui_.components,
                                                    ui_.tactical_hud.canvas().pixel_to_canvas(static_cast<float>(mx) + 0.5f,
                                                                                              static_cast<float>(my) + 0.5f));

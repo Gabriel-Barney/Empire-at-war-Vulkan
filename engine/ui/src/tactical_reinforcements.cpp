@@ -37,6 +37,7 @@ void TacticalHud::press_reinforcement(int32_t component, std::vector<HudAction>*
 
 TacticalHud::ReinforceListToggle TacticalHud::toggle_reinforce_list(bool allowed) {
     // 0x2e5580 [H]: a shown i_main_reinforce is hidden (vf +0x78(1)); a hidden one is shown when the mode allows it.
+    if (overview_) return ReinforceListToggle::Refused;
     if (pad_.open) {
         pad_.open = false;
         return ReinforceListToggle::Closed;

@@ -907,6 +907,7 @@ private:
     bool render_frame();
     void build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPlanetInfo>& planets);
     void build_tactical_hud();
+    bool tactical_interface_hidden();  // by the toggle key or an overview level
     bool over_tactical_ui();
     bool selection_can_repair() const;
     void tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);

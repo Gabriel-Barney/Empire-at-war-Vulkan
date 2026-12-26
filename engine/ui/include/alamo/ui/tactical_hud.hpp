@@ -411,6 +411,7 @@ struct TacticalHudFrame {
     // [port: Gabriel] sim paused (the pause button's selected look; a click emits pause_event(!paused), orders.hpp) and
     // the queued orders of the units to mark (sim queued_orders(unit), hud_markers.hpp add_queue_markers).
     bool paused = false;
+    bool overview = false;  // an overview level of the camera (HUD +0x26a0 > 0): the screen HUD is hidden
     std::span<const HudOrderQueue> order_queues;
     HudOrderButtons order_buttons;  // c_button00..05 enable state (HUD_GAPS §5)
     HudBombingRunButton bombing_run;  // b_special_weapon in land (HUD_GAPS §9)
@@ -533,10 +534,11 @@ public:
     void set_sfx_hook(HudSfxHook hook) { buttons_.set_sfx_hook(std::move(hook)); }
     // #463 (0x2e5580 [H], docs/re/TACTICAL_HOTKEYS.md "Reinforce"): the reinforcement list (component i_main_reinforce:
     // the r_RRCC pad, r_pop_icon / r_pop_text), closed at init. R and the b_reinforcement click toggle it: an open list
-    // closes; a closed one opens only when `allowed` (the host's gates). The next build() draws the new state.
+    // closes; a closed one opens only when `allowed` (the host's gates). The next build() draws the new state. An overview
+    // level hides it until the camera leaves (0x30efc0 [H]) and refuses the toggle.
     enum class ReinforceListToggle : uint8_t { Closed, Opened, Refused };
     ReinforceListToggle toggle_reinforce_list(bool allowed);
-    bool reinforce_list_open() const { return pad_.open; }
+    bool reinforce_list_open() const { return pad_.open && !overview_; }
     // The world pass runs before update_input clears the released pad.
     uint32_t dragged_reinforcement() const { return pad_.dragged; }
     // The same available pad drives the grab cursor and the press. Valid until the next HUD build.
@@ -579,6 +581,7 @@ private:
     void build_buy_buttons(const TacticalHudFrame& f);
     void build_radar(const TacticalHudFrame& f, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     void build_skeleton(const TacticalHudFrame& f);
+    void build_screen(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     void build_markers(const TacticalHudFrame& f, std::span<const HudUnit> units, HudDrawList& dl);
     void apply_order_buttons(const HudOrderButtons& s);
     void apply_bombing_run_button(const HudBombingRunButton& s);
@@ -659,6 +662,7 @@ private:
     int32_t planet_text_ = -1, tech_text_ = -1, pop_text_ = -1, movie_ = -1;
     int32_t pause_ = -1, pause_g_ = -1;  // [port: Gabriel] b_play_pause_t / b_play_pause
     bool paused_ = false;
+    bool overview_ = false;
     int32_t pause_text_ = -1, resume_ = -1;  // pause_shell text_attack / attack_button
     int32_t pause_shell_ = -1;               // #1037 pause_shell
     bool pause_shell_on_ = false;

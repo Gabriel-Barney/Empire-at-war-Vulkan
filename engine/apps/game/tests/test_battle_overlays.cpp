@@ -9,12 +9,15 @@
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/game/radar_feed.hpp"
+#include "alamo/objects/game_object_types.hpp"
+#include "alamo/objects/object_types.hpp"
 #include "alamo/render/fog_view.hpp"
 #include "alamo/render/reinforce_mask.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"
 #include "alamo/tactical/tree_set.hpp"
+#include "alamo/test/memory_files.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/hud_font.hpp"
@@ -443,7 +446,28 @@ int main() {
     picks.begin_drop(ctx, 13);
     const auto& drop = state.frame(picks, hud, {.battle = true, .space = true, .selection_visible = true, .selection = {7}}, 4);
     CHECK(drop.space_reinforcement && drop.heal_selection.size() == 1);
+    {  // #1824: the dragged reserve's models reach the renderer with a facing and a tint, and leave with the pick
+        test::MemoryFiles files;
+        files.add_object_types("<Drop><SpaceUnit Name=\"Ship\"/></Drop>");
+        objects::ObjectTypeDatabase raw;
+        objects::GameObjectTypes types;
+        CHECK(raw.load(files) && types.build(raw));
+        battle.player(0).reserves = {{13, 0}};
+        battle.player(0).drop_yaw = 90.0f;
+        ctx.types = &types;
+        ctx.space = true;
+        game::TargetingInput in;
+        in.ray = {{40.0f, 50.0f, 1000.0f}, {0.0f, 0.0f, -2000.0f}, 1.0f};
+        game::TargetingQueries q;
+        q.good = {0, 128, 0, 128};
+        q.drop_ok = [](objects::ObjectId, float, float) { return true; };
+        (void)picks.update_world(ctx, in, q);
+        const auto& shown = state.frame(picks, hud, {.battle = true, .space = true}, 4.5).drop_models;
+        CHECK(shown.size() == 1 && shown[0].type == 0 && shown[0].owner == 0 && shown[0].facing.y == 1.0f);
+        CHECK(shown.size() == 1 && shown[0].light_scale.y > 0.7f && shown[0].light_scale.x == 0.0f && shown[0].light_scale.w == 1.0f);
+    }
     picks.escape();
+    CHECK(state.frame(picks, hud, {.battle = true, .space = true}, 5).drop_models.empty());
     const auto& clear = state.frame(picks, hud, {.battle = true, .space = true}, 5);
     CHECK(!clear.space_reinforcement && clear.heal_selection.empty());
         test_ordered_battle_notices_05b();

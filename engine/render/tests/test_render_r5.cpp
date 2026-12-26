@@ -2420,6 +2420,21 @@ static void test_stealth_builder() {
         const std::map<uint64_t, render::LightPulse> pulses;
         composer.instances({true, 0, 0, 0.0, pulses, {}}, bb, models, bt, {}, main, bg, bst);
         CHECK(bst.bribed_tinted == 2);  // owner 5 has no entry; owner 0's white entry still counts
+        {  // #1824: a drop preview's models join the scene tinted, in the owner's colour, without an object
+            std::vector<render::Instance> shown_main, shown_bg;
+            render::SimInstanceStats shown_stats;
+            const render::ModelPreview previews[] = {{bf.objects[0].type, 1, {10, 20, 30}, {0, 1, 0}, {0.0f, 0.75f, 0.0f, 1.0f}},
+                                                     {objects::kNone, 1, {}, {1, 0, 0}, {}}};
+            composer.instances({true, 0, 0, 0.0, pulses, {}, previews}, bb, models, bt, {}, shown_main, shown_bg, shown_stats);
+            CHECK(shown_main.size() == main.size() + 1);  // a type without a model adds nothing
+            const render::Instance& shown = shown_main.back();
+            uint8_t palette = 0;
+            const auto team = bt.team_color(1, bt[bf.objects[0].type], palette);
+            const auto placed = render::object_transform({10, 20, 30}, {0, 1, 0}, bt[bf.objects[0].type].scale);
+            CHECK(shown.model && shown.light_scale.y == 0.75f && shown.light_scale.x == 0.0f && shown.team_color_override);
+            CHECK(shown.team_color.x == team.x && shown.team_color.y == team.y && shown.team_color.z == team.z);
+            CHECK(std::memcmp(&shown.transform, &placed, sizeof placed) == 0);
+        }
         {  // #734 Nebula_Effect_Color (0x3a0c20): an object in a nebula fades towards the colour (FoC alpha 64/255)
             // ledger: verifies GameConstants.Nebula_Effect_Color
             render::SimInstanceBuilder nb(bt);

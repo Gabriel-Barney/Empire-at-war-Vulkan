@@ -727,10 +727,11 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     radar_ground_z_ = frame.ground_z;
     space_ = !frame.world.land;  // #847 the radar move's ack scale
     paused_ = frame.paused;
+    overview_ = frame.overview;
     for (int32_t pc : {pause_, pause_g_})
         if (pc >= 0) buttons_.state(static_cast<uint32_t>(pc)).selected = frame.paused;
     // #1037: pause_shell (Hidden True in the data) is shown while the Game Paused banner is up.
-    pause_shell_on_ = frame.paused && frame.pause_banner;
+    pause_shell_on_ = frame.paused && frame.pause_banner && !overview_;
     set_shell(pause_shell_, pause_shell_on_);
     update_layout();
     WorldHudContext wc = frame.world;
@@ -764,88 +765,17 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     // entry 0; the groups that pick an entry by state (buy buttons, the bombing-run button) override it below.
     for (uint32_t i = 0; i < table_->size(); ++i)
         if ((*table_)[i].tooltip_text.size() > 1) buttons_.state(i).tooltip_index = frame.world.land ? 1 : 0;
-    if (!frame.world.interface_hidden) {
-        build_markers(frame, units, dl_);
-        build_skeleton(frame);
-        build_radar(frame, units, types);
-        build_panel(frame, types);
-        build_fleet_tabs(frame);
-        build_abilities(frame);
-        build_queue(frame);
-        build_reinforcements(frame);
-        build_buy_buttons(frame);
-        // Planet panel texts (drawn by build_buttons as TextButtons at their bones).
-        auto set_text = [&](int32_t ci, std::u32string t) {
-            if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).text = std::move(t);
-        };
-        set_text(planet_text_, frame.planet_name);
-        set_text(tech_text_, hud_tech_text(text_, frame.tech));
-        set_text(pop_text_, hud_pop_text(frame.pop, frame.pop_cap));
-        apply_order_buttons(frame.order_buttons);
-        apply_bombing_run_button(frame.bombing_run);
-        apply_bombard_switch(frame.bombard);
-        apply_tsw_switch(frame.tsw);
-        apply_command_buttons(frame.command_buttons);
-        stats_.buttons += draw_components(frame.faction_alt, frame.time, false, planet_text_);
-        build_bombard_recharge();
-        build_garrison_respawn(frame);
-        build_sell(frame);
-        build_palette(frame);
-        build_bribe(frame);
-        build_fly_texts(frame);
-        build_sidebar(frame);
-        // C2 (FIXPASS_GALACTIC §4.2): the name's line is centred on the bone (250, 745 vs bone 252, 744). Drawn here because the
-        // generic button text hangs a Max_Text_Width block below its anchor, half a line low (QA D12 on the galactic strip).
-        if (planet_text_ >= 0 && !frame.planet_name.empty()) {
-            const auto u = static_cast<uint32_t>(planet_text_);
-            const ComponentPlacement& p = layout_.placement(u);
-            const CommandBarComponent& c = (*table_)[u];
-            HudTextStyle st;
-            st.font = font_of(planet_text_, 10.0f);
-            if (p.placed && st.font >= 0 && !buttons_.state(u).hidden) {
-                st.color = c.has_text_color ? c.text_color : Rgba8{};
-                st.outline = c.text_outline;
-                st.align = TextAlign::Center;
-                const TextBlock tb = buttons_.fitted_line(dl_, layer_of(c, p), *fonts_, canvas_, frame.planet_name,
-                                                          p.center, c.max_text_width, st);
-                // [port: Gabriel 2026-11-13] fleet cohesion: one line above the name, same style. #597: +Y is up, so the
-                // line sits over the name (it was drawn below, over the Tech / population row at bone y 216), and it is
-                // squeezed to no less than kCohesionMinWidthScale of its natural width (it was 0.5 into the name's
-                // Max_Text_Width), overhanging that width centred. #1094: kCohesionLift name lines over the name's top, so
-                // the line clears the panel's top frame (it was a quarter line up, on the frame) and stays under the
-                // advisor movie's bone.
-                // #157: the line is a button - a left click toggles Loose / Tight as O does; it turns light blue under the cursor.
-                if (!frame.cohesion_text.empty()) {
-                    st.width_scale = 1.0f;
-                    const float natural = measure_text_block(*fonts_, canvas_, frame.cohesion_text, 0.0f, st).width;
-                    st.width_scale = std::max(kCohesionMinWidthScale, fit_width_scale(natural, c.max_text_width));
-                    const TextBlock cb = measure_text_block(*fonts_, canvas_, frame.cohesion_text, 0.0f, st);
-                    const Vec2f top{p.center.x, p.center.y + 0.5f * tb.height + kCohesionLift * tb.height + cb.height};
-                    if (cohesion_hover_) st.color = Rgba8{120, 190, 255, 255};  // the wing buttons' selected edge
-                    add_text_block(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, frame.cohesion_text, top, 0.0f, st);
-                    hit(kCohesionHitId, layer_of(c, p), {top.x, top.y - 0.5f * cb.height}, {cb.width, cb.height});
-                }
-            }
-        }
-        stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, frame.advisor, constants_);
-        build_objectives(frame);
-        if (!pad_.open) build_wings(frame);
-        build_pause_banner(frame);
-        // legacy docs/re/UI.md §1.1 5h: the drag rectangle is queued with the main HUD pass (not while the interface is hidden).
-        if (frame.drag_select) stats_.drag_box = add_drag_box(dl_, canvas_, frame.drag_rect, kDragBoxLayer, frame.drag_colors) > 0;
-        // #71 t06 (legacy docs/re/HUD_GAPS.md §2.1 [H]): no component tooltip while a HUD modal is up (HUD +0x26a0 > 0: the
-        // pause shell - here the pause banner).
-        tooltip_modal_ = frame.dialog_has_focus || (frame.paused && frame.pause_banner);
-        if (tooltip_modal_) {
-            tooltip_.clear();
-        } else {
-            if (!frame.object_tooltip.empty()) {  // #1249 under a component tooltip (drawn after it)
-                draw_object_tooltip(dl_, kObjectTooltipLayer, *fonts_, canvas_, frame.object_tooltip, frame.object_tooltip_bar,
-                                    frame.object_tooltip_health, frame.cursor_px);
-                stats_.object_tooltip = true;
-            }
-            stats_.tooltip = draw_tooltip(frame.time, frame.cursor_px, frame.faction_alt);
-        }
+    if (!frame.world.interface_hidden) build_markers(frame, units, dl_);
+    // 0x30efc0 [H]: an overview level hides the screen HUD. The world pass 0x300c00 (unit icons, bars) does not test it.
+    // A hidden HUD is still built, since the hotkeys read its ability slots and button states; its quads and hits are dropped.
+    const bool hidden = frame.world.interface_hidden || overview_;
+    HudDrawList world_list;
+    if (hidden) std::swap(world_list, dl_);
+    build_screen(frame, units, types);
+    if (hidden) {
+        dl_ = std::move(world_list);
+        hits_.clear();
+        pad_.slots.clear();
     }
     // #598: a fleet tab counts once the whole HUD is built and its centre still hits it (nothing drawn later covers it).
     for (const HudHitBox& h : hits_) {
@@ -855,6 +785,89 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     }
     stats_.hit_boxes = static_cast<uint32_t>(hits_.size());
     stats_.quads = static_cast<uint32_t>(dl_.total());
+}
+
+void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types) {
+    build_skeleton(frame);
+    build_radar(frame, units, types);
+    build_panel(frame, types);
+    build_fleet_tabs(frame);
+    build_abilities(frame);
+    build_queue(frame);
+    build_reinforcements(frame);
+    build_buy_buttons(frame);
+    // Planet panel texts (drawn by build_buttons as TextButtons at their bones).
+    auto set_text = [&](int32_t ci, std::u32string t) {
+        if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).text = std::move(t);
+    };
+    set_text(planet_text_, frame.planet_name);
+    set_text(tech_text_, hud_tech_text(text_, frame.tech));
+    set_text(pop_text_, hud_pop_text(frame.pop, frame.pop_cap));
+    apply_order_buttons(frame.order_buttons);
+    apply_bombing_run_button(frame.bombing_run);
+    apply_bombard_switch(frame.bombard);
+    apply_tsw_switch(frame.tsw);
+    apply_command_buttons(frame.command_buttons);
+    stats_.buttons += draw_components(frame.faction_alt, frame.time, false, planet_text_);
+    build_bombard_recharge();
+    build_garrison_respawn(frame);
+    build_sell(frame);
+    build_palette(frame);
+    build_bribe(frame);
+    build_fly_texts(frame);
+    build_sidebar(frame);
+    // C2 (FIXPASS_GALACTIC §4.2): the name's line is centred on the bone (250, 745 vs bone 252, 744). Drawn here because the
+    // generic button text hangs a Max_Text_Width block below its anchor, half a line low (QA D12 on the galactic strip).
+    if (planet_text_ >= 0 && !frame.planet_name.empty()) {
+        const auto u = static_cast<uint32_t>(planet_text_);
+        const ComponentPlacement& p = layout_.placement(u);
+        const CommandBarComponent& c = (*table_)[u];
+        HudTextStyle st;
+        st.font = font_of(planet_text_, 10.0f);
+        if (p.placed && st.font >= 0 && !buttons_.state(u).hidden) {
+            st.color = c.has_text_color ? c.text_color : Rgba8{};
+            st.outline = c.text_outline;
+            st.align = TextAlign::Center;
+            const TextBlock tb = buttons_.fitted_line(dl_, layer_of(c, p), *fonts_, canvas_, frame.planet_name,
+                                                      p.center, c.max_text_width, st);
+            // [port: Gabriel 2026-11-13] fleet cohesion: one line above the name, same style. #597: +Y is up, so the
+            // line sits over the name (it was drawn below, over the Tech / population row at bone y 216), and it is
+            // squeezed to no less than kCohesionMinWidthScale of its natural width (it was 0.5 into the name's
+            // Max_Text_Width), overhanging that width centred. #1094: kCohesionLift name lines over the name's top, so
+            // the line clears the panel's top frame (it was a quarter line up, on the frame) and stays under the
+            // advisor movie's bone.
+            // #157: the line is a button - a left click toggles Loose / Tight as O does; it turns light blue under the cursor.
+            if (!frame.cohesion_text.empty()) {
+                st.width_scale = 1.0f;
+                const float natural = measure_text_block(*fonts_, canvas_, frame.cohesion_text, 0.0f, st).width;
+                st.width_scale = std::max(kCohesionMinWidthScale, fit_width_scale(natural, c.max_text_width));
+                const TextBlock cb = measure_text_block(*fonts_, canvas_, frame.cohesion_text, 0.0f, st);
+                const Vec2f top{p.center.x, p.center.y + 0.5f * tb.height + kCohesionLift * tb.height + cb.height};
+                if (cohesion_hover_) st.color = Rgba8{120, 190, 255, 255};  // the wing buttons' selected edge
+                add_text_block(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, frame.cohesion_text, top, 0.0f, st);
+                hit(kCohesionHitId, layer_of(c, p), {top.x, top.y - 0.5f * cb.height}, {cb.width, cb.height});
+            }
+        }
+    }
+    stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, frame.advisor, constants_);
+    build_objectives(frame);
+    if (!pad_.open) build_wings(frame);
+    build_pause_banner(frame);
+    // legacy docs/re/UI.md §1.1 5h: the drag rectangle is queued with the main HUD pass (not while the interface is hidden).
+    if (frame.drag_select) stats_.drag_box = add_drag_box(dl_, canvas_, frame.drag_rect, kDragBoxLayer, frame.drag_colors) > 0;
+    // #71 t06 (legacy docs/re/HUD_GAPS.md §2.1 [H]): no component tooltip while a HUD modal is up (HUD +0x26a0 > 0: the
+    // pause shell - here the pause banner).
+    tooltip_modal_ = frame.dialog_has_focus || (frame.paused && frame.pause_banner);
+    if (tooltip_modal_) {
+        tooltip_.clear();
+    } else {
+        if (!frame.object_tooltip.empty()) {  // #1249 under a component tooltip (drawn after it)
+            draw_object_tooltip(dl_, kObjectTooltipLayer, *fonts_, canvas_, frame.object_tooltip, frame.object_tooltip_bar,
+                                frame.object_tooltip_health, frame.cursor_px);
+            stats_.object_tooltip = true;
+        }
+        stats_.tooltip = draw_tooltip(frame.time, frame.cursor_px, frame.faction_alt);
+    }
 }
 
 void TacticalHud::build_markers(const TacticalHudFrame& f, std::span<const HudUnit> units, HudDrawList& dl) {

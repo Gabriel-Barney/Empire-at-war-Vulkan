@@ -131,7 +131,7 @@ struct PublishedLandTargeting {
     objects::TypeIndex bombing_run_bomber_type = objects::kNone;
     bool bombardment_shown = false;
     objects::TypeIndex bombardment_ship_type = objects::kNone;
-    float player_drop_yaw = 0.0f;
+    float player_drop_yaw = 0.0f;  // space: the entry facing (BattleReadView::space_drop_facing_deg)
     bool has_playable_box = false;
     float playable_min_x = 0.0f;
     float playable_min_y = 0.0f;

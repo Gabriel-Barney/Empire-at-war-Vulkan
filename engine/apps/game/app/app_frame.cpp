@@ -470,7 +470,7 @@ bool App::render_frame() {
         if (tac_shells_changed) ui_.tactical_shells.apply(ui_.tactical_hud.layout());
         canvas = &ui_.tactical_hud.canvas();
         hud_list = ui_.tactical_hud.draw_list();
-        if (ui_.tactical_shells_ok) {
+        if (ui_.tactical_shells_ok && !tactical_interface_hidden()) {
             drawer = &ui_.tactical_drawer;
             shells = &ui_.tactical_shells;
             layout = &ui_.tactical_hud.layout();

@@ -69,7 +69,7 @@ Both tactical battle end (`0x878e2`) and galactic auto-resolve end (`0x88050`, r
 - Order: the lists are maps keyed by the type's display name (`0x8c550`, `+0x140`), ascending; equal names share a row.
   Named heroes (`+0x13`) go to the portrait line only.
 - A transport is scored as the company it carries (`0x57d0c0`), so companies lost aboard are listed. The port has no
-  transport objects in a space battle and does not list them.
+  transport objects in a space battle: ground companies stay in orbit and survive (#2147).
 - Names wrap down from the template's top edge: in the TR captures of 2026-12-11 and 2026-12-17 one-line and two-line
   names start level.
 

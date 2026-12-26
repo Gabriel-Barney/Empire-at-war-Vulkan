@@ -157,10 +157,11 @@ const PublishedReserveInfo* PublishedPickView::find_reserve(objects::ObjectId ga
 bool PublishedPickView::land_drop_valid(objects::ObjectId galactic_id, float x, float y,
                                         const std::function<bool(float, float)>& fog_visible,
                                         const std::function<bool(float, float, uint32_t)>& passable_at) const {
-    if (space) return true;
     if (!std::isfinite(x) || !std::isfinite(y)) return false;
     const PublishedReserveInfo* r = find_reserve(galactic_id);
     if (!r) return false;
+    // [port] A space drop's map bounds and occupancy sweep are left to the simulation, which can still refuse the order.
+    if (space) return (!fog_visible || fog_visible(x, y)) && sim::land_drop_radius_ok(x, y, land_targeting.drop_radii, false);
     const float yaw = land_targeting.player_drop_yaw;
     const sim::LandDropLayout lay = sim::land_drop_layout(r->shape, x, y, yaw);
     if (!lay.ok) return false;
@@ -279,7 +280,8 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
                 lt.playable_max_y = mx[1];
             }
             lt.use_reinforcement_points = battle->use_reinforcement_points();
-            lt.drop_radii = battle->land_drop_radius_objects(mode.primary(), local_player);
+        } else {
+            lt.player_drop_yaw = battle->space_drop_facing_deg(local_player);
         }
         const mv::MovementClassTable mv_classes;
         for (const sim::BattleReadView::Reserve& r : battle->reserves(local_player)) {
@@ -298,6 +300,7 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
             }
             lt.reserves.push_back(std::move(info));
         }
+        if (!out.space || !lt.reserves.empty()) lt.drop_radii = battle->land_drop_radius_objects(mode.primary(), local_player);
     }
     if (control_groups) {
         for (size_t i = 0; i < out.control_groups.size(); ++i) {

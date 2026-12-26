@@ -58,6 +58,18 @@ std::span<const Laser> BattleFrameComposer::instances(const Inputs& in, SimInsta
     builder.build(frame, models, main, background, &stats);
     // vis1 t02 (WEATHER_VISUALS §4): land object shadows use the type's Blob_Shadow_* fields.
     if (!in.space) shadows.build(frame, types, in.shadow_detail, bone, shadow_blobs);
+    for (const ModelPreview& p : in.previews) {
+        const GpuModel* model = types.valid(p.type) ? models.type_model(p.type) : nullptr;
+        if (!model) continue;  // still loading, or the type has no model in this mode
+        uint8_t palette = 0;
+        Instance instance;
+        instance.model = model;
+        instance.transform = object_transform(p.position, p.facing, types[p.type].scale);
+        instance.light_scale = p.light_scale;
+        instance.team_color_override = true;
+        instance.team_color = types.team_color(p.owner, types[p.type], palette);
+        main.push_back(instance);
+    }
     if (in.flags.empty() || waypoint_flag_model_.empty()) return builder.lasers();
     if (const GpuModel* flag = models.named_model(waypoint_flag_model_))
         for (const Mat3x4& transform : in.flags) {
