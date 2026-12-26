@@ -22,6 +22,7 @@
 #include <new>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
@@ -2744,6 +2745,20 @@ inline void test_cu8l_stop_hold() {
     w.collect();
     CHECK(stops(kStopLeave) == 1 && stops(kStopHold) == 4 && w.count(AbilityEventKind::Immobilised, 1) == 1);
     if (const AbilityEvent* e = w.last(AbilityEventKind::StopOrder, 1)) CHECK(e->value == kStopLeave);
+
+    // #1820: with a host the same holds run inside the toggle, and no event is left to stop a later order of the tick
+    w.make();
+    int held = 0;
+    AbilityHost h;
+    h.stop_hold_now = [&held](ObjectId id, uint32_t) { return id == 2 && ++held > 0; };
+    w.ab->set_host(std::move(h));
+    w.add(2, d, 0, {50, 0, 0});
+    w.log.clear();
+    const ObjectId two[] = {2};
+    for (const auto& [mode, on, total] : {std::tuple{kLure, true, 1}, {kLure, false, 3}, {kHunt, true, 3}, {kHunt, false, 4}})
+        CHECK(w.ab->set_unit_ability_mode(two, mode, on, w.frame) == 1 && held == total);
+    w.collect();
+    CHECK(w.count(AbilityEventKind::StopOrder, 2) == 0);
 }
 
 inline void test_cu8f_deploy_cap() {

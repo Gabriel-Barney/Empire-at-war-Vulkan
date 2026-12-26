@@ -378,7 +378,7 @@ bool CombatSystem::min_range_hit(const Unit& t, Vec3 from, float r, const Vec3* 
     if (t.team != 0 && t.team != static_cast<uint32_t>(t.id))
         if (const Unit* m = nearest_team_member(t.team, from)) x = m;
     float D = 0.0f, E = 0.0f;
-    min_range_geometry(*x, from, D, E, at);
+    min_range_geometry(*x, from, D, E, x == &t ? at : nullptr);  // the member's retest passes no hard point
     return D <= r + E;
 }
 

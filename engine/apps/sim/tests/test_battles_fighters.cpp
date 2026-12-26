@@ -1142,7 +1142,8 @@ void test_space_attack_ranges() {
 
 // #1820: the toggle 0x3a4070 holds the unit (0x3a9880) before it returns, so the order that ends the ability, or that follows
 // its button in the same tick, is carried out. The commands take the one order entry a tick's commands go through (apply_order). Stop 0x4261f0
-// does not touch the ability: the unit stops and hunts again.
+// does not touch the ability: the unit stops and hunts again. Avoid Danger has no behaviour in retail and no shipped data uses
+// it; the port toggles it as it does Lure.
 enum class Hunter { Squadron, LoneFighter, Ship };
 enum class HuntEnd { Move, QueuedMove, Attack, Stop };
 constexpr uint8_t kHuntMode = 6, kLureMode = 10, kAvoidMode = 12;
@@ -1167,10 +1168,10 @@ std::string hunter_types(std::string t) {
     return t;
 }
 
-void test_ability_ended_by_order(uint8_t mode, Hunter kind, HuntEnd end) {
+CrcLog run_ability_ended_by_order(uint32_t workers, uint8_t mode, Hunter kind, HuntEnd end) {
     namespace ev = commands::ev;
     FighterBattle fb;
-    if (!start_fighter_battle(fb, false, false, 0, 0, {}, {.types = hunter_types})) return;
+    if (!start_fighter_battle(fb, false, false, workers, 0, {}, {.types = hunter_types})) return {};
     std::vector<objects::ObjectId> units;
     objects::ObjectId enemy = objects::kNoObjectId;
     TacticalBattle* b = nullptr;
@@ -1199,7 +1200,7 @@ void test_ability_ended_by_order(uint8_t mode, Hunter kind, HuntEnd end) {
         combat.make_invulnerable(enemy, 10000, b->frame());
     }
     CHECK(!units.empty() && enemy != objects::kNoObjectId);
-    if (units.empty() || enemy == objects::kNoObjectId) return;
+    if (units.empty() || enemy == objects::kNoObjectId) return {};
     const objects::ObjectId lead = units.front();
     const std::vector<uint32_t> ids(units.begin(), units.end());
     const auto& st = fb.host->tactical()->primary();
@@ -1218,6 +1219,7 @@ void test_ability_ended_by_order(uint8_t mode, Hunter kind, HuntEnd end) {
     CHECK(on());
     if (mode == kHuntMode)
         for (int t = 0; t < 300 && !b->movement().view(lead).has_goal; ++t) fb.host->tick_once();
+    CHECK(mode != kHuntMode || b->movement().view(lead).has_goal);
     const Vec3 from = st.position(st.find(lead)), foe = st.position(st.find(enemy));
     const Vec3 dest{from.x > 0.0f ? from.x - 1500.0f : from.x + 1500.0f, from.y > 0.0f ? from.y - 1500.0f : from.y + 1500.0f, 0.0f};
     if (mode != kHuntMode) toggle(false);  // no order ends these two: the button does, in the same tick as the order
@@ -1248,10 +1250,16 @@ void test_ability_ended_by_order(uint8_t mode, Hunter kind, HuntEnd end) {
                 static_cast<int>(end), stopped ? 1 : 0, still_on ? 1 : 0, start, nearest);
     if (end == HuntEnd::Stop) {
         CHECK(stopped && still_on && moved_again);
-        return;
+    } else {
+        CHECK(!still_on && !on());
+        CHECK(nearest < (end == HuntEnd::Attack ? 1400.0f : start * 0.25f));
     }
-    CHECK(!still_on && !on());
-    CHECK(nearest < (end == HuntEnd::Attack ? std::max(1400.0f, start * 0.5f) : start * 0.25f));
+    return fb.host->crc_log();
+}
+
+void test_ability_ended_by_order(uint8_t mode, Hunter kind, HuntEnd end) {
+    const auto serial = run_ability_ended_by_order(0, mode, kind, end), parallel = run_ability_ended_by_order(2, mode, kind, end);
+    CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
 }
 
 void test_ability_orders() {
