@@ -83,8 +83,10 @@ the requested output. Client permissions and repository protections still apply.
    reviews and checks pass. Run `gh pr merge <PR> --squash --match-head-commit <sha>` without bypasses.
    If the head changes, inspect the new changes and repeat verification before retrying.
 6. **Confirm and sync.** Verify `MERGED` and the squash commit with
-   `gh pr view <PR> --json state,mergeCommit,url`. Run `dev.cmd sync` in the clean local `main` checkout
-   (`--no-build` for changes that need no rebuild). Report the PR URL, merge SHA and sync result.
+   `gh pr view <PR> --json state,mergeCommit,url`. Run `dev.cmd sync` in the local `main` checkout
+   (`--no-build` for changes that need no rebuild). It refuses uncommitted changes to
+   tracked files. Untracked files stay as they are; if one is in the way of an incoming file, sync stops and git names
+   it, so move it and run sync again. Report the PR URL, merge SHA and sync result.
    If blocked at any step, preserve local work and report the last completed step and the blocker.
 
 ### Several pull requests at once
