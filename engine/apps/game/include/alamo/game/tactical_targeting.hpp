@@ -14,7 +14,7 @@
 //             on -> off cancels.
 //   readiness each frame first: the bombing run ends silently once it is not ready (space, controls locked, no run
 //             available, 0x312570's `ready`), the bombardment once its switch is gone (space, bombardment_shown 0x528a10).
-//   validity  the ground point under the cursor (re-intersected on the terrain height) against the battle read view
+//   validity  the ground point under the cursor (ui::ray_ground) against the battle read view
 //             (bombing_run_target_valid / bombardment_target_valid 0x528a70).
 //   confirm   a left click on a valid point: command 28 BombingRun / 54 PlanetaryBombard at the point, the striking type's
 //             SFXEvent_Bomb_Run_Incoming / SFXEvent_Bombard_Incoming (0x5295f0, only from this click); the pick ends.
