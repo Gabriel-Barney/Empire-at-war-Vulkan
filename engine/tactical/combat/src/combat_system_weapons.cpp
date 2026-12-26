@@ -318,17 +318,22 @@ bool CombatSystem::unit_weapon_allowed(const Unit& u) const {
 }
 
 bool CombatSystem::in_attack_range(const Unit& u, Vec3 from, const Unit& t) const {
-    return range_test(u, from, t) == CanHit::Yes;
+    return range_test(u, from, t, u.goal_target == t.id ? space_goal_hardpoint(u.id) : -1) == CanHit::Yes;
 }
 
-CanHit CombatSystem::range_test(const Unit& u, Vec3 from, const Unit& t) const {
+CanHit CombatSystem::range_test(const Unit& u, Vec3 from, const Unit& t, int32_t hardpoint) const {
     // Slot 44 && !slot 45 (TACTICAL_COMBAT §3.1.1 "Gate details" step 7, LOB_SOLVER §8 item 22): In_Max_Range (XY distance
     // <= R + E with the LAND_OBSTACLE aim walk; for a grenade weapon the lob solver alone, LOB_SOLVER §3.1) and not inside
     // Targeting_Min_Attack_Distance + E, from the targeting object's position (slot 46's own E, min_range_hit).
     const UnitDesc& ud = desc_of(u);
     const ProjectileDesc* gw = grenade_weapon(u);
     float d = 0.0f, E = 0.0f;
-    if (!gw) range_geometry(t, from, d, E);
+    if (Vec3 at; space_aim_hardpoint(t, hardpoint, at)) {
+        d = distance_xy(from, at);
+        E = desc_of(t).radius;
+    } else if (!gw) {
+        range_geometry(t, from, d, E);
+    }
     if (gw) {
         LobSolution s;  // as lob_in_range (one pass at Max_Speed decides the yes / no)
         if (!lob_solve(from, lob_target_point(t), gw->max_speed, lob_g(*gw), false, s)) return CanHit::OutOfMaxRange;
@@ -357,7 +362,7 @@ CanHit CombatSystem::can_hit(ObjectId attacker, ObjectId target) const {
     return can_hit_from(attacker, can_hit_origin(attacker), target);
 }
 
-CanHit CombatSystem::can_hit_from(ObjectId attacker, Vec3 from, ObjectId target, const Vec3* to) const {
+CanHit CombatSystem::can_hit_from(ObjectId attacker, Vec3 from, ObjectId target, const Vec3* to, int32_t hardpoint) const {
     const Unit* u = unit(attacker);
     const Unit* t = unit(target);
     if (!live(u) || !live(t)) return CanHit::NoTarget;
@@ -365,7 +370,7 @@ CanHit CombatSystem::can_hit_from(ObjectId attacker, Vec3 from, ObjectId target,
     const Unit& src = head ? team_weapon_source(*head) : *u;
     // no weapon range and no grenade arc: nothing to test (0x40edd0 skips members without TARGETING)
     if (!grenade_weapon(src) && !(fire_range(base_attack_range(src), mod_r(src, ModList::FireRange)) > 0.0f)) return CanHit::NoTarget;
-    const CanHit r = range_test(src, from, *t);
+    const CanHit r = range_test(src, from, *t, hardpoint);
     if (r != CanHit::Yes) return r;
     return fire_line(src, from, *t, to);
 }

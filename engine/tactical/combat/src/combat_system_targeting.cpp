@@ -332,7 +332,12 @@ bool CombatSystem::promote_goal(Unit& u) {
     if (!desc_of(*t).target_test_type) return false;
     float d = 0.0f, E = 0.0f;
     const Vec3 up = scan_pos(u);  // a land team head's pre-check runs from its container
-    range_geometry(*t, up, d, E);
+    if (Vec3 at; space_aim_hardpoint(*t, u.goal_hp, at)) {  // #1837: slot 44 gets the goal's hard point
+        d = distance_xy(up, at);
+        E = desc_of(*t).radius;
+    } else {
+        range_geometry(*t, up, d, E);
+    }
     if (const ProjectileDesc* gw = grenade_weapon(u)) {
         if (!lob_in_range(u, *gw, *t)) return false;  // slot 44, grenade weapon (LOB_SOLVER §3.1)
     } else {

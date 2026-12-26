@@ -1140,6 +1140,99 @@ void test_space_attack_ranges() {
     }
 }
 
+// #1837: an attack order on a hard point measures its range and its stop to that hard point and adds the target's radius
+// (0x5673b0, 0x4f6e40 -> 0x397780), not to the hull with its footprint extent. The target's two hard points sit 300 ahead
+// of and behind its centre. Range 1400, radius 200, footprint 10: the ship stops 0.9 x 1600 = 1440 from the hard point; by
+// the hull rule it would stop 0.9 x 1410 = 1269 from the centre.
+enum class HardpointOrder { NearSide, FarSide, FromInside, DiesOnApproach, DiesUnderFire };
+CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
+    namespace tc = tactical::combat;
+    FighterBattle fb;
+    const auto wide = [](std::string xml) {
+        const std::string radius = "<Custom_Soft_Footprint_Radius>60</Custom_Soft_Footprint_Radius>";
+        xml.replace(xml.find(radius), radius.size(),
+                    "<Custom_Soft_Footprint_Radius>200</Custom_Soft_Footprint_Radius>"
+                    "<Custom_Hard_XExtent>10</Custom_Hard_XExtent><Custom_Hard_YExtent>10</Custom_Hard_YExtent>");
+        return xml;
+    };
+    if (!start_fighter_battle(fb, false, false, workers, 0, {}, {.types = wide})) return {};
+    for (int i = 0; i < 600; ++i) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 200) continue;
+        const auto& st = tm->primary();
+        const auto ship = live_ship(st, 0, type_of(*fb.d, "S10_Corvette")), enemy = live_ship(st, 1, type_of(*fb.d, "S10_Frigate"));
+        if (ship == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
+        auto& combat = const_cast<tc::CombatSystem&>(b->combat());
+        auto& data = const_cast<tc::CombatData&>(combat.data());
+        const auto& points = data.units[combat.desc_index(enemy)].hardpoints;
+        data.hardpoints[points[0]].attach_offset = {300.0f, 0.0f, 0.0f};
+        data.hardpoints[points[1]].attach_offset = {-300.0f, 0.0f, 0.0f};
+        const float toward = kind == HardpointOrder::FarSide ? 1.0f : -1.0f;  // the target's facing along x
+        const Vec3 at{1000.0f, 0.0f, 0.0f};
+        CHECK(b->teleport(*tm, enemy, at, {toward, 0, 0}));
+        CHECK(b->teleport(*tm, ship, {at.x - (kind == HardpointOrder::FromInside ? 1850.0f : 2600.0f), 0, 0}, {1, 0, 0}));
+        combat.make_invulnerable(ship, 10000, b->frame());
+        combat.make_invulnerable(enemy, 10000, b->frame());
+        const auto distance = [&](int32_t hardpoint) {
+            const Vec3 p = st.position(st.find(ship));
+            tactical::Vec3 to{at.x, at.y, at.z};
+            if (hardpoint >= 0) CHECK(combat.hardpoint_world(enemy, hardpoint, to));
+            return std::hypot(to.x - p.x, to.y - p.y);
+        };
+        const objects::ObjectId one[] = {ship};
+        CHECK(b->order_attack(*tm, 0, one, enemy, fb.host->random().synced(), 0) == commands::RejectReason::None);
+        CHECK(b->movement().view(ship).has_goal == (kind != HardpointOrder::FromInside));
+        // Runs until the ship has rested for 120 ticks; true when it fired at the target meanwhile.
+        const auto settle = [&] {
+            bool fired = false;
+            for (int tick = 0, rest = 0; tick < 1500 && rest < 120; ++tick) {
+                fb.host->tick_once();
+                if (fb.battles->battle() != b) return false;
+                const auto v = b->movement().view(ship);
+                rest = !v.has_goal && v.speed == 0.0f ? rest + 1 : 0;
+                if (rest == 0) continue;
+                for (const auto& shot : combat.shot_events()) fired = fired || (shot.shooter == ship && shot.target == enemy);
+            }
+            return fired;
+        };
+        if (kind == HardpointOrder::DiesOnApproach) {
+            for (int tick = 0; tick < 60; ++tick) fb.host->tick_once();
+            CHECK(b->movement().view(ship).has_goal);
+            combat.set_hardpoint_health(enemy, 0, 0.0f);
+        }
+        const bool fired = settle();
+        std::printf("  #1837 case %d: rests %.0f from the hull, %.0f from the hard point, fired %d\n", static_cast<int>(kind), distance(-1), distance(0),
+                    fired ? 1 : 0);
+        CHECK(fired);
+        switch (kind) {
+            case HardpointOrder::NearSide:
+            case HardpointOrder::FarSide:
+            case HardpointOrder::DiesUnderFire: CHECK(std::fabs(distance(0) - 1440.0f) < 5.0f && combat.ordered_hardpoint(ship) == 0); break;
+            case HardpointOrder::FromInside: CHECK(std::fabs(distance(0) - 1550.0f) < 1.0f && combat.ordered_hardpoint(ship) == 0); break;
+            case HardpointOrder::DiesOnApproach: CHECK(std::fabs(distance(1) - 1440.0f) < 5.0f && combat.ordered_hardpoint(ship) == 1); break;
+        }
+        // Once the ordered hard point is dead the targeting service chooses the next one (0x633ae0 -> 0x394610), here out of range.
+        if (kind == HardpointOrder::DiesUnderFire) {
+            combat.set_hardpoint_health(enemy, 0, 0.0f);
+            CHECK(settle());
+            CHECK(combat.ordered_hardpoint(ship) == 1 && std::fabs(distance(1) - 1440.0f) < 5.0f);
+        }
+        return fb.host->crc_log();
+    }
+    CHECK(false);
+    return {};
+}
+
+void test_hardpoint_order() {
+    for (const auto kind : {HardpointOrder::NearSide, HardpointOrder::FarSide, HardpointOrder::FromInside, HardpointOrder::DiesOnApproach,
+                            HardpointOrder::DiesUnderFire}) {
+        const auto serial = run_hardpoint_order(0, kind), parallel = run_hardpoint_order(2, kind);
+        CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
+    }
+}
+
 // #1836: a slow-turning carrier starts broadside to an enemy just outside weapon range.
 // The attack waypoint used to stay inside its turning circle indefinitely, even while it fired.
 CrcLog run_hardpoint_approach(uint32_t workers, bool moving) {
@@ -1162,7 +1255,7 @@ CrcLog run_hardpoint_approach(uint32_t workers, bool moving) {
         const auto ship = live_ship(st, 0, type_of(*fb.d, "S10_Carrier")), enemy = live_ship(st, 1, type_of(*fb.d, "S10_Frigate"));
         if (ship == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
         const Vec3 ep = st.position(st.find(enemy));
-        CHECK(b->teleport(*tm, ship, {ep.x - 1450.0f, ep.y, ep.z}, {0, 1, 0}));
+        CHECK(b->teleport(*tm, ship, {ep.x - 1500.0f, ep.y, ep.z}, {0, 1, 0}));
         auto& combat = const_cast<tc::CombatSystem&>(b->combat());
         combat.make_invulnerable(ship, 10000, b->frame());
         combat.make_invulnerable(enemy, 10000, b->frame());
@@ -2385,6 +2478,7 @@ int main(int argc, char** argv) {
     test_escort_attack_in_range();
     test_space_attack_closes_1407();
     test_space_attack_ranges();
+    test_hardpoint_order();
     test_hardpoint_approach();
     test_space_attack_hull_clear_1480();
     test_ai_fighter_blocks();  // s78f t10
