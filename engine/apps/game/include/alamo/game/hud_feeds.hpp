@@ -11,9 +11,6 @@
 //   galactic_hero_entries §3.2: the galactic hero roster of a player - named heroes with an Icon_Name on the map (one
 //                        per type, full dial), then the player's named heroes being built (queue head: build fraction)
 //                        or awaiting respawn (respawn list), at most `max_entries`.
-//   conflict_units       GALACTIC_DIALOGS §1.3 / §3.1: one side's forces of a conflict - space: the player's fleets in
-//                        orbit (fleet order, member order; carried ground companies included), then its starbase; land:
-//                        the attacker's invading units (ConflictInfo::units), the defender's surface units.
 //   battle_force_summary §1.3 commander graph of one side: icon = the first named hero's Icon_Name (its portrait), else the
 //                        first unit with an icon (lead unit); units = live count; stacks = ceil(units / Ships_Per_Stack)
 //                        capped at 5 (fleet_stacks_01..05; 0 = fleet_empty).
@@ -155,8 +152,6 @@ bool is_named_hero(const galactic::GalacticSim& g, uint32_t type);
 // is a named hero (Han_Solo_Team -> Millennium_Falcon), else its first Company_Units member when that is one
 // (Boba_Fett_Team -> Boba_Fett, its Slave_I is not named); any other type = itself.
 uint32_t hero_bar_type(const galactic::GalacticRules& rules, uint32_t type);
-
-std::vector<objects::ObjectHandle> conflict_units(const galactic::GalacticSim& g, const galactic::ConflictInfo& c, int32_t player);
 
 struct BattleForceSummary {
     std::string icon;       // "" = no icon

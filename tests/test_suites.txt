@@ -79,6 +79,7 @@ alamo_headless_sweep_foc_land            retail
 alamo_headless_sweep_foc_space           retail
 alamo_headless_sweep_foc_story           retail
 parity_autoresolve                       retail
+parity_autoresolve_tr                    retail
 
 # --- alamo_render.exe checks that need a device to do anything: vulkan only ---------------------------------------
 alamo_render_app_sync                    vulkan
