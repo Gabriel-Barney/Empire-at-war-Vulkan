@@ -776,7 +776,7 @@ ScriptStep step_ability_pick() {
             600};
 }
 
-void add_builder_row_steps(std::vector<ScriptStep>& s) {
+void add_builder_row_steps(std::vector<ScriptStep>& s, uint32_t options) {
     struct State {
         std::set<objects::ObjectId> tried;
         int waited = 0;
@@ -785,13 +785,13 @@ void add_builder_row_steps(std::vector<ScriptStep>& s) {
     };
     auto st = std::make_shared<State>();
     // Every local unit on the screen is tried until one shows options: which of them builds is the mod's business.
-    s.push_back({"a builder selected by a click", [st](AppProbe& a, ui::InputFrame& f) {
+    s.push_back({"a builder selected by a click", [st, options](AppProbe& a, ui::InputFrame& f) {
                      if (st->click.phase <= 3) {
                          click_at(st->click, f, st->x, st->y, ui::Button::Left);
                          st->waited = 0;
                          return false;
                      }
-                     if (const ui::TacticalHudStats& shown = a.ui().tactical_hud.stats(); shown.build_options > 0) {
+                     if (const ui::TacticalHudStats& shown = a.ui().tactical_hud.stats(); shown.build_options >= options) {
                          std::printf("script: builder row - click %zu: %zu selected, %u options, %u portraits\n", st->tried.size(),
                                      a.selection().size(), shown.build_options, shown.panel_slots);
                          return true;
@@ -809,14 +809,22 @@ void add_builder_row_steps(std::vector<ScriptStep>& s) {
                          return false;
                      }
                      if (st->waited < 600) return false;  // the campaign's script may still create them
-                     std::printf("script: builder row - none of %zu local units on the screen shows options\n", st->tried.size());
+                     std::printf("script: builder row - none of %zu local units on the screen shows %u options\n", st->tried.size(), options);
                      a.control().failed = true;
                      return true;
                  },
                  6000});
     s.push_back(step_shot("game_builder_row.png"));
-    s.push_back(step_click_hud("s_select_00"));
-    s.push_back(step_wait("the option is in production", [](AppProbe& a) { return a.ui().tactical_hud.stats().queue_entries > 0; }, 600));
+    for (uint32_t i = 0; i < std::min(options, 5u); ++i) s.push_back(step_click_hud("s_select_0" + std::to_string(i)));
+    s.push_back(step_wait("the option is in production", [](AppProbe& a) {
+        if (a.ui().tactical_hud.stats().queue_entries == 0) return false;
+        for (int i = 0; i < ui::kTacticalQueueSlots; ++i) {
+            const std::string place = "tqueue0" + std::to_string(i);
+            if (const auto queued = a.ui().tactical_hud.build_subject(a.ui().components.find(place)))
+                std::printf("script: builder row - %s: %s\n", place.c_str(), a.ui().hud_types[queued->type_index].name.c_str());
+        }
+        return true;
+    }, 600));
     // The cursor stays on the option: its info card, and the queue, in the picture.
     auto shown = std::make_shared<uint64_t>(0);
     s.push_back({"the option's info card", [shown](AppProbe& a, ui::InputFrame& f) {
