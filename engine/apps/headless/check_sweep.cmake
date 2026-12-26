@@ -11,8 +11,8 @@
 # 3. A run that ends while SWP_Corvette is fielded (--sweep-exit-at, as a crash) and its --sweep-resume give a document
 #    with SWP_Corvette failed "crash" and the types after it swept.
 # 4. #1858: the scripted-object sweep (--sweep-scripts) at 0 and 4 workers writes the same document; the planted
-#    markers fail "lua" (SWP_Scoring_Reader's load while #1855 is open, SWP_Base_Error's Base_Definitions for both types
-#    that share it, SWP_Resume_Error's first resume) and SWP_Clean fails nothing.
+#    markers fail "lua" (SWP_Base_Error's Base_Definitions for both types that share it, SWP_Resume_Error's first resume);
+#    SWP_Scoring_Reader (#1855) and SWP_Clean fail nothing.
 # 5. #1869: the synthetic story sweep (--sweep story-synthetic) at 0 and 4 workers writes the same document; every event
 #    but SWP_Story_Disabled (an earlier event's reward disabled it) fires.
 file(REMOVE_RECURSE "${OUT}")
@@ -157,7 +157,7 @@ endforeach()
 if(NOT _scripts0 STREQUAL _scripts4)
   message(FATAL_ERROR "the scripted-object sweep documents of 0 and 4 workers differ: ${OUT}")
 endif()
-foreach(_pair "SWP_Scoring_Reader=lua" "SWP_Base_Error_A=lua" "SWP_Base_Error_B=lua" "SWP_Resume_Error=lua" "SWP_Clean=")
+foreach(_pair "SWP_Scoring_Reader=" "SWP_Base_Error_A=lua" "SWP_Base_Error_B=lua" "SWP_Resume_Error=lua" "SWP_Clean=")
   string(FIND "${_pair}" "=" _eq)
   string(SUBSTRING "${_pair}" 0 ${_eq} _type)
   math(EXPR _rest "${_eq} + 1")

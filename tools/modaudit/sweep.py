@@ -498,17 +498,15 @@ def selftest(exe: str | None, out: str | None) -> int:
         assert resumed["schema"] == "alamo.run_coverage" and {"mode": "space", "type": "SWP_Dud_Frigate"} in [
             {k: c[k] for k in ("mode", "type")} for c in resumed["objects_created"]], resumed["objects_created"]
         # #1858: the scripted-object sweep of the synthetic markers. SWP_Scoring_Reader's top level reads a GlobalValue the
-        # scoring script set: while #1855 is open the loader runs it before the session's GlobalValues are attached and it
-        # fails to load (the planted finding; once #1855 is fixed it loads and this list loses its entry).
+        # scoring script set (#1855), so it is no finding.
         scripts = os.path.join(out, "synthetic.scripts.sweep.json")
         rc = sweep(exe, "synthetic", scripts, ["--workers", "4", "--sweep-scripts"], log=lambda s: None)
         assert rc == 0 and os.path.isfile(scripts), rc
         got = sweep_family({}, Sweeps.from_paths([scripts]))
         assert [(x["name"], x["stages"], x["types"]) for x in got["findings"]] == [
             ("SWP_Base_Error", ["Base_Definitions", "release"], ["SWP_Base_Error_A", "SWP_Base_Error_B"]),
-            ("SWP_Scoring_Reader", ["load"], ["SWP_Scoring_Reader"]),
             ("SWP_Resume_Error", ["thread"], ["SWP_Resume_Error"])], got["findings"]
-        assert got["figures"]["scripts"]["scripted_types"] == 5 and "got nil" in got["findings"][1]["text"], got
+        assert got["figures"]["scripts"]["scripted_types"] == 5, got
         ran = load_coverage(coverage_path(scripts, 0))  # #1865: the scripts the sweep ran are in its run coverage
         assert any(x["path"].endswith("SWP_Clean.lua") for x in ran["scripts"]), ran["scripts"]
         # #1864: --sweep-types takes NAME, PREFIX*, *SUFFIX and *INFIX*; a pattern that names no type is an error

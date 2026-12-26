@@ -126,8 +126,8 @@ const char* kTypes = R"(<SWP>
 </SWP>
 )";
 // #1858: scripted markers for --sweep synthetic --sweep-scripts, the scoring script that sets SWP_MOD_ID and their scripts.
-// SWP_Scoring_Reader's top level reads SWP_MOD_ID as TR's ModContentLoader reads MOD_ID: before #1855 is fixed the
-// top level does not see the session's GlobalValues and fails. SWP_Base_Error's Base_Definitions fails (two types share
+// SWP_Scoring_Reader's top level reads SWP_MOD_ID as TR's ModContentLoader reads MOD_ID and fails if it does not see
+// the session's GlobalValues (#1855). SWP_Base_Error's Base_Definitions fails (two types share
 // it), SWP_Resume_Error's main thread fails at its first resume, SWP_Clean raises nothing.
 const char* kScriptTypes = R"(<SWPScripted>
  <Marker Name="SWP_Scoring_Reader"><Lua_Script>SWP_Scoring_Reader</Lua_Script></Marker>

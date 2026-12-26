@@ -1144,6 +1144,8 @@ void test_space_attack_ranges() {
 // its button in the same tick, is carried out. The commands take the one order entry a tick's commands go through (apply_order). Stop 0x4261f0
 // does not touch the ability: the unit stops and hunts again. Avoid Danger has no behaviour in retail and no shipped data uses
 // it; the port toggles it as it does Lure.
+// Without the hold in the toggle these cases fail: Move of a lone fighter and of a ship (all three modes), and the lone
+// fighter's Hunt with QueuedMove. The others pass without it and guard the rest of the order path.
 enum class Hunter { Squadron, LoneFighter, Ship };
 enum class HuntEnd { Move, QueuedMove, Attack, Stop };
 constexpr uint8_t kHuntMode = 6, kLureMode = 10, kAvoidMode = 12;
@@ -1239,6 +1241,7 @@ CrcLog run_ability_ended_by_order(uint32_t workers, uint8_t mode, Hunter kind, H
     float nearest = 1.0e9f;
     const Vec3 to = end == HuntEnd::Attack ? foe : dest;
     const float start = std::hypot(to.x - from.x, to.y - from.y);
+    CHECK(end != HuntEnd::Attack || start > 1400.0f);  // so that coming within 1400 needs a move
     // a squadron's container keeps the hunt's running move (0x39bcb0 refuses a team member), so a queued order follows it
     for (int t = 0; t < 1800 && fb.battles->battle() == b; ++t) {
         fb.host->tick_once();
