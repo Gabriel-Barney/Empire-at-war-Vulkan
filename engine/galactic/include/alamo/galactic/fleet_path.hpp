@@ -40,6 +40,10 @@ struct PathRequest {
 
     // Fleet orders (MovementBlockStatus move mode m). Flag 5 stays as initialised.
     static PathRequest for_fleet_move_mode(PlanetIndex src, PlanetIndex dst, int m);
+    // A player's fleet order, its drag preview and the drop targets (0x3ce870, 0x3d2f70, 0x3da30, 0x3eb680) [H]: every hop but
+    // the destination must be free of danger unless every moving unit is hidden (0x3a9760). The path found goes into the
+    // order. Retail also sets flag 0 for a mover of a neutral faction, which no player has.
+    static PathRequest for_player_order(PlanetIndex src, PlanetIndex dst, bool hidden);
     // AI request builder (0x665160), AI mode m in 0..5 (flags per legacy docs/re/FIXPASS_GALACTIC.md §1.4).
     // Flag 5 stays as initialised.
     static PathRequest for_ai_mode(PlanetIndex src, PlanetIndex dst, int m);

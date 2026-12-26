@@ -898,6 +898,7 @@ private:
     void post_tick();
     uint64_t published_battle_tick() const;
     void consume_published_battle_streams();
+    void sync_audio_positions();
     void bench_probe_local_click();
     bool bench_write_event_log() const;
     void bench_maybe_hold_present();

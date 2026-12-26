@@ -1213,6 +1213,40 @@ static void test_orders(const Db& db) {
     CHECK(s.bridge.orders_issued == rec.cmds.size());
 }
 
+// #1819: retail keeps a planet's primary starbase as a type in the planet's data (0x400b40), so no galactic lookup finds
+// one. In a battle the station is an object like any other.
+static void test_galactic_starbase_is_no_object(const Db& db) {
+    for (const objects::ModeKind mode : {objects::ModeKind::Galactic, objects::ModeKind::Space}) {
+        const double seen = mode == objects::ModeKind::Galactic ? 0.0 : 1.0;
+        Scene s(db, mode);
+        make(s.store, db.t("Odd_Station"), 1, {0, 0, 0});
+        LuaVm& vm = *s.vm;
+        CHECK(run(vm, "mine = table.getn(Find_All_Objects_Of_Type(p1)) "
+                      "typed = table.getn(Find_All_Objects_Of_Type('Odd_Station')) "
+                      "first = Find_First_Object('Odd_Station') and 1 or 0 "
+                      "again = Find_First_Object('Odd_Station') and 1 or 0") == "");  // the second lookup reads the index
+        CHECK(gnum(vm, "mine") == 1.0 + seen && gnum(vm, "typed") == seen && gnum(vm, "first") == seen && gnum(vm, "again") == seen);
+    }
+    // Spawn_Unit places one on a planet and returns nothing (0x6a2520); a planet does not list it among its contents.
+    Scene s(db, objects::ModeKind::Galactic);
+    const objects::ObjectHandle planet = make(s.store, db.t("Planet_X"), 1, {0, 0, 0});
+    LuaVm& vm = *s.vm;
+    CHECK(run(vm, "px = FindPlanet('Planet_X') base = tostring(Spawn_Unit(Find_Object_Type('Odd_Station'), px, p1)) "
+                  "held = px.Get_Contained_Object_Count() tank = table.getn(Spawn_Unit(Find_Object_Type('Tank'), px, p1))") == "");
+    CHECK(gstr(vm, "base") == "nil" && last_message_has(vm, "Create returned NULL for Odd_Station at planet: Planet_X."));
+    CHECK(gnum(vm, "held") == 0.0 && gnum(vm, "tank") == 1.0);
+    s.bridge.contents_of = [&](objects::ObjectHandle) {  // the campaign's answer has the base in it (GalacticSim::contents_of)
+        const auto objects = s.store.all_objects();
+        return std::vector<objects::ObjectHandle>(objects.end() - 2, objects.end());
+    };
+    CHECK(run(vm, "held = px.Get_Contained_Object_Count() has = px.Contains_Object_Type(Find_Object_Type('Odd_Station')) and 1 or 0") == "");
+    CHECK(gnum(vm, "held") == 1.0 && gnum(vm, "has") == 0.0);
+    const auto all = s.store.all_objects();
+    CHECK(std::count_if(all.begin(), all.end(), [&](objects::ObjectHandle h) {
+              return s.store.type(h) == db.t("Odd_Station") && s.store.container(h) == planet;
+          }) == 1);
+}
+
 // Galactic: FindPlanet, Get_All_Planets, Get_Planet_Location, Move_To(planet) = MoveObjectToObject.
 static void test_galactic(const Db& db) {
     objects::IdCounter ids;
@@ -1729,6 +1763,7 @@ int main() {
 #if ALAMO_LUA_HAVE_COMMANDS
     test_orders(db);
     test_galactic(db);
+    test_galactic_starbase_is_no_object(db);
     test_determinism(db);
 #else
     std::printf("  engine/commands not configured: order tests skipped\n");

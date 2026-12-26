@@ -112,6 +112,7 @@ int main(int argc, char** argv) {
     test_space_broadside_offset();   // #1205
     test_hardpoint_aim_target_bones();  // S8 t27
     test_cone_turns_with_unit_turret();  // #1871, #2016
+    test_hardpoint_only_unit_turns_to_target();  // #2173
     test_scan_range_query();
     test_current_target_kept();  // #1823
     test_shared_team_target();

@@ -145,7 +145,7 @@ does not use a RADARMAP.XML event.
 **Port (#479):**
 - `GameAudio::combat` returns true when the announcement fired: cooldown passed, then the faction tag present. The
   cooldown restarts either way, as retail sets the countdown before the tag test.
-- `GameAudioHost::combat` then queues the victim position. The app takes the queue after `battle_tick` and calls
+- `GameAudioHost::combat` then queues the victim position. The app takes the queue after it plays the tick's batch and calls
   `RadarEvents::ping(x, y, 4.0)`: an unnamed, non-persistent marker that pulses like a story blip.
 - Tests: alamo_game_audio_host_tests and alamo_ui_hud_tests.
 - [port] The ping rides on the audio host. A build or run without audio (GameAudioHost inactive) gets no ping; retail

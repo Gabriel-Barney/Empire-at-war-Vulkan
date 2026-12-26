@@ -114,10 +114,7 @@ void App::post_tick() {
         if (live_battle_bench) {
             story_lua_log();
         } else {
-            std::vector<std::pair<uint64_t, Vec3>> pos;
-            pos.reserve(bview_.frame().objects.size());
-            for (const render::SnapshotObject& o : bview_.frame().objects) pos.emplace_back(static_cast<uint64_t>(o.id), o.position);
-            audio_.set_object_positions(std::move(pos));
+            sync_audio_positions();
         }
     } else {
         if (bview_.active()) end_battle();

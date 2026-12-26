@@ -456,6 +456,11 @@ public:
     std::span<const tactical::combat::DamageEvent> damage_events() const override { return damage_log; }
     std::span<const tactical::combat::HitEvent> hit_events() const override { if (combat) return combat->hit_events(); return hit_log; }
     std::span<const tactical::combat::ShotEvent> shot_events() const override { return shot_log; }
+    std::map<int32_t, std::string> hardpoint_fire;
+    std::string_view hardpoint_fire_sfx(int32_t hardpoint) const override {
+        const auto it = hardpoint_fire.find(hardpoint);
+        return it == hardpoint_fire.end() ? std::string_view() : std::string_view(it->second);
+    }
     std::span<const tactical::combat::ObjectId> cough_events() const override { return cough_log; }
     std::span<const tactical::combat::HardpointEvent> hardpoint_events() const override { if (combat) return combat->hardpoint_events(); return hardpoint_log; }
     std::span<const tactical::combat::CombatSystem::BaseShieldSetState> base_shield_set_states() const override { return base_shield_log; }

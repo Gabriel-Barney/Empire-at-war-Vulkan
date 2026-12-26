@@ -14,6 +14,7 @@
 #include "alamo/game/media_gate.hpp"
 #include "alamo/game/story_feedback.hpp"
 #include "alamo/game/battle_audio_batch.hpp"
+#include "alamo/game/battle_audio_capture.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/game/battle_transition.hpp"
@@ -73,6 +74,7 @@ struct BattlePresentation {
     ui::WorldPickTests pick_tests;  // callbacks over the current battle (#804)
     std::optional<bool> battle_simplified;              // #468: the flag the battle view's colours were last set for
     BattleObservers observers;
+    BattleAudioCapture audio_capture;  // inline play's; a dedicated session's is with its owner
     std::unique_ptr<OrderedBattleAudioStream> audio_stream = std::make_unique<OrderedBattleAudioStream>();
     BattleAudioCursor audio_cursor;
     std::unique_ptr<OrderedBattleNoticeStream> notice_stream = std::make_unique<OrderedBattleNoticeStream>();

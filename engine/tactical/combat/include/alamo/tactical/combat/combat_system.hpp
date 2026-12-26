@@ -629,6 +629,7 @@ private:
     bool aimable(const Unit& a, const Unit& t) const;
     bool in_cone(const Unit& a, const Hardpoint& h, Vec3 aim) const { return in_cone(a, h, aim, a.turret_turn); }
     bool in_cone(const Unit& a, const Hardpoint& h, Vec3 aim, TurretTurn turn) const;
+    int8_t turret_aim(const Unit& u) const;  // CombatHooks::turret_aim_state; -2 without a turret bone (#2191)
     TurretTurn turret_turn_of(const Unit& u) const;  // no turn when the unit's turret carries none of its hard points
     // `p` turned back about the unit's turret by `turn` when the turret carries the hard point: a test of the result in
     // the bind-pose bone frame equals one of `p` in the turned frame.

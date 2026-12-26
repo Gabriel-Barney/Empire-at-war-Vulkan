@@ -2365,6 +2365,49 @@ void test_hardpoint_aim_target_bones() {
     }
 }
 
+void test_hardpoint_only_unit_turns_to_target() {
+    // #2173 (0x634810 tests the targeting pack's +0x80, behaviour 10 by 0x631d00): a land unit without a turret turns to its
+    // target when it has the WEAPON behaviour, although all its guns are hard points. The gun looks ahead with a 60 degree cone.
+    const auto shots = [](bool weapon_behavior, Vec3 target) {
+        World w;
+        ProjectileDesc p;
+        p.max_speed = 20.0f;
+        w.data.projectiles.push_back(p);
+        HardpointDesc hd;
+        hd.kind = HardpointKind::WeaponLaser;
+        hd.projectile = 0;
+        hd.fire_range = 500.0f;
+        hd.max_recharge = 1.0f;
+        hd.fire_cone_width = 60.0f;
+        hd.fire_cone_height = 60.0f;
+        w.data.hardpoints.push_back(hd);
+        UnitDesc a;
+        a.tactical_health = 100.0f;
+        a.max_attack_distance = 500.0f;
+        a.turn_rate = 10.0f;
+        a.weapon_behavior = weapon_behavior;
+        a.hardpoints = {0};
+        const uint32_t ad = push_unit(w.data, a);
+        UnitDesc t;
+        t.tactical_health = 1000.0f;
+        t.radius = 2.0f;
+        const uint32_t td = push_unit(w.data, t);
+        CombatConfig cfg;
+        cfg.mode = GameMode::Land;
+        cfg.inaccuracy_enabled = false;
+        w.make(cfg);
+        w.add(1, ad, 0, Vec3{0, 0, 0}, Vec3{1, 0, 0});
+        w.add(2, td, 1, target);
+        for (int i = 0; i < 60; ++i) w.tick();
+        const float want = weapon_behavior ? std::atan2(target.y, target.x) * 57.29578f : 0.0f;
+        CHECK(std::fabs(std::atan2(w.sys->facing(1).y, w.sys->facing(1).x) * 57.29578f - want) < 1e-2f);
+        return w.sys->stats().shots;
+    };
+    CHECK(shots(true, Vec3{0, 100, 0}) > 0);
+    CHECK(shots(false, Vec3{0, 100, 0}) == 0);
+    CHECK(shots(false, Vec3{100, 0, 0}) > 0);
+}
+
 void test_cone_turns_with_unit_turret() {
     // HP_In_Fire_Cone reads the fire bone's current matrix (0x383ba0 -> 0x12d2c0), so a hard point below the unit's
     // Turret_Bone_Name turns with the unit's turret and a hull gun does not. The gun looks along +x with a 60 degree cone.
@@ -3038,18 +3081,20 @@ void test_targeting_t08() {
             else CHECK(h.deploy_requests == 0);
         }
     }
-    {  // TURRET cannot aim (-2: beyond the rotate extent): the target is dropped; with the target the formation's attack
-       // target and Should_Cause_Limited_Turrets_To_Turn the body turns instead (state 3, one turn step)
-        for (const bool turn : {false, true}) {
+    {  // TURRET cannot aim (-2: beyond the rotate extent; #2191: no turret bone, whatever the host answers): the target is
+       // dropped; with the target the formation's attack target and Should_Cause_Limited_Turrets_To_Turn the body turns
+       // instead (state 3, one turn step)
+        for (const auto [turn, missing] : {std::pair{false, false}, std::pair{true, false}, std::pair{false, true}, std::pair{true, true}}) {
             OwnOpt opt;
-            opt.edit = [turn](CombatData& d) {
+            opt.edit = [turn, missing](CombatData& d) {
                 d.units[0].turret = true;
+                d.units[0].turret_mount.missing = missing;
                 d.units[0].turn_rate = 10.0f;
                 d.units[1].limited_turrets_turn = turn;
             };
             OwnWorld o(opt, Vec3{0, 100, 0});
             StateHooks h;
-            h.aim = -2;
+            h.aim = missing ? int8_t{-1} : int8_t{-2};
             o.w.sys->set_hooks(&h);
             o.w.sys->set_attack_goal(1, 2);
             o.w.tick();

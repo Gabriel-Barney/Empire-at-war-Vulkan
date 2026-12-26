@@ -552,7 +552,8 @@ tick goal in "Performance goal" superseded, and its CPU-efficiency and loading i
 ## Galactic ability rows
 
 Lane-3 run, 2026-11-25, #455 (docs/re/GALACTIC_ABILITY_ROWS.md); ratified by Gabriel, 2026-12-01.
-Retail's row placement and its valid-move test `0x3f0010` are not read. While an own map fleet is dragged:
+Retail's row placement is not read. Its valid-move test `0x3f0010` is the route search that `fleet_drag_route` ports
+(#2219). While an own map fleet is dragged:
 - each planet's one `g_special_ability` row sits at the planet centre plus the component's Offset;
 - another planet shows its row when `fleet_drag_route` reaches it;
 - the fleet's own planet shows its row when the fleet is not moving, and never shows the raid row there (a raid is a
