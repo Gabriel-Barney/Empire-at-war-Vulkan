@@ -3,10 +3,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <utility>
 
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/objects/game_object_types.hpp"
+#include "alamo/objects/type_tags.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/ui/picking.hpp"
 
@@ -73,6 +76,53 @@ bool strike_ready(const TargetingContext& ctx, bool bombard) {
     return false;
 }
 
+// #1824 (0x33d50, 0x345c0 [H]): the models a dragged space reserve shows. A squadron's ships stand at Squadron_Offsets
+// turned by the entry facing, each at its own Layer_Z_Adjust. Anything else shows itself. [port] Retail also shows a
+// company's transport; the port has no company in a space reserve (ConflictManager::orbit_units).
+std::vector<DropUnit> space_drop_units(const objects::GameObjectTypes& types, objects::TypeIndex reserve, float x, float y, float yaw_deg) {
+    namespace tags = objects::tags;
+    std::vector<DropUnit> out;
+    const auto add = [&](objects::TypeIndex type, Vec3 at) {
+        DropUnit u;
+        u.type = type;
+        u.position = at;
+        u.yaw_deg = yaw_deg;
+        out.push_back(u);
+    };
+    if (const std::vector<objects::TypeIndex> ships = types.get_type_refs(reserve, tags::Squadron_Units); !ships.empty()) {
+        std::vector<float> offsets;
+        for (const std::string_view token : types.get(reserve, tags::Squadron_Offsets))
+            offsets.push_back(std::strtof(std::string(ascii_trim(token)).c_str(), nullptr));
+        const float yaw = yaw_deg * 0.017453292f, c = std::cos(yaw), s = std::sin(yaw);
+        for (size_t i = 0; i < ships.size(); ++i) {
+            if (ships[i] == objects::kNone) continue;
+            const bool placed = 3 * i + 2 < offsets.size();
+            const float dx = placed ? offsets[3 * i] : 0.0f, dy = placed ? offsets[3 * i + 1] : 0.0f, dz = placed ? offsets[3 * i + 2] : 0.0f;
+            add(ships[i], {x + c * dx - s * dy, y + s * dx + c * dy, types.get(ships[i], tags::Layer_Z_Adjust) + dz});
+        }
+        return out;
+    }
+    add(reserve, {x, y, types.get(reserve, tags::Layer_Z_Adjust)});
+    return out;
+}
+
+// A land company's members stand on the ground at their landing slots.
+std::vector<DropUnit> land_drop_units(const sim::LandDropShape& shape, float x, float y, float yaw_deg,
+                                      const std::function<float(float, float)>& ground_height) {
+    std::vector<DropUnit> out;
+    const sim::LandDropLayout lay = sim::land_drop_layout(shape, x, y, yaw_deg);
+    if (!lay.ok) return out;
+    for (const sim::LandDropSlot& slot : lay.slots) {
+        DropUnit u;
+        u.type = static_cast<objects::TypeIndex>(slot.type);
+        // [port] The model stays level; retail tilts it with the ground (0x42bb40).
+        u.position = {slot.x, slot.y, ground_height ? ground_height(slot.x, slot.y) : 0.0f};
+        u.yaw_deg = yaw_deg;
+        out.push_back(u);
+    }
+    return out;
+}
+
 commands::RejectReason targeting_reinforce_block(const TargetingContext& ctx, objects::ObjectId key) {
     if (ctx.view) return ctx.view->reinforce_block(ctx.player, key);
     if (ctx.published) return ctx.published->reinforce_block(key);
@@ -100,7 +150,10 @@ TargetingResult TacticalTargeting::toggle_strike(WorldPick strike, const Targeti
 TargetingResult TacticalTargeting::escape(WorldPick* ended) {
     TargetingResult r;
     const WorldPick p = picks_.escape();
-    if (p == WorldPick::Reinforcement) drop_blob_.reset();
+    if (p == WorldPick::Reinforcement) {
+        drop_blob_.reset();
+        drop_units_.clear();
+    }
     if (strike_pick(p)) {
         strike_blob_.reset();
         strike_cancel_cue(r, p == WorldPick::Bombardment);
@@ -203,6 +256,7 @@ void TacticalTargeting::toggle_aim(const TargetingContext& ctx, SpaceAim aim, bo
 
 TargetingResult TacticalTargeting::update_world(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q) {
     drop_blob_.reset();
+    drop_units_.clear();
     drop_valid_ = false;
     rings_.clear();
     if (picks_.is(WorldPick::Ability)) preview_ability(ctx, in, q);
@@ -266,7 +320,7 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
     if (have) {
         if (q.drop_ok) {
             drop_valid_ = q.drop_ok(key, p.x, p.y);
-        } else if (!ctx.view && ctx.published && !ctx.space) {
+        } else if (!ctx.view && ctx.published) {
             drop_valid_ = ctx.published->land_drop_valid(key, p.x, p.y, ctx.fog_visible, ctx.passable_at);
         }
         if (ctx.preview_channel && !ctx.view) {
@@ -294,13 +348,14 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
         picks_.end();
         return r;
     }
-    if (result != PickResult::Confirmed && (ctx.space || !ctx.faction || (!q.drop_half_size && !ctx.published))) return r;
     uint32_t type = objects::kNone;
+    const PublishedReserveInfo* published = nullptr;
     if (ctx.view) {
         for (const auto& reserve : ctx.view->reserves(ctx.player))
             if (reserve.galactic_id == key) type = reserve.type;
     } else if (ctx.published) {
-        if (const PublishedReserveInfo* reserve = ctx.published->find_reserve(key)) type = reserve->type;
+        published = ctx.published->find_reserve(key);
+        if (published) type = published->type;
     }
     if (result == PickResult::Confirmed) {
         if (q.has_move_sfx && q.has_move_sfx(type))
@@ -311,20 +366,37 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
         r.dropped = true;
         return r;
     }
+    const ui::Rgba8 colour = drop_valid_ ? q.good : q.bad;
+    if (ctx.types && type < ctx.types->size()) {
+        const auto reserve = static_cast<objects::TypeIndex>(type);
+        if (ctx.space) {
+            const float yaw = ctx.view ? ctx.view->space_drop_facing_deg(ctx.player) : ctx.published->land_targeting.player_drop_yaw;
+            drop_units_ = space_drop_units(*ctx.types, reserve, p.x, p.y, yaw);
+        } else if (ctx.view) {
+            drop_units_ = land_drop_units(ctx.view->land_drop_shape(type), p.x, p.y, ctx.view->player_drop_yaw(ctx.player), in.ground_height);
+        } else {
+            drop_units_ = land_drop_units(published->shape, p.x, p.y, ctx.published->land_targeting.player_drop_yaw, in.ground_height);
+        }
+        const float bright = ctx.space ? 1.5f / 255.0f : 1.0f / 255.0f;  // 0x345c0: only the space models are brightened
+        for (DropUnit& u : drop_units_) {
+            u.owner = ctx.player;
+            u.light[0] = static_cast<float>(colour.r) * bright;
+            u.light[1] = static_cast<float>(colour.g) * bright;
+            u.light[2] = static_cast<float>(colour.b) * bright;
+        }
+    }
+    if (ctx.space || !ctx.faction || (!q.drop_half_size && !ctx.published)) return r;
     TargetBlob blob;
     blob.material = ascii_trim(ctx.faction->xml_text("Reinforcements_Shadow_Blob_Material_Name"));
     if (q.drop_half_size) {
         blob.half_size = q.drop_half_size(type, p.x, p.y);
-    } else if (ctx.published) {
-        if (const PublishedReserveInfo* reserve = ctx.published->find_reserve(key)) {
-            const sim::LandDropLayout lay =
-                sim::land_drop_layout(reserve->shape, p.x, p.y, ctx.published->land_targeting.player_drop_yaw);
-            blob.half_size = lay.ok ? std::max(lay.half_x, lay.half_y) : 0.0f;
-        }
+    } else if (published) {
+        const sim::LandDropLayout lay = sim::land_drop_layout(published->shape, p.x, p.y, ctx.published->land_targeting.player_drop_yaw);
+        blob.half_size = lay.ok ? std::max(lay.half_x, lay.half_y) : 0.0f;
     }
     if (blob.material.empty() || blob.half_size <= 0) return r;
     blob.center = {p.x, p.y, p.z};
-    tint(blob, drop_valid_ ? q.good : q.bad);
+    tint(blob, colour);
     drop_blob_ = std::move(blob);
     return r;
 }
