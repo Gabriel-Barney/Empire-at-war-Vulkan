@@ -385,7 +385,7 @@ private:
     float unit_power(ObjectHandle h) const;
     bool has_hero(const std::vector<ObjectHandle>& units) const;
     // auto-resolve
-    void auto_setup(const ConflictInfo& head);
+    void auto_setup(const ConflictInfo& head, bool from_tactical);
     void auto_finish(const ConflictInfo& head, const ReportLoss& report_loss = {});
     // one object lost in a battle, for every resolve path (a fought battle's end, a corruption mission's end, the
     // tactical Auto-resolve button, a galactic auto-resolve): the hero's respawn first, then the removal. Decided in

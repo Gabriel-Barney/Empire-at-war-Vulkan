@@ -772,7 +772,7 @@ void ConflictManager::run(ConflictKind kind) {
             case ConflictState::Dialog: return;
             case ConflictState::AutoSetup:
                 raise_pause();
-                auto_setup(head);
+                auto_setup(head, false);
                 if (ar_in_.combatants.empty()) {
                     drop_head(kind, true);
                     return;

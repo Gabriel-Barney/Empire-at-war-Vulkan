@@ -1613,6 +1613,32 @@ void test_orbital_auto_resolve() {
     run(kDummyOrbitalStructure, 0.0f, pUnder, 0);
 }
 
+// #2151: resolved from the map, the shipyard and the second station add no strength and take no roll (0x2ad100 lists the
+// orbiting fleets, 0x608080 makes a planet its primary base only). A lost base takes both with it and all three count as
+// losses (retail at Bakura: Golan-II, Golan-I, Heavy Frigate Shipyard). A base that holds keeps them.
+void test_orbital_map_auto_resolve() {
+    for (const bool strong_attack : {true, false}) {
+        std::vector<StartingForce> forces{{pEmpire, rB, tSB1}, {pEmpire, rB, tBarracks}, {pEmpire, rB, tBarracks},
+                                          {pUnder, rC, tCorvette}};
+        if (strong_attack) forces.insert(forces.end(), 2, {pUnder, rC, tFrigate});
+        else forces.insert(forces.end(), 4, {pEmpire, rB, tFrigate});
+        World w(std::move(forces), false);
+        auto& structure = w.rules.types[tBarracks];
+        structure.dummy = kDummyOrbitalStructure;
+        structure.ai_combat_power = 5000.0f;
+        int rolls = 0;
+        w.cm->on_survival_roll = [&](int32_t, uint32_t type, bool) { rolls += type == tBarracks; };
+        w.arrive_at_b();
+        const auto& log = w.cm->log();
+        CHECK(log.size() == 1 && log.front().winner == (strong_attack ? pUnder : pEmpire));
+        CHECK(rolls == 0);
+        const auto& planet = w.sim.planets()[rB];
+        CHECK(planet.structures.size() == (strong_attack ? 0u : 2u));
+        CHECK(w.store.alive(planet.starbase) == !strong_attack);
+        if (strong_attack) CHECK(!log.empty() && log.front().defender_losses == 3);
+    }
+}
+
 // P4 sim: a running tactical battle resolved by auto-resolve (BT §4.5): deaths so far removed, forced, from tactical.
 void test_p4_resolve_battle() {
     World w({{pEmpire, rA, tFrigate}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tCorvette}, {pUnder, rC, tFrigate}}, true);
@@ -2520,6 +2546,7 @@ int main() {
     test_structure_handoff();
     test_orbital_structure_is_no_ground_base();
     test_orbital_auto_resolve();
+    test_orbital_map_auto_resolve();
     test_p4_resolve_battle();  // P4 sim
     std::printf("oi transitions\n");
     test_oi_transitions();  // OI galactic

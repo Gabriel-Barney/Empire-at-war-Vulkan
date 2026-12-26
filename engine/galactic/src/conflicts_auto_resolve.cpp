@@ -131,12 +131,13 @@ ArCombatant ConflictManager::combatant_of(ObjectHandle h, bool space) const {
                              sim_->company_survivors(h));
 }
 
-void ConflictManager::auto_setup(const ConflictInfo& head) {
+void ConflictManager::auto_setup(const ConflictInfo& head, bool from_tactical) {
     ar_in_ = AutoResolveInput{};
     ar_objects_.clear();
     ar_cargo_.clear();
     const bool space = head.kind == ConflictKind::Space;
     ar_in_.space = space;
+    ar_in_.from_tactical = from_tactical;  // +0x3e
     ar_in_.attacker = head.attacker;
     for (int32_t p : {head.defender, head.attacker}) {
         ArSideInfo s;
@@ -154,15 +155,17 @@ void ConflictManager::auto_setup(const ConflictInfo& head) {
     if (space) {
         for (int32_t p : {head.defender, head.attacker})
             for (ObjectHandle h : orbit_units(head.planet, p)) add(h);
-        // #1492: secondary defenses and shipyards share the structure list with
-        // ground buildings and zero-power campaign markers. The primary base rolls separately.
         const auto& store = sim_->store();
         const auto& types = sim_->rules().types;
-        for (ObjectHandle h : planet.structures) {
-            if (!store.alive(h) || (store.owner(h) != head.defender && store.owner(h) != head.attacker)) continue;
-            const auto t = static_cast<uint32_t>(store.type(h));
-            if (t < types.size() && is_orbital_structure_type(types[t]) && types[t].ai_combat_power > 0.0f) add(h);
-        }
+        // #1492, #2151: shipyards and secondary stations fight only inside a battle (0x609270). From the map, 0x2ad100
+        // lists the orbiting fleets and 0x608080 adds the planet as its primary base alone. The structure list
+        // also holds ground buildings and zero-power campaign markers. The primary base rolls separately.
+        if (from_tactical)
+            for (ObjectHandle h : planet.structures) {
+                if (!store.alive(h) || (store.owner(h) != head.defender && store.owner(h) != head.attacker)) continue;
+                const auto t = static_cast<uint32_t>(store.type(h));
+                if (t < types.size() && is_orbital_structure_type(types[t]) && types[t].ai_combat_power > 0.0f) add(h);
+            }
         if (sim_->store().alive(planet.starbase) && planet.starbase_level > 0 &&
             (planet.starbase_owner == head.defender || planet.starbase_owner == head.attacker)) {
             ArCombatant c = combatant_of(planet.starbase, true);
@@ -227,7 +230,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
                 on_survival_roll(ar_in_.combatants[i].owner, static_cast<uint32_t>(sim_->store().type(ar_objects_[i])), r.survives[i] != 0);
     pay_auto_resolve_bounty(head, e);  // a2m r2, before the objects are removed
     // #558, #1617 (0x60a140): losing a planet's base clears its structures without the
-    // death handler. In space the orbital combatants have already rolled. Only charge
+    // death handler. Inside a battle the orbital combatants have already rolled. Only charge
     // losses still present in the list, and leave the ground garrison alone.
     const auto clear_structures = [&](int32_t owner) {
         const auto& store = sim_->store();

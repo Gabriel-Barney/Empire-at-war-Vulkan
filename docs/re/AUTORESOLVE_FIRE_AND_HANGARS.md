@@ -48,6 +48,18 @@ tactical-built type (first matching category and the land total) and takes no pa
   so a deferred weakest combatant then dies. The space starbase downgrade 0x3f88b0 is space only.
 - The pick's hero test 0x38fa20 is recursive over the object's contents [M for a planet: its surface units].
 
+## Who fights in space (#1492, #2151)
+
+- From the galactic map (0x2b92e0) the unit lists come from 0x2ad100: the planet's orbit list (D +0xc0), so fleets only.
+  Add_Object 0x608080 makes the planet one combatant, its primary starbase, and in space never walks the orbital
+  structures (D +0x170) [H].
+- From inside a battle (0x609270, tactical flag +0x3e) the combatants are the battle's own objects, where shipyards and
+  secondary stations stand on the map [M]; matched against a retail battle at Eiattu 6 (#1492).
+- On either path a losing side's primary base clears the whole orbital list as it dies (0x60a140 -> 0x3f7440 ->
+  0x4b7450) [H], so retail lists a shipyard as destroyed that never fought. A winner's base that is lowered or removed
+  (0x3fe750) leaves the list alone.
+- Port: `auto_setup` adds orbital structures only with `from_tactical`; `auto_finish` clears and records them.
+
 ## A type with members [H / M]
 
 - A galactic company or squadron is one combatant: Add_Object 0x608080 recurses only into fleets and planets [H].
