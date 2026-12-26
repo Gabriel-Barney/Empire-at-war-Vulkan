@@ -12,7 +12,8 @@
 //                     category whose mask intersects the piece's CategoryMask and to the battle's total
 //                     (space total in space, land total on land). #193: a combatant's Starting_Spawned_Units at its owner's tech level (falling back
 //                     to lower levels) add count x P(member) pieces too (0x60b0d0 [H]). The weakest combatant
-//                     (smallest own P, first wins) is tracked; Super flags.
+//                     (smallest own P, first wins) is tracked; Super flags. #2151: a carried company's stand-in
+//                     (Cargo::stand_in) adds its P too and fires after its side's combatants.
 //   degenerate (§4.3) space, no Super unit on either side and both space totals <= 0: the side with more
 //                     combatants wins (tie: the side that is not the attacker), the loser retreats, nothing
 //                     dies.
@@ -47,7 +48,7 @@
 //                     whether it survives or not, 0x60a140 [H]);
 //                     loser always-die units die; other units survive iff budget - cost x allowance > 0 and
 //                     then pay budget -= cost (floored at 0) [M: charged only on survival]. A winner with no
-//                     survivor keeps its weakest combatant. Any loser survivor -> the loser retreats.
+//                     survivor and no transport (#2151) keeps its weakest combatant. Any loser survivor -> the loser retreats.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -163,6 +164,13 @@ struct AutoResolveInput {
     struct Cargo {
         int32_t owner = -1;
         bool hero = false;
+        // #2151 (0x60c710, 0x60b0d0, 0x60d2a0 [H]): what the carried company adds to the strength and the exchange of
+        // fire. No pieces: its transport stands in for it, and a TRANSPORT neither counts nor fires; or the battle was
+        // resolved from inside, where no transports fight.
+        ArCombatant stand_in{};
+        // The stand-in's shot is a ground company's (type with Company_Units, 0x60ad90 [H]): without a target it comes off
+        // the land total, not the space total.
+        bool ground_shot = false;
     };
     std::vector<Cargo> cargo;
 };

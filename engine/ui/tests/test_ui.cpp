@@ -781,6 +781,32 @@ void test_picking() {
     CHECK(ray_plane_z(r, 0.0f, g) && near(g.x, 0.0f, 0.01f) && near(g.y, 0.0f, 0.01f));
     CHECK(project(v, {123, 456, 0}, sx, sy));
     CHECK(ray_plane_z(screen_ray(v, sx, sy), 0.0f, g) && near(g.x, 123.0f, 0.05f) && near(g.y, 456.0f, 0.05f));
+    // #2165: on level ground the ground pick is the plane's point, over the whole screen
+    size_t met = 0, sky = 0;
+    CameraParams low = p;  // looks along the ground: the upper half of the screen is sky
+    low.eye = {0.0f, 0.0f, 300.0f};
+    low.target = {0.0f, 1000.0f, 290.0f};
+    low.zfar = 7000.0f;
+    for (const View& w : {v, make_view(low, 800, 600)})
+        for (const float level : {0.0f, 37.5f, -20.0f})
+            for (int32_t py = 0; py < 600; py += 40)
+                for (int32_t px = 0; px < 800; px += 40) {
+                    Vec3 plane, ground;
+                    const tactical::Ray ray = pixel_ray(w, px, py);
+                    const bool hit = ray_plane_z(ray, level, plane);
+                    ++(hit ? met : sky);
+                    CHECK(ray_ground(ray, [level](float, float) { return level; }, ground) == hit);
+                    CHECK(!hit || (near(ground.x, plane.x, 0.05f) && near(ground.y, plane.y, 0.05f) && ground.z == level));
+                }
+    CHECK(met > 100 && sky > 100);
+    // up to the far rim of a platform over a pit (one 20 unit cell of slope), whatever the distance to the eye
+    const auto rim = [](float, float y) { return 800.0f - 1000.0f * std::clamp((y - 100.0f) / 20.0f, 0.0f, 1.0f); };
+    for (float eye = 700.0f; eye < 720.0f; eye += 0.7f)
+        for (const float to : {85.0f, 95.0f, 98.0f}) {
+            const Vec3 from{0.0f, -eye, 800.0f + 0.7f * eye};
+            const tactical::Ray ray{from, (Vec3{0.0f, to, 800.0f} - from) * 8.0f, 1.0f};
+            CHECK(ray_ground(ray, rim, g) && near(g.y, to, 0.1f) && near(g.z, 800.0f, 0.1f));
+        }
     // a point behind the camera does not project
     CHECK(!project(v, {0, -2000, 1600}, sx, sy));
 
@@ -1491,6 +1517,27 @@ void test_double_click_move() {
         CHECK(sys.double_click_time > 0.0 && sys.double_click_rect_w > 0 && sys.double_click_rect_h > 0);
     }
 
+    // 0. #2165: a platform 800 up over a pit (as Nkllon's): the order goes to the point under the cursor, not into the pit behind it.
+    for (const float pitch : {35.0f, 50.0f, 70.0f}) {
+        OrderContext high = land;
+        const float a = pitch * 0.0174533f;
+        CameraParams cam;
+        cam.target = {4000.0f, 5100.0f, 800.0f};
+        cam.eye = cam.target - Vec3{0.0f, std::cos(a), -std::sin(a)} * 700.0f;
+        cam.up = {0.0f, 0.0f, 1.0f};
+        cam.fov_x = 0.96f;
+        cam.znear = 10.0f;
+        cam.zfar = 7000.0f;
+        high.view = make_view(cam, 1280, 720);
+        high.ground_height = [](float, float y) { return y >= 4700.0f && y <= 5600.0f ? 800.0f : -200.0f; };
+        const size_t from = s.frames.size();
+        dbl(640, 360);
+        const std::vector<UiOrder> moves = run(high, from);
+        CHECK(moves.size() == 2);
+        for (const UiOrder& m : moves) CHECK(near(m.event.f("x"), 4000.0f, 3.0f) && near(m.event.f("y"), 5100.0f, 3.0f) && near(m.event.f("z"), 800.0f, 1.0f));
+        acks.clear();
+    }
+
     // 1. land right double click on ground: 0x04 move + voice + normal ack, then 0x84 at the press point, no voice,
     //    double-click ack; the swallowed release sends nothing.
     size_t mark = s.frames.size();
@@ -1971,11 +2018,13 @@ void test_camera_p1() {
     CHECK(sp.overview_level() == 1);
     for (int i = 0; i < 40; ++i) sp.step(0.05f);
     CHECK(near(sp.distance(), 2200.0f));
-    // halfway through the blend back the pose is between the two
+    // back to the normal view: one more step in the old pose for the dissolve, then the cut
     sp.zoom(1.0f);
     CHECK(sp.overview_level() == 0);
-    sp.step(0.25f);
-    CHECK(sp.distance() < 2200.0f && sp.distance() > 1900.0f);
+    sp.step(0.05f);
+    CHECK(near(sp.distance(), 2200.0f));
+    sp.step(0.05f);
+    CHECK(near(sp.distance(), 1900.0f));
     for (int i = 0; i < 40; ++i) sp.step(0.05f);
     CHECK(near(sp.distance(), 1900.0f) && near(sp.fov_deg(), 55.0f));
     CHECK(near(sp.target_distance(), 1900.0f));  // the normal zoom is untouched by the overview

@@ -76,8 +76,10 @@ The ground half (the port's `ConflictManager::retreat_ground`):
 - So an attacker's retreat puts the landed survivors into one new fleet. The attacker controls the orbit, which makes the
   planet itself the destination: that fleet stays beside the others. Seen live at Bakura (TR 3.5.1), after a retreat and,
   for the fleet and the company aboard, after a lost battle.
-- [M] The flag that picks the first finder is `DAT_140b30545`; its value at this point was not traced. With it set, the
-  nearest own base would come first and the new fleet would leave, which is not what the live run showed.
+- The flag that picks the first finder is `DAT_140b30545`, read by 0x3639d0. Only 0x28bd70 sets it, when a story reward
+  (0x45f9c0) or script (0x52bf50) queues a linked battle; the end of a pause (0x28c720) clears it. An ordinary invasion
+  therefore asks the orbit controller first. Retreats from a linked land battle, where the nearest own base may come
+  first, are not ported separately [M].
 - A won battle lands the invasion's companies afterwards (0x2a7580).
 
 ## Port rule

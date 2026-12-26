@@ -79,7 +79,7 @@ enum class ControlOpKind : uint8_t {
     None = 0,
     Pause,             // pause the session (submits Pause command)
     Resume,            // clears pause/resume hold BEFORE Resume command drains
-    SingleStep,        // advance one tick while paused (where supported)
+    SingleStep,        // advance one tick while a pause stops them (GameSession::stopped)
     SetFastForward,    // game speed toggle
     SetFleetCohesion,  // space fleet cohesion toggle (submits port command)
     SetGateHold,       // updates active gate hold reason (menu / cinematic / script / etc.)
@@ -182,7 +182,6 @@ struct AdmissionDrainSummary {
     bool paused = false;
     bool resume_hold_cleared = false;
     bool single_step_requested = false;
-    bool galactic_panels_dirty = false;  // a control changed what the galactic panels show (CloseSpecialDialog)
     std::optional<SimHold> gate_hold_update;
 };
 

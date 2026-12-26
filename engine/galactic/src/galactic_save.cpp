@@ -71,8 +71,8 @@ namespace {
 constexpr uint32_t kGalacticSaveVersion = 19;
 // ConflictManager versions: v2: BattleRequest::linked; v3: BattleRequest::sandbox (q6); v4: ArCombatant::strength_bonus;
 // v5: ArCombatant::spawned / shot (#193); v6: ArCombatant::planet (#558); v7: BattleForces::flagship_contents (#758: per
-// force, the units then their flagships). Only the current version is read.
-constexpr uint32_t kConflictSaveVersion = 7;
+// force, the units then their flagships); v8: AutoResolveInput::Cargo::stand_in / ground_shot (#2151). Only the current version is read.
+constexpr uint32_t kConflictSaveVersion = 8;
 
 using records::get_handle;
 using records::put_handle;
@@ -687,7 +687,7 @@ void ConflictManager::write(ByteWriter& w) const {
     // Auto-resolve in flight.
     w.boolean(ar_in_.space).i32(ar_in_.attacker).i32(ar_in_.retreating).boolean(ar_in_.from_tactical);
     w.u32(static_cast<uint32_t>(ar_in_.combatants.size()));
-    for (const ArCombatant& c : ar_in_.combatants) {
+    const auto put_combatant = [&w](const ArCombatant& c) {
         w.i32(c.owner);
         w.u32(static_cast<uint32_t>(c.pieces.size()));
         for (const ArPiece& p : c.pieces) w.u32(p.type).u64(p.categories).f32(p.power);
@@ -700,11 +700,16 @@ void ConflictManager::write(ByteWriter& w) const {
         for (const ArPiece& p : c.spawned) w.u32(p.type).u64(p.categories).f32(p.power);
         w.u32(c.shot.type).u64(c.shot.categories).f32(c.shot.power);
         w.boolean(c.planet);  // v6 (#558)
-    }
+    };
+    for (const ArCombatant& c : ar_in_.combatants) put_combatant(c);
     w.u32(static_cast<uint32_t>(ar_in_.players.size()));
     for (const ArSideInfo& s : ar_in_.players) w.i32(s.player).boolean(s.ai).boolean(s.playable);
     w.u32(static_cast<uint32_t>(ar_in_.cargo.size()));
-    for (const AutoResolveInput::Cargo& c : ar_in_.cargo) w.i32(c.owner).boolean(c.hero);
+    for (const AutoResolveInput::Cargo& c : ar_in_.cargo) {
+        w.i32(c.owner).boolean(c.hero);
+        put_combatant(c.stand_in);  // v8 (#2151)
+        w.boolean(c.ground_shot);
+    }
     put_handles(w, st, ar_objects_);
     put_handles(w, st, ar_cargo_);
 
@@ -787,7 +792,7 @@ bool ConflictManager::read(ByteReader& r) {
     if (!r.ok() || !r.count(nc, 17)) return false;
     in.combatants.resize(nc);
     const auto& types = sim_->rules().types;
-    for (ArCombatant& c : in.combatants) {
+    const auto get_combatant = [&r, &types](ArCombatant& c) {
         c.owner = r.i32();
         uint32_t np = 0;
         if (!r.count(np, 16)) return false;
@@ -843,8 +848,10 @@ bool ConflictManager::read(ByteReader& r) {
             if (gone(p.type)) return false;
         for (const ArStarbaseLevel& l : c.starbase)
             if (gone(l.type)) return false;
-        if (gone(c.shot.type)) return false;
-    }
+        return !gone(c.shot.type);
+    };
+    for (ArCombatant& c : in.combatants)
+        if (!get_combatant(c)) return false;
     uint32_t nsides = 0;
     if (!r.count(nsides, 6)) return false;
     in.players.resize(nsides);
@@ -854,11 +861,13 @@ bool ConflictManager::read(ByteReader& r) {
         s.playable = r.boolean();
     }
     uint32_t ncargo = 0;
-    if (!r.count(ncargo, 5)) return false;
+    if (!r.count(ncargo, 23)) return false;
     in.cargo.resize(ncargo);
     for (AutoResolveInput::Cargo& c : in.cargo) {
         c.owner = r.i32();
         c.hero = r.boolean();
+        if (!get_combatant(c.stand_in)) return false;
+        c.ground_shot = r.boolean();
     }
     std::vector<ObjectHandle> ar_objects, ar_cargo;
     if (!r.ok() || !get_handles(r, st, ar_objects) || !get_handles(r, st, ar_cargo)) return false;

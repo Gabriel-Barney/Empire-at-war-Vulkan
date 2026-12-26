@@ -11,9 +11,6 @@
 //   galactic_hero_entries §3.2: the galactic hero roster of a player - named heroes with an Icon_Name on the map (one
 //                        per type, full dial), then the player's named heroes being built (queue head: build fraction)
 //                        or awaiting respawn (respawn list), at most `max_entries`.
-//   conflict_units       GALACTIC_DIALOGS §1.3 / §3.1: one side's forces of a conflict - space: the player's fleets in
-//                        orbit (fleet order, member order; carried ground companies included), then its starbase; land:
-//                        the attacker's invading units (ConflictInfo::units), the defender's surface units.
 //   battle_force_summary §1.3 commander graph of one side: icon = the first named hero's Icon_Name (its portrait), else the
 //                        first unit with an icon (lead unit); units = live count; stacks = ceil(units / Ships_Per_Stack)
 //                        capped at 5 (fleet_stacks_01..05; 0 = fleet_empty).
@@ -155,8 +152,6 @@ bool is_named_hero(const galactic::GalacticSim& g, uint32_t type);
 // is a named hero (Han_Solo_Team -> Millennium_Falcon), else its first Company_Units member when that is one
 // (Boba_Fett_Team -> Boba_Fett, its Slave_I is not named); any other type = itself.
 uint32_t hero_bar_type(const galactic::GalacticRules& rules, uint32_t type);
-
-std::vector<objects::ObjectHandle> conflict_units(const galactic::GalacticSim& g, const galactic::ConflictInfo& c, int32_t player);
 
 struct BattleForceSummary {
     std::string icon;       // "" = no icon
@@ -376,44 +371,6 @@ std::vector<ui::GalacticBuildOption> galactic_build_options(const galactic::Gala
                                                             const std::function<std::string(uint32_t type)>& icon);
 std::vector<ui::GalacticBuildOption> galactic_build_options(const render::GalacticPanelSnapshot& snap, PlanetIndex planet,
                                                             const std::function<std::string(uint32_t type)>& icon);
-
-// #1125: the production a paused player ordered, previewed. Retail runs a build pad's order at once, paused or not
-// (0x3caae0 -> ProductionEventClass -> 0x3fff70 takes the credits and queues the item); here the orders wait in the
-// command scheduler for the first tick after unpause (the save / replay contract: no tick runs while paused), and the HUD
-// shows their outcome at once. paused_production walks `orders` (GameSession::pending_orders, drain order) over the sim's
-// queues as enqueue() / cancel() will: a buy passes can_enqueue and then the queue length (humans: Max_Build_Queue),
-// the structure slots (step 18), the population room and the credits (not pay-as-you-go) with the earlier orders
-// counted; a cancel removes an entry of `player` (an order's or a real one, refunded as cancel() does).
-struct PausedQueueEntry {
-    uint32_t type = 0;
-    int32_t player = -1;
-    bool pending = false;     // an order's item, not in the sim yet
-    int32_t real_index = -1;  // the sim queue's index of a real entry
-    float cost = 0.0f;        // an order's price (refunded by a cancel of it)
-};
-struct PausedProduction {
-    float credits = 0.0f;  // the player's credits after the orders
-    int32_t population = 0;  // the orders' population (added to the used count)
-    std::vector<PlanetIndex> planets;                                // planets an order changed
-    std::vector<std::array<std::vector<PausedQueueEntry>, 2>> queues;  // per planet: space, ground queue
-    const std::array<std::vector<PausedQueueEntry>, 2>* at(PlanetIndex planet) const;
-};
-PausedProduction paused_production(const galactic::GalacticSim& g, int32_t player, std::span<const commands::EventData> orders);
-PausedProduction paused_production(const render::GalacticPanelSnapshot& snap, const galactic::GalacticRules& rules,
-                                   std::span<const commands::EventData> orders);
-// The build pads at `planet` with the preview: queued counts, QueueFull / Funds blocks, and the structure options whose
-// slots the ordered structures fill leave the bar (as buildable() drops them).
-void apply_paused_production(const PausedProduction& pp, const galactic::GalacticSim& g, int32_t player, PlanetIndex planet,
-                             std::vector<ui::GalacticBuildOption>& options);
-void apply_paused_production(const PausedProduction& pp, const render::GalacticPanelSnapshot& snap,
-                             const galactic::GalacticRules& rules, PlanetIndex planet,
-                             std::vector<ui::GalacticBuildOption>& options);
-
-// #1840: `snap` as it will be once the paused player's sales among `orders` ran (retail sells at once, paused or not):
-// the sold objects gone, their refunds and population counted. Null when no order sells anything.
-std::shared_ptr<const render::GalacticPanelSnapshot> paused_sales(const render::GalacticPanelSnapshot& snap,
-                                                                  const galactic::GalacticRules& rules,
-                                                                  std::span<const commands::EventData> orders);
 
 // #1243, 0x3d18f0 [H] (docs/re/stored_gameobject_rows.md): the g_planet_fleet Icon_Alternate index of an object.
 //   galactic_faction_emblem  by the owner faction's name against GameConstants: Good_Side_Name 0, Evil_Side_Name 1,

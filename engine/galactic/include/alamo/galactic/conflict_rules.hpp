@@ -29,6 +29,7 @@ struct ConflictTypeInfo {
     // Company_Units (a galactic transport; Squadron_Units holders take the TEAM branch, which does not read the flag).
     bool respawn_whole_team = false;
     bool company = false;
+    uint32_t unique_space_unit = kNoIndex;  // Unique_Space_Unit (+0x1b50): stands in for the unit in space (0x60c710)
     std::vector<std::pair<uint32_t, int32_t>> members;  // Squadron_Units / Company_Units: (type, count), first-seen order
     // #193: Starting_Spawned_Units_Tech_0..5, (type, count) in list order (repeated tags appended), per tech slot.
     std::array<std::vector<std::pair<uint32_t, int32_t>>, 6> spawned;

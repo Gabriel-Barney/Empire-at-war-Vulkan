@@ -411,24 +411,12 @@ GalacticHudFeed::LandArt GalacticHudFeed::fill_from_snapshot(std::shared_ptr<con
     if (view_.local_player != view.local_player) reset();
     snapshot_ = std::move(snap);
     view_ = std::move(view);
-    if (snapshot_ && !view_.paused_orders.empty()) {
-        if (sales_.of != snapshot_ || sales_.orders != view_.paused_orders.size())
-            sales_ = {snapshot_, view_.paused_orders.size(), paused_sales(*snapshot_, data_.rules, view_.paused_orders)};
-        if (sales_.after) snapshot_ = sales_.after;
-    } else {
-        sales_ = {};
-    }
     const render::GalacticPanelSnapshot* s = snapshot_.get();
     fill_planets(s, shown, planets, f);
-    std::shared_ptr<const PausedProduction> paused;
-    if (s && !view_.paused_orders.empty())
-        if (PausedProduction pp = paused_production(*s, data_.rules, view_.paused_orders); !pp.planets.empty())
-            paused = std::make_shared<const PausedProduction>(std::move(pp));
     if (s && s->diplomacy.find_player(view_.local_player)) {
-        f.credits = static_cast<int64_t>(paused ? paused->credits : s->economy.local_credits);
+        f.credits = static_cast<int64_t>(s->economy.local_credits);
         f.day = s->economy.galactic_day;
         f.tech = s->economy.tech_level;
-        if (paused) f.pop += paused->population;
         f.cycle_fraction = s->economy.fiscal_cycle_fraction;
         f.day_pip_flash = true;
     }
@@ -441,7 +429,7 @@ GalacticHudFeed::LandArt GalacticHudFeed::fill_from_snapshot(std::shared_ptr<con
     f.advanced_map_open = view_.map_open;
     f.planet_map = {};
     if (f.advanced_map_open && s) planet_map_feed(*s, f.planet_map);
-    providers(f, std::move(paused));
+    providers(f);
     return selected_panel(s, f);
 }
 
@@ -591,7 +579,7 @@ struct SlotRoutes {
 
 }  // namespace
 
-void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const PausedProduction> paused) {
+void GalacticHudFeed::providers(ui::GalacticHudFrame& f) {
     f.slot_sources.clear();
     if (view_.selection.empty() && view_.selected_fleet) view_.selection.push_back(view_.selected_fleet);
     const std::shared_ptr<const render::GalacticPanelSnapshot> snap = snapshot_;
@@ -682,10 +670,10 @@ void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const P
             out.push_back(std::move(gf));
         }
     };
-    f.providers.build_options = [this, snap, types, otypes = &data_.types, paused](uint32_t planet, std::vector<ui::GalacticBuildOption>& out) {
+    f.providers.build_options = [this, snap, types, otypes = &data_.types](uint32_t planet, std::vector<ui::GalacticBuildOption>& out) {
         if (!snap) return;
         const int32_t gframe = snap->mode_frame;
-        if (!paused && gal_hud_cache_.build_snap.lock().get() == snap.get() && gal_hud_cache_.build_frame == gframe &&
+        if (gal_hud_cache_.build_snap.lock().get() == snap.get() && gal_hud_cache_.build_frame == gframe &&
             gal_hud_cache_.build_player == view_.local_player && gal_hud_cache_.build_planet == planet) {
             out = gal_hud_cache_.build_options;
             return;
@@ -708,7 +696,6 @@ void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const P
             }
         }
         out = galactic_build_options(*snap, pi, [types](uint32_t t) { return t < types->size() ? (*types)[t].icon_name : std::string(); });
-        if (paused) apply_paused_production(*paused, *snap, data_.rules, pi, out);
         std::erase_if(out, [&meta](const ui::GalacticBuildOption& o) {
             return o.type_index >= meta.size() || !meta[o.type_index].listed;
         });
@@ -722,44 +709,19 @@ void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const P
             if (a.structure != b.structure) return a.structure;
             return a.cost < b.cost;
         });
-        if (!paused) {
-            gal_hud_cache_.build_snap = snap;
-            gal_hud_cache_.build_frame = gframe;
-            gal_hud_cache_.build_player = view_.local_player;
-            gal_hud_cache_.build_planet = planet;
-            gal_hud_cache_.build_options = out;
-        }
+        gal_hud_cache_.build_snap = snap;
+        gal_hud_cache_.build_frame = gframe;
+        gal_hud_cache_.build_player = view_.local_player;
+        gal_hud_cache_.build_planet = planet;
+        gal_hud_cache_.build_options = out;
     };
-    f.providers.build_queue = [this, snap, types, sel = view_.selected_planet, paused](std::vector<ui::HudQueueEntry>& out) {
+    f.providers.build_queue = [this, snap, types, sel = view_.selected_planet](std::vector<ui::HudQueueEntry>& out) {
         if (!snap || sel == 0) return;
         const PlanetIndex pi = snap->planets.find_row(sel);
         if (pi == kInvalidPlanet || pi >= snap->queues.planets.size()) return;
         const auto& pq_snap = snap->queues.planets[pi];
         const int32_t me = view_.local_player;
         const int32_t now = snap->mode_frame;
-        if (const auto* pq = paused ? paused->at(pi) : nullptr) {
-            for (const uint32_t q : {static_cast<uint32_t>(galactic::kSpaceQueue), static_cast<uint32_t>(galactic::kGroundQueue)}) {
-                const auto& real_q = q == static_cast<uint32_t>(galactic::kGroundQueue) ? pq_snap.ground_queue : pq_snap.space_queue;
-                for (size_t i = 0; i < (*pq)[q].size() && i <= 0xFFu; ++i) {
-                    const PausedQueueEntry& pe = (*pq)[q][i];
-                    if (pe.player != me || pe.type > 0xFFFFu) continue;
-                    ui::HudQueueEntry e;
-                    e.type_index = static_cast<uint16_t>(pe.type);
-                    e.icon = pe.type < types->size() ? (*types)[pe.type].icon_name : std::string();
-                    if (i == 0 && !pe.pending && pe.real_index == 0 && !real_q.empty()) {
-                        const auto& b = real_q[0];
-                        e.progress = b.duration > 0 ? std::clamp(static_cast<float>(now - b.start) / static_cast<float>(b.duration), 0.0f, 1.0f)
-                                                    : 0.0f;
-                    }
-                    e.location = sel;
-                    e.queue = static_cast<uint8_t>(q);
-                    e.index = static_cast<uint8_t>(i);
-                    e.land = q == galactic::kGroundQueue;
-                    out.push_back(std::move(e));
-                }
-            }
-            return;
-        }
         for (const uint32_t q : {static_cast<uint32_t>(galactic::kSpaceQueue), static_cast<uint32_t>(galactic::kGroundQueue)}) {
             const auto& queue = q == static_cast<uint32_t>(galactic::kGroundQueue) ? pq_snap.ground_queue : pq_snap.space_queue;
             for (size_t i = 0; i < queue.size() && i <= 0xFFu; ++i) {

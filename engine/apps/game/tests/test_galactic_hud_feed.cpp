@@ -141,7 +141,7 @@ static int special_panels() {
 }
 
 // #1935 (18a): Panel-by-panel proof that every galactic panel (diplomacy, economy, planet info/map, fleet organizer,
-// build options/queues + paused production overlay, hero bar, advisor/holocron/battle prompt, special dialogs, action
+// build options/queues, hero bar, advisor/holocron/battle prompt, special dialogs, action
 // availability) renders field-for-field identically from copied GalacticPanelSnapshot data AFTER the source GalacticSim
 // is mutated AND destroyed, plus pause/fast-forward/mode-frame freeze verification.
 static int panel_snapshot_mutation_and_destruction() {
@@ -383,12 +383,6 @@ static int panel_snapshot_mutation_and_destruction() {
     const uint64_t digest_before = snap->digest();
     CHECK(digest_before != 0);
 
-    // Paused orders: buy 2 ships + cancel 1 while paused.
-    std::vector<commands::EventData> paused_orders;
-    paused_orders.push_back(commands::ev::production(1, home_id));
-    paused_orders.push_back(commands::ev::production(1, home_id));
-    paused_orders.push_back(commands::ev::production(1, home_id, true, 1, 2));
-
     std::vector<game::GalacticHudPlanet> shown(3);
     for (PlanetIndex i = 0; i < 3; ++i) {
         shown[i].row = i;
@@ -407,7 +401,6 @@ static int panel_snapshot_mutation_and_destruction() {
     ref_view.zoomed = true;
     ref_view.map_open = true;
     ref_view.pause_requested = true;
-    ref_view.paused_orders = paused_orders;
     ref_view.name = [&ref_panels](uint32_t id, std::string_view fb) { return ref_panels.displayed_object_name(id, fb); };
 
     // Build pre-mutation reference outputs for every panel from `snap`.
@@ -456,7 +449,7 @@ static int panel_snapshot_mutation_and_destruction() {
     for (const auto& rf : ref_fleets)
         if (rf.fleet == local_fleet_id && rf.name == U"Death Squadron") saw_renamed_fleet = true;
     CHECK(saw_renamed_fleet);
-    CHECK(ref_queue.size() == 3);  // 1 ground + 2 space (1 real + net 1 paused)
+    CHECK(ref_queue.size() == 2);  // 1 ground + 1 space
     CHECK(ref_has_ability && ref_dest_away && !ref_dest_far && ref_route.size() == 2);
     CHECK(ref_map_allowed && !ref_heroes.empty() && ref_heroes[0].selected);
     CHECK(snap->advisor.prompt.pending && !snap->advisor.prompt.linked && snap->advisor.prompt.planet == 1);
@@ -548,7 +541,7 @@ static int panel_snapshot_mutation_and_destruction() {
     }
     CHECK(post_frame.garrison.size() == ref_frame.garrison.size());
 
-    // 5. Build options & queues (including paused production overlay)
+    // 5. Build options & queues
     std::vector<ui::GalacticBuildOption> post_opts;
     post_frame.providers.build_options(home_id, post_opts);
     CHECK(post_opts.size() == ref_opts.size());
@@ -1128,39 +1121,12 @@ int main() {
     CHECK(!frame.planet_map.foreign && frame.planet_map.units == 1 && frame.planet_map.structure_cap == 4);
     CHECK(frame.planet_map.structures == 1);  // #1819: the shipyard is no surface building
     CHECK(frame.structure_icons.size() == 1 && frame.structure_icons.front() == "barracks");
-    {  // #1840: the sell offers, and sales made while paused show at once
+    {  // #1840: the sell offers
         CHECK(frame.structure_objects.size() == 1);
         const uint32_t structure = frame.structure_objects.front();
-        const auto barracks = store.find(static_cast<objects::ObjectId>(structure));
         const auto offer = frame.providers.sell_offer(structure);
         CHECK(offer && offer->refund == 375);
         CHECK(!frame.providers.sell_offer(commands::kNoObject));
-        const int64_t credits = frame.credits;
-        const int32_t pop = frame.pop;
-        std::vector<ui::GalacticFleet> before;
-        frame.providers.fleets(view.selected_planet, before);
-        CHECK(!before.empty());
-        auto paused = view;
-        paused.paused_orders.push_back(commands::ev::galactic_sell(structure));
-        int32_t refund = offer->refund;
-        for (const auto& u : before.front().units)
-            if (const auto o = frame.providers.sell_offer(u.object)) {
-                refund += o->refund;
-                paused.paused_orders.push_back(commands::ev::galactic_sell(u.object));
-                paused.paused_orders.push_back(commands::ev::galactic_sell(u.object));  // a second click sells nothing more
-            }
-        CHECK(paused.paused_orders.size() == 1 + 2 * before.front().units.size());
-        ui::GalacticHudFrame after;
-        std::vector<ui::GalacticPlanetInfo> after_planets;
-        feed.fill(&sim, shown, paused, after_planets, after);
-        CHECK(after.structure_icons.empty() && after.structure_objects.empty() && !after.providers.sell_offer(structure));
-        CHECK(after.credits == credits + refund && after.pop <= pop);
-        std::vector<ui::GalacticFleet> left;
-        after.providers.fleets(view.selected_planet, left);
-        CHECK(left.size() + 1 == before.size());
-        CHECK(store.alive(barracks));  // the preview changes no simulation state
-        feed.fill(&sim, shown, view, planets, frame);
-        CHECK(frame.credits == credits && frame.structure_icons.size() == 1);
     }
     CHECK(frame.planet_map.orbit.size() == 1);
     CHECK(frame.planet_map.orbit.front().icon == "transport");

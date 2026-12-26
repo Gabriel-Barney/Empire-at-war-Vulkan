@@ -63,13 +63,27 @@ Both tactical battle end (`0x878e2`) and galactic auto-resolve end (`0x88050`, r
   none). The loss headings keep their caption.
 - `0x8b840` fills 12 rows a side from the scroll offset: the icon, the bare type name, and for a count above 1 `x%d` as
   the icon's own text (`0x1c3b00` -> `0x1eb600`: right edge on the icon's right edge, bottom on its bottom [M: y down]).
-- Which units: `0x485b50` reads the scoring script's death table, one entry per `Get_Game_Scoring_Type` (`0x57d0c0`).
-  `0x88fe0` skips a type whose `Score_Cost_Credits` (`+0x878`) is below 1. A lost fighter is scored as its own type, not
-  its squadron's (`0x3973b0`), and TR's line fighters have none, so their squadrons do not appear.
+- Which units: `0x485b50` reads one of the scoring script's two battle tables, by the type of the running mode (vf `+0xe0`).
+  - **Galactic mode:** `TacticalTeamKillStatsTable`, which the script fills only in `Galactic_Unit_Destroyed_Event`. A campaign
+    battle ends here: `0x3639d0` gives the result to the parent mode, ends the battle mode, then opens the dialog with the
+    parent mode. So the lists hold lost companies, ships, stations and orbital structures, not single soldiers or a carrier's
+    squadrons. A company that keeps survivors is not listed.
+  - Ground buildings: on a win of the attacker `0x2bff60` clears the planet's list before the losses are signalled, with killer
+    -1 (`0x4b7350`), and `0x4bb4a0` signals no death without a killer. So buildings are listed only when the defender holds
+    [H by reading, not seen live].
+  - [port] `battle_losses` lists what the battle itself destroyed. Not modelled: units that the write-back removes from a
+    non-playable loser (`0x2a6710`) and a fleet squadron left below its refill threshold (`0x2b4660`), which retail counts
+    too [M].
+  - **Tactical mode** (no parent mode, a skirmish): `TacticalKillStatsTable`, filled by `Tactical_Unit_Destroyed_Event`. A team
+    container sends that event when its last member leaves (`0x4058c0`). [port] Not modelled: a skirmish lists the units.
+  - Retail TR, 2026-12-26: a lost infantry company is one row with the company's name. In a won space battle the enemy's TIE
+    squadrons, launched from ships and stations, were wiped out and had no row; its ships, both Golans and its shipyard had.
+- `0x88fe0` skips a type whose `Score_Cost_Credits` (`+0x878`) is below 1, before it looks at the named-hero flag. Each table
+  entry is one `Get_Game_Scoring_Type` (`0x57d0c0`).
 - Order: the lists are maps keyed by the type's display name (`0x8c550`, `+0x140`), ascending; equal names share a row.
   Named heroes (`+0x13`) go to the portrait line only.
-- A transport is scored as the company it carries (`0x57d0c0`), so companies lost aboard are listed. The port has no
-  transport objects in a space battle: ground companies stay in orbit and survive (#2147).
+- Companies lost aboard their transports are listed. The port has no transport objects in a space battle: ground companies
+  stay in orbit and survive (#2147).
 - Names wrap down from the template's top edge: in the TR captures of 2026-12-11 and 2026-12-17 one-line and two-line
   names start level.
 

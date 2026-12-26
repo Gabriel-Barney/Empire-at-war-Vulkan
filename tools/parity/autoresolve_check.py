@@ -8,7 +8,12 @@ alamo_galactic_autoresolve_parity reads, runs it over many seeds and grades the 
   losses      for every combatant type in the battle: the retail count destroyed (0 when not listed) inside the port's
               5th..95th percentile band over the seeds (parity tier 2, docs/SIMULATION.md "Parity tiers");
   starbase    the retail starbase outcome (destroyed / surviving level) in >= 5% of the seeds;
+  strength    when the battle lists "strength": the port's two totals after the fire, to 0.01. These are the port's own
+              numbers, not retail's: they pin the inputs of a battle decided by a narrow margin;
   total       per side, the retail number of combatants destroyed inside the port's band (same rule as losses).
+
+A refs file with a "mod" block ({"env": folder variable, "workshop": item id}) runs over that mod's data: the folder in
+the variable, else the item next to a Steam FoC install (ALAMO_FOC_DATA).
 
 A check named in the battle's grade "known_fail" ({"check name": "backlog id"}) is reported KNOWN (with its backlog
 entry) and does not fail the run, like the harness baseline; a known failure that passes now is reported FIXED so the
@@ -17,7 +22,7 @@ entry can be removed.
   python -I autoresolve_check.py run --exe <alamo_galactic_autoresolve_parity> --refs autoresolve_refs.json --out <dir>
   python -I autoresolve_check.py selftest
 
-Exit 0 pass, 1 fail, 77 skip (the exe found no FoC data).
+Exit 0 pass, 1 fail, 77 skip (no FoC or mod data).
 """
 
 import argparse
@@ -43,6 +48,8 @@ def write_spec(refs, path):
             lines.append("side %d %d %d" % (pid[fac], ai, playable))
         for fac, typ, n in g["combatants"]:
             lines.append("unit %d %s %d" % (pid[fac], typ, n))
+        for fac, typ, n in g.get("cargo", []):
+            lines.append("cargo %d %s %d" % (pid[fac], typ, n))
         if g.get("starbase"):
             lines.append("starbase %d %s" % (pid[g["starbase"][0]], g["starbase"][1]))
         lines.append("end")
@@ -66,6 +73,24 @@ def parse_output(text):
     return out
 
 
+def parse_strength(text):
+    """-> {battle id: {player: strength}}"""
+    out = {}
+    for t in (line.split() for line in text.splitlines() if line.startswith("strength ")):
+        out.setdefault(t[1], {})[int(t[2])] = float(t[3])
+    return out
+
+
+def mod_folder(mod):
+    """The mod's folder, or None when it is not installed."""
+    path = os.environ.get(mod["env"], "")
+    if not path:
+        head, common, _ = os.environ.get("ALAMO_FOC_DATA", "").replace("/", "\\").partition("\\steamapps\\common\\")
+        if common:
+            path = head + r"\steamapps\workshop\content\32470" + "\\" + mod["workshop"]
+    return path if path and os.path.isdir(path) else None
+
+
 def percentile(sorted_vals, q):
     if not sorted_vals:
         return 0
@@ -73,7 +98,7 @@ def percentile(sorted_vals, q):
     return sorted_vals[k]
 
 
-def grade(refs, results):
+def grade(refs, results, strength=None):
     """-> (list of (battle, check, ok, detail), all ok)"""
     rows = []
     for b in refs["battles"]:
@@ -88,6 +113,9 @@ def grade(refs, results):
         n = len(runs)
         win = sum(1 for r in runs.values() if r["winner"] == pid[g["winner"]]) / n
         rows.append((b["id"], "winner", win >= WINNER_MIN, "%s in %.0f%% of %d seeds" % (g["winner"], 100 * win, n)))
+        for fac, want in g.get("strength", {}).items():
+            got = (strength or {}).get(b["id"], {}).get(pid[fac], 0.0)
+            rows.append((b["id"], "strength %s" % fac, abs(got - want) < 0.015, "pinned %.2f, port %.2f" % (want, got)))
         seen = []
         for fac, typ, _ in g["combatants"]:
             key = (pid[fac], typ.lower())
@@ -134,10 +162,17 @@ def report(rows):
 def cmd_run(a):
     with open(a.refs, encoding="utf-8") as f:
         refs = json.load(f)
+    mod_args = []
+    if "mod" in refs:
+        folder = mod_folder(refs["mod"])
+        if not folder:
+            print("autoresolve parity: skipped (%s: mod not installed)" % refs["mod"]["env"])
+            return 77
+        mod_args = ["--mod", folder]
     os.makedirs(a.out, exist_ok=True)
     spec = os.path.join(a.out, "autoresolve_spec.txt")
     write_spec(refs, spec)
-    p = subprocess.run([a.exe, "--spec", spec, "--seeds", str(a.seeds)], capture_output=True, text=True)
+    p = subprocess.run([a.exe, "--spec", spec, "--seeds", str(a.seeds)] + mod_args, capture_output=True, text=True)
     with open(os.path.join(a.out, "autoresolve_port.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(p.stdout)
     if p.returncode == 77:
@@ -148,7 +183,7 @@ def cmd_run(a):
         sys.stderr.write(p.stderr)
         print("autoresolve parity: port exe failed (%d)" % p.returncode)
         return 1
-    rows, ok = grade(refs, parse_output(p.stdout))
+    rows, ok = grade(refs, parse_output(p.stdout), parse_strength(p.stdout))
     report(rows)
     return 0 if ok else 1
 
@@ -172,6 +207,11 @@ def cmd_selftest(_a):
     rows, ok = grade(refs, parse_output(good))
     assert ok and any(r[1] == "lost R Frig" and r[2] == "FIXED" for r in rows), rows
     del refs["battles"][0]["grade"]["known_fail"]
+    refs["battles"][0]["grade"]["strength"] = {"R": 12.5}
+    for got, want in (("12.50", True), ("12.60", False)):
+        rows, ok = grade(refs, parse_output(good), parse_strength("strength b 0 %s\n" % got))
+        assert ok == want, rows
+    del refs["battles"][0]["grade"]["strength"]
     spec_path = os.path.join(os.environ.get("TEMP", "."), "alamo_autoresolve_selftest_spec_%d.txt" % os.getpid())
     write_spec(refs, spec_path)
     with open(spec_path, encoding="utf-8") as f:

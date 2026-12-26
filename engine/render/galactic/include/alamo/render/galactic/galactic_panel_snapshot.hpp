@@ -101,11 +101,7 @@ struct GalacticEconomySnap {
     double mining_income = 0.0;
     int32_t pop_used = 0;
     int32_t pop_cap = 0;
-    int32_t pop_room = 0;
-    bool pop_capped = false;
-    bool pays_as_you_go = false;
     bool local_human = false;
-    int32_t max_build_queue = 5;
     int32_t max_ground_forces_on_planet = 10;
     int32_t tech_level = 0;
     float fiscal_cycle_fraction = -1.0f;
@@ -194,7 +190,6 @@ struct GalacticPlanetPanelSnap {
         int32_t space_max = 0;
         int32_t ground_max = 0;
         int32_t ground_structure_slots = -1;
-        int32_t orbital_structure_slots = -1;
         int32_t surface_forces = 0;
         int32_t siphon_player = galactic::kNoPlayer;
         int32_t siphon_until = 0;
@@ -290,8 +285,6 @@ struct GalacticQueuePanelSnap {
     };
     struct PlanetQueueSnap {
         PlanetIndex row = kInvalidPlanet;
-        int32_t ground_family_count = 0;
-        int32_t orbital_family_count = 0;
         std::vector<QueueItemSnap> ground_queue;  // queue 0
         std::vector<QueueItemSnap> space_queue;   // queue 1
         std::vector<BuildOptionSnap> options;
@@ -427,7 +420,6 @@ struct GalacticPanelSnapshot {
     GalacticHeroPanelSnap heroes;
     GalacticAdvisorPromptSnap advisor;
     GalacticActionAvailabilitySnap actions;
-    std::vector<commands::EventData> paused_orders;  // the local player's orders that wait for the unpause, drain order
     std::vector<GalacticSaleSnap> sales;  // planet order (structures, surface), then the fleets' units
 
     const GalacticSaleSnap* find_sale(uint32_t object_id) const;

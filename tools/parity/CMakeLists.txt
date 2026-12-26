@@ -27,6 +27,12 @@ if(TARGET alamo_galactic_autoresolve_parity)
                    --exe $<TARGET_FILE:alamo_galactic_autoresolve_parity>
                    --refs ${CMAKE_CURRENT_SOURCE_DIR}/autoresolve_refs.json --out ${CMAKE_CURRENT_BINARY_DIR}/out_autoresolve)
   set_tests_properties(parity_autoresolve PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+  # #2151: the same over two battles of Thrawn's Revenge. Skips (77) without the mod (ALAMO_TR_DATA or the Steam library).
+  add_test(NAME parity_autoresolve_tr
+           COMMAND ${ALAMO_PARITY_PYTHON} -I ${CMAKE_CURRENT_SOURCE_DIR}/autoresolve_check.py run
+                   --exe $<TARGET_FILE:alamo_galactic_autoresolve_parity>
+                   --refs ${CMAKE_CURRENT_SOURCE_DIR}/autoresolve_refs_tr.json --out ${CMAKE_CURRENT_BINARY_DIR}/out_autoresolve_tr)
+  set_tests_properties(parity_autoresolve_tr PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 endif()
 if(TARGET alamo_headless)
   foreach(_s hotm_galactic geonosis_skirmish)

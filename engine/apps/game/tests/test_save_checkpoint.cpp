@@ -1,4 +1,4 @@
-// #1929: Synthetic unit tests for save_checkpoint core, v5 presentation patching, detached CRC
+// #1929: Synthetic unit tests for save_checkpoint core, presentation patching, detached CRC
 // snapshot/commit ordering, and inline vs checkpoint continuation determinism (data-free).
 #include <cstdint>
 #include <cstdio>
@@ -139,10 +139,10 @@ CrcLog records_from(const CrcLog& log, uint64_t tick) {
 }
 
 void test_patch_game_chunk_preserves_sim_fields_and_round_trips(const Fixture& f) {
-    // 1. Direct v5 wire-level check: all 6 sim fields non-default must survive patching verbatim.
+    // 1. Direct wire-level check: all 6 sim fields non-default must survive patching verbatim.
     SaveFile sf;
     ByteWriter w;
-    w.u32(5u);
+    w.u32(6u);
     w.boolean(true).boolean(true).boolean(true).boolean(true);  // paused, pause_pending, invaded, choice_sent
     w.u64(42u);                                                 // events_seen
     const std::vector<uint8_t> pres0 = {0x11, 0x22, 0x33};
@@ -160,7 +160,7 @@ void test_patch_game_chunk_preserves_sim_fields_and_round_trips(const Fixture& f
     std::string err;
     CHECK(game::patch_game_chunk_presentation(sf, patch1, &err));
     const DecodedGameChunk d1 = decode_game_chunk(sf);
-    CHECK(d1.ok && d1.version == 5u);
+    CHECK(d1.ok && d1.version == 6u);
     CHECK(d1.paused && d1.pause_pending && d1.invaded && d1.choice_sent && d1.events_seen == 42u && d1.banner_sent);
     CHECK(d1.presentation == pres0 && !d1.build_tab_space && d1.overlay == patch1.overlay);
 
@@ -173,7 +173,7 @@ void test_patch_game_chunk_preserves_sim_fields_and_round_trips(const Fixture& f
     patch2.has_overlay = true;
     CHECK(game::patch_game_chunk_presentation(sf, patch2, &err));
     const DecodedGameChunk d2 = decode_game_chunk(sf);
-    CHECK(d2.ok && d2.version == 5u);
+    CHECK(d2.ok && d2.version == 6u);
     CHECK(d2.paused && d2.pause_pending && d2.invaded && d2.choice_sent && d2.events_seen == 42u && d2.banner_sent);
     CHECK(d2.presentation == patch2.presentation && d2.build_tab_space && d2.overlay.empty());
 

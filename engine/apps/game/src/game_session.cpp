@@ -685,33 +685,58 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
 }
 
 bool GameSession::pause_for_story() {
-    if (!set_paused(true)) return false;
+    if (!submit_pause(true, true).ok()) return false;
     if (scripted_prompt(*data_, neutralize_rows())) dialog_.resume_on_pick = true;
     return true;
 }
 
-commands::SubmitResult GameSession::submit_pause(bool pause) {
+bool GameSession::galaxy_held_by_other() const {
+    return pauses_galaxy() && galaxy()->pause_count() > (pause_.galaxy ? 1 : 0);
+}
+
+commands::SubmitResult GameSession::submit_pause(bool pause, bool story) {
 #ifdef ALAMO_GAME_HAVE_UI
-    if (!host_ || pause == (paused_ || pause_pending_)) return {commands::RejectReason::NotAllowed};
+    if (!host_ || pause == pause_requested()) return {commands::RejectReason::NotAllowed};
+    const bool galaxy_pause = pauses_galaxy() && !pause_.stopped;
+    // [H] The player cannot pause a galaxy that something else holds (0x31f870). A story reward can (0x456970: 0x52, 0x61).
+    if (pause && !story && galaxy_held_by_other()) return {commands::RejectReason::NotAllowed};
     set_fast_forward(false);  // OI host: every pause / unpause clears fast mode (legacy docs/re/MAIN_LOOP.md §1.5)
+    if (!pause) dialog_.resume_on_pick = false;
+    if (galaxy_pause) {
+        const commands::SubmitResult r = submit(ui::pause_event(pause, story ? ui::PauseScope::GalaxyStory : ui::PauseScope::Galaxy));
+        if (r.ok()) pause_.galaxy_wanted = pause;
+        return r;
+    }
     if (!pause) {
-        dialog_.resume_on_pick = false;
-        paused_ = pause_pending_ = false;  // ticks resume now; the resume entry drains on the next tick (stream record)
+        pause_.stopped = pause_.pending = false;  // ticks resume now; the resume entry drains on the next tick (stream record)
         return submit(ui::pause_event(false));
     }
     const commands::SubmitResult r = submit(ui::pause_event(true));
-    pause_pending_ = r.ok();
+    pause_.pending = r.ok();
     return r;
 #else
     (void)pause;
+    (void)story;
     return {commands::RejectReason::NotAllowed};
 #endif
 }
 
 bool GameSession::set_paused(bool pause) { return submit_pause(pause).ok(); }
 
+// The pause command on the campaign map, live and in a replay.
+void GameSession::pause_galaxy(bool pause, bool story) {
+    sim::GalacticMode* g = host_->galactic_mode();
+    if (pause && !story && galaxy_held_by_other()) {
+        pause_.galaxy_wanted = false;  // a battle prompt came first
+    } else if (g && pause != pause_.galaxy) {
+        if (pause) g->push_pause();
+        else g->pop_pause();
+        pause_.galaxy = pause;
+    }
+}
+
 bool GameSession::single_step_tick() {
-    if (!host_ || replay_ || !paused_) return false;
+    if (!host_ || replay_ || !pause_.stopped) return false;
     if (!host_->tick_once()) return false;
     ++ticks_;
     after_tick();
@@ -724,23 +749,15 @@ uint64_t GameSession::active_mode_instance() const {
     return in_battle() ? (battle_seq * 2u - 1u) : (battle_seq * 2u);
 }
 
-std::vector<commands::EventData> GameSession::pending_orders(int32_t player) const {
-    std::vector<commands::EventData> out;
-    if (!host_ || player < 0) return out;
-    for (commands::Command& c : host_->pipeline().scheduler().queued())
-        if (c.header.player == static_cast<uint16_t>(player)) out.push_back(std::move(c.payload));
-    return out;
-}
-
 void GameSession::set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn) {
     story_text_lookup_ = std::move(fn);
     if (host_) host_->set_story_text_lookup(story_text_lookup_);
 }
 
 bool GameSession::tick() {
-    if (paused_ && !replay_) return false;
+    if (pause_.stopped && !replay_) return false;
     if (!host_ || !host_->tick_once()) return false;
-    if (paused_) pause_pending_ = false;
+    if (pause_.stopped) pause_.pending = false;
     ++ticks_;
     after_tick();
     return true;
@@ -761,9 +778,9 @@ void GameSession::land_skirmish_invade() {
 }
 
 bool GameSession::loop_iteration(uint32_t now_ms) {
-    if (!host_ || (paused_ && !replay_)) return false;
+    if (!host_ || (pause_.stopped && !replay_)) return false;
     const bool t = host_->loop_iteration(now_ms);
-    if (paused_) pause_pending_ = false;
+    if (pause_.stopped) pause_.pending = false;
     if (t) {
         ++ticks_;
         after_tick();
@@ -938,12 +955,13 @@ bool GameSession::story_esc() {
 // --- P4 host: galactic special abilities (SpecialAbility 13) and their dialogs ---
 void GameSession::close_special_dialog() {
     dialog_open_ = false;
-    // The story can only receive a submitted answer once the command drains on a running tick.
     if (dialog_.resume_on_pick) set_paused(false);
 }
 
 bool GameSession::submit_special(commands::EventData ev) {
-    if (!host_ || !submit(std::move(ev)).ok()) return false;
+    if (!host_ || galaxy_held_by_other()) return false;  // a paused galaxy drops the answer: the dialog stays open
+    if (dialog_.resume_on_pick) set_paused(false);
+    if (!submit(std::move(ev)).ok()) return false;
     close_special_dialog();
     return true;
 }
@@ -1304,10 +1322,11 @@ commands::RejectReason GameSession::port_event(uint8_t player, const commands::E
         return R::None;
     }
 #ifdef ALAMO_GAME_HAVE_UI
-    bool p = false;
-    if (!ui::read_pause_event(ev, p)) return R::Unhandled;
+    const auto pause = ui::read_pause_event(ev);
+    if (!pause) return R::Unhandled;
     if (!local) return R::NotAllowed;
-    if (!replay_) paused_ = p;  // a choice may resume before the queued pause has drained
+    if (pause->scope != ui::PauseScope::Ticks) pause_galaxy(pause->pause, pause->scope == ui::PauseScope::GalaxyStory);
+    else if (!replay_) pause_.stopped = pause->pause;  // a choice may resume before the queued pause has drained
     ++pause_events_;
     return R::None;
 #else
@@ -1316,11 +1335,12 @@ commands::RejectReason GameSession::port_event(uint8_t player, const commands::E
 }
 // --- end P4 host ---
 
-// Retail runs a paused player's orders at once, and the galactic fleet orders return without effect while the pause
-// counter is up (0x5af260, 0x3c4460, 0x48ff50 [H]). Queued here until the resume, they would take effect after it.
+// The orders that return without effect while the galactic pause counter is up (0x5af260, 0x3c4460, 0x48ff50, special
+// abilities 0x4b4d70 [H]). Refused here, so that the HUD keeps an open ability dialog.
 static bool dropped_while_paused(commands::EventType type) {
     using E = commands::EventType;
-    return type == E::FleetManagement || type == E::MoveObjectToObject || type == E::MoveThroughObjects || type == E::Invade;
+    return type == E::FleetManagement || type == E::MoveObjectToObject || type == E::MoveThroughObjects || type == E::Invade ||
+           type == E::SpecialAbility;
 }
 
 commands::SubmitResult GameSession::submit(commands::EventData ev) {
