@@ -16,6 +16,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/hash.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/hud_abilities.hpp"
@@ -2665,6 +2666,33 @@ int run_stage2_tests();  // test_hud_stage2.cpp
 // [M]): a squadron's icon sits above it with the squadron's bar and, own or allied, the start-force flag (st_garrison_icon)
 // at the bar's right end; its frame is blue own, red hostile, gold selected. A ship's own icon (a hero's portrait) sits
 // on its hull, with no bar and no flag.
+// #2004: art the data names but the loaded atlas lacks draws nothing and is reported once. The white stand-in is for
+// quads without art and for a HUD without an atlas.
+void test_missing_atlas_art() {
+    std::vector<std::string> warnings;
+    log::set_sink([&](log::Level level, std::string_view, std::string_view message) {
+        if (level == log::Level::Warn) warnings.emplace_back(message);
+    });
+    TextureAtlas atlas;
+    atlas.texture_width = atlas.texture_height = 64;
+    atlas.add({"there.tga", 0, 0, 16, 16, true});
+    HudDrawList dl;
+    const auto draw = [&](const TextureAtlas& a, std::string_view name) {
+        return add_atlas_quad(dl, 0, HudList::Alpha, a, name, {}, {}, 0.5f, Rgba8{}, {16, 16});
+    };
+    for (int frame = 0; frame < 3; ++frame) {
+        CHECK(!draw(atlas, "i_not_in_atlas_2004.tga"));
+        CHECK(!draw(atlas, "I_NOT_IN_ATLAS_2004.TGA"));
+    }
+    CHECK(dl.items(0, HudList::Alpha).empty());
+    CHECK(warnings.size() == 1 && warnings.front().find("i_not_in_atlas_2004.tga") != std::string::npos);
+    CHECK(draw(atlas, "there.tga") && draw(atlas, {}) && draw(TextureAtlas{}, "i_not_in_atlas_2004.tga"));
+    const auto& quads = dl.items(0, HudList::Alpha);
+    CHECK(quads.size() == 3 && quads[0].page == kHudPageAtlas && quads[1].page == kHudPageWhite && quads[2].page == kHudPageWhite);
+    CHECK(warnings.size() == 1);
+    log::set_sink(nullptr);
+}
+
 void test_world_unit_icon_markers() {
     const char* xml = R"(<?xml version="1.0"?>
 <CommandBarComponents>
@@ -2758,7 +2786,8 @@ void test_world_unit_icon_markers() {
         x.type = 1;
         const Seen r = run(x);
         CHECK(r.frame_own && !r.bar && !r.flag);
-        CHECK(std::fabs(r.centre.x - at.x) < 1e-3f && std::fabs(r.centre.y - at.y) < 1e-3f);
+        // #1825 (0x3120c0 [H]): 0.048 of the screen's height under the object's position
+        CHECK(std::fabs(r.centre.x - at.x) < 1e-3f && std::fabs(r.centre.y - (at.y - 0.048f * cv.height)) < 1e-3f);
         CHECK(wh.stats().unit_icons == 1);
     }
     {  // #1548: an ordinary space ship gets no battlefield portrait icon (friendly or hostile, selected or unselected)
@@ -2833,16 +2862,20 @@ void test_world_unit_icon_markers() {
         auto tile = [](const HudQuad& q, int left) {
             return q.page == kHudPageAtlas && std::fabs(q.uv0.x * 256.0f - static_cast<float>(left)) < 1.0f;
         };
-        int corners = 0, overlays = 0;
+        int corners = 0, overlays = 0, portraits = 0;
+        Rgba8 tint = unit.team_color;
+        tint.a = 210;
         for (const HudQuad& q : dl.items(0, HudList::Alpha)) {
             CHECK(q.base_mip_only == tile(q, 80));
             if (tile(q, 80)) {
                 CHECK(near(q.max.x - q.min.x, 24.0f, 1e-3f));
-                CHECK(near(q.min.y, fallback.centre.y - s * 0.5f, 1e-3f));
-                Rgba8 tint = unit.team_color;
-                tint.a = 210;
+                if (unit.type == 0) CHECK(near(q.min.y, fallback.centre.y - s * 0.5f, 1e-3f));
                 CHECK(q.color == tint);
                 ++corners;
+            }
+            if (tile(q, 0)) {  // #1825: the portrait takes the owner's colour too, selected or not
+                CHECK(q.color == tint);
+                ++portraits;
             }
             CHECK(q.color != ctx.unit_icon_own && q.color != ctx.unit_icon_hostile && q.color != ctx.unit_icon_selected);
         }
@@ -2852,7 +2885,7 @@ void test_world_unit_icon_markers() {
             CHECK(tile(q, state_x) && q.color == Rgba8{});
             ++overlays;
         }
-        CHECK(corners == 1 && overlays == (state_x ? 1 : 0));
+        CHECK(corners == 1 && overlays == (state_x ? 1 : 0) && portraits == 1);
         std::vector<HudVertex> vertices;
         std::vector<uint32_t> indices;
         std::vector<HudDrawList::Batch> batches;
@@ -2894,8 +2927,21 @@ void test_world_unit_icon_markers() {
     check_frame(u, 0);
     ctx.icon_cursor = fallback.centre;
     check_frame(u, 112);
-    u.type = 1;
-    CHECK(run(u).frame_hostile);
+    // #1825 (0x3120c0 -> 0x311ab0 [H]): a hero's icon is the same grab bar, so it has no closed border of its own.
+    ctx.icon_cursor.reset();
+    for (const uint32_t type : {1u, 3u, 4u}) {
+        u.type = type;
+        u.selected = false;
+        check_frame(u, 0);
+        u.selected = true;
+        check_frame(u, 144);
+    }
+    u.type = 2;  // an ordinary ship has no icon in either state
+    for (const bool selected : {false, true}) {
+        u.selected = selected;
+        const Seen r = run(u);
+        CHECK(!r.frame_own && !r.frame_hostile && !r.frame_selected && wh.stats().unit_icons == 0);
+    }
 }
 
 int main() {
@@ -2911,6 +2957,7 @@ int main() {
     test_world();
     test_reinforce_regions();
     test_world_status_icons();  // #475
+    test_missing_atlas_art();  // #2004
     test_world_unit_icon_markers();  // #1148
     test_record_bars_1121();
     test_world_ability_icons();  // #476

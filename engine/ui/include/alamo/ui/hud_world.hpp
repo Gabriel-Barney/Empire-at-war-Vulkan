@@ -327,8 +327,8 @@ UnitScreenBounds unit_screen_bounds(const View& v, const HudUnit& u, const HudTy
 // retail hides the whole record otherwise. False without a box.
 bool record_anchor(const View& v, const HudUnit& u, const HudTypeInfo& t, UnitScreenBounds& out);
 // Where a unit's world icon sits (canvas units, its centre): a squadron member's centred above the unit's (or, icon_anchored,
-// the squadron's) screen bounds, clear of the health bars; #1148: any other unit's on its hull (the model box's centre,
-// else its position). False when off screen; a unit without an icon gets the place an icon would have.
+// the squadron's) screen bounds, clear of the health bars; #1825: any other unit's 0.048 of the screen's height below its
+// position (0x3120c0 [H]). False when off screen; a unit without an icon gets the place an icon would have.
 bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const HudUnit& u, const HudTypeInfo& t, float size, Vec2f& centre);
 
 // Hover pick for world tooltips / the encyclopedia pop-up and the hard-point reticles (playtest: "tooltip picking by

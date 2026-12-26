@@ -2816,7 +2816,8 @@ void test_reinforcement_tray() {
 
 void test_tactical_stage2() {
     const ComponentTable t = stage2_table();
-    const TextureAtlas atlas = stage2_atlas();
+    TextureAtlas atlas = stage2_atlas();
+    atlas.add({"i_radar_focus.tga", 0, 220, 30, 30, true});
     auto box = make_box_rasterizer();
     FontCache fonts(*box);
     TacticalHud hud;
