@@ -21,6 +21,10 @@ bool ground_point(const TargetingInput& in, ui::Vec3& gp) {
     return in.ground_height && ui::ray_ground(in.ray, in.ground_height, gp);
 }
 
+bool ground_or_plane(const TargetingInput& in, ui::Vec3& p) {  // space has no ground: the plane z = 0
+    return in.ground_height ? ground_point(in, p) : ui::ray_plane_z(in.ray, 0.0f, p);
+}
+
 void tint(TargetBlob& blob, ui::Rgba8 color) {
     blob.color[0] = color.r / 255.0f;
     blob.color[1] = color.g / 255.0f;
@@ -255,7 +259,7 @@ TargetingResult TacticalTargeting::update_world(const TargetingContext& ctx, con
     TargetingResult r;
     if (picks_.is(WorldPick::Beacon) && !in.world_blocked) {
         ui::Vec3 p{};
-        const bool have = in.click == PickClick::Confirm && ui::ray_plane_z(in.ray, 0.0f, p);
+        const bool have = in.click == PickClick::Confirm && ground_or_plane(in, p);
         if (picks_.click(WorldPick::Beacon, in.click, have) == PickResult::Confirmed) r.beacon = Vec3{p.x, p.y, p.z};
         r.placement_click = r.click_used = in.click != PickClick::None;
     }
@@ -297,7 +301,7 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
         return r;
     }
     ui::Vec3 p{};
-    const bool have = in.ground_height ? ground_point(in, p) : ui::ray_plane_z(in.ray, 0.0f, p);
+    const bool have = ground_or_plane(in, p);
     if (have) {
         if (q.drop_ok) {
             drop_valid_ = q.drop_ok(key, p.x, p.y);

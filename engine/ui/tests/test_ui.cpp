@@ -782,15 +782,31 @@ void test_picking() {
     CHECK(project(v, {123, 456, 0}, sx, sy));
     CHECK(ray_plane_z(screen_ray(v, sx, sy), 0.0f, g) && near(g.x, 123.0f, 0.05f) && near(g.y, 456.0f, 0.05f));
     // #2165: on level ground the ground pick is the plane's point, over the whole screen
-    for (const float level : {0.0f, 37.5f, -20.0f})
-        for (int32_t py = 0; py < 600; py += 40)
-            for (int32_t px = 0; px < 800; px += 40) {
-                Vec3 plane, ground;
-                const tactical::Ray ray = pixel_ray(v, px, py);
-                const bool hit = ray_plane_z(ray, level, plane);
-                CHECK(ray_ground(ray, [level](float, float) { return level; }, ground) == hit);
-                CHECK(!hit || (near(ground.x, plane.x, 0.01f) && near(ground.y, plane.y, 0.01f) && ground.z == level));
-            }
+    size_t met = 0, sky = 0;
+    CameraParams low = p;  // looks along the ground: the upper half of the screen is sky
+    low.eye = {0.0f, 0.0f, 300.0f};
+    low.target = {0.0f, 1000.0f, 290.0f};
+    low.zfar = 7000.0f;
+    for (const View& w : {v, make_view(low, 800, 600)})
+        for (const float level : {0.0f, 37.5f, -20.0f})
+            for (int32_t py = 0; py < 600; py += 40)
+                for (int32_t px = 0; px < 800; px += 40) {
+                    Vec3 plane, ground;
+                    const tactical::Ray ray = pixel_ray(w, px, py);
+                    const bool hit = ray_plane_z(ray, level, plane);
+                    ++(hit ? met : sky);
+                    CHECK(ray_ground(ray, [level](float, float) { return level; }, ground) == hit);
+                    CHECK(!hit || (near(ground.x, plane.x, 0.05f) && near(ground.y, plane.y, 0.05f) && ground.z == level));
+                }
+    CHECK(met > 100 && sky > 100);
+    // up to the far rim of a platform over a pit (one 20 unit cell of slope), whatever the distance to the eye
+    const auto rim = [](float, float y) { return 800.0f - 1000.0f * std::clamp((y - 100.0f) / 20.0f, 0.0f, 1.0f); };
+    for (float eye = 700.0f; eye < 720.0f; eye += 0.7f)
+        for (const float to : {85.0f, 95.0f, 98.0f}) {
+            const Vec3 from{0.0f, -eye, 800.0f + 0.7f * eye};
+            const tactical::Ray ray{from, (Vec3{0.0f, to, 800.0f} - from) * 8.0f, 1.0f};
+            CHECK(ray_ground(ray, rim, g) && near(g.y, to, 0.1f) && near(g.z, 800.0f, 0.1f));
+        }
     // a point behind the camera does not project
     CHECK(!project(v, {0, -2000, 1600}, sx, sy));
 
