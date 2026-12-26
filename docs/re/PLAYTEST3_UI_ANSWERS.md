@@ -66,15 +66,18 @@ Both tactical battle end (`0x878e2`) and galactic auto-resolve end (`0x88050`, r
 - Which units: `0x485b50` reads one of the scoring script's two battle tables, by the type of the running mode (vf `+0xe0`).
   - **Galactic mode:** `TacticalTeamKillStatsTable`, which the script fills only in `Galactic_Unit_Destroyed_Event`. A campaign
     battle ends here: `0x3639d0` gives the result to the parent mode, ends the battle mode, then opens the dialog with the
-    parent mode. So the lists hold lost companies, ships and stations, not single soldiers or a carrier's squadrons. A
-    company that keeps survivors is not listed.
+    parent mode. So the lists hold lost companies, ships, stations and orbital structures, not single soldiers or a carrier's
+    squadrons. A company that keeps survivors is not listed.
+  - Ground buildings: on a win of the attacker `0x2bff60` clears the planet's list before the losses are signalled, with killer
+    -1 (`0x4b7350`), and `0x4bb4a0` signals no death without a killer. So buildings are listed only when the defender holds
+    [H by reading, not seen live].
   - [port] `battle_losses` lists what the battle itself destroyed. Not modelled: units that the write-back removes from a
     non-playable loser (`0x2a6710`) and a fleet squadron left below its refill threshold (`0x2b4660`), which retail counts
-    too; and ground buildings that fall to a winning attacker, which retail leaves out (`0x4b7350`) [M].
+    too [M].
   - **Tactical mode** (no parent mode, a skirmish): `TacticalKillStatsTable`, filled by `Tactical_Unit_Destroyed_Event`. A team
     container sends that event when its last member leaves (`0x4058c0`). [port] Not modelled: a skirmish lists the units.
-  - Retail TR captures, 2026-12-26: a lost infantry company is one row with the company's name. No capture shows a battle in
-    which a whole squadron died [M].
+  - Retail TR, 2026-12-26: a lost infantry company is one row with the company's name. In a won space battle the enemy's TIE
+    squadrons, launched from ships and stations, were wiped out and had no row; its ships, both Golans and its shipyard had.
 - `0x88fe0` skips a type whose `Score_Cost_Credits` (`+0x878`) is below 1, before it looks at the named-hero flag. Each table
   entry is one `Get_Game_Scoring_Type` (`0x57d0c0`).
 - Order: the lists are maps keyed by the type's display name (`0x8c550`, `+0x140`), ascending; equal names share a row.

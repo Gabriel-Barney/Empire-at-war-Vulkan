@@ -2307,17 +2307,24 @@ void test_campaign_losses() {
                                   {{"S10_Corvette", 1}, 1}}));
     }
     {   // land: every trooper of one side dies, one trooper of the other
-        auto d = make_data({.team = true});
+        auto d = make_data({.team = true}, {.types = [](std::string xml) {
+            xml.insert(xml.rfind("</S10>"), "<SpecialStructure Name=\"S10_Barracks\"><Victory_Relevant>Yes</Victory_Relevant>"
+                                            "<Behavior>SELECTABLE, DUMMY_GROUND_STRUCTURE</Behavior><Tactical_Health>500</Tactical_Health>"
+                                            "<CategoryMask>Structure</CategoryMask></SpecialStructure>");
+            return xml;
+        }});
         const uint32_t squad = type_of(*d, "S10_Squad"), frigate = type_of(*d, "S10_Frigate");
-        const std::vector<galactic::StartingForce> forces = {{0, 1, squad}, {1, 2, frigate}, {1, 2, squad}, {1, 2, squad}};
+        const std::vector<galactic::StartingForce> forces = {{0, 1, squad}, {0, 1, type_of(*d, "S10_Barracks")}, {1, 2, frigate}, {1, 2, squad}, {1, 2, squad}};
         for (const int32_t loser : {0, 1}) {
             bool hurt = false;
             const Losses lost = campaign_losses(*d, true, forces, [&](TacticalBattle& b, TacticalMode&, const auto& kill) {
                 if (b.frame() < 60) return;
                 if (!std::exchange(hurt, true)) kill("S10_Trooper", 1 - loser, 1);
+                kill("S10_Barracks", 0, kAll);
                 kill("S10_Trooper", loser, kAll);
             });
-            CHECK((lost == Losses{{{"S10_Squad", loser}, loser == 0 ? 1 : 2}}));
+            // the building that fell is a loss only when its planet holds
+            CHECK(lost == (loser == 0 ? Losses{{{"S10_Squad", 0}, 1}} : Losses{{{"S10_Squad", 1}, 2}, {{"S10_Barracks", 0}, 1}}));
         }
     }
 }

@@ -131,7 +131,10 @@ std::vector<BattleHostState::RemovalRecord> battle_losses(const TacticalBattle& 
         const uint32_t type = store.type(h);
         out.push_back({store.owner(h), type, type, false});
     };
-    for (const objects::ObjectHandle h : result.destroyed) add(h);
+    // 0x2bff60 takes the ground buildings of a planet that falls away without a death signal (0x4b7350), so they are no loss.
+    const bool planet_fell = !battle.is_space() && result.winner == battle.request().info.attacker;
+    for (const objects::ObjectHandle h : result.destroyed)
+        if (!planet_fell || !galaxy->sim()->is_live_ground_structure(h)) add(h);
     if (result.starbase_destroyed) add(galaxy->sim()->planets()[battle.request().info.planet].starbase);
     return out;
 }
