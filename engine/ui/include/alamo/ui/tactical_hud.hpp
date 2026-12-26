@@ -128,6 +128,9 @@ struct HudQueueEntry {
     uint8_t queue = 0, index = 0;
     bool land = false;          // galactic: ground queue (queue05..09, Build_Queue_Land) instead of space (queue00..04)
 };
+// #1842 (galactic 0x3e6220, tactical 0x31a940 [H]): a queue's first entry shows its dial and "%d%%". An entry that waits
+// gets a full dial, which draws nothing, and no percentage.
+void show_queue_progress(ButtonRuntime& button, const HudQueueEntry& entry);
 // One tactical buy button (Build_00..05, group "Tactical Build Buttons"): a type the selected builder (space station,
 // build pad) can produce now. Host feed per frame from the builder's Tactical_Buildable_Objects_* list.
 struct HudBuildOption {
@@ -553,6 +556,8 @@ public:
     const RadarView& radar_view() const { return radar_view_; }
     // Radar event models of the last build (pings inside the radar whose RadarMap.xml type names a model), in event order.
     const std::vector<HudModelDraw>& radar_models() const { return radar_models_; }
+    // The last build left the screen HUD out (the ToggleInterface key or an overview level); its shells go with it.
+    bool screen_hidden() const { return screen_hidden_; }
 
     // Topmost HUD component under a pixel (-1: none) - RouteHooks::hud_hit.
     using CommandBar::hit_test;
@@ -663,6 +668,7 @@ private:
     int32_t pause_ = -1, pause_g_ = -1;  // [port: Gabriel] b_play_pause_t / b_play_pause
     bool paused_ = false;
     bool overview_ = false;
+    bool screen_hidden_ = false;
     int32_t pause_text_ = -1, resume_ = -1;  // pause_shell text_attack / attack_button
     int32_t pause_shell_ = -1;               // #1037 pause_shell
     bool pause_shell_on_ = false;

@@ -768,14 +768,15 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     if (!frame.world.interface_hidden) build_markers(frame, units, dl_);
     // 0x30efc0 [H]: an overview level hides the screen HUD. The world pass 0x300c00 (unit icons, bars) does not test it.
     // A hidden HUD is still built, since the hotkeys read its ability slots and button states; its quads and hits are dropped.
-    const bool hidden = frame.world.interface_hidden || overview_;
+    screen_hidden_ = frame.world.interface_hidden || overview_;
     HudDrawList world_list;
-    if (hidden) std::swap(world_list, dl_);
+    if (screen_hidden_) std::swap(world_list, dl_);
     build_screen(frame, units, types);
-    if (hidden) {
+    if (screen_hidden_) {
         dl_ = std::move(world_list);
         hits_.clear();
         pad_.slots.clear();
+        radar_models_.clear();
     }
     // #598: a fleet tab counts once the whole HUD is built and its centre still hits it (nothing drawn later covers it).
     for (const HudHitBox& h : hits_) {
@@ -1264,6 +1265,14 @@ void TacticalHud::build_abilities(const TacticalHudFrame& f) {
     }
 }
 
+void show_queue_progress(ButtonRuntime& button, const HudQueueEntry& entry) {
+    const bool building = entry.index == 0;
+    button.build_fill = building ? std::clamp(entry.progress, 0.0f, 1.0f) * 100.0f : 100.0f;
+    button.text.clear();
+    if (building) button.text = ascii32(std::to_string(static_cast<int32_t>(button.build_fill)) + "%");
+    else if (entry.count > 1) button.text = ascii32(std::to_string(entry.count));
+}
+
 void TacticalHud::build_queue(const TacticalHudFrame& f) {
     queue_slots_.clear();
     if (!f.providers.build_queue) return;
@@ -1278,13 +1287,7 @@ void TacticalHud::build_queue(const TacticalHudFrame& f) {
         ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(ci));
         r.hidden = false;
         r.icon_override = e.icon;
-        r.build_fill = std::clamp(e.progress, 0.0f, 1.0f) * 100.0f;
-        r.text.clear();
-        if (e.count > 1) {
-            char buf[16];
-            std::snprintf(buf, sizeof buf, "%u", e.count);
-            r.text = ascii32(buf);
-        }
+        show_queue_progress(r, e);
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
         const Vec2f size = buttons_.draw(dl_, *atlas_, fonts_, canvas_, static_cast<uint32_t>(ci), p.center, p.size,
                                          f.faction_alt, f.time, static_cast<int32_t>(layer_of(c, p)) - c.base_layer);

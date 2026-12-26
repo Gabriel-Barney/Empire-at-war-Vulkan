@@ -259,8 +259,10 @@ void test_tactical_controls() {
        // back afterwards; the units' own icons and bars stay (0x300c00)
         const uint32_t hits = hud.stats().hit_boxes, bars = hud.stats().world.bars;
         CHECK(hits > 0);
+        CHECK(!hud.screen_hidden());
         fr.overview = true;
         hud.build(fr, units, types);
+        CHECK(hud.screen_hidden() && hud.radar_models().empty());
         CHECK(hud.hit_boxes().empty() && hud.stats().world.bars == bars && !hud.reinforce_list_open());
         CHECK(hud.toggle_reinforce_list(true) == RL::Refused && hud.order_button_live(2));
         const size_t world_only = hud.draw_list().total();

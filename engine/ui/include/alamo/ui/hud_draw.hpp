@@ -17,8 +17,8 @@
 // 3 PrimModulate (ZERO / SRCCOLOR, colour = tex + diffuse); z write off, z-func always. HudList's Opaque / Alpha /
 // Additive / Modulate names say which effect a list gets. [port] the two text lists use PrimAlpha (glyph coverage in
 // alpha; their selector is not in the doc). [port] emitters: everything that needs transparency goes to the Alpha list
-// (fill 100 = a plain quad), additive art (Lower_Effect_Additive) to Additive, only opaque content (non-alpha movies)
-// to Opaque; nothing is drawn darkening yet (Modulate stays free for it).
+// (fill 100 = a plain quad), additive art (Lower_Effect_Additive, the build dials) to Additive, only opaque content
+// (non-alpha movies) to Opaque; nothing is drawn darkening yet (Modulate stays free for it).
 #pragma once
 #include <algorithm>
 #include <array>

@@ -2662,10 +2662,6 @@ void test_tactical_named_portraits() {
 
 int run_stage2_tests();  // test_hud_stage2.cpp
 
-// #1148 (retail-422-space-squad-icons-bars-zoom, -space-fighters-selected-zoom, -byss-selected-isd, -byss-enemy-hover-zoom
-// [M]): a squadron's icon sits above it with the squadron's bar and, own or allied, the start-force flag (st_garrison_icon)
-// at the bar's right end; its frame is blue own, red hostile, gold selected. A ship's own icon (a hero's portrait) sits
-// on its hull, with no bar and no flag.
 // #2004: art the data names but the loaded atlas lacks draws nothing and is reported once. The white stand-in is for
 // quads without art and for a HUD without an atlas.
 void test_missing_atlas_art() {
@@ -2693,6 +2689,10 @@ void test_missing_atlas_art() {
     log::set_sink(nullptr);
 }
 
+// #1148 (retail-422-space-squad-icons-bars-zoom, -space-fighters-selected-zoom, -byss-selected-isd, -byss-enemy-hover-zoom
+// [M]): a squadron's icon sits above it with the squadron's bar and, own or allied, the start-force flag (st_garrison_icon)
+// at the bar's right end; its frame is blue own, red hostile, gold selected. A ship's own icon (a hero's portrait) sits
+// under its centre (#1825), with no bar and no flag.
 void test_world_unit_icon_markers() {
     const char* xml = R"(<?xml version="1.0"?>
 <CommandBarComponents>

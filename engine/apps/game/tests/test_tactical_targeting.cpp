@@ -332,6 +332,7 @@ void drop_models() {
     guard.x = 400.0f;
     guard.y = 7.0f;
     guard.prevention = 50.0f;
+    guard.powered = true;  // without base power: only a land drop ignores it
     pv.land_targeting.drop_radii = {guard};
     ctx.view = nullptr;
     ctx.published = &pv;

@@ -161,7 +161,13 @@ bool PublishedPickView::land_drop_valid(objects::ObjectId galactic_id, float x, 
     const PublishedReserveInfo* r = find_reserve(galactic_id);
     if (!r) return false;
     // [port] A space drop's map bounds and occupancy sweep are left to the simulation, which can still refuse the order.
-    if (space) return (!fog_visible || fog_visible(x, y)) && sim::land_drop_radius_ok(x, y, land_targeting.drop_radii, false);
+    if (space) {
+        const auto prevents = [&](const sim::LandDropRadiusObject& o) {  // sim::space_drop_prevented
+            const float dx = x - o.x, dy = y - o.y;
+            return !o.allied && o.prevention > 0.0f && dx * dx + dy * dy < o.prevention * o.prevention;
+        };
+        return (!fog_visible || fog_visible(x, y)) && std::none_of(land_targeting.drop_radii.begin(), land_targeting.drop_radii.end(), prevents);
+    }
     const float yaw = land_targeting.player_drop_yaw;
     const sim::LandDropLayout lay = sim::land_drop_layout(r->shape, x, y, yaw);
     if (!lay.ok) return false;

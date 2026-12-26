@@ -1117,22 +1117,20 @@ void test_buttons() {
     // Dials, overlay, text.
     const auto sb = static_cast<uint32_t>(t.find("special_button_00"));
     ButtonRuntime& r = b.state(sb);
-    r.build_fill = 50.0f;
+    r.build_fill = 50.9f;
+    r.tint = {128, 128, 255, 215};
     r.overlay = true;
     r.text = U"3";
     HudDrawList dl3;
     b.draw(dl3, atlas, &fonts, cv, sb, {0, 0}, {}, 1, 2.0);
-    {  // one PrimAlpha list (STRATEGIC_GAPS §7.2): ... dial (fill 50) then the overlay over it
-        const auto items = dl3.items(4, HudList::Alpha);
-        size_t dials = 0, dial_at = 0;
-        for (size_t i = 0; i < items.size(); ++i)
-            if (items[i].fill < 100.0f) {
-                ++dials;
-                dial_at = i;
-            }
-        CHECK2(dials == 1 && near2(items[dial_at].fill, 50.0f) && dial_at + 1 < items.size() &&
-               dl3.items(4, HudList::Text).size() == 1);
+    {  // #1842 (0x34e280 [H]): the dial is additive, in whole per cent and its own colours; the tint is the button's
+        const auto dial = dl3.items(4, HudList::Additive);
+        CHECK2(dial.size() == 1 && near2(dial[0].fill, 50.0f) && dial[0].color == Rgba8{});
+        const auto art = dl3.items(4, HudList::Alpha);
+        CHECK2(!art.empty() && art[0].color == r.tint && dl3.items(4, HudList::Text).size() == 1);
+        CHECK2(std::all_of(art.begin(), art.end(), [](const HudQuad& q) { return q.fill == 100.0f; }));
     }
+    r.tint = {};
     CHECK2(b.draw(dl3, atlas, &fonts, cv, hidden, {0, 0}, {}, 1, 2.0).x == 0.0f);  // Hidden data
     // Blink: Blink_Rate = half period, Blink_Duration seconds.
     const CommandBarComponent& oc = t[opt];
@@ -2206,14 +2204,15 @@ void test_garrison_respawn_counter() {
     auto seen = [&]() {
         Seen s;
         for (uint32_t layer = 0; layer < 13; ++layer)
-            for (const HudQuad& q : hud.draw_list().items(layer, HudList::Alpha)) {
-                if (!near2(0.5f * (q.min.x + q.max.x), at.x) || !near2(0.5f * (q.min.y + q.max.y), at.y)) continue;
-                ++s.quads;
-                if (q.fill < 100.0f) {
-                    ++s.dials;
-                    s.fill = q.fill;
+            for (const HudList list : {HudList::Alpha, HudList::Additive})
+                for (const HudQuad& q : hud.draw_list().items(layer, list)) {
+                    if (!near2(0.5f * (q.min.x + q.max.x), at.x) || !near2(0.5f * (q.min.y + q.max.y), at.y)) continue;
+                    ++s.quads;
+                    if (q.fill < 100.0f) {
+                        ++s.dials;
+                        s.fill = q.fill;
+                    }
                 }
-            }
         return s;
     };
     hud.build(fr, {}, {});  // -1: hidden, nothing drawn
@@ -2876,7 +2875,15 @@ void test_tactical_stage2() {
     CHECK2(st.panel_slots == 2 && st.ability_buttons == 2 && st.queue_entries == 1 && st.reinforcements == 1 && st.radar_events == 1);
     {  // a build-queue stack reads its bare count; the reinforcement pad's L"x%d" (#1483) is not the queue's
         const ButtonRuntime* q0 = hud.buttons().find_state(static_cast<uint32_t>(t.find("tqueue00")));
-        CHECK2(q0 && q0->text == U"2");
+        CHECK2(q0 && q0->text == U"2" && q0->build_fill == 100.0f);  // it waits: no dial over it
+        ButtonRuntime building;
+        HudQueueEntry e;
+        e.progress = 0.189f;
+        show_queue_progress(building, e);
+        CHECK2(building.text == U"18%" && near2(building.build_fill, 18.9f));
+        e.index = 1;
+        show_queue_progress(building, e);
+        CHECK2(building.text.empty() && building.build_fill == 100.0f);
     }
     CHECK2(st.buttons >= 2);  // b_retreat, b_option_t (b_hidden_t stays hidden)
     CHECK2(st.radar_blips == 3 && st.radar_icons == 0 && hud.radar_models().empty());  // no settings: the ring stand-in
@@ -2901,6 +2908,14 @@ void test_tactical_stage2() {
         const auto& models = hud.radar_models();
         CHECK2(models.size() == 1 && models[0].model == "I_minimap_default_click.alo" &&
                near2(models[0].scale, 0.002f * 0.5f * hud.canvas().width) && near2(models[0].center.x, hud.radar_view().center.x));
+        {  // #1817: a hidden screen HUD takes the ping models with it (the host draws them after the HUD)
+            TacticalHudFrame gone = f2;
+            gone.overview = true;
+            hud.build(gone, ru, rt);
+            CHECK2(hud.screen_hidden() && hud.radar_models().empty());
+            hud.build(f2, ru, rt);
+            CHECK2(!hud.screen_hidden() && hud.radar_models().size() == 1);
+        }
         {  // #1238 (0x35b4d0 [H]): Radar_Range_Icon_Name, the range disc over an icon blip
             // ledger: verifies GameObjectType.Radar_Range_Icon_Name
             std::vector<HudTypeInfo> gt = rt;
