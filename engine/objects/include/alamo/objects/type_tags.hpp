@@ -436,6 +436,7 @@ struct SubObjectsTag {
     X(Float, Bribe_Modifier_On_Uncorrupted_Planets, 0.0f)                                                             \
     /* battle catalog model / bone names: apps/sim battle_catalog.cpp */                                              \
     X(Text, Muzzle_Bone_Name, "")                                                                                     \
+    X(Text, Turret_Bone_Name, "")                                                                                     \
     X(List, Target_Bones, 0)                                                                                          \
     X(List, Garrison_Bone_Names, 0)                                                                                   \
     /* tactical battle (TACTICAL_*, HANGAR, FOG, L1): apps/sim tactical_battle*.cpp, game_modes.cpp */                \

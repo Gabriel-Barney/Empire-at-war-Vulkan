@@ -172,8 +172,10 @@ public:
         std::vector<std::string> bones;       // upper-cased bone names
         std::vector<std::array<float, 3>> bone_pos;  // bind-world translation per bone
         std::vector<std::array<float, 9>> bone_rot;  // bind-world 3x3 part per bone (row-major)
+        std::vector<int32_t> bone_parent;            // parent bone, -1 the root
         int32_t max_alt = -1;  // highest _ALT<n> index of the mesh names (0x12dca0), -1 none
         int32_t find(std::string_view bone) const;  // -1 when absent
+        bool carries(int32_t root, int32_t bone) const;  // `bone` is `root` or below it; false when either is absent
     };
     // `space`: Space_Model_Name else Land_Model_Name; `fallback`: then the other mode's field, then Galactic_Model_Name.
     const ModelInfo* model_info(uint32_t type, bool space, bool fallback = false) const;

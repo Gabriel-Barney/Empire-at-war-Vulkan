@@ -721,6 +721,20 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
         u.turret_rest_yaw = r[2];
     }
     if (s.model_mode >= 0) (void)target_bones(t, s.model_mode == 1, u.target_bones);
+    if (const ModelInfo* m = s.model_mode >= 0 ? model_info(t, s.model_mode == 1, false) : nullptr)
+        if (const int32_t b = m->find(ty.get(t, objects::tags::Turret_Bone_Name)); b >= 0) {
+            // ALO model space (nose -Y, left +X, up +Z) -> the combat unit-local frame, as target_bones.
+            float scale = types_->columns().scale_factor[t];
+            if (!(scale > 0.0f)) scale = 1.0f;
+            const auto& p = m->bone_pos[static_cast<size_t>(b)];
+            const auto& r = m->bone_rot[static_cast<size_t>(b)];
+            u.turret_pivot = tactical::Vec3{-p[1] * scale, p[0] * scale, p[2] * scale};
+            const float l2 = r[2] * r[2] + r[5] * r[5] + r[8] * r[8];
+            if (l2 > 1e-12f) {
+                const float inv = 1.0f / dmath::sqrt(l2);
+                u.turret_axis = tactical::Vec3{-r[5] * inv, r[2] * inv, r[8] * inv};
+            }
+        }
     u.transport_landing = ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::TransportLanding);
     // S8 t10 (LOB_SOLVER §5.1): Num_Garrison_Guns and the gun-bone table (battle host with model data only); the model ALT
     // comes from Land_Damage_Thresholds / _Alternates (TACTICAL_GAPS §6.3).
@@ -1304,6 +1318,7 @@ std::unique_ptr<BattleCatalog::ModelInfo> info_from_sim_model(const assets::SimM
     info->bones.reserve(m.skeleton.size());
     info->bone_pos.reserve(m.skeleton.size());
     info->bone_rot.reserve(m.skeleton.size());
+    info->bone_parent = m.skeleton.parents;
     for (size_t b = 0; b < m.skeleton.size(); ++b) {
         info->bones.push_back(ascii_upper(m.skeleton.names[b]));
         const assets::Mat3x4& w = m.skeleton.bind_world[b];
@@ -1363,6 +1378,12 @@ int32_t BattleCatalog::ModelInfo::find(std::string_view bone) const {
     for (size_t i = 0; i < bones.size(); ++i)
         if (ascii_iequals(bones[i], key)) return static_cast<int32_t>(i);
     return -1;
+}
+
+bool BattleCatalog::ModelInfo::carries(int32_t root, int32_t bone) const {
+    if (root < 0) return false;
+    while (bone > root) bone = bone_parent[static_cast<size_t>(bone)];  // a parent comes before its children
+    return bone == root;
 }
 
 const BattleCatalog::ModelInfo* BattleCatalog::model_info(uint32_t type, bool space, bool fallback) const {
@@ -1596,6 +1617,7 @@ int32_t BattleCatalog::hardpoint_on_model(int32_t base, uint32_t unit_type, Buil
     };
     h.has_fire_frame = frame(ba, h.fire_x, h.fire_y, h.fire_z);
     h.has_attach_frame = frame(at >= 0 ? at : ba, h.attach_x, h.attach_y, h.attach_z);
+    h.on_unit_turret = m->carries(m->find(types_->get(unit_type, objects::tags::Turret_Bone_Name)), h.turret && at >= 0 ? at : ba);
     const int32_t idx = static_cast<int32_t>(s.d->hardpoints.size());
     s.d->hardpoints.push_back(std::move(h));
     s.full->hardpoint_effects.push_back(s.full->hardpoint_effects[static_cast<size_t>(base)]);

@@ -202,6 +202,9 @@ struct HardpointDesc {
     bool has_fire_frame = false, has_attach_frame = false;
     Vec3 fire_x, fire_y, fire_z;
     Vec3 attach_x, attach_y, attach_z;
+    // The bone the cone test reads is the unit's Turret_Bone_Name or below it, so the unit's turret carries it
+    // (UnitDesc::turret_pivot; retail reads the bone's current matrix, 0x12d2c0).
+    bool on_unit_turret = false;
     float turret_rotate_extent = 180.0f;
     // r1b t10 (TACTICAL_COMBAT §2.9 Q2 "Hardpoint turret slew"): Turret_Rotate_Speed (+0x4c0, degrees per update),
     // Turret_Elevate_Extent_Degrees (+0x4c8), Turret_Rotation_Offset (+0x4b4: x, pitch, yaw - the rest pose; x is not
@@ -446,6 +449,10 @@ struct UnitDesc {
     // offsets in unit-local space (as muzzle_bones), list order, names missing on the model dropped. Empty without model
     // data or without the tag (no draw, no bone aim).
     std::vector<Vec3> target_bones;
+    // The type's Turret_Bone_Name on its model: the bind-pose position and z axis (unit length), unit-local. The turret
+    // turns about them by CombatHooks::turret_yaw. Read only for hard points with HardpointDesc::on_unit_turret.
+    Vec3 turret_pivot;
+    Vec3 turret_axis{0.0f, 0.0f, 1.0f};
     bool turret = false;                       // TURRET behaviour (0xb): targeting state 3 / the lobbing charge-up aim
     uint32_t lobbing_chargeup_frames = 90;     // Lobbing_Superweapon_Chargeup_Frames (type +0x2348; vanilla 90)
     // Num_Garrison_Guns (type +0x23a8) and the gun-bone table of the type's model (type +0x23a0): one entry per ALT

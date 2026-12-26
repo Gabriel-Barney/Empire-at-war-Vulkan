@@ -705,6 +705,8 @@ private:
     using StructureTurret = BattleVisuals::StructureTurret;
     void structure_turret_service(const objects::ObjectStore& store);
     int8_t structure_turret_aim(objects::ObjectId id) const;  // -1: no record / no model / not aiming
+    float structure_turret_yaw(objects::ObjectId id) const;   // degrees; 0: no record / no model
+    const StructureTurret* structure_turret(objects::ObjectId id) const;  // null: no record / no model
     void structure_turret_hash(StateHasher& h) const;
     void snapshot_unit_motion(const objects::ObjectStore& store);
     DeathMotion death_motion(const Unit& u) const;
