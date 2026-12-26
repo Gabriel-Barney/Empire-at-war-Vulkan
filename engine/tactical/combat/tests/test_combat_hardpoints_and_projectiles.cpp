@@ -2364,6 +2364,83 @@ void test_hardpoint_aim_target_bones() {
         CHECK(same_dir(w.sys->projectile(0).dir, want - Vec3{0, 0, 10}));
     }
 }
+
+void test_cone_turns_with_unit_turret() {
+    // HP_In_Fire_Cone reads the fire bone's current matrix (0x383ba0 -> 0x12d2c0), so a hard point below the unit's
+    // Turret_Bone_Name turns with the unit's turret and a hull gun does not. The gun looks along +x with a 60 degree cone.
+    struct Turned final : CombatHooks {
+        float yaw = 0.0f;
+        float turret_yaw(ObjectId) const override { return yaw; }
+    };
+    const auto fires = [](GameMode mode, bool on_turret, float yaw, Vec3 target, Vec3 facing = Vec3{1, 0, 0}, Vec3 pivot = Vec3{},
+                          bool hardpoint_turret = false) {
+        World w;
+        ProjectileDesc p;
+        p.max_speed = 20.0f;
+        w.data.projectiles.push_back(p);
+        HardpointDesc hd;
+        hd.kind = HardpointKind::WeaponLaser;
+        hd.projectile = 0;
+        hd.fire_range = 500.0f;
+        hd.max_recharge = 1.0f;
+        hd.fire_cone_width = 60.0f;
+        hd.fire_cone_height = 60.0f;
+        hd.has_fire_frame = hd.has_attach_frame = true;
+        hd.fire_x = Vec3{1, 0, 0};
+        hd.fire_y = Vec3{0, 1, 0};
+        hd.fire_z = Vec3{0, 0, 1};
+        // The turret test wants the target at -90 degrees of the attachment frame: a gun that looks along +x.
+        hd.attach_x = Vec3{0, 1, 0};
+        hd.attach_y = Vec3{-1, 0, 0};
+        hd.attach_z = Vec3{0, 0, 1};
+        hd.turret = hardpoint_turret;
+        hd.turret_rotate_extent = 30.0f;
+        hd.on_unit_turret = on_turret;
+        w.data.hardpoints.push_back(hd);
+        UnitDesc a;
+        a.tactical_health = 100.0f;
+        a.max_attack_distance = 500.0f;
+        a.hardpoints = {0};
+        a.turret_mount.pivot = pivot;
+        const uint32_t ad = push_unit(w.data, a);
+        UnitDesc t;
+        t.tactical_health = 1000.0f;
+        t.radius = 2.0f;
+        const uint32_t td = push_unit(w.data, t);
+        CombatConfig cfg;
+        cfg.mode = mode;
+        cfg.inaccuracy_enabled = false;
+        w.make(cfg);
+        Turned hooks;
+        hooks.yaw = yaw;
+        w.sys->set_hooks(&hooks);
+        w.add(1, ad, 0, Vec3{0, 0, 0}, facing);
+        w.add(2, td, 1, target);
+        for (int i = 0; i < 60 && w.sys->projectile_count() == 0; ++i) w.tick();
+        const bool fired = w.sys->projectile_count() != 0;
+        w.sys->set_hooks(nullptr);
+        return fired;
+    };
+    const Vec3 ahead{100, 0, 0}, left{0, 100, 0}, right{0, -100, 0};
+    for (const GameMode mode : {GameMode::Land, GameMode::Space}) {
+        CHECK(fires(mode, true, 0.0f, ahead));
+        CHECK(!fires(mode, true, 0.0f, left));
+        CHECK(fires(mode, true, 90.0f, left));    // the turret looks left
+        CHECK(!fires(mode, true, 90.0f, right));  // and not right
+        CHECK(!fires(mode, true, 90.0f, ahead));  // nor along the hull
+        CHECK(!fires(mode, false, 90.0f, left));  // a hull gun of the same unit stays with the hull
+        CHECK(fires(mode, false, 90.0f, ahead));
+    }
+    // The unit's own facing and the turret's yaw add up: 90 + 90 degrees looks back along -x.
+    CHECK(fires(GameMode::Land, true, 90.0f, Vec3{-100, 0, 0}, Vec3{0, 1, 0}));
+    CHECK(!fires(GameMode::Land, true, 90.0f, left, Vec3{0, 1, 0}));
+    // About the pivot, not the unit's origin: turned 90 degrees about (80, 0), the gun stands at (80, -80) and looks left,
+    // so (80, 100) is dead ahead. About the origin it would stand at (0, 0), and that target would be 39 degrees off.
+    CHECK(fires(GameMode::Land, true, 90.0f, Vec3{80, 100, 0}, Vec3{1, 0, 0}, Vec3{80, 0, 0}));
+    // A hard point with a turret of its own keeps its arc in the turned frame.
+    CHECK(fires(GameMode::Land, true, 90.0f, left, Vec3{1, 0, 0}, Vec3{}, true));
+    CHECK(!fires(GameMode::Land, false, 90.0f, left, Vec3{1, 0, 0}, Vec3{}, true));
+}
 }  // namespace bo3split
 
 namespace bo3split {

@@ -311,6 +311,7 @@ struct OneFileProvider final : FileProvider {  // serves Data\XML\GameConstants.
 };
 void test_gaps_constants();
 void test_s78n_can_hit();
+void test_min_range_hardpoint_of_team_member();
 void test_s78n_min_range_slot46();
 void test_land_obstacle_and_weapon_index();
 
@@ -1017,6 +1018,7 @@ inline std::vector<Vec3> own_shot_dirs(const OwnWorld& o) {
 bool same_dir(Vec3 d, Vec3 to);
 void test_own_weapon_target_bones();
 void test_hardpoint_aim_target_bones();
+void test_cone_turns_with_unit_turret();
 void test_fire_at_position();
 void test_scan_range_query();
 void test_current_target_kept();

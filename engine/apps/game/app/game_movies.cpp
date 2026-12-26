@@ -49,6 +49,62 @@ std::vector<std::pair<int64_t, std::string>> parse_frame_list(std::string_view t
     for (size_t i = 0; i + 1 < tok.size(); i += 2) out.emplace_back(std::strtoll(tok[i + 1].c_str(), nullptr, 10), tok[i]);
     return out;
 }
+
+struct MovieCue {
+    int64_t frame = 0;
+    std::string event;
+};
+
+struct ParsedMovie {
+    bool has_credits = false;
+    bool halt_music = false;
+    bool pause_game = false;
+    std::vector<MovieCue> music_cues;
+    std::vector<int64_t> sfx_frames;
+    std::vector<std::string> sfx_events;
+    std::vector<int64_t> speech_frames;
+    std::vector<std::string> speech_events;
+};
+
+struct MoviesCache {
+    std::vector<video::MovieEntry> entries;  // 1-to-1 in file order with <Movie> nodes
+    std::vector<ParsedMovie> extras;
+};
+
+std::shared_ptr<const MoviesCache> load_movies_cache(const GameData& data) {
+    if (data.movies_cache_) return std::static_pointer_cast<const MoviesCache>(data.movies_cache_);
+    auto cache = std::make_shared<MoviesCache>();
+    std::vector<uint8_t> xml;
+    if (data.files && data.files->read("Data\\XML\\Movies.xml", xml)) {
+        const data::XmlDocument doc = data::XmlDocument::parse(xml, "Movies.xml");
+        cache->entries = video::parse_movies(doc.root());
+        cache->extras.reserve(cache->entries.size());
+        for (data::XmlNode n : doc.root().children("Movie")) {
+            ParsedMovie pm;
+            pm.has_credits = data::parse_bool_or(n.child_text("Has_Credits"), false);
+            pm.halt_music = data::parse_bool_or(n.child_text("Halt_Game_Music"), false);
+            // ledger: consumes Movie.Pause_Game_While_Playing
+            pm.pause_game = data::parse_bool_or(n.child_text("Pause_Game_While_Playing"), false);
+            for (auto& [frame, ev] : parse_frame_list(n.child_text("MusicEvent_Frame")))
+                pm.music_cues.push_back({frame, std::move(ev)});
+            // ledger: consumes Movie.SFXEvent_Frame
+            for (data::XmlNode c : n.children("SFXEvent_Frame"))
+                for (auto& [frame, ev] : parse_frame_list(c.text_trimmed())) {
+                    pm.sfx_frames.push_back(frame);
+                    pm.sfx_events.push_back(std::move(ev));
+                }
+            // ledger: consumes Movie.SpeechEvent_Frame
+            for (data::XmlNode c : n.children("SpeechEvent_Frame"))
+                for (auto& [frame, ev] : parse_frame_list(c.text_trimmed())) {
+                    pm.speech_frames.push_back(frame);
+                    pm.speech_events.push_back(std::move(ev));
+                }
+            cache->extras.push_back(std::move(pm));
+        }
+    }
+    data.movies_cache_ = cache;
+    return cache;
+}
 }  // namespace
 
 bool MovieSlot::open(const GameData& data, GameAudioHost& audio, std::string_view name, bool loop, std::string* err, Lookup lookup) {
@@ -59,46 +115,19 @@ bool MovieSlot::open(const GameData& data, GameAudioHost& audio, std::string_vie
     // Data\Art\Movies\Binked\LucasArtsLogo.bik), its Alpha decides the alpha plane and the draw (§7.3), Cannot_Skip the
     // skip keys. An entry with an empty Movie_File (FoC Logo3) has nothing to play. No entry: Binked\<name>.BIK, opaque
     // [port].
+    const std::shared_ptr<const MoviesCache> cache = load_movies_cache(data);
     video::MovieEntry entry;
     bool have_entry = false;
-    bool credits_flag = false, halt_flag = false, pause_flag = false;
-    std::vector<Cue> cues;
-    std::vector<int64_t> sfx_frames, speech_frames;
-    std::vector<std::string> sfx_events, speech_events;
-    {
-        std::vector<uint8_t> xml;
-        if (data.files->read("Data\\XML\\Movies.xml", xml)) {
-            const data::XmlDocument doc = data::XmlDocument::parse(xml, "Movies.xml");
-            const std::vector<video::MovieEntry> db = video::parse_movies(doc.root());
-            if (const video::MovieEntry* m = video::find_movie(db, name)) {
-                entry = *m;
-                have_entry = true;
-                // The music fields of the same record (the last <Movie> of that Name, like find_movie).
-                for (data::XmlNode n : doc.root().children("Movie")) {
-                    if (!ascii_iequals(n.attribute("Name"), entry.name)) continue;
-                    credits_flag = data::parse_bool_or(n.child_text("Has_Credits"), false);
-                    halt_flag = data::parse_bool_or(n.child_text("Halt_Game_Music"), false);
-                    // ledger: consumes Movie.Pause_Game_While_Playing
-                    pause_flag = data::parse_bool_or(n.child_text("Pause_Game_While_Playing"), false);
-                    cues.clear();
-                    for (auto& [frame, ev] : parse_frame_list(n.child_text("MusicEvent_Frame"))) cues.push_back({frame, std::move(ev)});
-                    sfx_frames.clear();
-                    sfx_events.clear();
-                    speech_frames.clear();
-                    speech_events.clear();
-                    // ledger: consumes Movie.SFXEvent_Frame
-                    for (data::XmlNode c : n.children("SFXEvent_Frame"))
-                        for (auto& [frame, ev] : parse_frame_list(c.text_trimmed())) {
-                            sfx_frames.push_back(frame);
-                            sfx_events.push_back(std::move(ev));
-                        }
-                    // ledger: consumes Movie.SpeechEvent_Frame
-                    for (data::XmlNode c : n.children("SpeechEvent_Frame"))
-                        for (auto& [frame, ev] : parse_frame_list(c.text_trimmed())) {
-                            speech_frames.push_back(frame);
-                            speech_events.push_back(std::move(ev));
-                        }
-                }
+    const ParsedMovie* extra = nullptr;
+    if (const video::MovieEntry* m = video::find_movie(cache->entries, name)) {
+        entry = *m;
+        have_entry = true;
+        // The music / cue fields of the same record (the last <Movie> of that Name, like find_movie).
+        const size_t n = std::min(cache->entries.size(), cache->extras.size());
+        for (size_t i = n; i-- > 0;) {
+            if (ascii_iequals(cache->entries[i].name, entry.name)) {
+                extra = &cache->extras[i];
+                break;
             }
         }
     }
@@ -137,17 +166,26 @@ bool MovieSlot::open(const GameData& data, GameAudioHost& audio, std::string_vie
     commandbar_offset_[0] = entry.commandbar_offset[0];
     commandbar_offset_[1] = entry.commandbar_offset[1];
     cannot_skip_ = entry.cannot_skip;
-    pause_game_ = pause_flag;  // mcx4 t14
+    pause_game_ = extra ? extra->pause_game : false;  // mcx4 t14
     crawl_name_ = entry.text_crawl_name;  // storyb t13
     crawl_start_ = entry.text_crawl_start_frame;
-    has_credits_ = credits_flag;
-    halt_music_ = halt_flag;
-    cues_ = std::move(cues);
+    has_credits_ = extra ? extra->has_credits : false;
+    halt_music_ = extra ? extra->halt_music : false;
+    cues_.clear();
+    if (extra) {
+        cues_.reserve(extra->music_cues.size());
+        for (const MovieCue& c : extra->music_cues) cues_.push_back({c.frame, c.event});
+        sfx_frames_ = extra->sfx_frames;
+        sfx_events_ = extra->sfx_events;
+        speech_frames_ = extra->speech_frames;
+        speech_events_ = extra->speech_events;
+    } else {
+        sfx_frames_.clear();
+        sfx_events_.clear();
+        speech_frames_.clear();
+        speech_events_.clear();
+    }
     next_cue_ = 0;
-    sfx_frames_ = std::move(sfx_frames);
-    sfx_events_ = std::move(sfx_events);
-    speech_frames_ = std::move(speech_frames);
-    speech_events_ = std::move(speech_events);
     cue_frame_ = 0;
     captions_ = std::make_unique<video::CaptionTrack>();  // Caption_Frame / Caption_Duration
     captions_->reset(entry.captions);

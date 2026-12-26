@@ -25,9 +25,9 @@ One mode word, `0x140a6fe80`, picks the running one: 1 wipe, 2 alpha, 3 fake mot
 - `0x25fb30(dt)` runs from the frame function `0x60330`, before the GUI draw (`0x28c520`): first `0x181c50(dt)`, then a
   pending request copies the frame into PrevSceneTexture (`0x181c20`: `0x198380(rt, 0) == 0`) and, if that worked,
   `0x181af0(mode)`. The request is then cleared either way.
-- `0x60330` passes **0.1** to `0x25fb30` [M]: Ghidra types `0x25fb30` as `void(void)`, but the call site passes
-  `0x3ccccccd` and the wrapper calls `0x181c50` first, with the register unchanged. The fade's clock therefore steps
-  by 0.1 per drawn frame, not by the frame time.
+- `0x60330` passes **0.025** (`0x3ccccccd`) to `0x25fb30` [H]: Ghidra types `0x25fb30` as `void(void)`, but the wrapper
+  calls `0x181c50` first, with the register unchanged. The fade's clock therefore steps by 0.025 per drawn frame, not
+  by the frame time. (An earlier version of this file read the constant as 0.1.)
 
 Every caller of `0x25fb10` passes **2**: the alpha cross-fade is the only effect the shipped game requests. The wipe
 and the fake motion blur are loaded but never started.
@@ -41,8 +41,8 @@ and the fake motion blur are loaded but never started.
 - The blend state lives in the effect file (`FrameEffectAlpha.fx`), which was not read: src-alpha / inverse-src-alpha
   is assumed from the quad's diffuse alpha [M].
 
-So a request made in frame N captures frame N; frames N+1 and N+2 draw the capture over the new view with alpha 0.6
-and 0.2; at frame N+3 (t = 0.3) the fade is over.
+So a request made in frame N captures frame N; frames N+1 to N+9 draw the capture over the new view with alpha 0.9 down
+to 0.1; at frame N+10 (t = 0.25) the fade is over.
 
 ## Who requests it [H]
 
@@ -60,6 +60,19 @@ All in the tactical camera controller (`TacticalCameraControllerClass`, the over
 
 The camera change itself waits 2 frames (+0x9c / +0xa0 / +0xa4 count down in the camera update), so the captured
 frame shows the old view.
+
+## The overview's pose [H] (#1817)
+
+- The pose is set at once, under the fade: distance, pitch and FOV of the level (`0x2cf2f0`). Nothing blends.
+- An overview looks at height 0 (`0x2d0df0`, flag +0x8c). The smoothed ground height (+0x58) counts only in the normal view.
+- The look-at's margin to the map edge is `aspect` times as wide to the sides, and is measured from the look-at itself.
+  The normal view measures it from half a margin ahead of the look-at.
+- Level 2 also sets yaw 0 and takes the shorter of `Tactical_Overview_Distance2` and the distance that shows the whole
+  map. The port does neither.
+- Zoom notches are ignored during the 2 frames of the countdown. The port counts them.
+
+TR 3.5.1, 2026-12-26: retail shows the full width at most 0.35 s after the last notch and then stands still. The port
+drifted for about 3 s: the wider margin moved the look-at off high ground, and the view then followed the ground down.
 
 ## The HUD in the overview [H] (#1817)
 
@@ -79,8 +92,8 @@ of the normal zoom range.
 
 ## The port
 
-- `render::FrameFade` (`engine/render/include/alamo/render/frame_fade.hpp`): the request, the 0.1 step, the 0.25 s
-  length and the alpha law.
+- `render::FrameFade` (`engine/render/include/alamo/render/frame_fade.hpp`): the request, the 0.025 step, the 0.25
+  length and the alpha law. [port] 60 steps per second of wall clock, so the fade lasts 1/6 s at any frame rate.
 - `Renderer::apply_frame_fade` (`engine/render/src/frame_fade_pass.cpp`, `shaders/frame_fade.hlsl`): the capture into a
   PrevSceneTexture image and the blended full-screen pass.
 - The game app requests a fade for each battle-camera overview level change
@@ -88,5 +101,5 @@ of the normal zoom range.
 - The camera's zoom-in goes down one level (2 → 1 → 0), as `0x2ce520`.
 - The battle cam leaves an overview level with the fade (`0x2ce9c0(cam, 1)` from the mode updates while the cam runs).
 - Not ported: the wipe and the fake motion blur (no retail trigger); the `0x140b2f1d8` request [L].
-- [port] The camera still blends the overview pose with smoothstep over `overview_blend_time` (0.5 s); retail cuts
-  after its 2-frame countdown. The port has no Esc exit from the overview, so every port change fades.
+- The camera shows the old view for the frame the fade captures, then cuts to the new one. The port has no Esc exit
+  from the overview, so every port change fades.

@@ -521,52 +521,67 @@ void TacticalPerceptionGrid::memo_sum_store(const SumKey& key, float value) cons
     sum_memos_.emplace_back(key, value);
 }
 
+TacticalPerceptionGrid::ForceMemo& TacticalPerceptionGrid::force_memo(const GridQuery& q) const {
+    for (ForceMemo& m : force_memos_)
+        if (m.category == q.category && m.self == q.self && m.ally == q.ally && m.attenuator == q.attenuator && m.faction == q.faction)
+            return m;
+    ForceMemo& m = force_memos_.emplace_back();
+    m.category = q.category;
+    m.self = q.self;
+    m.ally = q.ally;
+    m.attenuator = q.attenuator;
+    m.faction = std::string(q.faction);
+    m.terms.resize(entries_.size());
+    m.cells.resize(cell_count());
+    return m;
+}
+
+void TacticalPerceptionGrid::fill_force_memo(const PerceptionWorld& w, ForceMemo& m, uint32_t cell, const GridQuery& q) const {
+    GridQuery all = q;
+    all.exclude = -1;
+    HardPointPowers powers;
+    ForceMemo::Cell& c = m.cells[cell];
+    c.begin = static_cast<uint32_t>(m.ids.size());
+    // visit_cell_entries' walk (memory entries counted while not fogged, so both lists take the same test)
+    const auto add = [&](const std::vector<uint32_t>& listed) {
+        using State = ForceMemo::Term::State;
+        for (const uint32_t ei : listed) {
+            ForceMemo::Term& term = m.terms[ei];
+            if (term.state == State::Unknown) {
+                const Entry& e = entries_[ei];
+                const PerceptionObject* o = fogged_for(e.object, q.self) ? nullptr : w.object(e.object);
+                term.state = o && owner_passes(w, *o, all) ? State::Counts : State::Rejected;
+                term.object = e.object;
+                if (term.state == State::Counts)
+                    term.value = powers(w, *o, e.hard_point) / e.area * cell_w_ * cell_h_ * (1.0f - (1.0f - o->health) * q.attenuator);
+            }
+            if (term.state != State::Counts) continue;
+            m.ids.push_back(term.object);
+            m.values.push_back(term.value);
+            c.sum += term.value;
+        }
+    };
+    add(live_[cell]);
+    if (q.self >= 0 && static_cast<uint32_t>(q.self) < players_) add(memory_[static_cast<size_t>(q.self)][cell]);
+    c.end = static_cast<uint32_t>(m.ids.size());
+    c.filled = true;
+}
+
+float TacticalPerceptionGrid::memo_cell_force(const PerceptionWorld& w, ForceMemo& m, uint32_t cell, const GridQuery& q) const {
+    const ForceMemo::Cell& c = m.cells[cell];
+    if (!c.filled) fill_force_memo(w, m, cell, q);
+    bool listed = false;
+    for (uint32_t i = c.begin; i < c.end; ++i) listed |= m.ids[i] == q.exclude;  // no early exit: the compiler vectorizes it
+    if (!listed) return c.sum;
+    float sum = 0.0f;
+    for (uint32_t i = c.begin; i < c.end; ++i)
+        if (m.ids[i] != q.exclude) sum += m.values[i];
+    return sum;
+}
+
 float TacticalPerceptionGrid::cell_force(const PerceptionWorld& w, uint32_t cell, const GridQuery& q) const {
     if (!valid() || cell >= cell_count() || (q.category & category_union_) == 0) return 0.0f;
-    if (in_memo_scope()) {
-        ForceMemo* m = nullptr;
-        for (ForceMemo& f : force_memos_)
-            if (f.category == q.category && f.self == q.self && f.ally == q.ally && f.attenuator == q.attenuator &&
-                f.faction == q.faction)
-                m = &f;
-        if (!m) {
-            m = &force_memos_.emplace_back();
-            m->category = q.category;
-            m->self = q.self;
-            m->ally = q.ally;
-            m->attenuator = q.attenuator;
-            m->faction = std::string(q.faction);
-            m->terms.resize(entries_.size());
-        }
-        auto [it, fresh] = m->cells.try_emplace(cell);
-        if (fresh) {
-            GridQuery all = q;
-            all.exclude = -1;
-            HardPointPowers powers;
-            // visit_cell_entries' walk (memory entries counted while not fogged, so both lists take the same test)
-            const auto add = [&](const std::vector<uint32_t>& listed) {
-                using State = ForceMemo::Term::State;
-                for (const uint32_t ei : listed) {
-                    ForceMemo::Term& term = m->terms[ei];
-                    if (term.state == State::Unknown) {
-                        const Entry& e = entries_[ei];
-                        const PerceptionObject* o = fogged_for(e.object, q.self) ? nullptr : w.object(e.object);
-                        term.state = o && owner_passes(w, *o, all) ? State::Counts : State::Rejected;
-                        term.object = e.object;
-                        if (term.state == State::Counts)
-                            term.value = powers(w, *o, e.hard_point) / e.area * cell_w_ * cell_h_ * (1.0f - (1.0f - o->health) * q.attenuator);
-                    }
-                    if (term.state == State::Counts) it->second.emplace_back(term.object, term.value);
-                }
-            };
-            add(live_[cell]);
-            if (q.self >= 0 && static_cast<uint32_t>(q.self) < players_) add(memory_[static_cast<size_t>(q.self)][cell]);
-        }
-        float sum = 0.0f;
-        for (const auto& [id, term] : it->second)
-            if (id != q.exclude) sum += term;
-        return sum;
-    }
+    if (in_memo_scope()) return memo_cell_force(w, force_memo(q), cell, q);
     float sum = 0.0f;
     HardPointPowers powers;
     // Memory entries [H] quirk (open item 3a): counted again while NOT fogged (the live entries' test).
@@ -580,8 +595,13 @@ float TacticalPerceptionGrid::cell_force(const PerceptionWorld& w, uint32_t cell
 }
 
 float TacticalPerceptionGrid::cells_force(const PerceptionWorld& w, std::span<const uint32_t> cells, const GridQuery& q) const {
-    if ((q.category & category_union_) == 0) return 0.0f;
+    if (!valid() || (q.category & category_union_) == 0) return 0.0f;
     float sum = 0.0f;
+    if (in_memo_scope()) {
+        ForceMemo& m = force_memo(q);
+        for (const uint32_t c : cells) sum += c < cell_count() ? memo_cell_force(w, m, c, q) : 0.0f;
+        return sum;
+    }
     for (const uint32_t c : cells) sum += cell_force(w, c, q);
     return sum;
 }

@@ -16,7 +16,7 @@ class CampaignBattles;
 
 struct SweepLimits {
     uint32_t group = 3;             // members fielded for a type that is not a company or squadron (one of those is the group)
-    uint32_t move_frames = 450;     // the move order's time limit
+    uint32_t move_frames = 450;     // the move order's time limit; four times it while a member has not left its spot yet
     uint32_t stall_frames = 150;    // a mover short of its goal that makes no progress this long is stuck
     uint32_t attack_frames = 900;   // the attack window (left early once every weapon fired, damage was dealt and every
                                     // ability was used, or after 300 frames once only abilities are missing)
@@ -80,7 +80,8 @@ struct SweepResult {
     std::vector<SweepWeapon> weapons;  // every weapon the members have, in member type then weapon order
     std::vector<SweepAbility> abilities;
     double damage = 0;       // damage the group's shots dealt to enemies (after multipliers)
-    std::string plain_target;  // the last SweepLimits::plain_targets type that took some; empty: only the group's own type did
+    // The last SweepLimits::plain_targets type that took some, or that a weapon silent until then fired at; else empty.
+    std::string plain_target;
     uint32_t survivors = 0;  // members still alive after the kill step
     bool non_finite = false; // a member's position was not finite at the end of a tick
     uint64_t lua_errors = 0; // object script errors raised while the group was fielded

@@ -343,18 +343,23 @@ bool MovementSystem::split_from_formation(ObjectId id, SimRng& rng) {
 
 void MovementSystem::reindex_from(size_t first) {
     for (size_t i = first; i < units_.size(); ++i) {
-        const ObjectId id = units_[i].d.id;
+        const ObjectId id = columns_.id[i];
         if (id < 0 || id >= kDirectIds) continue;
         if (static_cast<size_t>(id) >= slot_by_id_.size()) slot_by_id_.resize(static_cast<size_t>(id) + 1 + slot_by_id_.size() / 2, -1);
         slot_by_id_[static_cast<size_t>(id)] = static_cast<int32_t>(i);
     }
 }
 
+void MovementSystem::set_locomotor(Unit& u, LocomotorKind kind) {
+    u.d.locomotor = kind;
+    columns_.locomotor[static_cast<size_t>(find(u.d.id))] = kind;
+}
+
 int32_t MovementSystem::find(ObjectId id) const {
     if (id >= 0 && id < kDirectIds) return static_cast<size_t>(id) < slot_by_id_.size() ? slot_by_id_[static_cast<size_t>(id)] : -1;
-    const auto it = std::lower_bound(unit_ids_.begin(), unit_ids_.end(), id);
-    if (it == unit_ids_.end() || *it != id) return -1;
-    return static_cast<int32_t>(it - unit_ids_.begin());
+    const auto it = std::lower_bound(columns_.id.begin(), columns_.id.end(), id);
+    if (it == columns_.id.end() || *it != id) return -1;
+    return static_cast<int32_t>(it - columns_.id.begin());
 }
 
 void MovementSystem::configure(Unit& u) const {
@@ -408,11 +413,11 @@ bool MovementSystem::add_unit(const UnitDesc& d) {
         u.fs.dest = u.fs.b.p;
         u.fs.stored = u.fs.b.o;
     }
-    auto it = std::lower_bound(units_.begin(), units_.end(), d.id, [](const Unit& a, ObjectId v) { return a.d.id < v; });
-    const auto at = static_cast<size_t>(it - units_.begin());
-    unit_ids_.insert(unit_ids_.begin() + static_cast<std::ptrdiff_t>(at), d.id);
-    it = units_.insert(it, std::move(u));
-    reindex_from(at);
+    const auto at = std::lower_bound(columns_.id.begin(), columns_.id.end(), d.id) - columns_.id.begin();
+    columns_.id.insert(columns_.id.begin() + at, d.id);
+    columns_.locomotor.insert(columns_.locomotor.begin() + at, d.locomotor);
+    Unit* const it = &units_.insert(static_cast<size_t>(at), std::move(u));
+    reindex_from(static_cast<size_t>(at));
     if (cfg_.mode == MoveMode::Land && it->d.team_container) {
         // s78n t03 (TACTICAL_COMBAT §5.4.4 item 2.1): the team helper moves the new container (at its members' mean) by the
         // free-position search 0x440f90 [M: the mode and the container type's +0x1688 movement class; port: the ring
@@ -452,15 +457,17 @@ bool MovementSystem::remove_impl(ObjectId id) {
     circled_removed(id);  // #266: flyers circling it stop circling (0x63b900 [H])
     const bool steering = units_[static_cast<size_t>(i)].anchor >= 0 || units_[static_cast<size_t>(i)].d.team_container;
     if (id >= 0 && static_cast<size_t>(id) < slot_by_id_.size()) slot_by_id_[static_cast<size_t>(id)] = -1;
-    units_.erase(units_.begin() + i);
-    unit_ids_.erase(unit_ids_.begin() + i);
+    units_.erase(static_cast<size_t>(i));
+    columns_.id.erase(columns_.id.begin() + i);
+    columns_.locomotor.erase(columns_.locomotor.begin() + i);
     reindex_from(static_cast<size_t>(i));
-    for (Unit& m : units_)  // a removed container releases its members
-        if (m.anchor == id) {
-            m.anchor = -1;
-            m.recovery = 0;
-            m.start_delay = 0;
-        }
+    if (cfg_.mode == MoveMode::Land)
+        for (Unit& m : units_)  // a removed container releases its members (set_land_team: land only)
+            if (m.anchor == id) {
+                m.anchor = -1;
+                m.recovery = 0;
+                m.start_delay = 0;
+            }
     std::erase_if(parked_, [id](const LandTeamSlot& p) { return p.container == id; });  // s78n review: and its parked ones
     if (steering) team_ix_rebuild();
     return true;

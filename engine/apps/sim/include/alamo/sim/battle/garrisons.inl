@@ -18,6 +18,7 @@
     // a hovered / selected unit read. All zero for an unknown id.
     using UnitHudStatus = presentation::UnitHudStatus;
     UnitHudStatus unit_hud_status(objects::ObjectId id) const;
+    bool unit_bribed(objects::ObjectId id) const;  // its `bribed` alone
     // #478 (presentation read; the skirmish_upgrade sidebar 0x317480 [H], docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md):
     // for `player` (the local player):
     // - completed: the live DUMMY_UPGRADE objects of the player and its allies (0x2823e0: relation 0) whose type has

@@ -34,7 +34,7 @@ bool App::bench_scenario_start() {
         std::printf("benchmark: scenario %s version %u (%s, %zu camera keys%s)%s\n", sc->name.c_str(), sc->version,
                     opt_.bench.make ? "make" : "run", sc->camera.size(), sc->camera_anchor == sim::bench::CameraAnchor::Start ? ", anchor start" : "",
                     scenario.have_orders ? ", replaying its orders" : "");
-    scenario.gpu_on = gpu_.timer.init(ctx_, gpu_.ring.frames_in_flight(), 64);
+    scenario.gpu_on = gpu_.timer.init(ctx_, gpu_.ring.frames_in_flight(), 512);
     scenario.slot_counted.assign(gpu_.ring.frames_in_flight(), 0);
     if (bench_live_battle()) {
         overlay_.set_log(true);

@@ -437,7 +437,7 @@ int run_gpu(const std::string& src_dir) {
             render::FrameFade fade;
             const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f}, blue[4] = {0.0f, 0.0f, 1.0f, 1.0f};
             auto faded = [&](const float (&c)[4], bool* fok) {
-                const render::FrameFade::Step s = fade.frame();
+                const render::FrameFade::Step s = fade.frame(1.0f / 15);  // t += 0.1
                 CHECK(frame(g, r, o, v, {}, ro, st, c, {}, 1.0f, nullptr, &s, fok));
                 if (s.capture && !*fok) fade.capture_failed();
                 return o.data() + (static_cast<size_t>(24) * 64 + 32) * 4;

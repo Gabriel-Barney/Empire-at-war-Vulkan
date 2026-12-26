@@ -543,6 +543,7 @@ private:
     bool retreat_side_unit(const Unit& u, int32_t side) const;
 public:  // #817 BattleAi host interface
     Unit* unit_by_id(objects::ObjectId id);
+    const Unit* unit_by_id(objects::ObjectId id) const;
 private:
 #include "alamo/sim/battle/movement.inl"
     BattleQueries queries_;
@@ -637,6 +638,8 @@ private:
 
     BattleTypeTables tables_state_;
     void tables_extend();  // tables_state_.data / tables_state_.descs := the build of tables_state_.types_used (only the appended types are built)
+    void collect_preload_types(size_t first_used, size_t first_proj, std::vector<uint32_t>& out,
+                               std::vector<uint32_t>* survivor_members = nullptr) const;
     // the battle's one EngagementQueries (tactical_battle_engagement.cpp): hostility, attack ranges, the movement's
     // fire test, the turret aim point, the movement lock, combat's scan-range query and the land shield-sides test, handed
     // to movement (MovementSystem::set_engagement) and combat (CombatSystem::set_engagement) at setup. `mode` = the battle's
@@ -705,6 +708,8 @@ private:
     using StructureTurret = BattleVisuals::StructureTurret;
     void structure_turret_service(const objects::ObjectStore& store);
     int8_t structure_turret_aim(objects::ObjectId id) const;  // -1: no record / no model / not aiming
+    float structure_turret_yaw(objects::ObjectId id) const;   // degrees; 0: no record / no model
+    const StructureTurret* structure_turret(objects::ObjectId id) const;  // null: no record / no model
     void structure_turret_hash(StateHasher& h) const;
     void snapshot_unit_motion(const objects::ObjectStore& store);
     DeathMotion death_motion(const Unit& u) const;

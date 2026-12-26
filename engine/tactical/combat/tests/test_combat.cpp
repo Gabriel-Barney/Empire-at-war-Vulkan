@@ -52,6 +52,7 @@ int main(int argc, char** argv) {
     test_land_obstacle_and_weapon_index();
     test_s78n_min_range_slot46();  // s78n t02
     test_s78n_can_hit();  // s78n t20 stage A
+    test_min_range_hardpoint_of_team_member();
     test_fog_filter();
     test_attack_move_object();
     test_hardpoint_fire_routing();
@@ -110,6 +111,7 @@ int main(int argc, char** argv) {
     test_space_auto_rotate();        // #1248
     test_space_broadside_offset();   // #1205
     test_hardpoint_aim_target_bones();  // S8 t27
+    test_cone_turns_with_unit_turret();  // #1871, #2016
     test_scan_range_query();
     test_current_target_kept();  // #1823
     test_shared_team_target();

@@ -241,9 +241,10 @@ Retail TR and FotR dim the logo with the battle. Keeping it visible makes the me
 Gabriel, 2026-10-27 (later rows dated). Port features beyond the original, binding for the cameras, bindings, HUDs and
 the game host; marked `[port: Gabriel]` in code.
 
-- **Pause:** a pause button on the galactic and the tactical level, plus a rebindable pause hotkey. Pausing stops sim
-  ticks and goes through the command stream (port event 63, subtype `kPortPauseSubtype` "PA"), so replays stay valid: a
-  pause changes when ticks run, never what they compute.
+- **Pause:** a pause button on the galactic and the tactical level, plus a rebindable pause hotkey. A pause goes through
+  the command stream (port event 63, subtype `kPortPauseSubtype` "PA"), so replays stay valid. In a battle it stops the sim
+  ticks: it changes when they run, never what they compute. On the campaign map it stops the galaxy, as in retail, and the
+  ticks go on, so orders, story events and scripts still run (2026-12-26, #2149; `docs/re/GALACTIC_PAUSE.md`).
 - **Camera FOV:** adjustable field of view for the galactic and the tactical camera, separate settings. Presentation
   only, never read by the sim. A chosen tactical FOV also holds in the overview levels, and keyboard and edge
   panning scales with it, so the view moves across the screen as fast as with the data's FOV (2026-12-25, #1816, #1817).
@@ -645,7 +646,8 @@ switched in its own commit only after the parity harness shows the new path insi
 Outcome of #1999 (2026-12-25), pending Gabriel's review.
 
 Measured on a 200 v 200 Thrawn's Revenge fleet battle and two land battles with forces x4 (Ryzen 7 7800X3D, RX 9070 XT;
-tables on #1999). Only data-oriented storage for the hot passes of the tick gets a ticket (#2119). Not built for now:
+tables on #1999). Only data-oriented storage for the hot passes of the tick gets a ticket (#2119, done; see "What a layout
+change is worth in the package"). Not built for now:
 
 - **Dynamic resolution**: the GPU frame is 5.5 ms median and 8.4 ms p95 at 3840x2130 in the heaviest scene.
 - **GPU-driven rendering**: cull, sort, fill and recording take 2.4 ms in the fleet battle and 1.2 ms or less on land.
@@ -1391,6 +1393,26 @@ Revenge fleet battle and two land battles (Ryzen 7 7800X3D, RX 9070 XT). The tab
   steps take 6 ms together, none above 1 ms, and the largest also run wide inside.
 - **The autosave at battle start and movie decoding stay on the main thread.** The save takes 13 ms in Forces of Corruption
   and 25 ms in Thrawn's Revenge, once, before the load screen. A movie frame takes 1.7 ms, 2.3 ms at worst.
+
+## What a layout change is worth in the package
+
+Outcome of #2119 and #2141, taken in an unattended run (2026-12-26), pending Gabriel's review. Same battle and machine as
+above; tables on the issues. Results are bit-identical.
+
+- **Time a layout change in the package configuration.** Its whole-program and profile-guided optimisation already drops the
+  fields a caller does not read. A locomotor column and a compact animation record saved 34 % and 41 % of `tac.pre_move` and
+  `tac.anim` in the development build, and nothing in the package. The record was dropped; the column stays, because
+  the removal of a dead unit reads it.
+- **No further zone is converted.** The first zone missed #2119's bar of 10 % in the package. The AI's perception fill, which
+  rebuilt three maps every tick, does save 30 % (1.28 to 0.89 ms). `cmb.d_serial` and `cmb.d_units` are gameplay steps in a
+  fixed order, not a scan of a few fields.
+- **No tick is over 33.3 ms.** In four package runs of 900 ticks the worst is 29.9 to 31.4 ms, before 39.4 to 41.6 ms in the
+  runs without outside disturbance. What fell: several deaths in one tick (12.3 to 3.8 ms), the AI's target search (11.7 to
+  7.5 ms) and the first force-disable pass (2.8 ms to nothing). Movement units now stay in place when others are removed,
+  which costs the animation pass 0.04 ms.
+- **The group order at tick 902 stays at 6.6 ms.** Three other ways to search for its free spots were tried. Two were slower
+  and the third saved 1 ms for about 100 lines.
+- **Both AI players still expire their readings on the same tick.** Staggering them would change AI decisions.
 
 ## Optional Vulkan extensions fall back
 
