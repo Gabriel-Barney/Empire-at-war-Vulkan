@@ -320,6 +320,16 @@ bool TacticalCameraController::anchor_move_clipped(float dx, float dy, float asp
     return std::fabs((look_.x - before.x) - dx) > 0.5f || std::fabs((look_.y - before.y) - dy) > 0.5f;
 }
 
+float TacticalCameraController::clear_distance_360(Vec3 look, Vec3 arm, float distance, bool& needs_lift) const {
+    if (!over_hills_360()) {
+        const float d_min = std::max({c_.near_clip * 2.0f, c_.min_height_above_terrain + 1.0f, std::min(c_.distance_min * 0.25f, 30.0f)});
+        return spring_arm_clear_dist(height_, look, arm, distance, d_min, c_.min_height_above_terrain, needs_lift);
+    }
+    const Vec3 eye = look + arm * distance;
+    needs_lift = eye.z < height_(eye.x, eye.y) + c_.min_height_above_terrain;
+    return distance;
+}
+
 void TacticalCameraController::step_360(float dt) {
     time_ += static_cast<double>(dt);
     const float dist_st = c_.distance_smooth_time > 0.0f ? c_.distance_smooth_time : 0.12f;
@@ -328,7 +338,8 @@ void TacticalCameraController::step_360(float dt) {
     fov_.target = fov_360(dist_.value);
     const float fov_st = c_.fov_smooth_time > 0.0f ? c_.fov_smooth_time : 0.08f;
     smooth_cd(fov_.value, fov_.vel, fov_.target, fov_st, dt);
-    update_overview_hysteresis();
+    if (overview_jump_ && std::fabs(dist_.value - dist_.target) < 1.0f) overview_jump_ = false;
+    if (!overview_jump_) update_overview_hysteresis();
 
     // Optional orbit smoothing
     if (q_smoothing_ && t_.orbit_pan_smooth_time > 0.0f && dt > 0.0f) {
@@ -385,15 +396,15 @@ void TacticalCameraController::step_360(float dt) {
 
     // Pointer-anchored wheel zoom-in correction
     if (zoom_anchor_active_ && !follow_active_ && !pivot_easing_) {
-        const float aspect = static_cast<float>(zoom_anchor_w_) / static_cast<float>(std::max(1u, zoom_anchor_h_));
+        const float aspect = static_cast<float>(zoom_anchor_.w) / static_cast<float>(std::max(1u, zoom_anchor_.h));
         for (int iter = 0; iter < 2; ++iter) {
             Vec3 cur_hit{};
-            if (!raycast_plane(aspect, zoom_anchor_w_, zoom_anchor_h_, zoom_anchor_px_x_, zoom_anchor_px_y_, zoom_anchor_world_.z, cur_hit)) {
+            if (!raycast_plane(aspect, zoom_anchor_.w, zoom_anchor_.h, zoom_anchor_.px_x, zoom_anchor_.px_y, zoom_anchor_.world.z, cur_hit)) {
                 zoom_anchor_active_ = false;
                 break;
             }
-            const float req_dx = zoom_anchor_world_.x - cur_hit.x;
-            const float req_dy = zoom_anchor_world_.y - cur_hit.y;
+            const float req_dx = zoom_anchor_.world.x - cur_hit.x;
+            const float req_dy = zoom_anchor_.world.y - cur_hit.y;
             if (std::hypot(req_dx, req_dy) < 1e-3f) break;
             if (anchor_move_clipped(req_dx, req_dy, aspect)) {
                 zoom_anchor_active_ = false;
@@ -403,10 +414,14 @@ void TacticalCameraController::step_360(float dt) {
         if (std::fabs(dist_.value - dist_.target) < 0.25f && std::fabs(dist_.vel) < 1.0f) zoom_anchor_active_ = false;
     }
 
-    // Land terrain following (pivot stays grounded)
-    if (height_ && c_.location_follows_terrain) {
-        height_s_.target = height_(look_.x, look_.y);
-        const float st = height_s_.target > height_s_.value ? c_.height_up_smooth_time : c_.height_down_smooth_time;
+    // Land terrain following (pivot stays grounded). An overview keeps the height it was entered with; a jump back to the
+    // normal view reaches the ground together with the distance.
+    if (height_ && c_.location_follows_terrain && ov_level_ == 0) {
+        const Vec3 at = margin_from_.value_or(look_);
+        height_s_.target = height_(at.x, at.y);
+        const float st = overview_jump_                          ? dist_st
+                         : height_s_.target > height_s_.value ? c_.height_up_smooth_time
+                                                              : c_.height_down_smooth_time;
         smooth_cd(height_s_.value, height_s_.vel, height_s_.target, st, dt);
         look_.z = height_s_.value;
     }
@@ -414,12 +429,11 @@ void TacticalCameraController::step_360(float dt) {
     // Land spring-arm smooth recovery when clearance returns
     if (land_ && height_) {
         const float d_req = dist_.value;
-        const float d_min = std::max({c_.near_clip * 2.0f, c_.min_height_above_terrain + 1.0f, std::min(c_.distance_min * 0.25f, 30.0f)});
         const Vec3 arm = q_forward(q_) * -1.0f;
         bool needs_lift = false;
         // [port: Gabriel] land keeps full yaw and roll; only the arm shortens to stay clear of the terrain
         // (docs/DECISIONS.md "Tactical camera v1 scope", its Land roll row).
-        const float target_arm = spring_arm_clear_dist(height_, look_, arm, d_req, d_min, c_.min_height_above_terrain, needs_lift);
+        const float target_arm = clear_distance_360(look_, arm, d_req, needs_lift);
         if (!spring_arm_active_) {
             spring_arm_dist_ = std::min(d_req, target_arm);
             if (target_arm < d_req - 0.5f) spring_arm_active_ = true;
@@ -616,11 +630,11 @@ void TacticalCameraController::update_360(const InputState& in, const Bindings& 
         Vec3 hit{};
         if (raycast_surface(aspect, wu, hu, f.mouse_x, f.mouse_y, hit)) {
             zoom_anchor_active_ = true;
-            zoom_anchor_world_ = hit;
-            zoom_anchor_px_x_ = f.mouse_x;
-            zoom_anchor_px_y_ = f.mouse_y;
-            zoom_anchor_w_ = wu;
-            zoom_anchor_h_ = hu;
+            zoom_anchor_.world = hit;
+            zoom_anchor_.px_x = f.mouse_x;
+            zoom_anchor_.px_y = f.mouse_y;
+            zoom_anchor_.w = wu;
+            zoom_anchor_.h = hu;
         } else {
             zoom_anchor_active_ = false;
         }
@@ -639,9 +653,6 @@ CameraParams TacticalCameraController::params_360(float aspect) const {
     bound_delta(look, aspect, dx, dy);
     look.x += dx;
     look.y += dy;
-    if (land_ && height_ && c_.location_follows_terrain && (dx != 0.0f || dy != 0.0f)) {
-        look.z = height_(look.x, look.y);
-    }
 
     Vec3 fwd = q_forward(q_);
     Vec3 up = q_up(q_);
@@ -651,12 +662,14 @@ CameraParams TacticalCameraController::params_360(float aspect) const {
     // Land spring-arm terrain clearance: keep pivot grounded, shorten arm to nearest clear point,
     // and if even minimum arm intersects terrain, lift arm direction toward +Z to a clear pose.
     if (land_ && height_) {
-        const float d_min = std::max({c_.near_clip * 2.0f, c_.min_height_above_terrain + 1.0f, std::min(c_.distance_min * 0.25f, 30.0f)});
         const float d_cap = spring_arm_active_ ? std::min(eff_dist, spring_arm_dist_) : eff_dist;
         const Vec3 arm = fwd * -1.0f;
         bool needs_lift = false;
-        eff_dist = spring_arm_clear_dist(height_, look, arm, d_cap, d_min, c_.min_height_above_terrain, needs_lift);
-        if (needs_lift) {
+        eff_dist = clear_distance_360(look, arm, d_cap, needs_lift);
+        if (needs_lift && over_hills_360()) {  // a hill higher than the eye: the whole view rises by what is missing
+            const Vec3 eye = look + arm * eff_dist;
+            look.z += height_(eye.x, eye.y) + c_.min_height_above_terrain - eye.z;
+        } else if (needs_lift) {
             // Even minimum arm intersects terrain (or shallow eye below clearance): lift displayed arm toward +Z keeping pivot grounded
             auto clear_at = [&](float alpha, Vec3& out_arm) {
                 Vec3 cand{arm.x * (1.0f - alpha), arm.y * (1.0f - alpha), arm.z * (1.0f - alpha) + alpha};
@@ -713,6 +726,7 @@ bool TacticalCameraController::pitch_yaw_at_defaults_360() const {
 void TacticalCameraController::set_overview_360(int32_t level) {
     if (level == ov_level_) return;
     ov_level_ = level;
+    overview_jump_ = true;
     ++ov_changes_;  // discrete Insert jump: keep FrameEffectAlpha cross-fade
     zoom_anchor_active_ = false;
     const float target_d = level == 0 ? clampf(c_.distance_default, strategic_distance_min(), strategic_distance_max())
@@ -722,7 +736,7 @@ void TacticalCameraController::set_overview_360(int32_t level) {
     const float p = level == 2 ? c_.overview_pitch2 : (level == 1 ? c_.overview_pitch : -1.0f);
     if (p >= 0.0f && !manual_pitch_) {
         start_orient_ease(q_from_ypr(yaw_deg(), clampf(p, -89.0f, 89.0f), 0.0f), 0.2f);
-    } else if (level == 0 && land_ && c_.use_splines && !manual_pitch_) {
+    } else if (level == 0 && !manual_pitch_) {
         start_orient_ease(q_from_ypr(yaw_deg(), auto_pitch_360(target_d), 0.0f), 0.2f);
     }
 }
@@ -785,10 +799,9 @@ void TacticalCameraController::rotate_360(float dyaw, float dpitch) {
         // 40-95 degrees (and the drag direction reversed) when the orbit came out on the other side. A pose that is
         // already buried may still pitch (out of it).
         if (land_ && height_) {
-            const float d_min = std::max({c_.near_clip * 2.0f, c_.min_height_above_terrain + 1.0f, std::min(c_.distance_min * 0.25f, 30.0f)});
             auto buried = [&](const CameraQuat& q) {
                 bool lift = false;
-                (void)spring_arm_clear_dist(height_, look_, q_forward(q_norm(q)) * -1.0f, dist_.value, d_min, c_.min_height_above_terrain, lift);
+                (void)clear_distance_360(look_, q_forward(q_norm(q)) * -1.0f, dist_.value, lift);
                 return lift;
             };
             if (buried(dst) && !buried(before)) dst = before;
@@ -808,6 +821,7 @@ void TacticalCameraController::roll_360(float droll) {
 }
 
 void TacticalCameraController::zoom_360(float notches) {
+    overview_jump_ = false;
     const float factor = std::pow(kZoomStepFactor, -notches);
     dist_.target = clampf(dist_.target * factor, strategic_distance_min(), strategic_distance_max());
     spl_.target = normal_fraction_from_distance(dist_.target);
