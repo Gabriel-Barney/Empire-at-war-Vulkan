@@ -1329,9 +1329,7 @@ void test_renderer_core_scene_generation() {
     }
 }
 
-}  // namespace
-
-// ------------------------------------------------------------------ Test 8: the galaxy outlives a battle (#2152)
+// ------------------------------------------------------------------ Test 9: the galaxy outlives a battle (#2152)
 void test_galactic_models_after_retirement([[maybe_unused]] const fs::path& base_dir) {
 #ifdef ALAMO_STREAM_TEST_HAVE_GALACTIC
     const FixturePaths fix = build_stream_fixture(base_dir, "galaxy_after_battle");
@@ -1368,6 +1366,8 @@ void test_galactic_models_after_retirement([[maybe_unused]] const fs::path& base
     std::printf("SKIP galaxy after a battle: alamo_render_galactic not configured\n");
 #endif
 }
+
+}  // namespace
 
 int main() {
     const fs::path base = fs::temp_directory_path() / "alamo_render_streamed_assets_tests";
