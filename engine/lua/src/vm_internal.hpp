@@ -414,8 +414,15 @@ void push_object(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h);
 void push_object_cache_table(lua_State* L, const LuaVm::Impl& vm);
 void push_object_in_cache(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h, int cache_idx);
 void push_member_view_in_cache(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h, uint32_t index, int cache_idx);
-// storyb t16 [port]: the store's objects a Lua search walks - all but the map decorations (objects::kFlagMapDecoration),
-// which retail keeps in the secondary store no search reads. In store order.
+// Whether a Lua search can see object `h`. Not the map decorations (objects::kFlagMapDecoration), which retail keeps in
+// the secondary store no search reads [port]. Not a planet's primary starbase on the galactic map: retail has no object
+// for it, 0x400b40 only writes its type, level and owner into the planet's data (+0x140, +0x148, +0x13c); the port keeps
+// one (GalacticSim::starbase_type) (#1819).
+inline bool script_visible(const objects::ObjectStore& st, objects::ObjectHandle h) {
+    if ((st.flags(h) & objects::kFlagMapDecoration) != 0) return false;
+    return st.mode() != objects::ModeKind::Galactic || !st.has_behavior(h, objects::beh::DummyStarBase);
+}
+// storyb t16 [port]: the store's objects a Lua search walks (script_visible), in store order.
 std::vector<objects::ObjectHandle> script_objects(const objects::ObjectStore& st);
 // L1/S4 wave 2b: the wrapper of object `h` of the parent mode's store (ObjectBridge::parent_store; nil without
 // one). Its methods run on that store (the dispatcher swaps LuaVm::Impl::host.store, kParentStoreTag).

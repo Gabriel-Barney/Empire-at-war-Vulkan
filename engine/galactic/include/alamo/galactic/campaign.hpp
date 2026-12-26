@@ -619,8 +619,9 @@ public:
     // unit's type and its Company_Units [port: a company is one galactic object]; R <= 0 -> the launch planet's influence
     // set only, else every planet within R (squared 3-D distance <=, planet row order).
     void launch_reveal(PlanetIndex planet, ObjectHandle unit);
-    // The route of a player's order from `source`: refused for a story-restricted or unreachable destination.
-    RejectReason order_path(int32_t player, PlanetIndex source, PlanetIndex destination, std::vector<PlanetIndex>& path);
+    // The route of a player's order from `source`: refused for a story-restricted or unreachable destination. `hidden`: every
+    // moving unit is (0x3a9760), which lets it pass enemies.
+    RejectReason order_path(int32_t player, PlanetIndex source, PlanetIndex destination, bool hidden, std::vector<PlanetIndex>& path);
     bool surface_defended(PlanetIndex planet, int32_t player) const;  // hostile ground forces: landing needs a battle
     bool invasion_disabled(PlanetIndex planet) const;                 // the story locks out invasion orders here
     void emit_units_landed(int32_t player, PlanetIndex planet, size_t count);  // the last `count` surface units

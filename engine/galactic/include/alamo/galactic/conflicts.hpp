@@ -82,7 +82,7 @@ AutoResolveInput::Cargo make_ar_cargo(const GalacticRules& galactic, const Confl
 
 // #558: the land planet combatant of `owner` (0x60b0d0 / 0x60d2a0 [H]): one piece per persisted tactical-built object type
 // in `built` (list order: that type's AI_Combat_Power and CategoryMask), no own or spawned piece; its shot is the first.
-// Ground structures are not land combatants (Add_Object 0x608080: no TRANSPORT); they fall with the planet.
+// Its ground structures fight as combatants of their own (Add_Object 0x608080, #2157); the ones left fall with the planet.
 ArCombatant make_ar_planet(const GalacticRules& galactic, const ConflictRules& rules, int32_t owner,
                            const std::vector<uint32_t>& built);
 

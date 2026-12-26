@@ -100,7 +100,8 @@ ObjectHandle spawn(Call& c, TypeIndex type, int32_t owner, Vec3 pos, ObjectHandl
 // GameObjectTypeWrapper; no type name), the location. Tactical: any position (LuaSpawnUnitCommandClass texts). Galactic
 // (the Galactic_Spawn_Unit texts): the location must be a live game object with PRODUCTION, i.e. a planet [port: or with
 // PLANET, which the port's GalacticSim gives every planet]; GalacticSim::spawn_unit (detail::galactic_spawn_unit) places
-// it, so Assemble_Fleet / Move_To / saves see it.
+// it, so Assemble_Fleet / Move_To / saves see it. A starbase is placed too, but as no object (detail::script_visible):
+// 0x6a2520 then warns and returns nothing.
 int g_spawn_unit(Call& c) {
     const bool galactic = store(c) && store(c)->mode() == objects::ModeKind::Galactic;
     const char* who = galactic ? "Galactic_Spawn_Unit" : "LuaSpawnUnitCommandClass";
@@ -122,8 +123,10 @@ int g_spawn_unit(Call& c) {
     } else if (position_arg(c, 2, pos, &loc) != PosArg::Ok) {
         return c.script_error_stop("LuaSpawnUnitCommandClass -- Invalid position parameter.");
     }
-    lua_newtable(c.L);
-    if (!store(c)) return 1;
+    if (!store(c)) {
+        lua_newtable(c.L);
+        return 1;
+    }
     // at a planet of the galactic sim the unit is placed by the sim (fleet / surface / planet, one company
     // object); anywhere else it is created directly with its company members.
     ObjectHandle h = loc ? detail::galactic_spawn_unit(c, static_cast<uint32_t>(t->value), p->id, loc) : ObjectHandle{};
@@ -132,6 +135,13 @@ int g_spawn_unit(Call& c) {
         const SpawnFacing how = store(c)->mode() != objects::ModeKind::Galactic ? SpawnFacing::Origin : SpawnFacing::Location;
         h = spawn(c, static_cast<TypeIndex>(t->value), p->id, pos, loc, true, how, {}, ScriptSpawn::PlacedUnit);
     }
+    if (galactic && h && !detail::script_visible(*store(c), h)) {
+        c.script_warning("Galactic_Spawn_Unit -- Create returned NULL for %s at planet: %s.",
+                         std::string(type_name(c, static_cast<TypeIndex>(t->value))).c_str(),
+                         std::string(object_type_name(c, loc)).c_str());
+        return push_nil(c);
+    }
+    lua_newtable(c.L);
     detail::push_object(c.L, *c.vm, h);
     lua_rawseti(c.L, -2, 1);
     return 1;

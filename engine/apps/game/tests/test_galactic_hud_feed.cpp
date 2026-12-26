@@ -1164,8 +1164,15 @@ int main() {
     CHECK(!frame.providers.fleet_destination({}, planets[2].planet));
     // Changing the lead of a mixed-stealth group preserves the same transit options.
     const uint32_t reversed[]{carrier, squadron};
-    const bool through_away = frame.providers.fleet_destination({}, planets[3].planet);
-    CHECK(frame.providers.fleet_destination(reversed, planets[3].planet) == through_away);
+    CHECK(!frame.providers.fleet_destination({}, planets[3].planet) && !frame.providers.fleet_destination(reversed, planets[3].planet));
+    // #2220: the targets, selected or dragged, are the planets the order accepts. Away's base bars the way to Beyond.
+    const uint32_t lead[]{carrier};
+    for (PlanetIndex to = 1; to < planets.size(); ++to) {
+        std::vector<PlanetIndex> path;
+        const bool accepted = sim.order_path(0, 0, to, false, path) == commands::RejectReason::None;
+        CHECK(accepted == (to == 1) && frame.providers.fleet_destination(lead, planets[to].planet) == accepted);
+        CHECK(game::fleet_drag_route(sim, 0, carrier, to) == path);
+    }
     gates = {};
     gates.fleet_combine = false;
     sim.set_story_gates(gates);
