@@ -646,7 +646,7 @@ int main(int argc, char** argv) {
         CHECK(f8.find("game") && f9.find("game") && f8.find("game")->data == f9.find("game")->data);
         CHECK(r7.take_loaded_overlay() == std::optional<std::vector<uint8_t>>(overlay) && !r7.take_loaded_overlay());
         CHECK(r7.take_loaded_presentation() == std::optional<std::vector<uint8_t>>(std::vector<uint8_t>{8, 9}));
-        for (const uint8_t old_version : {uint8_t{1}, uint8_t{2}, uint8_t{3}, uint8_t{4}}) {
+        for (const uint8_t old_version : {uint8_t{1}, uint8_t{2}, uint8_t{3}, uint8_t{4}, uint8_t{5}}) {
             SaveFile old;  // the same save with the game chunk stamped with a version read before #962
             old.tick = f2.tick;
             old.description = f2.description;

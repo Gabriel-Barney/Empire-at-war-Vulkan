@@ -434,9 +434,8 @@ commands::SubmitResult App::submit(commands::EventData ev, bool voice) {
 void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const uint8_t> voice) {
     for (size_t ci = 0; ci < cmds.size(); ++ci) {
         commands::EventData& e = cmds[ci];
-        bool p = false;
-        if (ui::read_pause_event(e, p)) {
-            if (p != pause_requested_now()) toggle_pause();  // #2034: dedicated play too
+        if (const auto p = ui::read_pause_event(e)) {
+            if (p->pause != pause_requested_now()) toggle_pause();  // #2034: dedicated play too
             continue;
         }
         // GRC 1.1: no fleet orders to a planet whose raw revealed byte is clear (the human hop gate would refuse them):

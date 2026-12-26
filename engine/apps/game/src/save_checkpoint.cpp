@@ -10,7 +10,7 @@ namespace alamo::game {
 bool patch_game_chunk_presentation(SaveFile& sf, const GamePresentationSaveData& pres, std::string* err) {
     const std::vector<uint8_t>* p = pres.has_presentation ? &pres.presentation : nullptr;
     const std::vector<uint8_t>* o = pres.has_overlay ? &pres.overlay : nullptr;
-    return patch_game_chunk_v5_presentation(sf, p, pres.build_tab_space, o, err);
+    return patch_game_chunk_presentation(sf, p, pres.build_tab_space, o, err);
 }
 
 SaveCheckpointResult capture_save_checkpoint(GameSession& session, const SaveCheckpointRequest& req) {
