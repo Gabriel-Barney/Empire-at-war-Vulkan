@@ -945,6 +945,9 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
         // #2044: each battle's own summary facts (the second battle's too), as the inline battle-end screen reads them
         CHECK(land_end->facts.valid && land_end->facts.frames > 0 && land_end->facts.winner >= 0);
         CHECK(!land_end->facts.losses.empty() && !land_end->facts.music_faction.empty());
+        // #1818: the company, not its trooper
+        const auto squad = static_cast<uint32_t>(f.data.types.resolve_name("GC_Target_Squad"));
+        CHECK(std::all_of(land_end->facts.losses.begin(), land_end->facts.losses.end(), [&](const auto& l) { return l.type == squad; }));
     }
     CHECK(!host.in_battle());
     CHECK(host.owner()->owner_thread_id() == owner_tid);

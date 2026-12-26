@@ -292,8 +292,9 @@ AdmissionAck CommandAdmissionQueue::enqueue(AdmissionRequest req) {
         return ack;
     }
 
-    // Prevent newer player orders from overtaking pending gameplay feedback under saturation or unread replies.
-    if (!req.is_control && !req.is_gameplay_feedback && has_pending_gameplay_feedback_locked()) {
+    // Feedback in this queue is always scheduled before a newer order, so the order waits behind it (#2155). Feedback that
+    // was published but not acknowledged is not in the queue yet: a newer order would overtake it.
+    if (!req.is_control && !req.is_gameplay_feedback && published_feedback_cursor_ > acknowledged_feedback_cursor_) {
         ack.stage = AckStage::Refused;
         ack.refusal = AdmissionRefusal::FeedbackPending;
         ++stats_.refused_feedback_pending;

@@ -510,8 +510,7 @@ void test_admission_bounded_requests_bytes_and_reply_retention(const Fixture& f)
 
 // #2035: the dedicated frame order. Frame N's story_ui_step enqueues gameplay feedback (a STORY_GENERIC click, a
 // SelectPlanet) and the owner answers it before frame N+1. Frame N+1 takes those replies (App::frame reconciles right
-// before input) and only then submits the player's order, which is admitted; submitted first, it would be refused
-// with FeedbackPending.
+// before input) and then submits the player's order.
 void test_admission_feedback_reconciled_before_next_frame_input(const Fixture& f) {
     jobs::JobSystem js(jobs::JobSystemConfig{1});
     game::GameSession sess(f.data, js, f.spec);
@@ -525,12 +524,7 @@ void test_admission_feedback_reconciled_before_next_frame_input(const Fixture& f
         // frame N: story_ui_step's feedback; the owner thread drains it between frames
         CHECK(q.enqueue_gameplay_feedback(gen, mode, commands::ev::select({101})).accepted());
         (void)q.drain_on_owner(sess, gen, mode);
-        // frame N+1, the old order: input before reconciling -> refused
-        if (frame == 0) {
-            const auto early = q.enqueue_command(gen, mode, commands::ev::stop());
-            CHECK(early.refused() && early.refusal == game::AdmissionRefusal::FeedbackPending);
-        }
-        // frame N+1, the fixed order: reconcile, then input -> admitted, after the feedback
+        // frame N+1: reconcile, then input
         replies.clear();
         q.take_replies(replies);
         CHECK(replies.size() == 1 && replies[0].is_gameplay_feedback);
@@ -541,11 +535,11 @@ void test_admission_feedback_reconciled_before_next_frame_input(const Fixture& f
         q.take_replies(replies);
         CHECK(replies.size() == 1 && replies[0].id == order.id && replies[0].scheduled());
     }
-    CHECK(q.stats().refused_feedback_pending == 1);
+    CHECK(q.stats().refused_feedback_pending == 0);
 }
 
-// #1922: Prevent newer player orders from overtaking pending gameplay feedback (both in-queue feedback items and
-// cursor-based gameplay feedback barriers) and prove out-of-band cancellation is independent of full queues.
+// #1922: newer player orders never overtake pending gameplay feedback (queued feedback goes first, a published feedback
+// cursor refuses them) and out-of-band cancellation is independent of full queues.
 void test_admission_gameplay_feedback_no_overtaking_and_cancel(const Fixture& f) {
     jobs::JobSystem js(jobs::JobSystemConfig{1});
     game::GameSession sess(f.data, js, f.spec);
@@ -559,42 +553,36 @@ void test_admission_gameplay_feedback_no_overtaking_and_cancel(const Fixture& f)
     game::CommandAdmissionQueue q(/*inbox_capacity=*/4, /*reply_capacity=*/4, /*inbox_byte_capacity=*/512,
                                   /*reply_byte_capacity=*/256);
 
-    // (a) Pending gameplay feedback in inbox prevents newer player orders from overtaking it.
+    // (a) Newer player orders are admitted and scheduled behind gameplay feedback in the inbox (#2155).
     const auto fb = q.enqueue_gameplay_feedback(gen, mode, commands::ev::select({101}));
     CHECK(fb.accepted() && fb.is_gameplay_feedback);
     CHECK(q.has_pending_gameplay_feedback() && q.pending_gameplay_feedback_count() == 1);
 
-    const auto newer_blocked_1 = q.enqueue_command(gen, mode, commands::ev::stop());
-    CHECK(newer_blocked_1.refused() && newer_blocked_1.refusal == game::AdmissionRefusal::FeedbackPending);
-    CHECK(q.stats().refused_feedback_pending == 1);
-
-    // Ordered control still passes through the control path while gameplay feedback is pending.
+    const auto newer = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(newer.accepted());
     const auto ctrl_ok = q.enqueue_control(gen, mode, {game::ControlOpKind::SetFastForward, true, game::SimHold::None});
     CHECK(ctrl_ok.accepted());
 
-    // Drain on owner: feedback moves into unread replies_ -> newer player orders STILL cannot overtake it!
     const auto d1 = q.drain_on_owner(sess, gen, mode);
-    CHECK(d1.total_drained == 2 && d1.commands_scheduled == 1 && d1.controls_serviced == 1);
+    CHECK(d1.total_drained == 3 && d1.commands_scheduled == 2 && d1.controls_serviced == 1);
     CHECK(q.has_pending_gameplay_feedback() && q.pending_gameplay_feedback_count() == 1);
 
-    const auto newer_blocked_2 = q.enqueue_command(gen, mode, commands::ev::stop());
-    CHECK(newer_blocked_2.refused() && newer_blocked_2.refusal == game::AdmissionRefusal::FeedbackPending);
-    CHECK(q.stats().refused_feedback_pending == 2);
+    // The feedback is scheduled but its reply is unread: still nothing a newer order could overtake.
+    const auto newest = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(newest.accepted());
 
-    // Once consumer takes replies and observes the gameplay feedback, newer orders are admitted again.
     std::vector<game::AdmissionAck> replies;
     q.take_replies(replies);
-    CHECK(replies.size() == 2);
+    CHECK(replies.size() == 3);
     CHECK(replies[0].id == fb.id && replies[0].is_gameplay_feedback && replies[0].scheduled());
-    CHECK(replies[1].id == ctrl_ok.id && replies[1].is_control && replies[1].scheduled());
+    CHECK(replies[1].id == newer.id && replies[1].scheduled() && replies[1].sequence > replies[0].sequence);
+    CHECK(replies[2].id == ctrl_ok.id && replies[2].is_control && replies[2].scheduled());
     CHECK(!q.has_pending_gameplay_feedback() && q.pending_gameplay_feedback_count() == 0);
 
-    const auto newer_ok = q.enqueue_command(gen, mode, commands::ev::stop());
-    CHECK(newer_ok.accepted());
     (void)q.drain_on_owner(sess, gen, mode);
     replies.clear();
     q.take_replies(replies);
-    CHECK(replies.size() == 1 && replies[0].id == newer_ok.id && replies[0].scheduled());
+    CHECK(replies.size() == 1 && replies[0].id == newest.id && replies[0].scheduled());
 
     // (b) Explicit cursor-based gameplay feedback barrier (synced with published/acknowledged event cursors).
     q.note_published_feedback_cursor(5);

@@ -307,6 +307,45 @@ void test_auto_resolve_rules() {
             CHECK(w.survives[2] == 1);  // weakest (800)
         }
     }
+    {  // #2151: a carried company counts and fires in space; one whose transport stands in (no pieces) does neither
+        AutoResolveInput in;
+        in.space = true;
+        in.attacker = 1;
+        in.combatants = {unit(0, 500.0f, kCatCapital), unit(1, 500.0f, kCatCapital)};
+        in.cargo = {{1, false, unit(1, 100.0f, kCatInfantry, "Inf"), true}, {1, false}};
+        SimRng rng(17u);
+        const AutoResolveResult r = auto_resolve(in, ct, k, rng);
+        CHECK(r.vec[1][1] == 600.0 && r.vec[1][4] == 100.0 && r.vec[0][1] == 500.0);
+        // The ships destroy each other. The company finds no infantry or structure to fire at: retail takes that shot from
+        // the land total, so the space total stays. The company itself is left, in its row and in the total.
+        CHECK(r.rem[0][1] == 0.0 && r.rem[1][1] == 100.0 && r.rem[1][4] == 100.0);
+        CHECK(r.strength[1] == 200.0 && r.strength[0] == 0.0 && r.winner == 1);
+        CHECK(r.cargo_survives[0] == 1 && r.cargo_survives[1] == 1);
+        // A hero in a fighter of his own (Unique_Space_Unit) is no ground company: his lost shot costs the space total.
+        in.cargo[0].ground_shot = false;
+        const AutoResolveResult hero = auto_resolve(in, ct, k, rng);
+        CHECK(hero.rem[0][1] == -100.0);
+        in.cargo[0].ground_shot = true;
+        // The company fires at a target it has a contrast against.
+        in.combatants = {unit(0, 500.0f, kCatStructure, "Wall"), unit(1, 500.0f, kCatCapital)};
+        const AutoResolveResult s = auto_resolve(in, ct, k, rng);
+        CHECK(s.rem[0][5] == 400.0);
+        // A winner that can afford no ship keeps its weakest, unless a transport is left to it (0x60a140). A battle
+        // resolved from inside has no transports.
+        for (const bool carries : {true, false})
+            for (const bool from_tactical : {true, false}) {
+                AutoResolveInput hard;
+                hard.space = true;
+                hard.from_tactical = from_tactical;
+                hard.attacker = 1;
+                hard.combatants = {unit(0, 100.0f, kCatCapital), unit(1, 500.0f, kCatCapital)};
+                if (carries) hard.cargo = {{1, false}};
+                AutoResolveConstants strict = k;
+                strict.attrition_allowance = 10.0f;
+                const AutoResolveResult h = auto_resolve(hard, ct, strict, rng);
+                CHECK(h.winner == 1 && h.survives[1] == (carries && !from_tactical ? 0 : 1));
+            }
+    }
     {  // transports (space, loser cargo) and starbase downgrade
         AutoResolveInput in;
         in.space = true;
@@ -1666,6 +1705,127 @@ void test_orbital_auto_resolve() {
     run(kDummyOrbitalStructure, 0.0f, pUnder, 0);
 }
 
+// #2151 (0x60c710): the company a transport carries can decide a space battle. It counts for nothing when its transport has
+// the higher power, and with the power of its first Unique_Space_Unit when a member has one.
+void test_passengers_auto_resolve() {
+    enum class Case { Company, StrongTransport, UniqueUnit };
+    for (const auto kind : {Case::Company, Case::StrongTransport, Case::UniqueUnit}) {
+        // Two corvettes (800) lose to the frigate (1000) by 0 to 400 without help.
+        World w({{pEmpire, rB, tFrigate}, {pUnder, rC, tCorvette}, {pUnder, rC, tCorvette}, {pUnder, rC, tInfantry}}, false);
+        w.rules.types[tInfantry].ai_combat_power = 700.0f;
+        w.rules.types[tInfantry].company_transport = tUpgrade;
+        w.rules.types[tUpgrade].ai_combat_power = kind == Case::StrongTransport ? 800.0f : 250.0f;
+        if (kind == Case::UniqueUnit) {
+            w.crules.types[tInfantry].members = {{tBarracks, 1}};  // 200, not enough on its own
+            w.crules.types[tBarracks].unique_space_unit = tCorvette;
+        }
+        CHECK(w.sim.launch_units(pUnder, rC, w.sim.planets()[rC].surface) == commands::RejectReason::None);
+        for (const uint32_t f : w.sim.fleets_at(rC, pUnder))
+            CHECK(w.sim.move_fleet(pUnder, f, rB) == commands::RejectReason::None);
+        for (int n = 0; n < 2000 && w.cm->log().empty(); ++n) w.sim.update();
+        const auto& log = w.cm->log();
+        CHECK(log.size() == 1 && log.front().winner == (kind == Case::StrongTransport ? pEmpire : pUnder));
+        // Conflict save v8: the stand-ins of the last auto-resolve come back as they were written.
+        ByteWriter galaxy, conflicts, again;
+        w.sim.write(galaxy);
+        w.cm->write(conflicts);
+        World w2({{pEmpire, rB, tFrigate}, {pUnder, rC, tCorvette}, {pUnder, rC, tCorvette}, {pUnder, rC, tInfantry}}, false);
+        w2.store = w.store;  // ObjectStore::read stand-in (test_save.cpp)
+        w2.ids.set_next(w.ids.next());
+        ByteReader galaxy_in(galaxy.bytes()), conflicts_in(conflicts.bytes());
+        CHECK(w2.sim.read(galaxy_in) && w2.cm->read(conflicts_in));
+        w2.cm->write(again);
+        CHECK(again.bytes() == conflicts.bytes());
+    }
+}
+
+// #2151: resolved from the map, the shipyard and the second station add no strength and take no roll (0x2ad100 lists the
+// orbiting fleets, 0x608080 makes a planet its primary base only). A lost base takes both with it and all three count as
+// losses (retail at Bakura: Golan-II, Golan-I, Heavy Frigate Shipyard). A base that holds keeps them.
+void test_orbital_map_auto_resolve() {
+    for (const bool strong_attack : {true, false}) {
+        std::vector<StartingForce> forces{{pEmpire, rB, tSB1}, {pEmpire, rB, tBarracks}, {pEmpire, rB, tBarracks},
+                                          {pUnder, rC, tCorvette}};
+        if (strong_attack) forces.insert(forces.end(), 2, {pUnder, rC, tFrigate});
+        else forces.insert(forces.end(), 4, {pEmpire, rB, tFrigate});
+        World w(std::move(forces), false);
+        auto& structure = w.rules.types[tBarracks];
+        structure.dummy = kDummyOrbitalStructure;
+        structure.ai_combat_power = 5000.0f;
+        int rolls = 0;
+        w.cm->on_survival_roll = [&](int32_t, uint32_t type, bool) { rolls += type == tBarracks; };
+        w.arrive_at_b();
+        const auto& log = w.cm->log();
+        CHECK(log.size() == 1 && log.front().winner == (strong_attack ? pUnder : pEmpire));
+        CHECK(rolls == 0);
+        const auto& planet = w.sim.planets()[rB];
+        CHECK(planet.structures.size() == (strong_attack ? 0u : 2u));
+        CHECK(w.store.alive(planet.starbase) == !strong_attack);
+        if (strong_attack) CHECK(!log.empty() && log.front().defender_losses == 3);
+    }
+}
+
+// #2156 (0x60a140): the results screen's losses. A beaten side's base and stations are listed by type; a winner's base that
+// falls is no loss (0x3fe750 removes it without a loss record). A battle between computer players lists nothing.
+void test_auto_resolve_loss_list() {
+    using Losses = std::vector<std::pair<int32_t, uint32_t>>;
+    for (const bool human : {true, false}) {
+        World w({{pEmpire, rB, tSB1}, {pEmpire, rB, tBarracks}, {pUnder, rC, tFrigate}, {pUnder, rC, tFrigate}}, human);
+        w.cm->config().human_choice = BattleChoice::AutoResolve;
+        w.rules.types[tBarracks].dummy = kDummyOrbitalStructure;
+        w.crules.auto_resolve.winner_attrition = 0.0f;  // the attacker keeps its ships
+        w.arrive_at_b();
+        const auto& log = w.cm->log();
+        CHECK(log.size() == 1 && log.front().defender_losses == 2 && log.front().attacker_losses == 0);
+        CHECK(!log.empty() && log.front().losses == (human ? Losses{{pEmpire, tSB1}, {pEmpire, tBarracks}} : Losses{}));
+    }
+    {  // A base that holds is not listed.
+        World w({{pEmpire, rB, tSB1}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tFrigate}, {pUnder, rC, tCorvette}}, true);
+        w.cm->config().human_choice = BattleChoice::AutoResolve;
+        w.arrive_at_b();
+        const auto& log = w.cm->log();
+        CHECK(w.store.alive(w.sim.planets()[rB].starbase));
+        CHECK(log.size() == 1 && log.front().losses == Losses(1, {pUnder, tCorvette}));
+    }
+    {  // A company lost with its transport is listed once, as the company.
+        World w({{pEmpire, rB, tFrigate}, {pEmpire, rB, tFrigate}, {pUnder, rC, tCorvette}, {pUnder, rC, tInfantry}}, true);
+        w.cm->config().human_choice = BattleChoice::AutoResolve;
+        w.rules.types[tInfantry].company_transport = tUpgrade;
+        CHECK(w.sim.launch_units(pUnder, rC, w.sim.planets()[rC].surface) == commands::RejectReason::None);
+        for (const uint32_t f : w.sim.fleets_at(rC, pUnder)) CHECK(w.sim.move_fleet(pUnder, f, rB) == commands::RejectReason::None);
+        for (int n = 0; n < 4000 && w.cm->log().empty(); ++n) w.sim.update();
+        CHECK(w.cm->log().size() == 1 && w.cm->log().front().winner == pEmpire);
+        if (w.cm->log().empty()) return;
+        Losses under;
+        for (const auto& loss : w.cm->log().front().losses)
+            if (loss.first == pUnder) under.push_back(loss);
+        std::ranges::sort(under);
+        CHECK(under == (tCorvette < tInfantry ? Losses{{pUnder, tCorvette}, {pUnder, tInfantry}} : Losses{{pUnder, tInfantry}, {pUnder, tCorvette}}));
+    }
+    {  // The ground buildings that fall with an invaded planet are listed.
+        World w({{pEmpire, rB, tBarracks}, {pEmpire, rB, tBarracks}, {pUnder, rB, tInfantry}}, true);
+        w.cm->config().human_choice = BattleChoice::AutoResolve;
+        std::vector<ObjectHandle> mine;
+        for (const ObjectHandle h : w.sim.planets()[rB].surface)
+            if (w.store.owner(h) == pUnder) mine.push_back(h);
+        CHECK(w.sim.launch_units(pUnder, rB, mine) == commands::RejectReason::None);
+        CHECK(w.sim.invade(pUnder, rB, mine) == commands::RejectReason::None);
+        for (int n = 0; n < 4000 && w.cm->log().empty(); ++n) w.sim.update();
+        CHECK(w.cm->log().size() == 1 && w.cm->log().front().kind == ConflictKind::Land && w.cm->log().front().winner == pUnder);
+        CHECK(!w.cm->log().empty() && w.cm->log().front().losses == Losses(2, {pEmpire, tBarracks}));
+    }
+    // The defender wins and keeps only its weakest unit, a frigate.
+    World w({{pEmpire, rB, tSB1}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tFrigate}, {pUnder, rC, tFrigate}}, true);
+    w.cm->config().human_choice = BattleChoice::AutoResolve;
+    w.crules.auto_resolve.attrition_allowance = 10.0f;
+    w.rules.types[tSB1].ai_combat_power = 1500.0f;
+    w.arrive_at_b();
+    const auto& log = w.cm->log();
+    CHECK(log.size() == 1 && log.front().winner == pEmpire);
+    CHECK(!w.store.alive(w.sim.planets()[rB].starbase));
+    CHECK(!log.empty() && log.front().defender_losses == 1 && (log.front().losses == Losses{{pEmpire, tFrigate}, {pUnder, tFrigate}}));
+}
+
 // P4 sim: a running tactical battle resolved by auto-resolve (BT §4.5): deaths so far removed, forced, from tactical.
 void test_p4_resolve_battle() {
     World w({{pEmpire, rA, tFrigate}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tCorvette}, {pUnder, rC, tFrigate}}, true);
@@ -1716,6 +1876,17 @@ void test_p4_resolve_battle() {
     v.sim.set_emit_events(true);
     v.crules.auto_resolve.tactical_multiplier = 0.0f;
     CHECK(v.cm->resolve_battle(so_far2) == winner && v.digest() == w.digest());
+
+    // Inside a battle the base is a unit on the map, not the planet: it is a loss for the winner too (0x60a140; #2156).
+    World b({{pEmpire, rB, tSB1}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tFrigate}, {pUnder, rC, tFrigate}}, true);
+    b.cm->config().human_choice = BattleChoice::Fight;
+    b.cm->start_battle = [](const BattleRequest&) { return true; };
+    b.rules.types[tSB1].ai_combat_power = 1500.0f;
+    b.crules.auto_resolve.tactical_multiplier = 0.0f;  // the winner keeps its weakest unit, a frigate
+    b.arrive_at_b();
+    reported.clear();
+    CHECK(b.cm->resolve_battle(none, [&](int32_t owner, uint32_t type) { reported.emplace_back(owner, type); }) == pEmpire);
+    CHECK(std::count(reported.begin(), reported.end(), std::pair{pEmpire, static_cast<uint32_t>(tSB1)}) == 1);
 }
 
 void test_land_invasion() {
@@ -2575,6 +2746,9 @@ int main() {
     test_structure_handoff();
     test_orbital_structure_is_no_ground_base();
     test_orbital_auto_resolve();
+    test_orbital_map_auto_resolve();
+    test_auto_resolve_loss_list();
+    test_passengers_auto_resolve();
     test_p4_resolve_battle();  // P4 sim
     std::printf("oi transitions\n");
     test_oi_transitions();  // OI galactic

@@ -45,7 +45,6 @@ BattleTransition::Choice BattleTransition::answer(bool automatic) {
 
 void BattleTransition::auto_started(PlanetIndex planet) {
     auto_planet_ = planet;
-    auto_units.clear();
 }
 
 bool BattleTransition::auto_result(PlanetIndex planet, bool involved) {

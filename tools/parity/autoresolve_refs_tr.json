@@ -1,0 +1,280 @@
+{
+ "about": "Retail auto-resolves of Thrawn's Revenge (#2151): the same saved New Republic fleet sent from Endor to Bakura twice. Both forces are read from the icons and names on retail's screens, not from its memory: the Marauder and the Fleet Troopers by icon only, the MC40a by name on the first result. The planet's secondary Golan and shipyard are on both result screens; they do not fight and are not listed here. Bakura belongs to Warlords in this campaign (KnownLarge_Era_1_Rebel); the faction is not Is_Playable, so its beaten fleet does not retreat.",
+ "mod": {
+  "env": "ALAMO_TR_DATA",
+  "workshop": "1125571106"
+ },
+ "battles": [
+  {
+   "id": "bakura_first",
+   "planet": "BAKURA",
+   "kind": "space",
+   "attacker": "New_Republic",
+   "defender": "Warlords",
+   "human_choice": "auto_resolve",
+   "result_screen": "20261225-231957-609_ar-0",
+   "grade": {
+    "players": {
+     "New_Republic": 0,
+     "Warlords": 1
+    },
+    "sides": [
+     [
+      "New_Republic",
+      0,
+      1
+     ],
+     [
+      "Warlords",
+      1,
+      0
+     ]
+    ],
+    "combatants": [
+     [
+      "Warlords",
+      "Carrack_Cruiser",
+      5
+     ],
+     [
+      "Warlords",
+      "Imperial_DP20",
+      18
+     ],
+     [
+      "Warlords",
+      "IPV1",
+      14
+     ],
+     [
+      "Warlords",
+      "Thanas_Dominant",
+      1
+     ],
+     [
+      "New_Republic",
+      "DP20",
+      4
+     ],
+     [
+      "New_Republic",
+      "CR90",
+      4
+     ],
+     [
+      "New_Republic",
+      "Marauder_Cruiser",
+      1
+     ],
+     [
+      "New_Republic",
+      "Nebulon_B_Tender",
+      1
+     ],
+     [
+      "New_Republic",
+      "Nebulon_B_Frigate",
+      3
+     ],
+     [
+      "New_Republic",
+      "Alliance_Assault_Frigate",
+      2
+     ],
+     [
+      "New_Republic",
+      "MC40a",
+      1
+     ],
+     [
+      "New_Republic",
+      "MC80_Liberty",
+      2
+     ],
+     [
+      "New_Republic",
+      "Ackbar_Home_One",
+      1
+     ]
+    ],
+    "cargo": [
+     [
+      "New_Republic",
+      "Lando_Calrissian_Team",
+      1
+     ],
+     [
+      "New_Republic",
+      "New_Republic_Fleet_Trooper_Company",
+      1
+     ],
+     [
+      "New_Republic",
+      "New_Republic_T47_Airspeeder_Company",
+      1
+     ]
+    ],
+    "starbase": [
+     "Warlords",
+     "Empire_Star_Base_3"
+    ],
+    "starbase_after": "destroyed",
+    "winner": "New_Republic",
+    "strength": {
+     "New_Republic": 18268.01,
+     "Warlords": 18109.46
+    },
+    "losses": {
+     "New_Republic": {
+      "Alliance_Assault_Frigate": 2,
+      "MC40a": 1,
+      "MC80_Liberty": 1,
+      "Nebulon_B_Frigate": 1
+     },
+     "Warlords": {
+      "Carrack_Cruiser": 5,
+      "Imperial_DP20": 18,
+      "IPV1": 14,
+      "Thanas_Dominant": 1
+     }
+    }
+   }
+  },
+  {
+   "id": "bakura_second",
+   "planet": "BAKURA",
+   "kind": "space",
+   "attacker": "New_Republic",
+   "defender": "Warlords",
+   "human_choice": "auto_resolve",
+   "result_screen": "20261226-010418-705_b2-ar",
+   "grade": {
+    "players": {
+     "New_Republic": 0,
+     "Warlords": 1
+    },
+    "sides": [
+     [
+      "New_Republic",
+      0,
+      1
+     ],
+     [
+      "Warlords",
+      1,
+      0
+     ]
+    ],
+    "combatants": [
+     [
+      "Warlords",
+      "Carrack_Cruiser",
+      5
+     ],
+     [
+      "Warlords",
+      "Imperial_DP20",
+      18
+     ],
+     [
+      "Warlords",
+      "IPV1",
+      14
+     ],
+     [
+      "Warlords",
+      "Thanas_Dominant",
+      1
+     ],
+     [
+      "New_Republic",
+      "DP20",
+      4
+     ],
+     [
+      "New_Republic",
+      "CR90",
+      4
+     ],
+     [
+      "New_Republic",
+      "Marauder_Cruiser",
+      1
+     ],
+     [
+      "New_Republic",
+      "Nebulon_B_Tender",
+      1
+     ],
+     [
+      "New_Republic",
+      "Nebulon_B_Frigate",
+      3
+     ],
+     [
+      "New_Republic",
+      "Alliance_Assault_Frigate",
+      2
+     ],
+     [
+      "New_Republic",
+      "MC40a",
+      1
+     ],
+     [
+      "New_Republic",
+      "MC80_Liberty",
+      2
+     ],
+     [
+      "New_Republic",
+      "Ackbar_Home_One",
+      1
+     ]
+    ],
+    "cargo": [
+     [
+      "New_Republic",
+      "Lando_Calrissian_Team",
+      1
+     ],
+     [
+      "New_Republic",
+      "New_Republic_Fleet_Trooper_Company",
+      1
+     ],
+     [
+      "New_Republic",
+      "New_Republic_T47_Airspeeder_Company",
+      1
+     ]
+    ],
+    "starbase": [
+     "Warlords",
+     "Empire_Star_Base_3"
+    ],
+    "starbase_after": "destroyed",
+    "winner": "New_Republic",
+    "strength": {
+     "New_Republic": 18268.01,
+     "Warlords": 18109.46
+    },
+    "losses": {
+     "New_Republic": {
+      "Alliance_Assault_Frigate": 2,
+      "CR90": 1,
+      "DP20": 1,
+      "MC80_Liberty": 1,
+      "Nebulon_B_Frigate": 2
+     },
+     "Warlords": {
+      "Carrack_Cruiser": 5,
+      "Imperial_DP20": 18,
+      "IPV1": 14,
+      "Thanas_Dominant": 1
+     }
+    }
+   }
+  }
+ ]
+}

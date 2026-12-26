@@ -77,15 +77,7 @@ bool OrderTranslator::is_hostile(const OrderContext& ctx, uint32_t id) const {
 
 bool OrderTranslator::ground_point(const OrderContext& ctx, int32_t px, int32_t py, Vec3& out) const {
     const tactical::Ray r = pixel_ray(ctx.view, px, py);
-    if (!ray_plane_z(r, ctx.ground_z, out)) return false;
-    if (ctx.ground_height) {
-        for (int i = 0; i < 4; ++i) {  // fixed iteration count [port]
-            Vec3 p;
-            if (!ray_plane_z(r, ctx.ground_height(out.x, out.y), p)) break;
-            out = p;
-        }
-    }
-    return true;
+    return ctx.ground_height ? ray_ground(r, ctx.ground_height, out) : ray_plane_z(r, ctx.ground_z, out);
 }
 
 void OrderTranslator::update(const InputState& in, const Bindings& keys, const OrderContext& ctx) {

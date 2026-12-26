@@ -517,8 +517,7 @@ private:
     void apply_tooltip_config();
     // the campaign end screen may come (no message box, no Bink open, no hint text or encyclopedia pop-up up).
     bool end_screen_clear() const;
-    bool end_stats_ready() const;
-    void start_auto_resolve(const render::GalacticAdvisorPromptSnap::ConflictPromptSnap& prompt);  // #2068 inline, or the dedicated owner has published its campaign end (scores)
+    bool end_stats_ready() const;  // #2068: inline, or the dedicated owner has published its campaign end (scores)
     AdvisorPlayback advisor_;
     bool light_loop_held() const;
     void light_loop_step(bool popup);
@@ -932,7 +931,7 @@ private:
     // the HUD icon of type `t` ("" when out of range), and the battle-end dialog's figures and loss lists, shared by the
     // tactical and auto-resolve ends.
     std::string type_icon(size_t t) const { return t < ui_.hud_types.size() ? ui_.hud_types[t].icon_name : std::string(); }
-    game::ArUnitRecord summary_record(int32_t owner, uint32_t type, bool destroyed) const;
+    game::ArUnitRecord summary_record(int32_t owner, uint32_t type) const;
     void add_losses(ui::BattleEndInfo& info, std::span<const game::BattleLossRecord> dead, int32_t me) const;
     std::string local_faction() const;
     std::string_view battle_terrain() const;  // the running battle's music / ambience key ("" without a battle)

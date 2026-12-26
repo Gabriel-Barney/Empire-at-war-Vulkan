@@ -869,24 +869,6 @@ bool App::selection_can_repair() const {
     return false;
 }
 
-// The auto-resolve's forces when it starts (show_auto_resolve_end's losses are the ones gone after).
-void App::start_auto_resolve(const render::GalacticAdvisorPromptSnap::ConflictPromptSnap& prompt) {
-    ++totals_.auto_resolves;
-    session_ui_.transition.auto_started(prompt.planet);
-    const galactic::GalacticSim* g = galaxy();
-    const galactic::ConflictInfo* head = session_ ? session_->conflict_head() : nullptr;
-    if (!session_) {  // #2068: the owner's prompt snapshot lists each side's units
-        const int32_t enemy = prompt.attacker == local_player() ? prompt.defender : prompt.attacker;
-        for (const auto& [side, force] : {std::pair{local_player(), &prompt.left}, std::pair{enemy, &prompt.right}})
-            for (const auto& m : force->members)
-                session_ui_.transition.auto_units.push_back({side, static_cast<objects::TypeIndex>(m.type), {}, m.id});
-    } else if (g && head) {
-        for (const int32_t side : {head->attacker, head->defender})
-            for (const objects::ObjectHandle m : conflict_units(*g, *head, side))
-                session_ui_.transition.auto_units.push_back({side, g->store().type(m), m, static_cast<uint32_t>(g->store().id(m))});
-    }
-}
-
 // #2068: the victory outcome reaches the panels on the tick it happens; the owner's GameScoring stats for the end
 // screen (LiveSessionHost::campaign_end) are recorded after it, so a dedicated end screen waits for them.
 bool App::end_stats_ready() const {

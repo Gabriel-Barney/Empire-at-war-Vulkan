@@ -10,13 +10,16 @@
 //                                              #558: on land a ground structure is no combatant; the defender's planet
 //                                              (no persisted built objects in the refs) comes first, and the
 //                                              structures are lost when it is
+//   cargo <player> <company type name> <count> companies carried in space by a fleet (#2151), after its side's ships
 //   starbase <player> <type name>              the planet's starbase (space; levels below it from the rules)
 //   end
+// --mod <folder> loads a mod over the game data.
 // Output (stdout):
+//   strength <id> <player> <value>             after the fire, before the survival draws (the same for every seed)
 //   result <id> <seed> <winner> <loser> <retreating>
 //   lost <id> <seed> <player> <type name> <combatants of that type destroyed>
 //   starbase <id> <seed> <player> <surviving type name | destroyed>
-// Exit codes: 0 ok, 1 bad spec / data error, 77 no FoC data (ctest skip).
+// Exit codes: 0 ok, 1 bad spec / data error, 77 no FoC or mod data (ctest skip).
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -56,6 +59,7 @@ struct Battle {
     int32_t attacker = -1, defender = -1;
     std::vector<ArSideInfo> sides;
     std::vector<Unit> units;
+    std::vector<Unit> cargo;
     int32_t starbase_player = -1;
     std::string starbase;
 };
@@ -93,11 +97,11 @@ bool read_spec(const char* path, std::vector<Battle>& out) {
             s.playable = playable != 0;
             ok = !ls.fail();
             cur.sides.push_back(s);
-        } else if (kw == "unit" && open) {
+        } else if ((kw == "unit" || (kw == "cargo" && cur.space)) && open) {
             Unit u;
             ls >> u.player >> u.type >> u.count;
             ok = !ls.fail() && u.count > 0;
-            cur.units.push_back(u);
+            (kw == "unit" ? cur.units : cur.cargo).push_back(u);
         } else if (kw == "starbase" && open) {
             ls >> cur.starbase_player >> cur.starbase;
             ok = !ls.fail();
@@ -119,18 +123,20 @@ bool read_spec(const char* path, std::vector<Battle>& out) {
 
 int main(int argc, char** argv) {
     const char* spec = nullptr;
+    std::string mod;
     int seeds = 200;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--spec" && i + 1 < argc) spec = argv[++i];
+        else if (a == "--mod" && i + 1 < argc) mod = argv[++i];
         else if (a == "--seeds" && i + 1 < argc) seeds = std::atoi(argv[++i]);
         else {
-            std::fprintf(stderr, "usage: alamo_galactic_autoresolve_parity --spec <file> [--seeds N]\n");
+            std::fprintf(stderr, "usage: alamo_galactic_autoresolve_parity --spec <file> [--seeds N] [--mod <folder>]\n");
             return 1;
         }
     }
     if (!spec || seeds <= 0) {
-        std::fprintf(stderr, "usage: alamo_galactic_autoresolve_parity --spec <file> [--seeds N]\n");
+        std::fprintf(stderr, "usage: alamo_galactic_autoresolve_parity --spec <file> [--seeds N] [--mod <folder>]\n");
         return 1;
     }
     std::vector<Battle> battles;
@@ -138,9 +144,9 @@ int main(int argc, char** argv) {
 
     const std::string root = test::env_or_empty("ALAMO_FOC_DATA");
     std::string how;
-    std::unique_ptr<FileProvider> provider = testing::open_foc_data(root, how);
+    std::unique_ptr<FileProvider> provider = testing::open_foc_data(root, how, mod);
     if (!provider) {
-        std::printf("ALAMO_FOC_DATA unset or without Data\\XML: auto-resolve parity skipped\n");
+        std::printf("ALAMO_FOC_DATA unset or without Data\\XML, or no mod data: auto-resolve parity skipped\n");
         return 77;
     }
     data::GameDatabase db;
@@ -183,6 +189,15 @@ int main(int argc, char** argv) {
                 type_of.push_back(t);
             }
         }
+        for (const Unit& u : b.cargo) {
+            const uint32_t t = rules.find_type(u.type);
+            if (t >= rules.types.size()) {
+                std::fprintf(stderr, "%s: unknown company %s\n", b.id.c_str(), u.type.c_str());
+                return 1;
+            }
+            for (int k = 0; k < u.count; ++k)
+                in.cargo.push_back(make_ar_cargo(rules, crules, t, u.player, kTech));
+        }
         if (!b.starbase.empty()) {
             uint32_t t = rules.find_type(b.starbase);
             if (t >= rules.types.size()) {
@@ -205,6 +220,9 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "%s: no two sides\n", b.id.c_str());
                 return 1;
             }
+            if (s == 0)
+                for (size_t k = 0; k < 2; ++k)
+                    std::printf("strength %s %d %.2f\n", b.id.c_str(), r.side_player[k], r.strength[k]);
             std::printf("result %s %d %d %d %d\n", b.id.c_str(), s, r.winner, r.loser, r.retreating);
             std::map<std::pair<int32_t, uint32_t>, int> dead;  // (player, type) -> combatants destroyed (sorted: stable)
             for (size_t i = 0; i < in.combatants.size(); ++i) {
