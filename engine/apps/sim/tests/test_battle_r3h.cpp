@@ -1057,6 +1057,7 @@ struct HeroRun {
     int hold_before_on = -1;             // CoordinatorHold (0 none, 1 no formation, 2 formation) before LURE on
     bool garrisoned = false, left = false;
     int hold_moving = -1;                // CoordinatorHold five ticks into a move order
+    uint64_t toggle_draws = 0;                   // synced draws of the LURE toggle itself
     uint64_t lock_moving = 0, lock_again = 0;  // synced draws of the first lock during the move, then of a second one
     int hold_after_lock = -1;
 };
@@ -1096,7 +1097,9 @@ HeroRun run_hero(Data& d, int32_t workers, bool lure, CrcLog* crc = nullptr) {
                 if (go) {
                     out.hold_before_on = hold();
                     const objects::ObjectId one[] = {hero};
+                    const uint64_t d0 = rng.draws();
                     if (lure) out.lure_n = TA::abilities(b).set_unit_ability_mode(one, ta::kLure, true, f);
+                    out.toggle_draws = rng.draws() - d0;
                     out.stage = S::LureOn;
                     at = f;
                 }
@@ -1157,15 +1160,15 @@ void test_hero_hold_garrison_lock() {
     g_temp_prefix = "alamo_sim_r3h_tests_hero";
     auto d = make_data({.squad_garrison = true}, {.types = hero_patch});
     const HeroRun a = run_hero(*d, 0, true), c = run_hero(*d, 0, false);
-    std::printf("  #115 hero: LURE on %u unit(s), hold %d before; the next tick %llu draw(s) (control %llu); garrisoned %d, left %d; "
+    std::printf("  #115 hero: LURE on %u unit(s), hold %d before, %llu draw(s); the next tick %llu draw(s) (control %llu); garrisoned %d, left %d; "
                 "moving hold %d, first lock %llu draw(s) -> hold %d, second lock %llu\n",
-                a.lure_n, a.hold_before_on, static_cast<unsigned long long>(a.tick_after_on),
+                a.lure_n, a.hold_before_on, static_cast<unsigned long long>(a.toggle_draws), static_cast<unsigned long long>(a.tick_after_on),
                 static_cast<unsigned long long>(c.tick_after_on), a.garrisoned ? 1 : 0, a.left ? 1 : 0, a.hold_moving,
                 static_cast<unsigned long long>(a.lock_moving), a.hold_after_lock, static_cast<unsigned long long>(a.lock_again));
     CHECK(a.stage == HeroStage::Done && c.stage == HeroStage::Done && a.lure_n == 1 && a.garrisoned && a.left);
     // CU8K_T02_T06_RE §2 (the unit-ability behaviour toggle 0x3a4070): LURE on stops and holds a unit outside any team -
-    // leave its coordinator, adopt: one draw more than the same tick without the toggle.
-    CHECK(a.tick_after_on == c.tick_after_on + 1);
+    // leave its coordinator, adopt: one draw, inside the call (#1820), and none left for the next tick.
+    CHECK(a.toggle_draws == 1 && a.tick_after_on == c.tick_after_on);
     // §3 rule 6: the first lock of a unit running a move splits it off its formation (one draw) and leaves it held without
     // a formation, so a second lock draws nothing.
     using H = tactical::movement::MovementSystem::CoordinatorHold;

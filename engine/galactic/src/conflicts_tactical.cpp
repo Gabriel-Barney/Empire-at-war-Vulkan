@@ -459,10 +459,9 @@ void ConflictManager::finish_battle(const BattleResult& result, LinkedResolution
     if (W == A) sim_->clear_queue(planet, space ? kSpaceQueue : kGroundQueue);
     // §3.3 fleets / ground.
     if (!space) {
-        if (R != kNoPlayer && !resolve) {
-            if (R == D) retreat_ground(R, planet);
-            else retreat_fleets(R, planet);
-        }
+        // 0x28bf10 [H]: after a land battle only the troops on the ground leave; the fleets above stay. Retail holds the landed
+        // companies in the planet's surface list; the port leaves them in their fleets, so the battle names them.
+        if (R != kNoPlayer && !resolve) retreat_ground(R, planet, R == A ? result.landed : surface_units(planet, R));
         if (W == A) land_survivors(A, planet, head.units);
     } else {
         for (int32_t side : {D, A}) {
@@ -513,7 +512,7 @@ void ConflictManager::apply_resolution(const ConflictInfo& head, LinkedResolutio
         for (int32_t side : {head.attacker, head.defender}) {
             if (side == kNoPlayer || human(side) != want_human) continue;
             if (space) retreat_fleets(side, planet);
-            else retreat_ground(side, planet);
+            else retreat_ground(side, planet, surface_units(planet, side));
         }
     }
     // The base step: RetreatPlayer cuts a human-owned base, RetreatAi / DestroyAi an AI-owned one.

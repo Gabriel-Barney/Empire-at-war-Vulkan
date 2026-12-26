@@ -205,6 +205,7 @@ cmd::RejectReason TacticalBattle::order_stop(TacticalMode& mode, uint8_t player,
     team_attack_drop(all);  // q6
     fighter_order_clear(all);  // Stop leaves the formation [M]
     if (!movers.empty()) movement_->stop(movers);
+    fighter_stop_adopt(mode, movers);
     return R::None;
 }
 

@@ -244,7 +244,11 @@ InputFrame mouse_frame(int32_t x, int32_t y, uint8_t down, uint8_t pressed, uint
 void test_targeting() {
     CHECK(ability_target_kind(30) == TargetKind::Object && ability_target_kind(14) == TargetKind::Point &&
           ability_target_kind(26) == TargetKind::PointMode && ability_target_kind(1) == TargetKind::None &&
-          ability_target_kind(17) == TargetKind::Point && ability_target_kind(6) == TargetKind::Object);
+          ability_target_kind(17) == TargetKind::Point && ability_target_kind(19) == TargetKind::Object);
+    // #1820: these buttons switch their mode at the click (0x346ea0's default case -> 0x307190) and ask for no target
+    CHECK(ability_target_kind(6) == TargetKind::None);   // HUNT
+    CHECK(ability_target_kind(10) == TargetKind::None);  // LURE
+    CHECK(ability_target_kind(12) == TargetKind::None);  // AVOID_DANGER
     TacticalCameraController cam;  // space defaults: the screen centre looks at the origin
     OrderContext ctx;
     ctx.mode = UiMode::Space;
@@ -596,6 +600,8 @@ int main() {
     test_credits_roll();
     test_anim_hack_drag();
     test_drag_over_planet_index();
+    test_galactic_sell_button();  // #1840
+    test_galactic_pause_banner();
     test_controls();
     test_build_tab_art();
     test_targeting();

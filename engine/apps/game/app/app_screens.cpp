@@ -634,6 +634,7 @@ void App::answer_battle_prompt(bool auto_resolve) {
     if (choice == BattleTransition::Choice::None) return;
     if (choice == BattleTransition::Choice::Linked) {
         const auto ack = submit_galactic_special(game::GalacticSpecialAction::begin_linked());
+        if (admitted(ack)) session_ui_.transition.answer_sent(ack.id);
         std::printf("battle choice: begin (story link%s)\n", admitted(ack) ? "" : ", not sent");
         return;
     }
@@ -641,7 +642,9 @@ void App::answer_battle_prompt(bool auto_resolve) {
     const galactic::BattleChoice c = ar ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
     const auto panels = galactic_panels();
     const auto* prompt = panels && panels->advisor.prompt.pending ? &panels->advisor.prompt : nullptr;
-    const bool sent = admitted(submit_galactic_special(game::GalacticSpecialAction::choose_battle(c)));
+    const auto ack = submit_galactic_special(game::GalacticSpecialAction::choose_battle(c));
+    const bool sent = admitted(ack);
+    if (sent) session_ui_.transition.answer_sent(ack.id);
     // #1250: the camera dollies to the planet first (the sim held), then the load screen (QA t11) opens
     if (sent && !ar && prompt) session_ui_.transition.fight(*this, *this, prompt->planet, !prompt->land);
     if (sent && ar && prompt) start_auto_resolve(*prompt);
@@ -915,23 +918,16 @@ void App::galactic_screens() {
         open_story_summary();
         std::printf("holocron: opened at campaign start\n");
     }
-    if (panels->advisor.prompt.pending && !panels->advisor.prompt.linked && !session_ui_.transition.choosing())
-        open_battle_prompt(*panels, panels->advisor.prompt);
+    // Either banner can also go down without an answer, e.g. a loaded save shows it again.
+    if (session_ui_.transition.prompt_due(panels->advisor)) {
+        if (panels->advisor.prompt.linked) open_linked_banner(*panels, panels->advisor.prompt);
+        else open_battle_prompt(*panels, panels->advisor.prompt);
+    }
     // #472: "overwhelming odds" takes the vote's default answer after AutoResolveVoteDefaultTimeOut (wall clock).
     if (session_ui_.transition.vote_due(now_s_))
         answer_battle_prompt(session_ui_.transition.prompt.vote_auto);
-    // the linked record's banner (it can also go down without Begin, e.g. a loaded save shows it again).
-    if (session_ui_.transition.choosing() && session_ui_.transition.prompt.linked && !panels->advisor.linked_banner_up)
-        session_ui_.transition.dismiss_linked();
-    if (!session_ui_.transition.choosing() && panels->advisor.prompt.pending && panels->advisor.prompt.linked)
-        open_linked_banner(*panels, panels->advisor.prompt);
-    {
-        const auto& log = panels->advisor.conflict_log;
-        while (session_ui_.transition.log_seen < log.size()) {
-            const galactic::ConflictLogEntry& e = log[session_ui_.transition.log_seen++];
-            if (e.how == 1) auto_resolve_result(*panels, e);
-        }
-    }
+    for (const galactic::ConflictLogEntry& e : session_ui_.transition.new_results(panels->advisor.conflict_log))
+        if (e.how == 1) auto_resolve_result(*panels, e);
     // q6 t34 (legacy docs/re/Q6_T27_ELIM_END_TIMING.md §2 [H]): a ready monitor shows the end screen only while no message box is up and
     // no Bink movie is open; the advisor hint texts hold it through the Light_Loop they keep open.
     if ((!session_ || session_->spec().kind == SessionKind::Campaign) && !session_ui_.campaign_over && end_screen_clear() && end_stats_ready())
@@ -1276,9 +1272,11 @@ void App::update_cursor(ui::HudDrawList& dl) {
         c.over_ui = over_tactical_ui();
     else
         c.over_ui = controls_.routed.hover_component >= 0 || ui_.gui.hit(controls_.world.mouse_x(), controls_.world.mouse_y());
-    // #477 (0x2f5fee): POINTER_TACTICAL_SELL over the tactical_sell button.
-    c.over_sell = screen() == Screen::Battle && controls_.routed.hover_component >= 0 &&
-                  controls_.routed.hover_component == ui_.tactical_hud.sell_component();
+    // #477 (0x2f5fee): POINTER_TACTICAL_SELL over the tactical_sell button; #1840 (0x2f5c80) over the structure whose sell
+    // button is open.
+    const int32_t over = controls_.routed.hover_component;
+    c.over_sell = screen() == Screen::Battle ? over >= 0 && over == ui_.tactical_hud.sell_component()
+                                             : screen() == Screen::Galactic && ui_.galactic_hud.over_sale(over);
     c.drag_selecting = controls_.world.button(ui::Button::Left).dragging && screen() == Screen::Battle && !session_ui_.battle.hud.input.dragged();  // #1291
     c.selection = !session_ui_.orders.selection().empty();
     if (screen() == Screen::Galactic) {
