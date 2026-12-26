@@ -61,12 +61,17 @@ enum class UiMode : uint8_t { Land, Space, Galactic };
 
 // [port: Gabriel] pause / resume as a command (docs/DECISIONS.md "Camera and controls": pausing goes through the command
 // stream so replays and lockstep stay valid). The original has no such event (ResumeGame 51 is the MP battle vote), so it
-// is the port extension event 63 with subtype kPortPauseSubtype and one data byte (1 pause, 0 resume). The host submits
-// it like any order; the sim host stops ticking from the scheduled tick on.
+// is the port extension event 63 with subtype kPortPauseSubtype; data: 1 pause / 0 resume, then the scope unless it is Ticks.
+// The host submits it like any order; it takes effect at the scheduled tick.
 inline constexpr uint16_t kPortPauseSubtype = commands::port_subtype::kPause;  // "PA"
-commands::EventData pause_event(bool pause);
-// True when `e` is a pause event (pause = its state).
-bool read_pause_event(const commands::EventData& e, bool& pause);
+// What a pause holds: the session's ticks (a battle), or the campaign's pause counter, raised by the player or by a story.
+enum class PauseScope : uint8_t { Ticks, Galaxy, GalaxyStory };
+struct PauseEvent {
+    bool pause = false;
+    PauseScope scope = PauseScope::Ticks;
+};
+commands::EventData pause_event(bool pause, PauseScope scope = PauseScope::Ticks);
+std::optional<PauseEvent> read_pause_event(const commands::EventData& e);  // nullopt: another event
 
 // Move-order flag byte = the movement flag word (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §3.3; Execute copies it unchanged).
 namespace move_flag {

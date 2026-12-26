@@ -554,7 +554,7 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
                     break;
                 }
                 case ControlOpKind::SingleStep: {
-                    if (!session.paused() || session.replay_active()) {
+                    if (!session.stopped() || session.replay_active()) {
                         ack.stage = AckStage::Refused;
                         ack.refusal = AdmissionRefusal::UnsupportedControl;
                         ++delta.refused_other;
@@ -600,7 +600,6 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
                 }
                 case ControlOpKind::CloseSpecialDialog: {
                     session.close_special_dialog();
-                    summary.galactic_panels_dirty = true;
                     ack.stage = AckStage::Scheduled;
                     ack.effect_tick = session.host().frame();
                     ++delta.scheduled;
@@ -617,7 +616,6 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
                         ack.stage = AckStage::Scheduled;
                         ack.effect_tick = session.host().frame();
                         ++delta.scheduled;
-                        summary.galactic_panels_dirty = true;  // a scripted prompt may resume on its pick
                     }
                     summary.paused = session.paused();
                     break;

@@ -3,7 +3,8 @@
 // (a failed check: a "note:" line, smoke_ok = false; a step that cannot continue stops the run):
 //   1. the first custom campaign (ALAMO_SMOKE_CAMPAIGN_SET picks another) starts on the dedicated sim thread and its
 //      published ticks advance on the galactic map;
-//   2. the pause key holds the owner's ticks and a second press resumes them;
+//   2. the pause key stops the galaxy and a second press resumes it; the HUD's options button opens the in-game menu,
+//      which holds it too until Esc closes the menu (the skirmish checks its menu the same way);
 //   3. the holocron (advisor key, then the tech tree page) opens from the published panels and Esc closes it;
 //   4. Save from the in-game menu's action writes a file through the owner's checkpoint, and Load of it replaces the
 //      session with a new dedicated host: the galaxy runs on from the save's tick;
@@ -27,7 +28,7 @@ namespace {
 
 constexpr const char* kSaveName = "smoke_dedicated";
 constexpr const char* kSkirmishSaveName = "smoke_dedicated_skirmish";
-constexpr uint64_t kTicksToRun = 30;  // ticks the galaxy must advance to count as running
+constexpr uint64_t kTicksToRun = 30;  // frames the galaxy or battle must advance to count as running
 
 void fail(AppProbe& a, const std::string& step, const std::string& why) {
     std::fprintf(stderr, "dedicated: %s: FAILED: %s\n", step.c_str(), why.c_str());
@@ -41,13 +42,13 @@ bool stop(AppProbe& a, const std::string& step, const std::string& why) {
     return true;
 }
 
-// Waits until the dedicated galaxy's published tick is kTicksToRun past where it was when the step began.
-ScriptStep step_galaxy_runs(std::string name) {
+// Waits until the galaxy, or the battle, is kTicksToRun frames past where it was when the step began.
+ScriptStep step_game_runs(std::string name) {
     auto from = std::make_shared<std::optional<uint64_t>>();
     return step_wait_owner(std::move(name), [from](AppProbe& a) {
-        if (!a.dedicated_live()) return stop(a, "galaxy runs", "the session is not on the dedicated sim thread");
-        if (!*from) *from = a.live_tick();
-        return a.live_tick() >= **from + kTicksToRun;
+        if (!a.dedicated_live()) return stop(a, "game runs", "the session is not on the dedicated sim thread");
+        if (!*from) *from = a.game_clock();
+        return a.game_clock() >= **from + kTicksToRun;
     }, 100);
 }
 
@@ -56,6 +57,30 @@ ScriptStep step_menu(std::string name, ui::MenuAction act) {
         a.menu_action(act);
         return true;
     }, 10);
+}
+
+// The game stands still for two seconds of frames. The first frames let what was already under way arrive.
+ScriptStep step_stands_still(std::string name) {
+    auto n = std::make_shared<int>(0);
+    auto held = std::make_shared<uint64_t>(0);
+    return step_wait(std::move(name), [n, held](AppProbe& a) {
+        if (*n == 15) *held = a.game_clock();
+        if (++*n < 75) return false;
+        if (a.game_clock() != *held) fail(a, "pause", "the game ran " + std::to_string(a.game_clock() - *held) + " frames");
+        return true;
+    }, 600);
+}
+
+// The HUD's options button opens the in-game menu, which holds the game until Esc closes it.
+void add_game_menu_steps(std::vector<ScriptStep>& s, const std::string& where, const char* button) {
+    s.push_back(step_wait("open the game menu " + where, [button](AppProbe& a) {
+        a.hud_actions({ui::HudAction(ui::hud_act::ButtonPress{ui::command_button_of(button)})});
+        return a.menu_paused() && a.ui().front.pause_menu_open();
+    }, 10));
+    s.push_back(step_stands_still("the menu holds the game " + where));
+    s.push_back(step_key("close the game menu " + where, ui::vk::kEscape));
+    s.push_back(step_wait("game menu closed " + where, [](AppProbe& a) { return !a.menu_dialog_open() && !a.menu_paused(); }, 120));
+    s.push_back(step_game_runs("the game runs after the menu " + where));
 }
 
 void quit_to_menu(std::vector<ScriptStep>& s) {
@@ -84,7 +109,7 @@ void load_the_save(std::vector<ScriptStep>& s, const std::string& where, const s
         std::printf("dedicated: loaded %s %s, published tick %" PRIu64 "\n", kSaveName, where.c_str(), a.live_tick());
         return true;
     }, 60));
-    s.push_back(step_galaxy_runs("galaxy ticks after the load " + where));
+    s.push_back(step_game_runs("galaxy ticks after the load " + where));
 }
 
 void add_skirmish(std::vector<ScriptStep>& s) {
@@ -110,6 +135,8 @@ void add_skirmish(std::vector<ScriptStep>& s) {
         if (a.session() != nullptr) return stop(a, "skirmish", "the skirmish started on the inline session");
         return a.dedicated_live() && a.in_battle() && a.battle_active() && a.screen() == Screen::Battle && !a.battle_units().empty();
     }, 200));
+
+    add_game_menu_steps(s, "in a battle", "b_option_t");
 
     auto no_units = std::make_shared<bool>(false);
     s.push_back(step_select_all(no_units));
@@ -220,27 +247,17 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
         return a.dedicated_live() && a.galactic_settled();
     }, 200));
     close_auto_holocron(s);  // the campaign-start holocron holds the ticks (#2036: as inline play)
-    s.push_back(step_galaxy_runs("galaxy ticks on the owner"));
+    s.push_back(step_game_runs("galaxy ticks on the owner"));
     s.push_back(step_shot("game_smoke_dedicated_galaxy.png"));
 
     // 2. pause and resume through the pause key (App::toggle_pause -> ControlOpKind::Pause / Resume).
     s.push_back(step_hotkey("pause key", ui::hk::kPause));
-    auto held = std::make_shared<std::optional<uint64_t>>();
-    auto frames = std::make_shared<uint64_t>(0);
-    s.push_back(step_wait("owner paused", [held, frames](AppProbe& a) {
-        if (!a.sim_paused()) return false;
-        if (!*held) {
-            *held = a.live_tick();
-            *frames = a.frames();
-        }
-        if (a.frames() < *frames + 60) return false;  // two seconds of frames: at most the tick in flight may land
-        if (a.live_tick() > **held + 1)
-            fail(a, "pause", "the galaxy ran " + std::to_string(a.live_tick() - **held) + " ticks while paused");
-        return true;
-    }, 600));
+    s.push_back(step_wait("owner paused", [](AppProbe& a) { return a.sim_paused(); }, 300));
+    s.push_back(step_stands_still("the galaxy stands still"));
     s.push_back(step_hotkey("resume key", ui::hk::kPause));
     s.push_back(step_wait("owner resumed", [](AppProbe& a) { return !a.sim_paused(); }, 300));
-    s.push_back(step_galaxy_runs("galaxy ticks after resume"));
+    s.push_back(step_game_runs("galaxy runs after resume"));
+    add_game_menu_steps(s, "on the map", "b_option_g");
 
     // 3. the holocron from the published panels.
     s.push_back(step_hotkey("advisor key", ui::hk::kDroidAdvisor));
@@ -272,7 +289,7 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
         std::printf("dedicated: saved %s at tick %" PRIu64 "\n", kSaveName, *saved_tick);
         return true;
     }, 60));
-    s.push_back(step_galaxy_runs("galaxy ticks after the save"));
+    s.push_back(step_game_runs("galaxy ticks after the save"));
     load_the_save(s, "in game", saved_tick);
     s.push_back(step_shot("game_smoke_dedicated_loaded.png"));
 

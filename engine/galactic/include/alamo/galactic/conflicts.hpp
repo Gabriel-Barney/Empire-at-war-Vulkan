@@ -322,6 +322,7 @@ public:
     const std::vector<ConflictInfo>& land_queue() const { return land_q_; }
     ConflictState state() const { return state_; }
     bool battle_active() const { return state_ == ConflictState::InBattle; }
+    bool holds_pause() const { return pause_held_ > 0; }  // one level of the galactic pause
     const BattleRequest& active_request() const { return request_; }
     std::vector<ObjectHandle> orbit_cargo(PlanetIndex planet, int32_t player) const;  // ground units in stationary fleets
     const std::vector<ConflictLogEntry>& log() const { return log_; }

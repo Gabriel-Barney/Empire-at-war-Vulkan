@@ -924,7 +924,7 @@ void SimOwner::thread_main() {
                 // Pacing not yet due: sleep briefly on cv so stop/ops/park wake immediately. #2063: paused, only an
                 // op (Resume, SingleStep, a hold) or stop/park changes that, so wait for one instead of polling.
                 idle_passes_.fetch_add(1, std::memory_order_relaxed);
-                const auto wait = std::chrono::milliseconds(session->paused() ? 250 : 1);
+                const auto wait = std::chrono::milliseconds(session->stopped() ? 250 : 1);
                 std::unique_lock<std::mutex> lk(mu_);
                 cv_.wait_for(lk, wait, [this] {
                     return stop_requested_.load(std::memory_order_acquire) || !pending_ops_.empty() ||

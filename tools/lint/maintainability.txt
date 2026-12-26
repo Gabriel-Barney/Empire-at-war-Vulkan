@@ -7,9 +7,9 @@ lines engine/apps/sim/src/battle_catalog.cpp 1642 # Table construction and model
 lines engine/apps/sim/src/campaign_battles.cpp 2143 # The campaign transition and its save and restore paths share the pending battle.
 lines engine/lua/src/vm_persist.cpp 1643 # Heap traversal and reconstruction must agree on object IDs and record order.
 lines engine/shaderxlat/src/translate.cpp 1657 # The opcode emitters share register and control flow state for one shader.
-lines engine/ui/src/galactic_hud.cpp 2288 # Panel construction and input routing share the same per-frame control layout.
+lines engine/ui/src/galactic_hud.cpp 2287 # Panel construction and input routing share the same per-frame control layout.
 lines engine/ui/src/gui_dialog.cpp 1970 # Control input and drawing share the dialog geometry and scroll state.
-lines engine/ui/src/tactical_hud.cpp 1982 # Command buttons, panels and fleet tabs are built from the same tactical frame.
+lines engine/ui/src/tactical_hud.cpp 1916 # Command buttons, panels and fleet tabs are built from the same tactical frame.
 members AbilitySystem 28
 members App 47
 members BattleAi 52
@@ -28,7 +28,7 @@ members ai::PlayerAi 14
 members engine/apps/game/app/game_render.hpp BattleView 64
 members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioHost 69
 members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioStats 60
-members engine/apps/game/include/alamo/game/game_session.hpp GameSession 65
+members engine/apps/game/include/alamo/game/game_session.hpp GameSession 64
 members engine/apps/headless/main.cpp Options 91
 members engine/apps/sim/include/alamo/sim/sim_host.hpp SimHost 62
 members engine/galactic/include/alamo/galactic/galactic_rules.hpp TypeInfo 74

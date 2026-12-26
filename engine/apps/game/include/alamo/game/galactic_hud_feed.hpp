@@ -39,7 +39,6 @@ bool planet_map_allowed(const render::GalacticPanelSnapshot* snap, uint32_t plan
 struct GalacticHudView {
     uint32_t selected_planet = 0;
     bool map_open = false, zoomed = false, pause_requested = false;
-    std::vector<commands::EventData> paused_orders;
     std::function<void(MapMarkerSend)> send_marker;
     int32_t local_player = -1;
     uint32_t selected_fleet = 0;
@@ -95,14 +94,8 @@ private:
     void fill_planets(const render::GalacticPanelSnapshot* snap, std::span<const GalacticHudPlanet> shown,
                       std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f);
     LandArt selected_panel(const render::GalacticPanelSnapshot* snap, ui::GalacticHudFrame& f);
-    void providers(ui::GalacticHudFrame& f, std::shared_ptr<const PausedProduction> paused);
+    void providers(ui::GalacticHudFrame& f);
     std::u32string type_label(objects::TypeIndex type, std::string_view fallback) const;  // the localized Text_ID
-    struct PausedSales {  // paused_sales of the last frame's snapshot and orders
-        std::shared_ptr<const render::GalacticPanelSnapshot> of;
-        size_t orders = 0;
-        std::shared_ptr<const render::GalacticPanelSnapshot> after;
-    };
-    PausedSales sales_;
     std::vector<uint32_t> hud_structure_objects_;  // #1840 their object ids
     std::vector<std::string> hud_structure_icons_;  // #1068 the organiser structure row's icons (GalacticHudFrame span)
     std::vector<ui::GalacticFleetSlot> hud_garrison_;  // #1083 the close-up board's garrison (GalacticHudFrame span)
