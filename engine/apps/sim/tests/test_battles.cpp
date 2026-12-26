@@ -4093,6 +4093,19 @@ void test_turret_bone_tables() {
     CHECK(turret.bone_a.x == 60.0f && turret.bone_a.z == 20.0f);
     CHECK(unit.turret_mount.pivot.x == 40.0f && unit.turret_mount.pivot.y == 0.0f && unit.turret_mount.pivot.z == 20.0f);
     CHECK(unit.turret_mount.axis.x == 0.0f && unit.turret_mount.axis.y == 0.0f && unit.turret_mount.axis.z == 1.0f);
+    CHECK(!unit.turret_mount.missing);
+    // #2191: the same model without the bone the type names
+    g_temp_prefix = "alamo_sim_battle_tests_no_turret_bone";
+    const auto no_bone = [&](std::string xml) {
+        xml = types(std::move(xml));
+        const std::string name = "<Turret_Bone_Name>Turret_00</Turret_Bone_Name>";
+        return xml.erase(xml.find(name), name.size());
+    };
+    const auto n = make_data({}, {.types = no_bone, .hardpoints = hardpoints, .data_extra = model});
+    g_temp_prefix = prefix;
+    index.clear();
+    const BattleTables nt = n->catalog->build_battle({type_of(*n, "S10_Frigate")}, index, true);
+    CHECK(nt.combat.units[index[0]].turret_mount.missing);
 }
 
 void test_battle_preload_gaps() {

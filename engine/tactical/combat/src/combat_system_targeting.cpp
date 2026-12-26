@@ -824,6 +824,11 @@ const CombatSystem::Unit* CombatSystem::land_team_lead(const Unit& u) const {
     return (it != team_heads_.end() && it->first == u.team && it->second == u.id) ? &u : nullptr;
 }
 
+int8_t CombatSystem::turret_aim(const Unit& u) const {
+    if (desc_of(u).turret_mount.missing) return -2;
+    return hooks_ ? hooks_->turret_aim_state(u.id) : int8_t{-1};
+}
+
 void CombatSystem::targeting_service(Unit& u, uint32_t frame, SimRng& rng) {
     // Service_Land 0x634810 / Service_Space 0x633ae0 after the scan (TACTICAL_COMBAT §3.1.1 "Targeting states, slots 47 /
     // 48 and team copies") [H unless tagged]. The state belongs to the current target (TD +8).
@@ -842,7 +847,7 @@ void CombatSystem::targeting_service(Unit& u, uint32_t frame, SimRng& rng) {
         // the host's -2 (cannot aim) drops the target, as in 0x633ae0. Last, the hold-fire rule.
         uint8_t s = 2;
         if (in_range && ud.turret && hooks_) {
-            const int8_t a = hooks_->turret_aim_state(u.id);
+            const int8_t a = turret_aim(u);
             if (a == -2) {
                 drop_target(u);
                 return;
@@ -879,7 +884,7 @@ void CombatSystem::targeting_service(Unit& u, uint32_t frame, SimRng& rng) {
         //    [port] The lob-arc and turret-bone terms of 0x631cc0 are not modelled.
         if (deploy_transition(u) || (ud.auto_deploys && ud.deploys && !deployed_or_deploying(u) && !ud.fire_weapon_when_undeployed))
             return;
-        const int8_t a = hooks_ ? hooks_->turret_aim_state(u.id) : int8_t{-1};
+        const int8_t a = turret_aim(u);
         if (a == -2) {
             if (deployed_or_deploying(u) || u.goal_target != tid || !desc_of(*t).limited_turrets_turn) {
                 drop_target(u);

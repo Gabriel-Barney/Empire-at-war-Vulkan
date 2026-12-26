@@ -188,6 +188,7 @@ struct TurretAngles {  // degrees
 struct TurretMount {
     Vec3 pivot;
     Vec3 axis{0.0f, 0.0f, 1.0f};
+    bool missing = false;  // the model lacks the bone: a TURRET then cannot aim (0x631a00 with the bone index left at -1)
 };
 
 struct HardpointDesc {
