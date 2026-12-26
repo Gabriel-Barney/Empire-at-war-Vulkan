@@ -1470,6 +1470,152 @@ void test_build_tab_art() {
     CHECK(tabs.size() == 1 && tabs[0].x0 == 1027.0f && std::fabs(tabs[0].cy - 66.7f) < 0.1f);
 }
 
+// #1840 (0x347170, 0x2e8fb0, 0x3471d0 [H]): a right click on an own unit's or structure's pad opens g_ground_sell beside the
+// cursor; a left click on it sells; it closes with the offer, the sale or the cursor going away.
+void test_galactic_sell_button() {
+    PanelEnv env;
+    env.atlas.add({"i_sa_blank_button.tga", 0, 0, 74, 26, true});
+    std::string xml = kFleetXml;
+    xml.insert(xml.rfind("</CommandBarComponents>"),
+               "<CommandBarComponent Name=\"g_ground_sell\"><Type>TextButton</Type><Icon_Texture_Name>i_sa_blank_button.tga</Icon_Texture_Name>"
+               "<Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size><Base_Layer>6</Base_Layer>"
+               "<No_Shell>True</No_Shell></CommandBarComponent>"
+               "<CommandBarComponent Name=\"Planet_structure_00\"><Type>Button</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name>"
+               "</CommandBarComponent>");
+    ComponentTable t;
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(xml), "sell.xml");
+    CHECK(doc.ok());
+    t.parse(doc.root());
+    GalacticHud hud;
+    hud.init(t, env.atlas, env.fonts);
+    hud.resize(1024, 768);
+    const int32_t sell = t.find("g_ground_sell"), ship = t.find("q1_0001"), structure = t.find("Planet_structure_00");
+    std::vector<GalacticPlanetInfo> planets(1);
+    planets[0].planet = 100;
+    planets[0].selected = true;
+    GalacticHudFrame f;
+    f.planets = planets;
+    f.organize_open = true;
+    f.structures_seen = true;
+    const std::vector<std::string> icons = {"i_frame.tga"};
+    const std::vector<uint32_t> structures = {801};
+    f.structure_icons = icons;
+    f.structure_objects = structures;
+    bool enemy = false;
+    f.providers.fleets = [&enemy](uint32_t, std::vector<GalacticFleet>& out) {
+        out.push_back({900, {{901, "i_frame.tga", 1, false, 7}, {902, "i_frame.tga", 1, false, 7}}});  // one pad, x2
+        out.back().enemy = enemy;
+    };
+    std::optional<GalacticSellOffer> offer = GalacticSellOffer{U"Quasar", 525, false};
+    uint32_t asked = 0;
+    f.providers.sell_offer = [&](uint32_t object) { return asked = object, offer; };
+    f.cursor_px = {500, 300};
+    std::vector<commands::EventData> out;
+    const auto click = [&](int32_t component, Button b) {
+        RoutedInput r;
+        r.hover_component = component;
+        r.hud = {{HudPointerEvent::Kind::Press, b, component, 0, 0}, {HudPointerEvent::Kind::Release, b, component, 0, 0},
+                 {HudPointerEvent::Kind::Click, b, component, 0, 0}};
+        out.clear();
+        hud.update_input(r, false, false, 1.0, out);
+        hud.build(f);
+        return hud.stats().sell_button;
+    };
+    hud.build(f);
+    CHECK(!hud.stats().sell_button && !click(ship, Button::Left));
+    CHECK(click(ship, Button::Right) && asked == 901 && out.empty());
+    const auto box = [&]() -> const HudHitBox* {
+        for (const HudHitBox& h : hud.hit_boxes())
+            if (h.component == sell) return &h;
+        return nullptr;
+    };
+    CHECK(box());
+    if (!box()) return;
+    const Vec2f cursor = hud.canvas().pixel_to_canvas(500, 300);
+    const float left = box()->min.x, height = box()->max.y - box()->min.y;
+    CHECK(std::fabs(left - (cursor.x + 8.0f)) < 0.01f && std::fabs(box()->max.y - (cursor.y - 18.0f)) < 0.01f && height > 0.0f);
+    CHECK(click(ship, Button::Left) && out.size() <= 1);  // the unit's own click keeps it open
+    f.cursor_px = {510, 310};
+    CHECK(click(sell, Button::Right) && out.empty() && box()->min.x == left);  // it stays where it opened
+    CHECK(!click(sell, Button::Left) && out.size() == 1 && out[0] == commands::ev::galactic_sell(901));
+    click(sell, Button::Left);
+    CHECK(out.empty());  // sold once
+    CHECK(click(ship, Button::Right));
+    f.cursor_px = {5, 5};
+    hud.build(f);
+    CHECK(!hud.stats().sell_button);  // the cursor went away
+    f.cursor_px = {1020, 760};
+    CHECK(click(ship, Button::Right));  // in a corner it stays on the screen
+    CHECK(box()->max.x <= 0.5f * hud.canvas().width + 0.01f && box()->min.y >= -0.5f * hud.canvas().height - 0.01f);
+    offer.reset();
+    hud.build(f);
+    CHECK(!hud.stats().sell_button && !click(ship, Button::Right));  // no offer (a hero, a unit that is gone)
+    offer = GalacticSellOffer{U"Barracks", 375, true};
+    f.cursor_px = {500, 300};
+    CHECK(click(structure, Button::Right) && asked == 801 && hud.over_sale(structure) && !hud.over_sale(ship));
+    CHECK(click(sell, Button::Left) && out.empty());  // a queued item needs the structure: disabled
+    offer->in_production = false;
+    hud.build(f);
+    CHECK(!click(sell, Button::Left) && out.size() == 1 && out[0] == commands::ev::galactic_sell(801) && !hud.over_sale(structure));
+    enemy = true;
+    hud.build(f);
+    CHECK(!click(ship, Button::Right));
+}
+
+// The galactic map shows the Game Paused banner too (0x31f870 [H] serves both modes).
+void test_galactic_pause_banner() {
+    PanelEnv env;
+    std::string xml = kFleetXml;
+    xml.insert(xml.rfind("</CommandBarComponents>"),
+               "<CommandBarComponent Name=\"pause_shell\"><Type>Shell</Type><Model_Name>i_attack_mode.alo</Model_Name><Hidden>True</Hidden>"
+               "<Tutorial_Scene>True</Tutorial_Scene></CommandBarComponent>"
+               "<CommandBarComponent Name=\"text_attack\"><Type>TextButton</Type><Base_Layer>9</Base_Layer></CommandBarComponent>"
+               "<CommandBarComponent Name=\"attack_button\"><Type>TextButton</Type><Base_Layer>9</Base_Layer></CommandBarComponent>");
+    ComponentTable t;
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(xml), "pause.xml");
+    CHECK(doc.ok());
+    t.parse(doc.root());
+    GalacticHud hud;
+    hud.init(t, env.atlas, env.fonts);
+    hud.resize(1024, 768);
+    const int32_t resume = t.find("attack_button");
+    const auto shell_shown = [&] {
+        bool shown = false;
+        for (const ShellVisibility& v : hud.shell_visibility())
+            if (static_cast<int32_t>(v.component) == t.find("pause_shell")) shown = v.visible;
+        return shown;
+    };
+    const auto resume_hit = [&] {
+        return std::any_of(hud.hit_boxes().begin(), hud.hit_boxes().end(), [&](const HudHitBox& h) { return h.component == resume; });
+    };
+    std::vector<HudAction> acts;
+    const auto click = [&] {
+        RoutedInput r;
+        r.hover_component = resume;
+        r.hud = {{HudPointerEvent::Kind::Press, Button::Left, resume, 0, 0}, {HudPointerEvent::Kind::Release, Button::Left, resume, 0, 0},
+                 {HudPointerEvent::Kind::Click, Button::Left, resume, 0, 0}};
+        std::vector<commands::EventData> out;
+        acts.clear();
+        hud.update_input(r, false, false, 1.0, out, &acts);
+        CHECK(out.empty());
+    };
+    GalacticHudFrame f;
+    hud.build(f);
+    CHECK(!hud.stats().pause_banner && !resume_hit() && !shell_shown());
+    f.paused = true;
+    hud.build(f);
+    CHECK(hud.stats().pause_banner && resume_hit() && shell_shown());
+    click();
+    CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::ResumeGame);
+    f.battle.active = true;  // the battle prompt takes the same place
+    hud.build(f);
+    CHECK(!hud.stats().pause_banner && !resume_hit() && !shell_shown());
+    f.battle.active = f.paused = false;
+    hud.build(f);
+    click();  // a click that comes after the unpause
+    CHECK(!hud.stats().pause_banner && acts.empty());
+}
+
 void test_drag_over_planet_index() {
     PanelEnv env;
     ComponentTable ft;

@@ -334,9 +334,6 @@ struct HudFlyText {
     std::u32string text;  // "%+d"
 };
 
-// 0x2dd250's caption, L" %s %s ($ %d) ": the localized TEXT_BUTTON_SELL, the type's name and the refund.
-std::u32string tactical_sell_text(std::u32string_view sell, std::u32string_view name, int32_t refund);
-
 // #734 the drag box colours (add_drag_box below).
 inline constexpr Rgba8 kDragBoxFill{150, 150, 150, 51};
 inline constexpr Rgba8 kDragBoxOutline{150, 150, 150, 255};
@@ -444,7 +441,7 @@ struct TacticalHudFrame {
     std::span<const HudFleetGroup> fleet_groups;
     std::span<const HudFleetGoal> fleet_preview;  // #179: faint circles at these slots (fleet groups on only)
     // #477 tactical_sell (0x217, TACTICAL_COMMANDBAR_COMPONENTS.md "Tactical sell"): the button the host opened over an own
-    // object with a sell offer (object 0 = none), at its projected pixel; text tactical_sell_text(TEXT_BUTTON_SELL, name,
+    // object with a sell offer (object 0 = none), at its projected pixel; text sell_button_text(TEXT_BUTTON_SELL, name,
     // refund). A left click sends TacticalSell {object}.
     HudSellButton sell;
     // #296 the ability palette the host opened (unit 0 = none): its rows are the unit's first two abilities
@@ -514,8 +511,8 @@ public:
     // #1037: pause_shell (i_attack_mode.alo: the metal frame, yellow bar and piping of the Game Paused banner; its bones
     // place text_attack and attack_button), -1 = none in the data, and whether the last build wants it shown (paused with
     // the banner on). The host loads it into the tactical ShellSet and sets its visibility (ShellSet::set_visible + apply).
-    int32_t pause_shell() const { return pause_shell_; }
-    bool pause_shell_shown() const { return pause_shell_on_; }
+    int32_t pause_shell() const { return pause_banner_.shell; }
+    bool pause_shell_shown() const { return pause_banner_.shown; }
     // #1485 (0x2e5580 / 0x316260 [H]): i_main_reinforce shell (frame + r_RRCC / r_pop_* / r_close bones). Its alt selects
     // the row count 0..4 (reinforcement_window_ALT0..4 = min((n - 1) / 4, 4)), not the faction.
     int32_t reinforce_shell() const { return reinforce_shell_; }
@@ -592,7 +589,6 @@ private:
     void build_fly_texts(const TacticalHudFrame& f);
     void build_sidebar(const TacticalHudFrame& f);
     void apply_command_buttons(const HudCommandButtons& s);
-    void build_pause_banner(const TacticalHudFrame& f);
     void build_objectives(const TacticalHudFrame& f);
     void build_wings(const TacticalHudFrame& f);
     void build_fleet_tabs(const TacticalHudFrame& f);
@@ -659,9 +655,6 @@ private:
     int32_t planet_text_ = -1, tech_text_ = -1, pop_text_ = -1, movie_ = -1;
     int32_t pause_ = -1, pause_g_ = -1;  // [port: Gabriel] b_play_pause_t / b_play_pause
     bool paused_ = false;
-    int32_t pause_text_ = -1, resume_ = -1;  // pause_shell text_attack / attack_button
-    int32_t pause_shell_ = -1;               // #1037 pause_shell
-    bool pause_shell_on_ = false;
     int32_t obj_back_ = -1, obj_header_ = -1, obj_text_ = -1, obj_icon_ = -1;
     std::vector<std::vector<uint32_t>> wing_ids_;  // [port: Gabriel] members per wing button of the last build
     int32_t wing_hover_ = -1;                      // wing button under the cursor (index), -1 none

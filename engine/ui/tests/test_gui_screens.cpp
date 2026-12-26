@@ -596,6 +596,8 @@ int main() {
     test_credits_roll();
     test_anim_hack_drag();
     test_drag_over_planet_index();
+    test_galactic_sell_button();  // #1840
+    test_galactic_pause_banner();
     test_controls();
     test_build_tab_art();
     test_targeting();

@@ -145,6 +145,14 @@ public:
     // is removed with what it carries, and `player` (the issuer) gets back round(paid / 2) when paid > 1, nothing when
     // 0 < paid <= 1, else Build_Cost_Credits / 2 (integer halving). InvalidUnit when no live object has the id.
     RejectReason sell(int32_t player, ObjectHandle object);
+    int32_t sell_refund(ObjectHandle object) const;
+    // What the sell button offers `player` for an object at `planet` (0x2e8fb0 [H], docs/re/GALACTIC_SELL.md); nullopt: it
+    // cannot be sold. in_production: an item in that planet's queues requires the structure, so the button is disabled.
+    struct SellOffer {
+        int32_t refund = 0;
+        bool in_production = false;
+    };
+    std::optional<SellOffer> sell_offer(int32_t player, ObjectHandle object, PlanetIndex planet) const;
     const std::vector<uint32_t>* company_survivors(ObjectHandle company) const;  // nullptr = the full company
     // The company's current members: its survivor record, else its type's Company_Units (empty for a plain unit).
     std::vector<uint32_t> company_members(ObjectHandle company) const;

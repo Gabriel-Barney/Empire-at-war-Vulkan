@@ -9,6 +9,10 @@ struct ShellVisibility {
     bool visible = false;
 };
 
+// The sell buttons' caption (0x2dd250, 0x2e8fb0: L" %s %s ($ %d) "): the localized TEXT_BUTTON_SELL, the type's name and
+// the refund.
+std::u32string sell_button_text(std::u32string_view sell, std::u32string_view name, int32_t refund);
+
 // Common component pass. Panels reserve dynamic components and submit their own geometry around this pass.
 class CommandBar {
 public:
@@ -38,6 +42,17 @@ protected:
              const ComponentPlacement* from = nullptr);
     Vec2f component_size(uint32_t component, const ComponentPlacement& p) const;
     int32_t font_of(int32_t component, float fallback_points = 0.0f) const;
+    // A TextButton away from the shells that is as wide as its caption: tactical_sell, g_ground_sell. A zero size: no font.
+    Vec2f text_button_size(int32_t component, std::u32string_view caption) const;
+    void draw_text_button(int32_t component, std::u32string_view caption, Vec2f center, Vec2f size, bool disabled = false);
+    // The Game Paused banner: pause_shell with its caption (text_attack) and the Resume Game button (attack_button).
+    struct PauseBanner {
+        int32_t shell = -1, text = -1, resume = -1;
+        bool shown = false, from_shell = false;
+    };
+    void show_pause_banner(bool shown);           // before update_layout
+    bool build_pause_banner(bool shells_loaded);  // true: drawn
+    PauseBanner pause_banner_;
     std::vector<ShellVisibility> shell_vis_;
     HudConstants constants_;
     const ComponentTable* table_ = nullptr;

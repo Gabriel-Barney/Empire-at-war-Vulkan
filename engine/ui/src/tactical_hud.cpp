@@ -58,11 +58,6 @@ std::vector<uint32_t> capped(std::vector<uint32_t> ids, size_t n = 127) {
     if (ids.size() > n) ids.resize(n);
     return ids;
 }
-// MasterTextFile text of `key` - a missing key shows as TextDatabase::text gives it, no text database the key
-// itself (as the tooltips), never an English stand-in.
-std::u32string text_or(const TextDatabase* text, const char* key) {
-    return text ? utf16_to_utf32(text->text(key)) : ascii32(key);
-}
 }  // namespace
 
 std::vector<SelectedGroup> group_selection(std::span<const HudUnit> units, size_t max_groups) {
@@ -203,7 +198,7 @@ std::u32string hud_tech_text(const TextDatabase* text, int32_t tech) {
     if (tech < 0) return {};
     char n[16];
     std::snprintf(n, sizeof n, " %d", tech);
-    return text_or(text, "TEXT_TECH") + ascii32(n);  // no English stand-in
+    return text_or_key(text, "TEXT_TECH") + ascii32(n);  // no English stand-in
 }
 
 std::u32string hud_objective_text(const TextDatabase* text, const HudObjective& o) {
@@ -297,10 +292,6 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     for (int i = 0; i < 6; ++i) order_button_[i] = find_fmt(table, "c_button%02d", i);
     pause_ = table.find("b_play_pause_t");
     pause_g_ = table.find("b_play_pause");
-    pause_text_ = table.find("text_attack");
-    resume_ = table.find("attack_button");
-    pause_shell_ = table.find("pause_shell");
-    pause_shell_on_ = false;
     obj_back_ = table.find("objective_back");
     obj_header_ = table.find("objective_header_text");
     obj_text_ = table.find("objective_text");
@@ -313,7 +304,7 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
                           &queue_component_, &reinforce_component_})
         for (int32_t i : *v) mark(i);
     for (int32_t i : buy_component_) mark(i);
-    for (int32_t i : {radar_, radar_blip_, credits_, pause_text_, resume_, obj_back_, obj_header_, obj_text_, obj_icon_, movie_,
+    for (int32_t i : {radar_, radar_blip_, credits_, obj_back_, obj_header_, obj_text_, obj_icon_, movie_,
                       garrison_respawn_, sell_, sidebar_, palette_button_, palette_text_, bribe_})
         mark(i);
     for (uint32_t i = 0; i < table.size(); ++i) {
@@ -697,7 +688,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             continue;
         }
         // [port: Gabriel] Game Paused banner: Resume Game -> HudAction::ResumeGame (the host unpauses).
-        if (k.component == resume_ && k.button == Button::Left) {
+        if (k.component == pause_banner_.resume && k.button == Button::Left) {
             if (paused_) act(HudAction(hud_act::ResumeGame{}, k.component, c.name));
             continue;
         }
@@ -730,8 +721,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     for (int32_t pc : {pause_, pause_g_})
         if (pc >= 0) buttons_.state(static_cast<uint32_t>(pc)).selected = frame.paused;
     // #1037: pause_shell (Hidden True in the data) is shown while the Game Paused banner is up.
-    pause_shell_on_ = frame.paused && frame.pause_banner;
-    set_shell(pause_shell_, pause_shell_on_);
+    show_pause_banner(frame.paused && frame.pause_banner);
     update_layout();
     WorldHudContext wc = frame.world;
     wc.canvas = &canvas_;
@@ -830,7 +820,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, frame.advisor, constants_);
         build_objectives(frame);
         if (!pad_.open) build_wings(frame);
-        build_pause_banner(frame);
+        if (build_pause_banner(frame.shells_loaded)) stats_.pause_banner = true, stats_.pause_shell = pause_banner_.from_shell;
         // legacy docs/re/UI.md §1.1 5h: the drag rectangle is queued with the main HUD pass (not while the interface is hidden).
         if (frame.drag_select) stats_.drag_box = add_drag_box(dl_, canvas_, frame.drag_rect, kDragBoxLayer, frame.drag_colors) > 0;
         // #71 t06 (legacy docs/re/HUD_GAPS.md §2.1 [H]): no component tooltip while a HUD modal is up (HUD +0x26a0 > 0: the
@@ -1438,48 +1428,15 @@ void TacticalHud::build_garrison_respawn(const TacticalHudFrame& f) {
     ++stats_.buttons;
 }
 
-std::u32string tactical_sell_text(std::u32string_view sell, std::u32string_view name, int32_t refund) {
-    char n[16];
-    std::snprintf(n, sizeof n, "%d", refund);
-    std::u32string t = U" ";
-    t += sell;
-    t += U' ';
-    t += name;
-    t += U" ($ ";
-    t += ascii32(n);
-    t += U") ";
-    return t;
-}
-
 // #477 tactical_sell (docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md "Tactical sell" [H text, M click path]): 0x2dd250's
-// TextButton at the object's projected point (0x2fcf70), width from the text. [port] the button is the Icon_Texture_Name
-// (Mouse_Over_Texture_Name while hovered) stretched to the text's width at its atlas height x Scale; the drag offset is
-// not ported.
+// TextButton at the object's projected point (0x2fcf70). [port] the drag offset is not ported.
 void TacticalHud::build_sell(const TacticalHudFrame& f) {
     sell_drawn_ = 0;
     if (sell_ < 0 || f.sell.object == 0) return;
-    const auto ci = static_cast<uint32_t>(sell_);
-    const CommandBarComponent& c = (*table_)[ci];
-    const std::u32string caption = tactical_sell_text(text_or(text_, "TEXT_BUTTON_SELL"), f.sell.name, f.sell.refund);
-    HudTextStyle st;
-    st.font = font_of(sell_, 6.0f);
-    if (st.font < 0) return;
-    st.color = c.has_text_color ? c.text_color : Rgba8{};
-    st.outline = c.text_outline;
-    st.emboss = c.text_emboss;
-    st.align = TextAlign::Center;
-    const TextBlock tb = measure_text_block(*fonts_, canvas_, caption, 0.0f, st);
-    const bool over = buttons_.hover() == sell_;
-    auto first = [](const std::vector<std::string>& v) -> const std::string* { return v.empty() || v[0].empty() ? nullptr : &v[0]; };
-    const std::string* tex = over ? first(c.mouse_over_texture) : nullptr;
-    if (!tex) tex = first(c.icon_texture);
-    const AtlasEntry* e = tex ? atlas_->find(*tex) : nullptr;
-    const Vec2f size{tb.width, std::max(e ? static_cast<float>(e->height) * c.scale : 0.0f, tb.height)};
-    const Vec2f center = canvas_.pixel_to_canvas(f.sell.anchor_px.x, f.sell.anchor_px.y);
-    const auto layer = static_cast<uint32_t>(std::clamp(c.base_layer, 0, static_cast<int32_t>(kHudLayers) - 1));
-    if (e) add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, *tex, center, size, 1.0f, Rgba8{});
-    add_text(dl_, layer, HudList::Text, *fonts_, canvas_, caption, center, st);
-    hit(sell_, layer, center, size);
+    const std::u32string caption = sell_button_text(text_or_key(text_, "TEXT_BUTTON_SELL"), f.sell.name, f.sell.refund);
+    const Vec2f size = text_button_size(sell_, caption);
+    if (size.x <= 0.0f) return;
+    draw_text_button(sell_, caption, canvas_.pixel_to_canvas(f.sell.anchor_px.x, f.sell.anchor_px.y), size);
     sell_drawn_ = f.sell.object;
     stats_.sell_button = true;
 }
@@ -1526,7 +1483,7 @@ void TacticalHud::build_palette(const TacticalHudFrame& f) {
     std::vector<std::u32string> names;
     float w = 0.0f;
     for (const HudAbility& a : palette_rows_) {
-        names.push_back(a.name_key.empty() ? std::u32string() : text_or(text_, a.name_key.c_str()));
+        names.push_back(a.name_key.empty() ? std::u32string() : text_or_key(text_, a.name_key.c_str()));
         if (st.font >= 0) w = std::max(w, measure_text_block(*fonts_, canvas_, names.back(), 0.0f, st).width);
     }
     w += t.has_size ? t.size.x : 0.0f;
@@ -1591,7 +1548,7 @@ void TacticalHud::build_bribe(const TacticalHudFrame& f) {
     ButtonRuntime& r = buttons_.state(ci);
     const ButtonRuntime keep = r;
     r.hidden = false;
-    r.text = text_or(text_, "TEXT_BRIBE_DISPLAY_TEXT");
+    r.text = text_or_key(text_, "TEXT_BRIBE_DISPLAY_TEXT");
     char n[16];
     std::snprintf(n, sizeof n, "%d", f.bribe_cost);
     r.text2 = ascii32(n);
@@ -1710,65 +1667,7 @@ void TacticalHud::apply_command_buttons(const HudCommandButtons& s) {
     text(r_pop_text_, pop && pad_.open, pop ? ascii32(n) : std::u32string());
     text(r_pop_icon_, pop && pad_.open, {});
     // #1485 (0x316260 [H]): Close button at the bottom of i_main_reinforce.
-    text(r_close_, pad_.open, pad_.open ? text_or(text_, "TEXT_BUTTON_CLOSE") : std::u32string());
-}
-
-namespace {
-// Upper-cases ASCII letters (the original draws the banner / header captions in capitals).
-std::u32string upper32(std::u32string s) {
-    for (char32_t& c : s)
-        if (c >= U'a' && c <= U'z') c = static_cast<char32_t>(c - U'a' + U'A');
-    return s;
-}
-}  // namespace
-
-// [port: Gabriel, original screenshot] pause_shell stand-in: the i_attack_mode.alo shell is drawn as flat frames -
-// a yellow bar at the top centre with TEXT_GAME_PAUSED and the red TEXT_BUTTON_RESUME_GAME button under it. Sizes
-// and colours measured from the original at a 1365 x 768 canvas.
-// #1037: with the pause_shell model loaded and shown (pause_shell_shown, the host's ShellSet), the shell draws the metal
-// frame, the yellow bar, the red button and the piping; the texts sit on its text_attack / attack_button bones, the
-// button's hit box is the bone's placeholder (else the stand-in size), and a hovered button gets attack_button's
-// Mouse_Over_Texture_Name (i_attack_mode_rollover.tga) when the atlas has it. Without the shell, the stand-in below.
-void TacticalHud::build_pause_banner(const TacticalHudFrame& f) {
-    if (!f.paused || !f.pause_banner) return;
-    constexpr uint32_t kLayer = 11;
-    const float hh = 0.5f * canvas_.height;
-    Vec2f bar_c{0.0f, hh - 17.0f};
-    const Vec2f bar_sz{424.0f, 34.0f};
-    Vec2f btn_c{6.0f, hh - 55.0f}, btn_sz{168.0f, 26.0f};
-    const bool over = resume_ >= 0 && buttons_.hover() == resume_;
-    const ComponentPlacement* pt = pause_text_ >= 0 ? &layout_.placement(static_cast<uint32_t>(pause_text_)) : nullptr;
-    const ComponentPlacement* pb = resume_ >= 0 ? &layout_.placement(static_cast<uint32_t>(resume_)) : nullptr;
-    const bool shell = f.shells_loaded && pause_shell_ >= 0 && layout_.shell_active(static_cast<uint32_t>(pause_shell_)) && pt &&
-                       pt->placed && pb && pb->placed;
-    if (shell) {
-        bar_c = pt->size.x > 0 ? pt->rect_center : pt->center;
-        btn_c = pb->size.x > 0 ? pb->rect_center : pb->center;
-        if (pb->size.x > 0 && pb->size.y > 0) btn_sz = pb->size;
-        const CommandBarComponent& bc = (*table_)[static_cast<size_t>(resume_)];
-        if (over && !bc.mouse_over_texture.empty())
-            add_atlas_quad(dl_, kLayer, HudList::Alpha, *atlas_, bc.mouse_over_texture[0], btn_c, btn_sz, 1.0f, Rgba8{});
-        stats_.pause_shell = true;
-    } else {
-        const Rgba8 metal{36, 40, 46, 235}, metal_edge{96, 102, 110, 255};
-        frame_rect(dl_, kLayer, {bar_c.x, bar_c.y + 2.0f}, {bar_sz.x + 14.0f, bar_sz.y + 10.0f}, metal, metal_edge);
-        frame_rect(dl_, kLayer, bar_c, bar_sz, Rgba8{196, 176, 8, 245}, Rgba8{250, 228, 40, 255});
-        frame_rect(dl_, kLayer, btn_c, {btn_sz.x + 10.0f, btn_sz.y + 8.0f}, metal, metal_edge);
-        frame_rect(dl_, kLayer, btn_c, btn_sz, over ? Rgba8{170, 24, 24, 245} : Rgba8{120, 10, 12, 245}, Rgba8{230, 60, 50, 255});
-    }
-    HudTextStyle st;
-    st.font = font_of(pause_text_, 9.0f);
-    st.align = TextAlign::Center;
-    st.color = Rgba8{214, 92, 26, 255};
-    add_text(dl_, kLayer, HudList::Text, *fonts_, canvas_, upper32(text_or(text_, "TEXT_GAME_PAUSED")), bar_c, st);
-    const CommandBarComponent* rc = resume_ >= 0 ? &(*table_)[static_cast<size_t>(resume_)] : nullptr;
-    st.font = font_of(resume_, 9.0f);
-    st.color = over ? Rgba8{255, 150, 140, 255} : (rc && rc->has_text_color ? rc->text_color : Rgba8{255, 64, 64, 255});
-    st.emboss = rc ? rc->text_emboss : true;
-    add_text(dl_, kLayer, HudList::Text, *fonts_, canvas_,
-             upper32(text_or(text_, "TEXT_BUTTON_RESUME_GAME")), btn_c, st);
-    if (resume_ >= 0) hit(resume_, kLayer, btn_c, btn_sz);
-    stats_.pause_banner = true;
+    text(r_close_, pad_.open, pad_.open ? text_or_key(text_, "TEXT_BUTTON_CLOSE") : std::u32string());
 }
 
 // [port: Gabriel, original screenshot] Mission Objectives box: objective_back width (Size x 266), right edge 24 units
@@ -1834,7 +1733,7 @@ void TacticalHud::build_objectives(const TacticalHudFrame& f) {
     hs.outline = hdr ? hdr->text_outline : true;
     hs.align = TextAlign::Left;
     std::u32string header = f.objectives_header;
-    if (header.empty()) header = text_or(text_, "TEXT_TEST_OBJECTIVE_HEADER");
+    if (header.empty()) header = text_or_key(text_, "TEXT_TEST_OBJECTIVE_HEADER");
     float y = top - pad_y;  // the top of the next section
     const auto draw_line = [&](const Line& l, float ly, bool marks) {
         const bool done = l.state == HudObjective::State::Complete, failed = l.state == HudObjective::State::Failed;
@@ -1871,7 +1770,7 @@ void TacticalHud::build_objectives(const TacticalHudFrame& f) {
         }
         y -= section_h + line_h * static_cast<float>(rows.size());
     };
-    if (!battle_info_lines.empty()) section(text_or(text_, "TEXT_TEST_BATTLE_INFO_HEADER"), battle_info_lines, false);
+    if (!battle_info_lines.empty()) section(text_or_key(text_, "TEXT_TEST_BATTLE_INFO_HEADER"), battle_info_lines, false);
     section(std::move(header), objective_lines, true);
 }
 

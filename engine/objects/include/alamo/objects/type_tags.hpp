@@ -153,6 +153,7 @@ struct SubObjectsTag {
     X(Bool, Cinematic_Object_Only, false)                                                                             \
     X(Bool, Always_Spawn_In_Orbit, false)                                                                             \
     X(Bool, Is_Super_Weapon_Killer, false)                                                                            \
+    X(Int, Is_Sellable, 0)                                                                                            \
     X(Bool, Is_Named_Hero, false)                                                                                     \
     X(Bool, Is_Generic_Hero, false)                                                                                   \
     X(Bool, Attach_To_Flagship_During_Space_Battle, false)                                                            \
