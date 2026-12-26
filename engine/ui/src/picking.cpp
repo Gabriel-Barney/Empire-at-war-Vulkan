@@ -78,6 +78,45 @@ bool ray_plane_z(const tactical::Ray& r, float plane_z, Vec3& hit) {
     return true;
 }
 
+bool ray_ground(const tactical::Ray& r, const std::function<float(float x, float y)>& height, Vec3& hit) {
+    const auto at = [&](float t) { return r.origin + r.dir * t; };
+    const auto above = [&](float t) {
+        const Vec3 p = at(t);
+        return p.z > height(p.x, p.y);
+    };
+    constexpr int kFine = 20;
+    const float step = std::min(r.max_t, 10.0f / std::hypot(r.dir.x, r.dir.y));  // 10 units along the ground: half a terrain cell
+    float lo = 0.0f, ground = height(r.origin.x, r.origin.y);
+    bool was_above = r.origin.z > ground;
+    while (lo < r.max_t) {
+        float hi = std::min(lo + step, r.max_t);
+        const Vec3 p = at(hi);
+        const float next = height(p.x, p.y);
+        bool now = p.z > next;
+        if (was_above && now && p.z < ground)  // lower than the ground it came from: it may have crossed a rim in between
+            for (int k = 1; k < kFine && now; ++k) {
+                const float t = lo + (hi - lo) * static_cast<float>(k) / kFine;
+                if (!above(t)) {
+                    hi = t;
+                    now = false;
+                }
+            }
+        if (was_above && !now) {
+            for (int k = 0; k < 24; ++k) {
+                const float mid = 0.5f * (lo + hi);
+                (above(mid) ? lo : hi) = mid;
+            }
+            hit = at(lo);
+            hit.z = height(hit.x, hit.y);
+            return true;
+        }
+        was_above = now;
+        ground = next;
+        lo = hi;
+    }
+    return false;
+}
+
 std::optional<PickHit> pick(const tactical::SpatialTree& tree, const tactical::Ray& ray, tactical::QueryFilter filter,
                             tactical::QueryContext& ctx, uint32_t ignore) {
     tactical::RayHit h;
