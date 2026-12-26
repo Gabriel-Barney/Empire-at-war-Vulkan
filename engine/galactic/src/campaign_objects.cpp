@@ -367,16 +367,35 @@ RejectReason GalacticSim::launch_units(int32_t player, PlanetIndex planet, std::
     return RejectReason::None;
 }
 
+bool GalacticSim::surface_defended(PlanetIndex planet, int32_t player) const {
+    const PlanetState& p = planets_[planet];
+    return std::any_of(p.structures.begin(), p.structures.end(),
+                       [&](ObjectHandle h) { return is_live_ground_structure(h) && hostile(store_->owner(h), player); }) ||
+           std::any_of(p.surface.begin(), p.surface.end(),
+                       [&](ObjectHandle h) { return store_->alive(h) && hostile(store_->owner(h), player); });
+}
+
+bool GalacticSim::invasion_disabled(PlanetIndex planet) const {
+    // STY1 (STORY_REWARDS_GALACTIC §1.7 / §3.1): the story's invasion locks refuse the command path; the story's own
+    // INVADE_PLANET reward is exempt. DISABLE_DIRECT_INVASION's reader was not found in retail [L]: refused here.
+    return !story_.gates.script_invade && (story_.gates.direct_invasion_disabled || story_.gates.has(planet, StoryGates::kNoInvasion));
+}
+
+void GalacticSim::emit_units_landed(int32_t player, PlanetIndex planet, size_t count) {
+    GalacticEvent ev;
+    ev.kind = GalacticEventKind::UnitsLanded;
+    ev.player = player;
+    ev.planet = planet;
+    ev.value = static_cast<int32_t>(count);
+    emit(ev);
+}
+
 RejectReason GalacticSim::invade(int32_t player, PlanetIndex planet, std::span<const ObjectHandle> units) {
     if (!valid_player(player)) return RejectReason::InvalidPlayer;
     if (!valid_planet(planet)) return RejectReason::InvalidTarget;
     if (!surface_accessible(planet)) return RejectReason::NotAllowed;  // Invade 0x6ce600 / Land_Units 0x6cec80: 0x375220
     PlanetState& p = planets_[planet];
-    bool defended = false;
-    for (ObjectHandle s : p.structures)
-        if (store_->alive(s) && hostile(store_->owner(s), player)) defended = true;
-    for (ObjectHandle s : p.surface)
-        if (store_->alive(s) && hostile(store_->owner(s), player)) defended = true;
+    const bool defended = surface_defended(planet, player);
     if (defended && !hooks_.conflicts) return RejectReason::NotAllowed;  // needs a battle [L]
     std::vector<ObjectHandle> landing;
     for (uint32_t f : fleets_at(planet, player)) {
@@ -404,12 +423,7 @@ RejectReason GalacticSim::invade(int32_t player, PlanetIndex planet, std::span<c
         p.surface.push_back(m);
     }
     ++reveal_.force_gen;
-    GalacticEvent ev;
-    ev.kind = GalacticEventKind::UnitsLanded;
-    ev.player = player;
-    ev.planet = planet;
-    ev.value = static_cast<int32_t>(landing.size());
-    emit(ev);
+    emit_units_landed(player, planet, landing.size());
     return RejectReason::None;
 }
 

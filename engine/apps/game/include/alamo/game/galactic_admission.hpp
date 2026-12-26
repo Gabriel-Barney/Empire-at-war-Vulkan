@@ -87,6 +87,9 @@ std::vector<PlanetIndex> galactic_drag_route_preview(const render::GalacticPanel
                                                      uint32_t target_planet_id);
 std::vector<commands::EventData> galactic_slot0_consolidation(const render::GalacticPanelSnapshot& snap,
                                                               int32_t player, uint32_t planet_id);
+// #1822: the generic story events of a whole-garrison order, a FleetManagement naming neither a unit nor a fleet
+// (0x3d51f0 [H]: "land_to_space", and "merge_fleets" when it joins a fleet). Empty for every other command.
+std::span<const std::string_view> garrison_story_events(const commands::EventData& ev);
 // Filters a galactic selection against the published immutable panel snapshot (retaining only live objects owned by
 // snap.local_player, sorted and deduplicated) for SelectionReconciler reconciliation without live GalacticSim reads.
 std::vector<uint32_t> galactic_authoritative_selection(const render::GalacticPanelSnapshot& snap,
