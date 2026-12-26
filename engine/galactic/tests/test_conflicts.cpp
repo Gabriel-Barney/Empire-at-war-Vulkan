@@ -357,8 +357,16 @@ void test_auto_resolve_rules() {
         SimRng rng(21u);
         const AutoResolveResult r = auto_resolve(in, ct, k, rng);
         CHECK(r.winner == 1 && r.loser == 0);
-        // k = 4 carried units: m = round(0.667 x 4) = 3 non-hero survivors; the hero always survives.
-        CHECK(r.cargo_survives[0] == 1 && r.cargo_survives[1] == 1 && r.cargo_survives[2] == 1 && r.cargo_survives[3] == 1);
+        // k = 4 carried units: m = round(0.667 x 4) = 3 places, the hero's first (0x60aac0 [H], #2164).
+        CHECK(r.cargo_survives == std::vector<uint8_t>({1, 1, 1, 0}));
+        std::swap(in.cargo[1], in.cargo[3]);  // the hero last in the list
+        CHECK(auto_resolve(in, ct, k, rng).cargo_survives == std::vector<uint8_t>({1, 1, 0, 1}));
+        AutoResolveInput lone = in;  // a single transport has no place, whoever is in it; nor has a side that is not playable
+        lone.cargo = {{0, true}};
+        CHECK(auto_resolve(lone, ct, k, rng).cargo_survives == std::vector<uint8_t>({0}));
+        lone.cargo = {{0, true}, {0, true}, {0, false}};
+        lone.players = {{0, true, false}, {1, true, true}};
+        CHECK(auto_resolve(lone, ct, k, rng).cargo_survives == std::vector<uint8_t>({0, 0, 0}));
         CHECK(r.retreating == 0);
         // Cargo triggered retreat, so the losing side uses retreat attrition.
         const double b = r.budget[0];
@@ -391,6 +399,15 @@ void test_auto_resolve_rules() {
         const AutoResolveResult win = auto_resolve(in, ct, limited, rng);
         CHECK(win.winner == 0 && win.budget[0] >= 300 && win.budget[0] < 600);
         CHECK(win.survives[0] && win.starbase_type[0] == 11u);
+        // One that can afford no level loses its base, though nothing else of it is left (#2164). Inside a battle the base
+        // is the weakest unit, which stays.
+        limited.attrition_allowance = 100.0f;
+        for (const bool from_tactical : {false, true}) {
+            in.from_tactical = from_tactical;
+            const AutoResolveResult broke = auto_resolve(in, ct, limited, rng);
+            CHECK(broke.winner == 0 && broke.survives[0] == (from_tactical ? 1 : 0));
+            CHECK(broke.starbase_type[0] == (from_tactical ? 10u : kNoIndex));
+        }
     }
 }
 
