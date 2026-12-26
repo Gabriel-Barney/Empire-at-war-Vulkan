@@ -165,7 +165,7 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
             if (p >= 0 && std::find(participants.begin(), participants.end(), p) == participants.end()) participants.push_back(p);
     }
     const bool space = b->kind == static_cast<int32_t>(galactic::ConflictKind::Space);
-    // Trigger line + STORY_SPACE/LAND_TACTICAL to the participants' galactic plot sets, at once (legacy docs/re/STORY.md 4.1).
+    // Trigger line + STORY_SPACE/LAND_TACTICAL to every player's galactic plot set, at once (legacy docs/re/STORY.md 4.1).
     StoryTrigger t;
     t.frame = frame;
     t.index = static_cast<uint32_t>(triggers_.size());
@@ -192,20 +192,25 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
         n.planet = planet_type_name(b->planet);
         n.location = b->kind;
         // Wave 2b (legacy docs/re/SCRIPT_GAPS.md §4.1): single player only; Param2 planets or no battle planet; Param1 = the plots
-        // file for the plot's player (the first one fired names the tactical set [port: one tactical plot set]).
+        // file for the plot's player. Every active plot gets the event, also those of a player who does not fight (0x32e5f0,
+        // 0x455710 [H]). [port] one tactical plot set where retail loads every file named: the first one a fighting player's plot
+        // names, else the first one of any other plot.
+        const bool preset = !plots.empty();
+        bool by_participant = false;
         for (size_t si = 0; si < sets_.size() && !s.multiplayer; ++si) {
             Set& set = *sets_[si];
-            if (std::find(participants.begin(), participants.end(), set.player) == participants.end()) continue;
+            const bool fights = std::find(participants.begin(), participants.end(), set.player) != participants.end();
             const size_t before = set.model.fired().size();
             set.model.dispatch(type, n);
             const auto& fired = set.model.fired();
             for (size_t i = before; i < fired.size(); ++i) {
-                if (fired[i].event_type != type || !plots.empty()) continue;
+                if (fired[i].event_type != type || preset || by_participant || (!fights && !plots.empty())) continue;
                 const auto& ep = set.model.plot(fired[i].plot).events[fired[i].event].event_params;
                 const std::string file = ep.empty() ? std::string() : std::string(ascii_trim(ep[0].text));
                 if (!file.empty()) {
                     plots = file;
                     named_by = set.player;
+                    by_participant = fights;
                 }
             }
             collect(si, via);

@@ -34,6 +34,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/story_model.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/movement/collision.hpp"
@@ -676,19 +677,31 @@ void attack_orbit(galactic::GalacticSim& g, int32_t me, PlanetIndex at) {
           g.move_fleet_direct(me, static_cast<uint32_t>(fleet - g.fleets().begin()), at) == commands::RejectReason::None);
 }
 
-// Empties the orbit, so that one company can invade.
-void attack_surface(game::GameSession& s, galactic::GalacticSim& g, int32_t me, PlanetIndex at) {
+void clear_orbit(galactic::GalacticSim& g, PlanetIndex at) {
     for (const uint32_t f : g.fleets_at(at, g.planets()[at].owner)) {
         const std::vector<objects::ObjectHandle> ships = g.fleets()[f].contents;
         for (const objects::ObjectHandle h : ships) g.destroy_object(h);
     }
     CHECK(g.replace_starbase(at, galactic::kNoIndex));
+}
+
+// Invades with one company; the orbit must be clear.
+void attack_surface(game::GameSession& s, galactic::GalacticSim& g, int32_t me, PlanetIndex at) {
     const objects::ObjectHandle company = g.spawn_unit(me, at, own_type(g, me, galactic::UnitKind::GroundUnit));
     CHECK(g.launch_units(me, at, std::vector<objects::ObjectHandle>{company}) == commands::RejectReason::None);
     s.tick();
     commands::EventData invade(commands::EventType::Invade);
     invade.set("planet", static_cast<uint32_t>(g.store().id(g.planets()[at].object)));
     CHECK(s.submit(std::move(invade)).ok());
+}
+
+// Plays until a battle starts; true when it is the one at `at`.
+bool fight_at(game::GameSession& s, PlanetIndex at) {
+    for (int i = 0; i < 3000 && !s.in_battle(); ++i) {
+        if (s.battle_choice_pending()) (void)s.choose_battle(galactic::BattleChoice::Fight);
+        s.tick();
+    }
+    return s.in_battle() && s.battles()->conflicts().active_request().info.planet == at;
 }
 
 // #1819: what stands on an AI planet is what its battle gets: the starbase and the orbital structures in space, the ground
@@ -703,13 +716,13 @@ void test_ai_planet_battle_entry(const game::GameData& m, std::string_view name,
     if (at == kInvalidPlanet) return;
     const galactic::PlanetState& planet = g.planets()[at];
     const int32_t me = s.local_player();
-    if (space) attack_orbit(g, me, at);
-    else attack_surface(s, g, me, at);
-    for (int i = 0; i < 3000 && !s.in_battle(); ++i) {
-        if (s.battle_choice_pending()) (void)s.choose_battle(galactic::BattleChoice::Fight);
-        s.tick();
+    if (space) {
+        attack_orbit(g, me, at);
+    } else {
+        clear_orbit(g, at);
+        attack_surface(s, g, me, at);
     }
-    CHECK(s.in_battle() && s.battles()->conflicts().active_request().info.planet == at);
+    CHECK(fight_at(s, at));
     if (!s.in_battle()) return;
 
     const auto type_name = [&](objects::ObjectHandle h) { return m.rules.types[galaxy.type(h)].name; };
@@ -731,6 +744,36 @@ void test_ai_planet_battle_entry(const game::GameData& m, std::string_view name,
     CHECK(on_planet.size() >= 2 && in_battle == on_planet);
 }
 
+// The mod's land battle script asks the galaxy which heroes are in orbit and adds their companies to the reserves: Ackbar
+// brings Wedge's Rogue team. It asks for the human player too, who has a galactic AI by the campaign's type SandboxHuman.
+void test_orbit_hero_brings_company(const game::GameData& m) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, tr_campaign());
+    if (!start_tr_campaign(s)) return;
+    galactic::GalacticSim& g = *s.host().galactic_mode()->sim();
+    const int32_t me = s.local_player();
+    const PlanetIndex at = planet_named(g, "Duro");
+    const objects::TypeIndex ackbar = m.types.resolve_name("Ackbar_Home_One"), rogues = m.types.resolve_name("Wedge_Antilles_Rogue_Team");
+    CHECK(ackbar != objects::kNone && rogues != objects::kNone);
+    if (at == kInvalidPlanet) return;
+    const auto fleet = std::find_if(g.fleets().begin(), g.fleets().end(), [&](const galactic::FleetState& f) {
+        return f.alive && f.owner == me &&
+               std::any_of(f.contents.begin(), f.contents.end(), [&](objects::ObjectHandle h) { return g.store().type(h) == ackbar; });
+    });
+    CHECK(fleet != g.fleets().end());
+    if (fleet == g.fleets().end()) return;
+    const objects::ObjectHandle fleet_object = fleet->object;
+    clear_orbit(g, at);
+    CHECK(g.move_fleet_direct(me, static_cast<uint32_t>(fleet - g.fleets().begin()), at) == commands::RejectReason::None);
+    for (int i = 0; i < 6000 && g.planet_of(fleet_object) != at; ++i) s.tick();
+    attack_surface(s, g, me, at);
+    CHECK(fight_at(s, at));
+    if (!s.in_battle()) return;
+    for (int i = 0; i < 300; ++i) s.tick();
+    const auto reserves = sim::LiveBattleReadView(*s.battle()).reserves(me);
+    CHECK(std::count_if(reserves.begin(), reserves.end(), [&](const auto& r) { return r.type == rogues; }) == 1);
+}
+
 void test_ai_planets(const game::GameData& m) {
     test_ai_planet_structures(m);
     for (const char* planet : {"Bakura", "Duro"})
@@ -739,7 +782,7 @@ void test_ai_planets(const game::GameData& m) {
 
 // The buy list on the shipped data (SKIRMISH_SETUP §2.7 "What the filter gives on shipped data") and, when the mod is
 // installed next to the Steam FoC (or ALAMO_TR_DATA), on Thrawn's Revenge with and without the [port interim rule]; the mod's
-// flybys, fire sounds and AI planets on the same load.
+// flybys, fire sounds, AI planets and orbit heroes on the same load.
 void test_shipped_data_and_tr() {
     const char* foc = std::getenv("ALAMO_FOC_DATA");
     if (!foc || !fs::exists(fs::path(foc) / "Data")) {
@@ -782,6 +825,7 @@ void test_shipped_data_and_tr() {
     CHECK(game::load_game_data(foc, {"MODPATH=" + tr}, m, &err));
     if (!err.empty()) std::printf("TR load: %s\n", err.c_str());
     test_ai_planets(m);
+    test_orbit_hero_brings_company(m);
     test_menu_flybys(m);
 #ifdef ALAMO_GAME_HAVE_AUDIO
     test_fire_audio(m);

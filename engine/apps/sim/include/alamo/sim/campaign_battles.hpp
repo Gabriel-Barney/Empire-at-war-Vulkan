@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -56,7 +57,9 @@ class TokenResolver;
 }  // namespace alamo::ai
 
 namespace alamo::lua {
+class LuaPlayerWorld;
 class ObjectBridge;
+struct TacticalGalacticContext;
 }  // namespace alamo::lua
 
 namespace alamo::tactical::combat {
@@ -479,6 +482,7 @@ private:
     // inside TacticalBattle::setup before the map objects spawn (set_before_map_load), as their Base_Definitions run in
     // the spawn (OBJECT_SCRIPTS §1.2); bridge_before_spawn_ tells story_begin it is done for this battle.
     void story_bridge_begin(SimHost& host, GameMode& mode);
+    static lua::LuaPlayerWorld* script_players(SimHost& host);  // of the story, object and scoring scripts; may be null
     bool bridge_before_spawn_ = false;
     void story_feed(SimHost& host);
     // --- end L1/S4 wave 2a ---
@@ -550,7 +554,11 @@ private:
     void ai_update();
     void ai_end();
     // --- end A1 ---
-    void galactic_context_begin(ModeKind kind);  // CampaignBattleOptions::galactic_resolver -> the AI's world
+    // The parent galaxy (CampaignBattleOptions::galactic_resolver) of the running battle's scripts: the shared player
+    // world has it from before the map objects spawn until the battle's mode has ended, the AI's world while the AI runs.
+    std::optional<lua::TacticalGalacticContext> parent_galaxy(ModeKind kind);
+    void galactic_context_begin(ModeKind kind);
+    void galactic_context_end();
 #endif
 };
 

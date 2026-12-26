@@ -91,10 +91,11 @@
 // L1/S4 wave 2a - BATTLES AND THE TACTICAL STORY (the original keeps one story manager per game mode, legacy docs/re/STORY.md 0):
 //   begin_battle (battle host, at the tactical push): snapshot of the battle (planet, kind, attacker / defender,
 //     per-player type names) for the later INVASION_BOUNCED
-//     routing; STORY_SPACE_TACTICAL / STORY_LAND_TACTICAL dispatched at once to the participants' galactic plot
-//     sets (legacy docs/re/STORY.md 4.1: these types are never queued; Param2 planet, StartTactical [inferred]); then the
+//     routing; STORY_SPACE_TACTICAL / STORY_LAND_TACTICAL dispatched at once to every player's galactic
+//     plot set (legacy docs/re/STORY.md 4.1: these types are never queued; Param2 planet, StartTactical [inferred]); then the
 //     tactical plot set is loaded (one StoryModel + one LuaVm per scripted plot, on the battle's store and
-//     ObjectBridge): explicit file, else Param1 of the first STORY_*_TACTICAL event that fired, else the
+//     ObjectBridge): explicit file, else Param1 of the first STORY_*_TACTICAL event that fired (a
+//     fighting player's plot before any other's), else the
 //     Param7 plots of a LINK_TACTICAL reward recorded for that planet and kind (linked_tactical()).
 //   service() also runs the tactical T9 while a battle is attached, after the galactic one: queued
 //     notify_tactical() notifications (routed to the tactical plot set: "the running mode's story manager"),
@@ -452,7 +453,7 @@ public:
 
     // ---- L1/S4 wave 2a: battles and the tactical story (header comment) ----
     // At the tactical push (after the battle's store and bridge exist, before its first tick): battle snapshot,
-    // STORY_SPACE/LAND_TACTICAL to the participants' galactic plot sets (synchronous), tactical plot set + VMs.
+    // STORY_SPACE/LAND_TACTICAL to every galactic plot set (synchronous), tactical plot set + VMs.
     // A battle still attached is ended first (end_battle(-1)). Returns true when a tactical plot set was
     // loaded (false: no plots for this battle, or a plots file that cannot be read - see `diagnostics`).
     // Tactical plot owner: s.local_player, else the player of the plot set whose STORY_*_TACTICAL event named the
