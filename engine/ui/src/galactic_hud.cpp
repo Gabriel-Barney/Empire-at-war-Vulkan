@@ -539,6 +539,7 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
         const auto& reachable = f.providers.fleet_destination;
         const bool landing = drag_.active && drag_.fleet_index == kMapFleetIndex && p.planet == drag_.planet &&
                              f.providers.land_destination && f.providers.land_destination(dragged, p.planet);
+        if (drag_.active && p.planet == drag_.planet) drag_.landing = landing;
         build_planet_stacks(p, at, alpha, cursor, slots_shown_ && (!reachable || reachable(dragged, p.planet)), landing);
         if (value_c && p.credits >= 0) {
             const Vec2f o = up(value_c->offset);
@@ -1530,6 +1531,7 @@ bool GalacticHud::drop(std::vector<commands::EventData>* out, std::vector<HudAct
     Target world{Target::Kind::World};
     world.on_planet = pi >= 0;
     if (pi >= 0) world.planet = planet_px_[static_cast<size_t>(pi)].planet;
+    if (drag_.landing && pi >= 0 && world.planet == drag_.planet) world.kind = Target::Kind::LandForces;  // #1821: the button's own planet
     return galactic_organiser_drop(source, world, selected_id_, out);
 }
 

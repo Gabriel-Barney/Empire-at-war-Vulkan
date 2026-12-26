@@ -84,7 +84,7 @@ struct GalacticPlanetStack {
     // A press on an own fleet's button (enemy = false, g_planet_fleet Drag_And_Drop) that moves > 4 px drags the fleet
     // (GalacticDrag fleet_index = kMapFleetIndex, planet = its planet): drop on another planet -> MoveObjectToObject
     // {fleet, planet}; on an organiser fleet pad -> FleetManagement merge; on the land pad -> land (only at the selected
-    // planet); on its own planet's land-forces button -> land or invade (#1821). The own land-forces entry drags the whole
+    // planet); on its own planet or the land-forces button there -> land or invade (#1821). The own land-forces entry drags the whole
     // garrison (#1822; `fleet` is then the planet's id).
     uint32_t fleet = 0;
     // #1477 / #1478 (0x2efb40 counts every fleet in a slot, 0x3f9370): the local player's other slot-0 fleets at this
@@ -456,8 +456,8 @@ struct GalacticHudFrame {
 //   fleet header -> a planet in the world           MoveObjectToObject {fleet, planet} (not its own planet)
 //   fleet unit -> a planet                          MoveObjectToObject {unit, planet} (the sim splits it off)
 //   fleet unit -> empty space                       FleetManagement detach {target = selected planet, unit} (new fleet)
-//   map fleet -> its planet's land-forces button    FleetManagement land {target = that planet, fleet} (#1821: the sim turns
-//                                                   a landing on a defended foreign surface into the invasion)
+//   map fleet -> its planet or the land-forces      FleetManagement land {target = that planet, fleet} (#1821: the sim turns
+//     button on it                                  a landing on a defended foreign surface into the invasion)
 //   map garrison -> another planet                  FleetManagement op 6 {target = its planet, a = that planet, b = 2} (#1822)
 // Same-fleet drops and land units dropped in the world do nothing. A drop swallows the click of that release.
 // Fleet-slot drops (playtest 3, base 40.jpg; the slot ovals of GalacticHudFrame::show_fleet_slots, one g_planet_fleet
@@ -505,6 +505,7 @@ struct GalacticDrag {
     int32_t over_planet = -1;    // index into the frame's planets (GalacticHudFrame::planets) under the cursor, -1 none
     bool over_fleet = false;     // over another fleet's pad
     bool valid = false;          // a drop here does something
+    bool landing = false;        // map fleet: it may land on `planet` (GalacticProviders::land_destination)
     int32_t over_slot = -1;      // fleet slot 0..2 under the cursor (g_planet_fleet instance), -1 none
     uint32_t over_slot_planet = 0, over_slot_fleet = 0;  // that slot's planet / fleet (0 = empty slot)
     int32_t layers = 0;          // map fleet: pancake layers drawn under the dragged icon (Drag_Back)

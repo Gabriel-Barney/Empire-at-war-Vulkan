@@ -179,7 +179,9 @@ drop only stores a raid target. The landing needs an accessible surface (`0x3752
   executor `0x4f3bd0` tests no owner.
 
 While a fleet is dragged its planet shows the button as an empty disc when no garrison is visible (`0x3ec380`), if the
-surface is accessible and the fleet carries land units.
+surface is accessible and the fleet carries land units. The button sits on the planet itself (Offset y 5). Live retail
+(Thrawn's Revenge 3.5.1, 2026-12-25): a fleet dropped on the enemy planet it orbits opened the invasion prompt; dropped
+beside the planet it did nothing.
 
 **The button onto a fleet slot (`0x3d5530` -> `0x3d51f0`).** Every land unit of the planet launches (op 4 each). On the same
 planet they join the own fleet in the slot (op 0 each) or become one new fleet there; `ENABLE_FLEET_COMBINE` 0 refuses both.
@@ -188,7 +190,8 @@ another planet's body the slot is 2. The story hears `land_to_space`, and `merge
 another planet's ground-forces button they land on arrival (op 7).
 
 **Port:**
-- `GalacticHud` takes the drop where `GalacticProviders::land_destination` allows it and sends FleetManagement op 5. The sim
+- `GalacticHud` takes the drop where `GalacticProviders::land_destination` allows it, on the button or anywhere on the
+  planet's disc [port], and sends FleetManagement op 5. The sim
   (`GalacticSim::fleet_management`) turns it into the invasion on a defended surface that is neither own nor allied. The
   AI issues op 5 for own and allied planets only, so the player's drop is the only source.
 - [port] A second landing at a planet whose battle is queued is refused. Retail's Land_Invade (`0x2b0520`) has no such test.

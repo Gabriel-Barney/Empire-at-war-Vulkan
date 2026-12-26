@@ -423,12 +423,10 @@ public:
     uint32_t fleet_in_slot(PlanetIndex planet, int32_t owner, int32_t slot) const;
     // True while no slot was ever chosen by a command: slots are then only auto-assigned and not hashed (see hash_slots).
     bool slot_state_default() const { return !slot_choices_; }
-    // Ground base level (planet data +0x130) [M]: the live ground-family (0x5F) structures on the surface; orbital
-    // structures do not count.
-    // PlanetState::structures holds the ground and the orbital family; these see completed ground buildings only. The count
-    // can exceed the five levels.
+    // PlanetState::structures holds the ground and the orbital family; these see completed ground buildings only.
     bool is_live_ground_structure(ObjectHandle h) const;
     int32_t ground_structure_count(PlanetIndex planet) const;
+    // Ground base level (planet data +0x130) [M]: the ground structure count, at most 5.
     int32_t ground_base_level(PlanetIndex planet) const;
     // STRATEGIC_GAPS §1.3 step 18: the planet's ground (orbital) family structures on the surface - none without a ground
     // base level (a starbase) - plus the queued items of that family in both queues, every player's.

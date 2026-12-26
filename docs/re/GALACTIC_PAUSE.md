@@ -25,7 +25,8 @@
 Retail runs a paused player's orders at once. Purchases work. The fleet orders test the pause counter first and return
 without effect while it is above zero: FleetManagement `0x5af260`, MoveThroughObjects `0x3c4460` (the fleet drag,
 `0x3d2f70`) and Invade `0x48ff50`. The order is gone; the resume does not bring it back. Live retail (Thrawn's Revenge 3.5.1,
-2026-12-25): a garrison dropped on a fleet slot while paused changed nothing, also after the resume.
+2026-12-25): a garrison dropped on a fleet slot while paused changed nothing, also after the resume, and a ship dropped on
+an empty organiser fleet stayed in its fleet; unpaused, the same drops worked.
 
 **Port:** no tick runs while the session is paused, so an accepted order waits for the resume. `GameSession::submit` refuses
 those orders, and `MoveObjectToObject` (the port's fleet drag), while the galactic map is paused. Inline and dedicated play

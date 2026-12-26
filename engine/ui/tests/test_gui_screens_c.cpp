@@ -970,12 +970,18 @@ void test_anim_hack_drag() {
             asked.clear();
             const auto o1 = drag_from(lpf, slot_at(0, 1), p);
             CHECK(valid && o1.size() == 1 && o1[0] == fleet_management_event(commands::kFleetLand, 100, 960, kNone));
+            // The planet itself takes the drop too, beside the button (live retail 2026-12-25: that is where players drop).
+            const Vec2f body = at_planet(0, 0.0f, -20.0f);
+            CHECK(lh.hit_test(static_cast<int32_t>(body.x), static_cast<int32_t>(body.y)) < 0);
+            CHECK(drag_from(lpf, slot_at(0, 1), body) == o1 && valid);
+            CHECK(drag_from(lpf, slot_at(0, 1), {1000, 10}).empty() && !valid);  // empty space
             CHECK(!asked.empty() && asked[0].first == std::vector<uint32_t>{960} && asked[0].second == 100);  // its own planet only
             for (const auto& q : asked) CHECK(q.second == 100);
         }
         // The host refuses (no ground troops aboard, no surface to land on): no target, no order.
         can_land = false;
         CHECK(drag_from(lpf, slot_at(0, 1), land_at(0)).empty() && !valid);
+        CHECK(drag_from(lpf, slot_at(0, 1), at_planet(0, 0.0f, -20.0f)).empty() && !valid);
         can_land = true;
         // Another planet's land forces are no target (the fleet moves to that planet); the slot-0 merges (#1478) are not
         // sent for a landing (0x3d62a0).

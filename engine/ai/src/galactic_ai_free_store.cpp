@@ -109,7 +109,8 @@ void GalacticAiWorld::Impl::step_free_store_moves(int32_t player) {
 // already alone), then op 5 (land U on P). The port's former extra conditions: "fleet not moving" is step 2's transit
 // test; "planet not in battle" is gone (not in the spec; a hostile fleet in orbit makes a ground unit unsafe, unit_safe's
 // [L] reading). [port] "P owned by the player" stays: at a foreign planet op 5 is the player's drop and may invade (#1821),
-// so the original's outcome there is not modelled and nothing is built (no detach either). Nothing is built while the galaxy is paused: both ops are refused then (NotAllowed).
+// so the original's outcome there is not modelled and nothing is built (no detach either). Nothing is built while the
+// galaxy is paused: both ops are refused then (NotAllowed).
 void GalacticAiWorld::Impl::auto_land_free_units(int32_t player) {
     if (player < 0 || static_cast<size_t>(player) >= sim.players().size() || sim.players()[static_cast<size_t>(player)].human) return;
     if (sim.paused()) return;
