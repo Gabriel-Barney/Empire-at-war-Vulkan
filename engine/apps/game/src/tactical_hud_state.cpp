@@ -87,6 +87,7 @@ void TacticalHudState::step(const sim::BattleReadView* battle, const galactic::G
                             std::vector<ui::HudObjective> objectives, const HudControlGroups& groups, HudCopySample* sample) {
     // ui3 t07 / #1214: SET_SANDBOX_OBJECTIVES (0x32bd10, 0x327e00) picks the primary land or space text.
     // [port] A skirmish without story objectives uses the attack text. The HUD numbers the lines.
+    frame.command_buttons.story_enabled = !objectives.empty();  // #2180: not the fallback text
     if (!objectives.empty()) objectives_ = std::move(objectives);
     else {
         objectives_.clear();

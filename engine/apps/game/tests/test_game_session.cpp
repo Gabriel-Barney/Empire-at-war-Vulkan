@@ -3148,7 +3148,7 @@ void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec&
     v.types = &data.types;
     v.consts = &consts;
     v.faction_icon = game::space_weapon_faction_icon("Rebel");
-    v.beacon_ready = true;
+    v.beacon_ready = v.standalone = true;
     game::TacticalHudFeed feed;
     std::vector<ui::HudUnit> units;
     std::optional<sim::LiveBattleReadView> view;  // #810: the feed reads the battle through its read view
@@ -3253,6 +3253,7 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
     CHECK(ui::command_button_of("PB_Switch") == CB::Bombard && ui::command_button_of("b_beacon_t") == CB::Beacon);
     CHECK(ui::command_button_of("b_option_t") == CB::OptionsMenu && ui::command_button_of("B_OPTION_T") == CB::Other);
     CHECK(ui::command_button_of("b_story_arc_g") == CB::StoryArc && ui::command_button_of("radar") == CB::Other);
+    CHECK(ui::command_button_of("b_story_arc_t") == CB::Objectives);
     {  // ButtonPress
         CHECK(only_request<hr::OpenPauseMenu>(button(CB::OptionsMenu)));
         auto t = only_request<hr::MoveToggle>(button(CB::AttackToggle));
@@ -3269,6 +3270,7 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
         CHECK(only_request<hr::ToggleReinforcementList>(button(CB::Reinforcement)));
         CHECK(only_request<hr::MovieModeButton>(button(CB::MovieMode)) && only_request<hr::BeaconButton>(button(CB::Beacon)));
         CHECK(only_request<hr::OpenDroidLog>(button(CB::DroidHelp)));
+        CHECK(only_request<hr::ToggleObjectives>(button(CB::Objectives)));  // #2180
         CHECK(only_request<hr::BombingToggle>(button(CB::SpecialWeapon)) && plans_nothing(button(CB::SpecialWeapon, ui::Button::Right)));
         CHECK(only_request<hr::BombardToggle>(button(CB::Bombard)) && plans_nothing(button(CB::DeathStar)));
         c.space = true;

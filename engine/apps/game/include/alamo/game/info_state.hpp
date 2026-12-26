@@ -47,6 +47,7 @@ struct InfoState {
     SkirmishPurchase purchase;
     ui::TooltipConfig config;
     std::set<int32_t> story_flashed;  // components whose runtime flash the presenter set
+    std::vector<ui::HudModelDraw> story_arrows;  // this frame's story arrows, taken by the frame's HUD pass
     uint64_t encyclopedia_shown = 0;
 };
 

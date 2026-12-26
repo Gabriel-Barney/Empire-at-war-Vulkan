@@ -614,12 +614,15 @@ void App::host_request(const game::host_req::MoveToggle& r) { session_ui_.orders
 void App::host_request(const game::host_req::ToggleReinforcementList&) { toggle_reinforcement_list(); }
 void App::host_request(const game::host_req::MovieModeButton&) { camera_button(); }
 void App::host_request(const game::host_req::BeaconButton&) {
+    // #2180: a campaign's battle has no beacons (0x28afb0 [H]). [port] its key does nothing either, as the button.
+    if (const SessionSpec* spec = active_spec(); !spec || spec->kind != SessionKind::Skirmish) return;
     std::optional<sim::LiveBattleReadView> rv;
     auto& battle = session_ui_.battle;
     take_targeting(battle.targeting.toggle_beacon(targeting_context(rv), battle.hud.since_beacon(now_s_),
                                                  ui_.tactical_config.beacon_delay_s));
 }
 void App::host_request(const game::host_req::OpenDroidLog&) { open_holocron(ui::InfoPage::DroidLog); }
+void App::host_request(const game::host_req::ToggleObjectives&) { session_ui_.battle.hud.toggle_objectives(); }
 void App::host_request(const game::host_req::BombingToggle&) { strike_toggle(game::WorldPick::BombingRun); }
 void App::host_request(const game::host_req::BombardToggle&) { strike_toggle(game::WorldPick::Bombardment); }
 void App::host_request(const game::host_req::TswPress&) { tsw_press(); }

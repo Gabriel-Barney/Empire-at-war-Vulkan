@@ -219,6 +219,7 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
     }
     radar_drawer.set_loader(loader, tex);  // models are uploaded the first time a ping names them (prepare)
     radar_models_ok = true;
+    story_arrow_drawer.set_loader(loader, tex, data.files.get());
     galactic_drawer.wait_uploads(gpu.up);
     tactical_drawer.wait_uploads(gpu.up);
     // The command bar is always shown; the fleet organiser only with a selected planet ([port]: no planet selection yet),
@@ -316,6 +317,7 @@ void GameUi::shutdown(GpuCore& gpu) {
     galactic_drawer.destroy(gpu.renderer);
     tactical_drawer.destroy(gpu.renderer);
     radar_drawer.destroy(gpu.renderer);
+    story_arrow_drawer.destroy(gpu.renderer);
     panel_drawer.destroy(gpu.renderer);
 }
 

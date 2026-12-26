@@ -34,6 +34,7 @@ CommandButton command_button_of(std::string_view n) {
         {"pb_switch", CommandButton::Bombard, true},              {"deathstar_switch", CommandButton::DeathStar, true},
         {"advanced_planetary", CommandButton::AdvancedPlanetary, false}, {"back_button", CommandButton::BackButton, false},
         {"b_zoom_adv_map", CommandButton::ZoomAdvMap, false},     {"b_story_arc_g", CommandButton::StoryArc, false},
+        {"b_story_arc_t", CommandButton::Objectives, true},
     };
     // [name-ok-end]
     for (const Entry& e : kButtons)
@@ -273,8 +274,8 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     pb_recharge_ = table.find("pb_switch_recharge");
     ds_switch_ = table.find("deathstar_switch");
     reinforce_button_ = table.find("b_reinforcement");
-    beacon_button_ = table.find("b_special_weapon2");
-    beacon_t_ = table.find("b_beacon_t");
+    beacon_buttons_ = {table.find("b_special_weapon2"), table.find("b_beacon_t")};
+    story_t_ = table.find("b_story_arc_t");
     camera_t_ = table.find("b_camera_t");
     reinforce_counter_ = table.find("reinforcement_counter");
     garrison_respawn_ = table.find("garrison_respawn_counter");
@@ -314,10 +315,9 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
             starts("reinforcement_window"))
             dynamic_[i] = 1;
     }
-    // [port] mission / mode specific components the code shows on demand (Death Star countdown and fire switches,
-    // story holocron tab, movie window): hidden until the host / Lua clears ButtonRuntime::hidden.
+    // [port] shown on demand (Death Star countdown, fire switches, movie window): hidden until the host / Lua shows them.
     for (const char* n : {"DS_Countdown_Timer", "deathstar_switch", "pb_switch", "sl_switch", "pb_switch_recharge",
-                          "sl_switch_recharge", "b_story_arc_t", "Movie_tactical"}) {
+                          "sl_switch_recharge", "Movie_tactical"}) {
         const int32_t i = table.find(n);
         if (i >= 0) buttons_.state(static_cast<uint32_t>(i)).hidden = true;
     }
@@ -1583,8 +1583,8 @@ void TacticalHud::apply_command_buttons(const HudCommandButtons& s) {
     if (retreat_ >= 0)
         buttons_.state(static_cast<uint32_t>(retreat_)).build_fill = s.retreat_dial < 0.0f ? -1.0f : std::clamp(s.retreat_dial, 0.0f, 1.0f) * 100.0f;
     set(reinforce_button_, s.reinforce_enabled, s.reinforce_selected);
-    set(beacon_button_, s.beacon_enabled, s.beacon_selected);
-    set(beacon_t_, s.beacon_enabled, s.beacon_selected);
+    for (const int32_t b : beacon_buttons_) set(b, s.beacon_enabled, s.beacon_selected);
+    set(story_t_, s.story_enabled, false);
     if (camera_t_ >= 0) buttons_.state(static_cast<uint32_t>(camera_t_)).selected = s.movie_mode;
     auto text = [&](int32_t ci, bool shown, std::u32string t) {
         if (ci < 0) return;
