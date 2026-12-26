@@ -1352,7 +1352,8 @@ void test_human_retreat_after_battle() {
 
 // #1821 (0x3d5640 [H]): whichever own fleet is dropped on the planet, the troops of all of them take part, in orbit order:
 // the marked lead (else the first company) on the map, the rest in reserve. After a loss those still in orbit stay aboard.
-void test_two_fleet_invasion(bool marked) {
+// A retreat (0x2ba850 [H]) brings the landed one back as a new fleet beside them. Nobody goes home.
+void test_two_fleet_invasion(bool marked, bool retreat) {
     World w({{pEmpire, rB, tInfantry}, {pUnder, rB, tFrigate}, {pUnder, rB, tFrigate}, {pUnder, rB, tInfantry}, {pUnder, rB, tInfantry},
              {pUnder, rB, tInfantry}, {pUnder, rB, tInfantry}}, true);
     w.crules.types[tInfantry].hero = false;
@@ -1387,10 +1388,17 @@ void test_two_fleet_invasion(bool marked) {
     CHECK(got.forces[1].start == std::vector<ObjectHandle>{lead} && got.forces[1].reserve == troops);
     BattleResult res;
     res.winner = pEmpire;
-    res.destroyed = {lead};
+    if (retreat) {
+        res.landed = {lead};
+        res.retreated = pUnder;
+    } else {
+        res.destroyed = {lead};
+    }
     w.cm->finish_battle(res);
     w.sim.update();
-    CHECK(!w.store.alive(lead) && w.sim.planets()[rB].owner == pEmpire);
+    CHECK(w.store.alive(lead) == retreat && w.sim.planets()[rB].owner == pEmpire);
+    CHECK(w.sim.fleets_at(rB, pUnder).size() == (retreat ? 3u : 2u));
+    if (retreat) CHECK(w.sim.fleets()[w.sim.fleet_containing(lead)].contents == std::vector<ObjectHandle>{lead});
     CHECK(aboard(fleets[0], troops[0]) && aboard(fleets[marked ? 0 : 1], troops[1]) && aboard(fleets[1], troops[2]));
     for (const uint32_t f : fleets) CHECK(w.sim.fleets()[f].alive && !w.sim.fleets()[f].moving && w.sim.fleets()[f].planet == rB);
 }
@@ -2545,7 +2553,8 @@ int main() {
     test_attacker_fleet_lead_first();
     test_map_picker_store();
     test_human_retreat_after_battle();
-    for (const bool marked : {false, true}) test_two_fleet_invasion(marked);  // #1821
+    for (const bool marked : {false, true})  // #1821
+        for (const bool retreat : {false, true}) test_two_fleet_invasion(marked, retreat);
     std::printf("pending choice\n");
     test_pending_choice();
     test_always_auto_resolve();

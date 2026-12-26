@@ -126,7 +126,8 @@ const char* kTypes = R"(<GC1937>
   <HardPoints>HP_GC_LandLaser</HardPoints>
   <Should_Be_Destroyed_When_All_Hardpoints_Destroyed>No</Should_Be_Destroyed_When_All_Hardpoints_Destroyed>
   <Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
-  <LandBehavior>TRACKED_LOCOMOTOR, REVEAL, TARGETING, WEAPON, UNIT_AI</LandBehavior>
+  <LandBehavior>WALK_LOCOMOTOR, REVEAL, TARGETING, WEAPON, UNIT_AI</LandBehavior>
+  <Reinforcement_Enabling_Radius>50</Reinforcement_Enabling_Radius>
   <Land_FOW_Reveal_Range>2000</Land_FOW_Reveal_Range>
   <Custom_Hard_XExtent>12</Custom_Hard_XExtent><Custom_Hard_YExtent>12</Custom_Hard_YExtent>
  </GroundVehicle>
@@ -174,6 +175,7 @@ const char* kHardpoints = R"(<HardPoints>
 
 const char* kFactions = R"(<Factions>
  <Faction Name="Empire"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicEmpire</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
+  <Land_Retreat_Countdown_Seconds>0.0</Land_Retreat_Countdown_Seconds>
   <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap><Land_Tactical_Unit_Cap>20</Land_Tactical_Unit_Cap>
   <Base_Population_Capacity>40</Base_Population_Capacity></Faction>
  <Faction Name="Rebel"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicRebel</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
@@ -310,6 +312,7 @@ struct CampaignFixture {
                    " <AutoResolveDisplayTime>0.1</AutoResolveDisplayTime>\n"
                    " <Space_Auto_Resolve_Delay_Seconds>0.0</Space_Auto_Resolve_Delay_Seconds>\n"
                    " <Land_Auto_Resolve_Delay_Seconds>0.0</Land_Auto_Resolve_Delay_Seconds>\n"
+                   " <Land_Retreat_Allowed_Countdown_Seconds>0.0</Land_Retreat_Allowed_Countdown_Seconds>\n"
                    "</GameConstants>\n");
 
         fs::create_directories(root / "Data/Art/Maps", ec);
@@ -986,7 +989,54 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
                 static_cast<unsigned long long>(galaxy_mode_after_land));
 }
 
-// #1821, inline mode: the same drops through GameSession. At the battle prompt the invasion is fought or called off.
+// #1821 (0x28bf10, 0x2ba850 [H]): after a land retreat the fleet stays above the planet. The company that had landed comes back
+// as a fleet of its own beside it, the one in reserve never left. `fleets` = the ground companies of each own fleet there.
+bool retreated_in_orbit(std::vector<size_t> fleets) {
+    std::ranges::sort(fleets);
+    return fleets == std::vector<size_t>{1, 1};
+}
+
+// #1821, dedicated mode: the retreat from the inline test's land battle, from its save.
+void test_land_retreat_dedicated_1821(const CampaignFixture& f, const std::string& save, int32_t me, const std::vector<uint32_t>& troops) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::CommandAdmissionQueue queue;
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.from_save = true;
+    cfg.save_path = save;
+    cfg.saves_dir = path_to_utf8(f.saves_dir);
+    cfg.start_paused = false;
+    cfg.realtime_pacing = false;
+    cfg.enable_campaign_poll = true;
+    cfg.hold_on_battle_enter = true;
+    cfg.admission_queue = &queue;
+    game::LiveSessionHost host;
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+    CHECK(host.in_battle());
+    if (!host.in_battle()) return host.stop_and_join();
+    uint64_t fid = 0;
+    uint32_t clock_ms = 1000;
+    CHECK(queue.enqueue_command(host.session_generation(), host.mode_instance(), commands::ev::retreat(true)).accepted());
+    CHECK(host.wake_controls() && host.resume_after_battle_enter());
+    const auto end = wait_opt([&] { return host.battle_end(); }, 10000);
+    CHECK(end && !end->victory && host.resume_galaxy_after_battle_end());
+    for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+    const auto panels = host.latest_galactic_panels();
+    CHECK(panels != nullptr);
+    if (!panels) return host.stop_and_join();
+    const auto* planet = find_planet(*panels, "P_Fight");
+    std::vector<size_t> aboard;
+    for (const auto& fl : panels->fleets.fleets)
+        if (fl.owner == me && fl.planet == planet->row && !fl.moving)
+            aboard.push_back(static_cast<size_t>(std::ranges::count_if(fl.members, [](const auto& m) { return m.ground_unit; })));
+    CHECK(retreated_in_orbit(aboard) && planet->owner != me && ground_companies(*panels, me) == troops);
+    host.stop_and_join();
+}
+
+// #1821, inline mode: the same drops through GameSession. At the battle prompt the invasion is fought or called off. A fought one
+// retreats, here and in dedicated mode.
 void test_land_drop_inline_1821(const CampaignFixture& f, bool fight) {
     jobs::JobSystem js(jobs::JobSystemConfig{2});
     game::GameSession s(f.data, js, f.make_campaign_spec(1821));
@@ -1083,7 +1133,20 @@ void test_land_drop_inline_1821(const CampaignFixture& f, bool fight) {
         CHECK(s.choose_battle(galactic::BattleChoice::Fight));
         CHECK(run_until([&] { return s.in_battle(); }, 60));
         CHECK(s.battle() && !s.battle()->is_space());
-        return;
+        CHECK(run_until([&] { return !collect_local_battle_units(s).empty(); }, 5));  // the first company is down
+        std::string save, err;
+        CHECK(game::save_game(s, path_to_utf8(f.saves_dir), "t_land_battle", "land battle", 1000, &save, &err));
+        CHECK(s.submit(commands::ev::retreat(true)).ok());
+        CHECK(run_until([&] { return !s.in_battle(); }, 300));
+        for (int i = 0; i < 4; ++i) s.tick();
+        std::vector<size_t> aboard;
+        for (const uint32_t i : g.fleets_at(defended, me))
+            if (!g.fleets()[i].moving)
+                aboard.push_back(static_cast<size_t>(std::ranges::count_if(g.fleets()[i].contents, [&](objects::ObjectHandle h) {
+                    return g.rules().types[st.type(h)].kind == galactic::UnitKind::GroundUnit;
+                })));
+        CHECK(retreated_in_orbit(aboard) && g.planets()[defended].owner != me && held() == troops);
+        return test_land_retreat_dedicated_1821(f, save, me, troops);
     }
     CHECK(s.choose_battle(galactic::BattleChoice::Retreat));  // called off: nobody lands, nobody is lost
     CHECK(run_until([&] { return s.battles()->conflicts().land_queue().empty() && !g.paused(); }, 600));

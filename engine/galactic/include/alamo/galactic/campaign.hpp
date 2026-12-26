@@ -121,6 +121,9 @@ public:
     RejectReason move_fleet_direct(int32_t player, uint32_t fleet, PlanetIndex destination);
     // Lua Launch_Units stand-in: the player's surface units at `planet` join the player's orbiting fleet.
     RejectReason launch_units(int32_t player, PlanetIndex planet, std::span<const ObjectHandle> units);
+    // The battle retreat's lift-off (0x2ba850 [H]): `units`, on the surface or in the player's fleets in orbit, form one new
+    // fleet above `planet`. A fleet left empty is gone. kNoFleet: none of them is alive.
+    uint32_t lift_into_new_fleet(int32_t player, PlanetIndex planet, std::span<const ObjectHandle> units);
     // Invade stand-in: the player's ground units in orbit land (empty list = all of them). Refused when
     // hostile surface forces are present (that needs a tactical battle) [L].
     RejectReason invade(int32_t player, PlanetIndex planet, std::span<const ObjectHandle> units);

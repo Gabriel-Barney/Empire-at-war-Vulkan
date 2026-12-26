@@ -49,7 +49,9 @@ void GalacticHud::build_sell(const GalacticHudFrame& f) {
     }
     const Vec2f d{cursor.x - sell_.at->x, cursor.y - sell_.at->y};
     if (d.x * d.x + d.y * d.y > 5.0f * size.x * size.y) return sell_.close();
-    draw_text_button(sell_.component, caption, *sell_.at, size, offer->in_production);
+    // 0x2e8fb0 sets the colour itself: the shipped Text_Color has alpha 0.
+    const Rgba8 color = offer->in_production ? Rgba8{0x80, 0x80, 0x80, 255} : Rgba8{255, 255, 255, 255};
+    draw_text_button(sell_.component, caption, *sell_.at, size, offer->in_production, color);
     sell_.enabled = !offer->in_production;
     stats_.sell_button = true;
 }

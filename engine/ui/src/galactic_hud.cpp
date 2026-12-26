@@ -2186,7 +2186,7 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             if (s.component != k.component) continue;
             handled = true;
             if (s.foreign) break;  // legacy docs/re/UI.md §7.2 [port]: a foreign fleet's pads are drawn, not clickable
-            if (s.empty) break;    // an empty organiser pad (a drop target, #515's empty header pad included) has no click
+            if (s.empty || (k.button == Button::Right && !s.select.empty())) break;  // a drop target; 0x347170 only sells
             if (s.is_queue) {
                 if (k.button == Button::Left) {
                     out.push_back(galactic_queue_cancel(s.queue));

@@ -1479,7 +1479,7 @@ void test_galactic_sell_button() {
     xml.insert(xml.rfind("</CommandBarComponents>"),
                "<CommandBarComponent Name=\"g_ground_sell\"><Type>TextButton</Type><Icon_Texture_Name>i_sa_blank_button.tga</Icon_Texture_Name>"
                "<Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size><Base_Layer>6</Base_Layer>"
-               "<No_Shell>True</No_Shell></CommandBarComponent>"
+               "<Text_Outline>True</Text_Outline><Text_Color>192 192 192 0</Text_Color><No_Shell>True</No_Shell></CommandBarComponent>"
                "<CommandBarComponent Name=\"Planet_structure_00\"><Type>Button</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name>"
                "</CommandBarComponent>");
     ComponentTable t;
@@ -1511,19 +1511,26 @@ void test_galactic_sell_button() {
     f.providers.sell_offer = [&](uint32_t object) { return asked = object, offer; };
     f.cursor_px = {500, 300};
     std::vector<commands::EventData> out;
+    std::vector<HudAction> actions;
     const auto click = [&](int32_t component, Button b) {
         RoutedInput r;
         r.hover_component = component;
         r.hud = {{HudPointerEvent::Kind::Press, b, component, 0, 0}, {HudPointerEvent::Kind::Release, b, component, 0, 0},
                  {HudPointerEvent::Kind::Click, b, component, 0, 0}};
         out.clear();
-        hud.update_input(r, false, false, 1.0, out);
+        actions.clear();
+        hud.update_input(r, false, false, 1.0, out, &actions);
         hud.build(f);
         return hud.stats().sell_button;
     };
+    const auto written_in = [&](Rgba8 color) {
+        return std::ranges::any_of(hud.draw_list().items(6, HudList::Text), [&](const HudQuad& q) { return q.color == color; });
+    };
     hud.build(f);
-    CHECK(!hud.stats().sell_button && !click(ship, Button::Left));
+    CHECK(!hud.stats().sell_button && !click(ship, Button::Left) && actions.size() == 1);
     CHECK(click(ship, Button::Right) && asked == 901 && out.empty());
+    CHECK(actions.empty());  // it selects nothing, so no free fleet slots appear on the map
+    CHECK(written_in({255, 255, 255, 255}));  // not the component's Text_Color, whose alpha is 0
     const auto box = [&]() -> const HudHitBox* {
         for (const HudHitBox& h : hud.hit_boxes())
             if (h.component == sell) return &h;
@@ -1554,6 +1561,7 @@ void test_galactic_sell_button() {
     f.cursor_px = {500, 300};
     CHECK(click(structure, Button::Right) && asked == 801 && hud.over_sale(structure) && !hud.over_sale(ship));
     CHECK(click(sell, Button::Left) && out.empty());  // a queued item needs the structure: disabled
+    CHECK(written_in({0x80, 0x80, 0x80, 255}));
     offer->in_production = false;
     hud.build(f);
     CHECK(!click(sell, Button::Left) && out.size() == 1 && out[0] == commands::ev::galactic_sell(801) && !hud.over_sale(structure));

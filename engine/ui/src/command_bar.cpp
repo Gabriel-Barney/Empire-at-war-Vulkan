@@ -139,11 +139,12 @@ Vec2f CommandBar::text_button_size(int32_t component, std::u32string_view captio
 
 // [port] the button is its Icon_Texture_Name (Mouse_Over_Texture_Name while hovered, Disabled_Texture_Name while disabled)
 // stretched to `size`.
-void CommandBar::draw_text_button(int32_t component, std::u32string_view caption, Vec2f center, Vec2f size, bool disabled) {
+void CommandBar::draw_text_button(int32_t component, std::u32string_view caption, Vec2f center, Vec2f size, bool disabled,
+                                  std::optional<Rgba8> color) {
     const CommandBarComponent& c = (*table_)[static_cast<size_t>(component)];
     HudTextStyle st = text_button_style(c, font_of(component, 6.0f));
     if (st.font < 0) return;
-    if (disabled) st.color = Rgba8{0x80, 0x80, 0x80, 255};
+    if (color) st.color = *color;
     const std::string* tex = disabled ? first_name(c.disabled_texture) : buttons_.hover() == component ? first_name(c.mouse_over_texture) : nullptr;
     if (!tex) tex = first_name(c.icon_texture);
     const auto layer = static_cast<uint32_t>(std::clamp(c.base_layer, 0, static_cast<int32_t>(kHudLayers) - 1));

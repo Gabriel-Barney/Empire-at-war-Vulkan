@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "alamo/ui/hud_buttons.hpp"
 
 namespace alamo::ui {
@@ -44,7 +46,8 @@ protected:
     int32_t font_of(int32_t component, float fallback_points = 0.0f) const;
     // A TextButton away from the shells that is as wide as its caption: tactical_sell, g_ground_sell. A zero size: no font.
     Vec2f text_button_size(int32_t component, std::u32string_view caption) const;
-    void draw_text_button(int32_t component, std::u32string_view caption, Vec2f center, Vec2f size, bool disabled = false);
+    void draw_text_button(int32_t component, std::u32string_view caption, Vec2f center, Vec2f size, bool disabled = false,
+                          std::optional<Rgba8> color = {});  // color: instead of the component's Text_Color
     // The Game Paused banner: pause_shell with its caption (text_attack) and the Resume Game button (attack_button).
     struct PauseBanner {
         int32_t shell = -1, text = -1, resume = -1;

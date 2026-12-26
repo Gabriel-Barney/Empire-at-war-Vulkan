@@ -54,7 +54,7 @@ is 0x3FFFFF).
 Read in the Ghidra export on 2026-12-25 and compared with live retail (Thrawn's Revenge 3.5.1) the same day.
 
 **Opening.** A right click on a pad (0x347170) of the galactic HUD opens the button for the pad's object when it is the
-local player's: 0x2e8fb0 [H]. The pads are a fleet's units, the garrison and the planet's structures. Component 0x73
+local player's: 0x2e8fb0 [H]. The right click does nothing else, so it selects nobody. The pads are a fleet's units, the garrison and the planet's structures. Component 0x73
 (`g_ground_sell`) is cloned at HUD +0x20d0.
 
 **What is not for sale [H].** `Is_Sellable` (type +0x2948) is 0 `Sellable_Default`, 1 `Sellable_Always` or 2
@@ -65,7 +65,8 @@ local player's: 0x2e8fb0 [H]. The pads are a fleet's units, the garrison and the
 
 **Caption [H].** `L" %s %s ($ %d) "`: TEXT_BUTTON_SELL, the type's name and the refund of the executor above. When a queued
 item of the planet requires the structure (0x401a20), it reads `L" %s "` with TEXT_PRODUCTION_IN_PROGRESS01 in grey 0x80,
-and the button is disabled.
+and the button is disabled. The usual text is white (255 255 255 255): the function sets the colour itself, so the
+component's `Text_Color`, whose alpha is 0 in the shipped data, is not used.
 
 **Place and closing [H].** 0x2f6c30 puts its centre at the cursor + (8 + w / 2, -(18 + h / 2)). It closes when:
 - the cursor is further from the centre than sqrt(5 w h);
