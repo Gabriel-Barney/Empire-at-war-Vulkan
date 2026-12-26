@@ -119,6 +119,108 @@ void TacticalBattle::tables_extend() {
     catalog_->extend_battle(*tables_state_.build, tables_state_.types_used, tables_state_.descs);
 }
 
+void TacticalBattle::collect_preload_types(size_t first_used, size_t first_proj, std::vector<uint32_t>& out,
+                                           std::vector<uint32_t>* survivor_members) const {
+    if (!tables_state_.data) return;
+    const objects::GameObjectTypes& types = catalog_->types();
+    const size_t nt = types.size();
+    auto add_u32 = [&](uint32_t t) {
+        if (t < nt) out.push_back(t);
+    };
+    auto add_i32 = [&](int32_t t) {
+        if (t >= 0 && static_cast<size_t>(t) < nt) out.push_back(static_cast<uint32_t>(t));
+    };
+    auto add_name = [&](std::string_view n) {
+        const std::string_view trimmed = ascii_trim(n);
+        if (trimmed.empty()) return;
+        const objects::TypeIndex idx = types.resolve_name(trimmed);
+        if (idx != objects::kNone && idx < nt) out.push_back(static_cast<uint32_t>(idx));
+    };
+    auto add_death_lists = [&](objects::TypeIndex dt) {
+        for (const objects::ListTag* tag : {&objects::tags::Death_Explosions, &objects::tags::Death_Explosions_End,
+                                            &objects::tags::Spin_Away_On_Death_Explosion})
+            for (const std::string_view n : types.get(dt, *tag)) add_name(n);
+    };
+    auto add_breakoff = [&](int32_t bt) {
+        add_i32(bt);
+        if (bt >= 0 && static_cast<size_t>(bt) < nt)
+            add_name(types.get(static_cast<objects::TypeIndex>(bt), objects::tags::Debris_Attached_Particle));
+    };
+
+    const size_t nused = tables_state_.types_used.size();
+    if (first_used < nused) out.reserve(out.size() + (nused - first_used) * 4u);
+    for (size_t i = first_used; i < nused; ++i) {
+        const uint32_t t = tables_state_.types_used[i];
+        if (t < nt) {
+            add_u32(t);
+            add_death_lists(static_cast<objects::TypeIndex>(t));
+        }
+        if (i >= tables_state_.descs.size()) continue;
+        const uint32_t d = tables_state_.descs[i];
+        if (d < tables_state_.data->combat.units.size()) {
+            const tc::UnitDesc& u = tables_state_.data->combat.units[d];
+            for (const tc::DeathCloneEntry& dc : u.death_clones) {
+                add_i32(dc.type);
+                if (dc.type >= 0 && static_cast<size_t>(dc.type) < nt)
+                    add_death_lists(static_cast<objects::TypeIndex>(dc.type));
+            }
+            for (const uint32_t hid : u.hardpoints) {
+                if (hid >= tables_state_.data->combat.hardpoints.size()) continue;
+                const tc::HardpointDesc& hp = tables_state_.data->combat.hardpoints[hid];
+                add_breakoff(hp.death_breakoff_type);
+                add_i32(hp.death_explosion_type);
+            }
+            if (survivor_members) {
+                for (const auto& [st, w] : u.destruction_survivors) {
+                    (void)w;
+                    if (st < 0 || static_cast<size_t>(st) >= rules_->types.size()) continue;
+                    const auto ust = static_cast<uint32_t>(st);
+                    const auto& members = rules_->type(ust).members;
+                    if (members.empty()) continue;
+                    uint32_t first_member = 0xFFFFFFFFu;
+                    for (const auto& [mt, cnt] : members) {
+                        (void)cnt;
+                        if (mt < nt) {
+                            if (first_member == 0xFFFFFFFFu) first_member = mt;
+                            survivor_members->push_back(mt);
+                        }
+                    }
+                    if (first_member != 0xFFFFFFFFu) {
+                        uint32_t ot = 0xFFFFFFFFu, bt = 0xFFFFFFFFu, squad = 0;
+                        if (bt_team(ust, first_member, ot, bt, squad)) {
+                            if (ot < nt) survivor_members->push_back(ot);
+                            if (bt < nt) survivor_members->push_back(bt);
+                        }
+                    }
+                }
+            }
+        }
+        if (d < tables_state_.data->units.size()) {
+            const BattleTables::UnitVisuals& uv = tables_state_.data->units[d];
+            for (const int32_t x : uv.hit) add_i32(x);
+            for (const int32_t x : uv.shield_hit) add_i32(x);
+            for (const int32_t x : uv.death_explosions) add_i32(x);
+        }
+        if (d < tables_state_.data->abilities.objects.size()) {
+            const ta::AbilityObjectDesc& ab = tables_state_.data->abilities.objects[d];
+            for (const ta::UnitAbilityRecord& r : ab.unit_abilities) {
+                if (r.type == ta::kLure) add_name(r.particle_effect);
+                else if (r.type == ta::kFowRevealPing) add_name(r.spawned_object_type);
+            }
+        }
+    }
+    for (size_t pi = first_proj; pi < tables_state_.data->projectiles.size(); ++pi) {
+        const BattleTables::ProjectileVisuals& pv = tables_state_.data->projectiles[pi];
+        add_i32(pv.detonation);
+        add_i32(pv.armor_reduced);
+        add_i32(pv.absorbed);
+        add_i32(pv.lifetime);
+        add_i32(pv.ground);
+    }
+    for (size_t pi = first_proj; pi < tables_state_.data->combat.projectiles.size(); ++pi)
+        add_name(tables_state_.data->combat.projectiles[pi].name);
+}
+
 // N1 stage 2 (tactical_battle_save.cpp): after a load, the combat hooks get the tick context of the saving run's last
 // battle tick (command-phase hooks before the next battle tick use it).
 void TacticalBattle::resume_tick_context() {
@@ -304,19 +406,29 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     // hg_add_types adds the tactical production lists (_Multiplayer in a skirmish, _Campaign otherwise, #660), so the ability / survivor types of those units join now
     // (Pirate_Skiff_U's Destruction_Survivors pilot was created as a prop: no combat, no movement, never used by the AI).
     oi_add_ability_types();
+#if defined(ALAMO_SIM_HAVE_ASSETS) || defined(ALAMO_SIM_HAVE_ANIM)
+    std::vector<uint32_t> secondary_types, survivor_members;
+    collect_preload_types(0, 0, secondary_types, &survivor_members);
+#endif
 #ifdef ALAMO_SIM_HAVE_ASSETS
     // the model files of the map's placements (after the prepass: a land skirmish's team markers are its pads
-    // now) and the participants load in parallel here instead of one type at a time inside the spawns and stamps below
-    // (the first battle tick's largest cost); results unchanged.
+    // now), the participants, and all secondary battle types (death clones, breakoffs, debris particles, projectiles,
+    // ability props, survivor members) load in parallel here instead of one type at a time mid-battle; results unchanged.
     if (catalog_->files()) {
         const TypeCrcIndex& index = catalog_->type_crc_index();
-        std::vector<uint32_t> types;
-        types.reserve(map_state_.map.objects.size() + parts_.size() + tables_state_.types_used.size());
+        std::vector<uint32_t> preload;
+        preload.reserve(map_state_.map.objects.size() + parts_.size() + secondary_types.size());
         for (const terrain::ObjectPlacement& pl : map_state_.map.objects)
-            if (const objects::TypeIndex t = index.find(pl.type_crc); t != objects::kNone) types.push_back(static_cast<uint32_t>(t));
-        for (const Participant& p : parts_) types.push_back(p.type);
-        for (const uint32_t t : tables_state_.types_used) types.push_back(t);
-        catalog_->preload_models(types, map_state_.map.is_space(), pf);
+            if (const objects::TypeIndex t = index.find(pl.type_crc); t != objects::kNone) preload.push_back(static_cast<uint32_t>(t));
+        for (const Participant& p : parts_) preload.push_back(p.type);
+        preload.insert(preload.end(), secondary_types.begin(), secondary_types.end());
+        const bool space = map_state_.map.is_space();
+        catalog_->preload_models(preload, space, pf);
+        if (!survivor_members.empty())
+            catalog_->preload(survivor_members, space,
+                              BattleCatalog::kPreloadBones | BattleCatalog::kPreloadAvoid |
+                                  (space ? 0u : BattleCatalog::kPreloadExtents),
+                              pf);
     }
 #endif
     const objects::GameObjectTypes& types = catalog_->types();
@@ -590,49 +702,14 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         map_models->preload_adopt(std::move(*map_models_ahead));
     }
     if (map_models && tables_state_.data) {
-        // Preload battle unit types, death clones, breakoff props, and particle/explosion types in parallel at battle
-        // load so mid-battle deaths, hits, and spawns never stall T5.anim with synchronous .ALO/.ALA reads.
+        // Preload battle unit types, death clones, breakoff props, debris, projectiles, ability props, survivor
+        // members, and particle/explosion types in parallel at battle load so mid-battle deaths, hits, and spawns
+        // never stall T5.anim with synchronous .ALO/.ALA reads.
         // SimAnimation::preload preserves exact first-use model stats and CRCs (#109).
         std::vector<objects::TypeIndex> battle_types;
-        const size_t nt = types.size();
-        auto add_type = [&](int32_t t) {
-            if (t >= 0 && static_cast<size_t>(t) < nt) battle_types.push_back(static_cast<objects::TypeIndex>(t));
-        };
-        auto add_list = [&](objects::TypeIndex dt, const objects::ListTag& tag) {
-            for (const std::string_view n : types.get(dt, tag)) {
-                const objects::TypeIndex idx = types.raw().find(n);
-                if (idx < nt) battle_types.push_back(idx);
-            }
-        };
-        battle_types.reserve(tables_state_.types_used.size() * 4u);
-        for (const uint32_t t : tables_state_.types_used)
-            if (t < nt) battle_types.push_back(static_cast<objects::TypeIndex>(t));
-        for (const tc::UnitDesc& u : tables_state_.data->combat.units)
-            for (const tc::DeathCloneEntry& dc : u.death_clones) {
-                add_type(dc.type);
-                if (dc.type >= 0 && static_cast<size_t>(dc.type) < nt) {
-                    const auto dt = static_cast<objects::TypeIndex>(dc.type);
-                    add_list(dt, objects::tags::Death_Explosions);
-                    add_list(dt, objects::tags::Death_Explosions_End);
-                    add_list(dt, objects::tags::Spin_Away_On_Death_Explosion);
-                }
-            }
-        for (const tc::HardpointDesc& hp : tables_state_.data->combat.hardpoints) {
-            add_type(hp.death_breakoff_type);
-            add_type(hp.death_explosion_type);
-        }
-        for (const BattleTables::UnitVisuals& uv : tables_state_.data->units) {
-            for (const int32_t t : uv.hit) add_type(t);
-            for (const int32_t t : uv.shield_hit) add_type(t);
-            for (const int32_t t : uv.death_explosions) add_type(t);
-        }
-        for (const BattleTables::ProjectileVisuals& pv : tables_state_.data->projectiles) {
-            add_type(pv.detonation);
-            add_type(pv.armor_reduced);
-            add_type(pv.absorbed);
-            add_type(pv.lifetime);
-            add_type(pv.ground);
-        }
+        battle_types.reserve(secondary_types.size() + survivor_members.size());
+        for (const uint32_t t : secondary_types) battle_types.push_back(static_cast<objects::TypeIndex>(t));
+        for (const uint32_t t : survivor_members) battle_types.push_back(static_cast<objects::TypeIndex>(t));
         if (!battle_types.empty()) map_models->preload(battle_types, mode.kind(), pf);
     }
 #endif
