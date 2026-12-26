@@ -879,44 +879,44 @@ void test_scene_air_type2() {
 // turn rate 0.5, accel 0.5, 100 ahead the steps run out under 0.1 x cruise. A goal behind and near (-50, 0): the 0.1 x
 // cruise floor. Outside both (2000 ahead), under 40 away, a TEAM lead (the behind case, accel 0): no fit (cruise).
 void test_air_speed_fit() {
-    ::alamo::test::section("air_speed_fit");
-    AirSpeedFit in;
+    ::alamo::test::section("speed_fit");
+    SpeedFit in;
     in.yaw_deg = 0.0f;
     in.speed = 10.0f;
     in.cruise = 10.0f;
     in.turn_rate = 2.0f;
     const float r = 10.0f / (0.017453292f * 2.0f);
     in.goal = {0.0f, 300.0f};
-    const float circle = air_speed_fit(in);
+    const float circle = speed_fit(in);
     CHECK(std::fabs(circle - 10.0f * 0.9f * 300.0f / (2.0f * r)) < 1e-3f);
     in.goal = {300.0f, 0.0f};
-    const float ahead0 = air_speed_fit(in);
+    const float ahead0 = speed_fit(in);
     CHECK(ahead0 == 10.0f);  // ahead, accel 0: no fit
     in.accel = 1.0f;
-    const float steps = air_speed_fit(in);
+    const float steps = speed_fit(in);
     CHECK(std::fabs(steps - 8.1f) < 1e-3f);
     // branch 2 runs out of steps (turn rate 0.5, accel 0.5, 100 ahead): 10 x 0.9^22 (the first step below 0.1 x cruise),
     // then a second pass from there settles at 10 x 0.9^24, under the 0.1 x cruise floor of branch 1
     in.turn_rate = 0.5f;
     in.accel = 0.5f;
     in.goal = {100.0f, 0.0f};
-    const float below = air_speed_fit(in);
+    const float below = speed_fit(in);
     CHECK(below < 1.0f && std::fabs(below - 10.0f * static_cast<float>(std::pow(0.9, 24))) < 1e-3f);
     in.turn_rate = 2.0f;
     in.accel = 1.0f;
     in.goal = {2000.0f, 0.0f};
-    const float far = air_speed_fit(in);
+    const float far = speed_fit(in);
     CHECK(far == 10.0f);
     in.accel = 0.0f;
     in.goal = {-50.0f, 0.0f};
-    const float behind = air_speed_fit(in);
+    const float behind = speed_fit(in);
     CHECK(std::fabs(behind - 1.0f) < 1e-4f);
     in.team = true;
-    const float team = air_speed_fit(in);
+    const float team = speed_fit(in);
     CHECK(team == 10.0f);
     in.team = false;
     in.goal = {0.0f, 30.0f};
-    const float near = air_speed_fit(in);
+    const float near = speed_fit(in);
     CHECK(near == 10.0f);
     std::printf("speed fit (cruise 10, R %.1f): in the circle %.3f, ahead %.3f / accel 1 %.3f, below the floor %.4f, far %.3f, behind %.3f, team %.3f, "
                 "under 40 %.3f\n",

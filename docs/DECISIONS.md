@@ -1161,23 +1161,24 @@ A slow-turning ship could keep missing its waypoint while firing. Comparing one 
 could also send it the long way around. This is a deliberate tier-1 change to order response. Weapon
 power, range and target selection keep their rules, though the approach can change when shots land.
 
-## Space re-plan bursts spread over 8 ticks
+## Space path planning has a budget per tick
 
-Gabriel, 2026-12-10 (PR #1497, taking the recommended option): an exception to "Performance goal"'s harness-before-switch
-rule.
+Taking the recommended option in the TR parity run, 2026-12-26 (#2185, #2217). Replaces "Space re-plan bursts spread over
+8 ticks" of 2026-12-10 (PR #1497).
 
-`[port]` In a space battle, a tick with more than 256 space path requests (a fleet-wide re-order) plans only the units whose
-index % 8 == frame % 8; the others keep their route and are planned on the next ticks, each within 7 ticks
-(`MovementConfig::space_plan_spread`, default 8 through `BattleSettings`; `alamo_headless
---space-plan-spread 0` restores retail's every-request-in-its-tick). It holds no save state and gives the same CRCs for
-any worker count.
+`[port]` Retail plans every space path in the tick that asks for it, all tries of 0x417520 at once. The port's planner adds
+about 48,000 search nodes per tick at most, and 16,000 for one ship; a try is never split. What is left goes on in the next
+tick, the ship that has waited longest first, and a ship flies its old path until its new one is ready. The budget counts
+nodes, never time, so the result is the same on any machine and worker count. A battle save holds each ship's place in its
+retries (movement save version 43).
 
-Why: on the 200 v 200 Thrawn's Revenge fleet bench the AI re-orders every fleet every 63 ticks and the planner then held one
-tick for 460 ms; spread, the worst tick is 95 ms (an AI tick) with the median and mean unchanged, and ships alive and
-fighters over the battle stay in the same range. The switch is made without the parity-harness A/B because no golden,
-parity baseline or harness scenario reaches a 256-request tick, so none of them moves and the harness could not grade it.
-The cost is that ships in such battles may start a new route up to about a quarter-second later after a fleet-wide order;
-a by-eye check in a large battle is still owed.
+A ship whose new path would touch one given out on the same tick plans again on the next tick: retail plans one ship after
+another, so each sees the paths before its own.
+
+Why: one ship that finds no way costs up to eight tries, each larger than the last, and a fleet-wide order asks for hundreds
+of paths at once. The old rule acted only above 256 requests in one tick, planned a stripe of the fleet whatever it cost, and
+ran later tries of a ship before it was known that they were needed. The cost of the new one is that a ship with a hard way
+starts a few ticks later than in retail.
 
 ## Ticket creation and implementation are model-invoked
 

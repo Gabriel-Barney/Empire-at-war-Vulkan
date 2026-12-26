@@ -107,9 +107,6 @@
 //       must give the original's per-tick CRCs.
 // any mode takes --svc-mode serial|parallel|reverse (the battle services graph; same results, reverse = order check)
 // and --svc-check (debug write check of the services' declared sets; violations printed to stderr), and
-// --space-plan-spread K (default 8, 0 = off): a tick with more than 256 space path requests plans one index stripe of K, so a
-//   fleet-wide re-plan spreads over K ticks (MovementConfig::space_plan_spread; changes outcomes: give it to a save's
-//   run and its load alike)
 // --svc-streams hangar,reinforce,landing,garrison,pads,weapons,queues|none (those services draw from
 // counter-based streams; this MOVES per-seed outcomes), and
 // --svc-parallel-min N (the per-unit service loops fork from N units, default 256; same results, a check of the forks).
@@ -342,10 +339,6 @@ int parse_battle_flag(const std::string& a, Next&& next, Options& opt) {
             }
             at = end + 1;
         }
-        return read();
-    }
-    if (a == "--space-plan-spread") {  // a space re-plan burst over N ticks (moves outcomes)
-        f.battle.space_plan_spread = static_cast<uint32_t>(std::strtoul(value().c_str(), nullptr, 10));
         return read();
     }
     if (a == "--space-steering") {  // 2D static/threat navgrid + turn-clamped ORCA/RVO space steering

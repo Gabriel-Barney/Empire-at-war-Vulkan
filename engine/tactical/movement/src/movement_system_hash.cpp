@@ -24,6 +24,11 @@ void MovementSystem::hash_units(StateHasher& h) const {
             }
             bh.boolean(u.has_goal);
             bh.boolean(u.need_path);
+            if (u.tries.done != 0) {  // #2217: a retry chain spread over ticks
+                bh.u32(u.tries.done);
+                bh.f32(u.tries.weight_dist);
+                bh.f32(u.tries.farthest);
+            }
             bh.boolean(u.arrived);
             bh.f32(u.goal.x);
             bh.f32(u.goal.y);

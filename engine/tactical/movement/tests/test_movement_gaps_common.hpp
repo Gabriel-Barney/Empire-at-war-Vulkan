@@ -73,7 +73,7 @@ CrcLog mixed_run(const ParallelFor& pf);
 // cu8j t01 / t02 (2026-11-08): compositions at the next coordinator update (draws, start frames, the jetpack swap's draw)
 // and the hash's pending composition / adopt state.
 // s78n t20 F5 (2026-11-10): moved (checked orders take no cell snap; the single-member shortcut's exact goal is hashed).
-inline constexpr uint64_t kGoldenMixed = 0x61d132d1fd7293feull;  // mov2 t01 / t03 / t08 / t09 and review fixes: formation path copies, 3-D recruitment, rejoin tracker, squad re-order at speed; bike LateralAcceleration, LANDBOMBER facing lookahead, final formation facing; mov1: BKR1 / BKR2 rules, tick order; sp6: tree-hash layout (movement / combat / objects hashes); bkm1: lane fallback / stop point, shield-free class, recruitment, stored z, secondary facing; s78p: formation path and lanes; the move step C (no snap); the corner pass; the speed controller, the start turn (the path stack top, formation identity, the destination check; F5)
+inline constexpr uint64_t kGoldenMixed = 0xa267fd26f719a5c3ull;  // #2185: retail's planner operators (the flyer)
 AvoidModel wall_model();
 void test_space_avoid();
 void test_speed_override();

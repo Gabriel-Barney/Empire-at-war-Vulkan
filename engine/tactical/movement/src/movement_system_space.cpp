@@ -4,8 +4,6 @@
 namespace alamo::tactical::movement {
 
 namespace {
-constexpr size_t kSpreadFrom = 256;  // space plan spread: a tick with more requests than this is a burst
-
 // ---- 2D ORCA / RVO linear program (van den Berg et al., 2011; pure IEEE float, deterministic, stack-only) ----------
 struct OrcaLine {
     V2 point;
@@ -192,6 +190,15 @@ struct SteerShip {
 };
 }  // namespace
 
+// 0x5cfba0: a ship that already is in a field, or is sent into one, flies through its kind; one that asteroids do not hurt
+// always flies through asteroid fields. Fighters do not pass that function.
+uint32_t MovementSystem::space_avoid_mask(const Unit& u, V2 goal) const {
+    if (is_fighter(u)) return kSpaceDefaultMask;
+    uint32_t mask = ~(space_.query_static(u.m.pos, u.m.pos, 0.0f) | space_.query_static(goal, goal, 0.0f));
+    if (!eng_->takes_asteroid_damage(u.d.id)) mask &= ~static_cast<uint32_t>(kSpaceAsteroid);
+    return (mask | kSpaceMoving | kSpaceStatic | kSpaceImpassableAsteroid) & kSpaceDefaultMask;
+}
+
 void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
     const MovementConstants& k = cfg_.constants;
     // #1653: SimpleSpace banks against the signed change in heading (0x624c10).
@@ -251,6 +258,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     q.turn_rate = u.lp.turn_rate;
                     q.radius = u.d.radius;
                     q.layer = u.d.space_layer;
+                    q.mask = space_avoid_mask(u, u.goal);
                     q.now = frame;
                     q.accel = u.lp.accel;
                     q.decel = u.lp.decel;
@@ -265,7 +273,6 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                 Unit& u = units_[req[r]];
                 u.need_path = false;
                 ++stats_.paths_planned;
-                u.fallback = false;
                 if (!out[r].ok || out[r].wps.empty()) {
                     ++stats_.path_failures;
                     u.has_goal = false;
@@ -398,7 +405,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     uint32_t line_count = 0;
                     // 1. Static obstacles (asteroids / stations) as immovable ORCA half-planes.
                     const float obs_look = u.d.radius + max_spd * kTauObs + k.space_static_obstacle_avoidance_bonus_distance;
-                    space_.query_static_near(u.m.pos, obs_look, u.d.id, kSpaceDefaultMask, sobs);
+                    space_.query_static_near(u.m.pos, obs_look, u.d.id, space_avoid_mask(u, u.goal), sobs);
                     if (sobs.size() > 1) {
                         std::sort(sobs.begin(), sobs.end(), [&](const SpaceOccupancy::StaticObs& a, const SpaceOccupancy::StaticObs& bb) {
                             const float da = length_sq(a.c - u.m.pos), db = length_sq(bb.c - u.m.pos);
@@ -578,12 +585,6 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
     std::vector<uint32_t> req;
     for (uint32_t i = 0; i < units_.size(); ++i)
         if (units_[i].need_path && frame >= units_[i].start_frame) req.push_back(i);
-    if (const uint32_t k_spread = cfg_.space_plan_spread; k_spread > 1 && req.size() > kSpreadFrom) {
-        // [port] space plan spread: a burst of requests (a fleet-wide re-order) is planned over k ticks, a unit on the
-        // tick its index stripe comes up (index % k == frame % k), so each waits at most k - 1 ticks (keeping its route
-        // meanwhile). Stateless: the pick depends only on the frame and the waiting units.
-        std::erase_if(req, [&](uint32_t i) { return i % k_spread != frame % k_spread; });
-    }
     if (!req.empty()) {
         space_.build_index(&pf, static_cast<float>(frame));  // the parallel planners' occupancy queries visit only nearby entries
         ALAMO_PROFILE_STEP(steps, "mov.space.index");
@@ -597,8 +598,23 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             q.start_heading = u.m.yaw;
             q.speed = cruise(u, u.lp.max_speed);
             q.turn_rate = u.lp.turn_rate;
+            if (!is_fighter(u)) {  // 0x417520: a goal too near for the ship's turning circle is flown slower
+                SpeedFit fit;
+                fit.pos = u.m.pos;
+                fit.goal = u.goal;
+                fit.yaw_deg = u.m.yaw;
+                fit.speed = u.m.speed;
+                fit.cruise = q.speed;
+                fit.turn_rate = u.lp.turn_rate;
+                fit.accel = u.lp.accel;
+                fit.facing = u.facing != kNoFacing;
+                q.speed = speed_fit(fit);
+            }
+            q.start_speed = u.m.speed;
+            q.end_speed = k.should_use_space_idle_movement ? k.space_idle_movement_speed : 0.0f;
             q.radius = u.d.radius;
             q.layer = u.d.space_layer;
+            q.mask = space_avoid_mask(u, u.goal);
             q.now = frame;
             q.accel = u.lp.accel;      // OI tactical: speed-change operators
             q.decel = u.lp.decel;
@@ -609,44 +625,63 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             q.threat = tf ? &tf : nullptr;
             return q;
         };
-        // One task per ship: its try 1 and then at once its retries (no ship waits for every other ship's try 1). Once
-        // the remaining ships drop to kShipsWaves (including on a typical tick from the start, or the tail of a burst),
-        // a ship's retries also run as parallel waves inside its task (nested), so the longest chain does not hold the
-        // tick while the other threads idle. Each ship's result is its serial chain's (plan_space_path) either way.
-        constexpr size_t kShipsWaves = 16;
-        std::atomic<uint32_t> remaining{static_cast<uint32_t>(req.size())};
-        // Scheduling only: the pool hands out tasks in order, so the ships whose last plan ran every try (fell back to the
-        // static route, or found nothing) start first; their retry chains are the tick's longest and no longer start
-        // last on a busy pool. Each result goes to its own out[r], so the order changes no path.
-        std::vector<uint32_t> order(req.size());
-        {
-            uint32_t n = 0;
-            for (uint32_t r = 0; r < req.size(); ++r)
-                if (units_[req[r]].fallback || units_[req[r]].failed) order[n++] = r;
-            for (uint32_t r = 0; r < req.size(); ++r)
-                if (!(units_[req[r]].fallback || units_[req[r]].failed)) order[n++] = r;
-        }
-        pf(static_cast<uint32_t>(req.size()), 1, [&](uint32_t b, uint32_t e) {
-            for (uint32_t x = b; x < e; ++x) {
-                const uint32_t r = order[x];
-                ThreatFn tf;
-                const SpaceRequest q = make_req(r, tf);
-                SpaceScratch& sc = thread_space_scratch();
-                SpaceTry1State st;
-                plan_space_path_try1(space_, k, q, sc, out[r], st);
-                if (!st.done) {
-                    const ParallelFor* inner = remaining.load(std::memory_order_relaxed) <= kShipsWaves ? &pf : nullptr;
-                    plan_space_path_retries(space_, k, q, sc, st, out[r], inner);
-                }
-                remaining.fetch_sub(1, std::memory_order_relaxed);
-            }
+        // [port] The tick plans at most about kTickNodes nodes and searches at most kShipNodes of them for one ship; what is
+        // left goes on next tick, the longest waiting ship first, and a ship flies its old path until then. The unit is one
+        // try, whose node count does not depend on the worker that runs it. Every tick finishes at least one try.
+        constexpr uint32_t kTickNodes = 48000, kShipNodes = 16000;
+        std::vector<uint32_t> queue(req.size());
+        std::iota(queue.begin(), queue.end(), 0u);
+        std::stable_sort(queue.begin(), queue.end(), [&](uint32_t a, uint32_t b) {
+            return units_[req[a]].start_frame < units_[req[b]].start_frame;
         });
-        for (size_t r = 0; r < req.size(); ++r) {
+        std::vector<uint8_t> planned(req.size(), 0);
+        std::vector<uint32_t> batch;
+        for (uint32_t used = 0;;) {
+            batch.clear();
+            uint32_t bound = used;
+            for (uint32_t r : queue) {
+                if (planned[r]) continue;
+                const uint32_t next = space_try_budget(k, units_[req[r]].tries);
+                if (out[r].pushes > 0 && out[r].pushes + next > kShipNodes) continue;
+                if (bound > 0 && bound + next > kTickNodes) break;
+                bound += next;
+                batch.push_back(r);
+            }
+            if (batch.empty()) break;
+            pf(static_cast<uint32_t>(batch.size()), 1, [&](uint32_t b, uint32_t e) {
+                for (uint32_t x = b; x < e; ++x) {
+                    const uint32_t r = batch[x];
+                    ThreatFn tf;
+                    const SpaceRequest q = make_req(r, tf);
+                    planned[r] = plan_space_try(space_, k, q, thread_space_scratch(), units_[req[r]].tries, out[r]);
+                }
+            });
+            used = 0;
+            for (const SpacePath& path : out) used += path.pushes;
+        }
+        // Retail plans one ship after another, so each sees the paths submitted before its own. The plans above ran side by
+        // side: [port] a path that meets one submitted this tick is dropped, and its ship plans again on the next tick with
+        // that path known. The longest waiting ship always keeps its path.
+        SpaceOccupancy submitted;
+        const auto meets = [&](const Unit& u, const std::vector<SpaceWaypoint>& wps) {
+            const float base = static_cast<float>(frame);
+            for (size_t w = 1; w < wps.size(); ++w)
+                if (submitted.query_segment(wps[w - 1].pos, wps[w].pos, base + wps[w - 1].time, base + wps[w].time, u.d.radius,
+                                            u.d.space_layer, u.d.id, false, frame) != 0)
+                    return true;
+            return false;
+        };
+        for (uint32_t r : queue) {
+            if (!planned[r]) continue;
             Unit& u = units_[req[r]];
+            u.tries = {};
+            if (!is_fighter(u) && out[r].ok && !u.d.special_submit) {
+                if (meets(u, out[r].wps)) continue;
+                submitted.set_track(u.d.id, u.d.space_layer, u.d.radius, frame, out[r].wps);
+            }
             u.need_path = false;
             ++stats_.paths_planned;
             if (out[r].fallback) ++stats_.space_fallbacks;
-            u.fallback = out[r].fallback;
             if (!out[r].ok || out[r].wps.empty()) {
                 ++stats_.path_failures;
                 u.has_goal = false;
