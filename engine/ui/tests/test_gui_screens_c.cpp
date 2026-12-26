@@ -1737,9 +1737,12 @@ void test_drag_over_planet_index() {
 
 void test_controls() {
     // 1. Pause: the port extension event round trip, the hotkey (Pause key) toggling, and both HUD buttons.
-    bool pz = false;
-    CHECK(read_pause_event(pause_event(true), pz) && pz && read_pause_event(pause_event(false), pz) && !pz);
-    CHECK(!read_pause_event(commands::ev::stop(), pz));
+    for (const PauseScope scope : {PauseScope::Ticks, PauseScope::Galaxy, PauseScope::GalaxyStory})
+        for (const bool pause : {true, false}) {
+            const auto e = read_pause_event(pause_event(pause, scope));
+            CHECK(e && e->pause == pause && e->scope == scope);
+        }
+    CHECK(!read_pause_event(commands::ev::stop()));
     CHECK(pause_event(true).type() == commands::EventType::PortExtension && pause_event(true).u("subtype") == kPortPauseSubtype);
     {
         HotkeyTable table;

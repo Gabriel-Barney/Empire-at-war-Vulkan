@@ -315,7 +315,7 @@ bool App::render_frame() {
         bench_camera(cp, 1, w, h);  // a scenario's scripted camera
         const auto prep0 = Clock::now();
         // #727 0x2be640: the galactic pause, the mode's pause count (GalacticSim::paused: the battle banner, a story block)
-        // or the port's session pause, which stops the ticks.
+        // or the player's pause, from its request on.
         const bool galaxy_paused = galaxy() ? galaxy()->paused()
                                             : (game::live_session_host_ptr(session_ui_.live_sim) &&
                                                session_ui_.live_story.state.galaxy_paused);  // #2061: the owner's
@@ -360,7 +360,7 @@ bool App::render_frame() {
         bview_.use_scene(gpu_);
         ui::CameraParams cp = bview_.camera_params(w, h);
         bro.warm_scene_hook = demo_session();
-        bro.tactical_overview = !bro.space && bview_.camera().overview_level() > 0;
+        bro.tactical_overview = !bro.space && bview_.camera().shown_overview_level() > 0;
         camera_ready = cinematic_camera(cp) || driver_.demo.shot_start >= 0.0;
         bench_camera(cp, 2, w, h);  // a scenario's scripted camera replaces the drawn view in a benchmark run
         const float env_scale = display_.detail_options ? environment_fade_scale(display_.profile.advanced.environment) : 1.0f;  // Environment detail [M]
@@ -374,7 +374,7 @@ bool App::render_frame() {
         const uint32_t changes = bview_.camera().overview_changes();
         if (changes > session_ui_.battle.camera.overview_seen) gpu_.frame_fade.request();
         session_ui_.battle.camera.overview_seen = changes;
-        const render::FrameFade::Step fs = gpu_.frame_fade.frame();
+        const render::FrameFade::Step fs = gpu_.frame_fade.frame(dt_);
         const rhi::GpuPassScope fade_gpu_scope(marks, cmd, "fade");
         if (ok && (fs.alpha > 0.0f || fs.capture) &&
             !gpu_.renderer.apply_frame_fade(*f, cmd, slot.color.handle, slot.color.view, slot.color.vk_format(), {w, h},

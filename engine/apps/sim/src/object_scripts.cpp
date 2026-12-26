@@ -283,7 +283,8 @@ std::unique_ptr<ObjectScriptHost::Instance> ObjectScriptHost::load(StoreScripts&
     auto in = std::make_unique<Instance>();
     in->name = name;
     in->vm = std::make_unique<lua::LuaVm>(host, opt);
-    // §1.4 (0x245e30): a new lua_State, the file's top level run.
+    // The constructor 0x242570 registers the engine globals (0x2567b0) before §1.4 (0x245e30) runs the file's top level.
+    lua::attach_global_values(*in->vm, globals_);
     std::string err;
     const bool ok = in->vm->require(name, &err);
     collect(ss.mode->frame(), *in, id);

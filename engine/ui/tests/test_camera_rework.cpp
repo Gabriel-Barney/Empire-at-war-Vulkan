@@ -260,6 +260,60 @@ void test_space_zoom_transition() {
     }
 }
 
+// #1817 (0x2cf2f0, 0x2d0df0 [H]): an overview change shows the old view for the frame the dissolve captures, then the
+// final view at once, which stays. The look-at stands on a hill near the map edge: the overview's wider margin moves it
+// down the hill, and the overview looks at height 0 whatever the ground there does.
+void test_overview_cut() {
+    const float aspect = 16.0f / 9.0f, dt = 1.0f / 60;
+    const auto same = [](const CameraParams& a, const CameraParams& b) {
+        return nearf(a.eye.x, b.eye.x, 0.01f) && nearf(a.eye.y, b.eye.y, 0.01f) && nearf(a.eye.z, b.eye.z, 0.01f) &&
+               nearf(a.target.z, b.target.z, 0.01f) && nearf(a.fov_x, b.fov_x);
+    };
+    TacticalCameraController cam(land_mode_defaults());
+    cam.set_land_mode(true);
+    cam.set_bounds({-1500, -1500, 1500, 1500});
+    cam.set_terrain_height([](float x, float) { return x > 1000.0f ? 400.0f : 100.0f; });
+    cam.set_look_at({1400, 0, 0});
+    const auto frame = [&] {
+        cam.step(dt);
+        cam.bound_look_at(aspect);
+        return cam.params(aspect);
+    };
+    CameraParams before = frame();
+    for (int i = 0; i < 300; ++i) before = frame();
+    CHECK(before.target.z > 100.0f);
+    for (const int level : {1, 2, 1}) {
+        cam.set_overview(level);
+        CHECK(same(frame(), before));
+        const CameraParams cut = frame();
+        CHECK(!cam.overview_transitioning());
+        const auto& c = cam.constants();
+        CHECK(nearf(cut.distance, level == 1 ? c.overview_distance : c.overview_distance2, 0.01f));
+        CHECK(nearf(cut.target.z, 0.0f));
+        for (int i = 0; i < 240; ++i) CHECK(same(frame(), cut));
+        before = cut;
+    }
+    cam.set_overview(0);
+    CHECK(same(frame(), before));
+    const CameraParams back = frame();
+    CHECK(nearf(back.distance, cam.constants().distance_max, 0.5f) && back.target.z >= 100.0f);
+
+    // The overview's margin (0x2d0df0): as wide as the view to the sides, and centred on the look-at.
+    cam.set_bounds({-5000, -5000, 5000, 5000});
+    cam.set_overview(1);
+    frame();
+    frame();
+    const auto reach = [&](Vec3 to) {
+        cam.set_look_at(to);
+        cam.bound_look_at(aspect);
+        return cam.look_at();
+    };
+    const CameraBox l = cam.limits();
+    const float right = l.max_x - reach({9000, 0, 0}).x, top = l.max_y - reach({0, 9000, 0}).y;
+    const float bottom = reach({0, -9000, 0}).y - l.min_y;
+    CHECK(top > 100.0f && nearf(top, bottom, 0.1f) && nearf(right, aspect * top, 0.1f));
+}
+
 void test_current_controls_baseline() {
     const Bindings keys;
 
@@ -1755,6 +1809,7 @@ int main() {
     test_space_pan_response();
     test_space_fov_override();
     test_space_zoom_transition();
+    test_overview_cut();
     test_current_controls_baseline();
     test_tactical360_pose_and_pan();
     test_tactical360_zoom_focus_and_scripts();

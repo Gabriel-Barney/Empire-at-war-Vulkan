@@ -241,9 +241,10 @@ Retail TR and FotR dim the logo with the battle. Keeping it visible makes the me
 Gabriel, 2026-10-27 (later rows dated). Port features beyond the original, binding for the cameras, bindings, HUDs and
 the game host; marked `[port: Gabriel]` in code.
 
-- **Pause:** a pause button on the galactic and the tactical level, plus a rebindable pause hotkey. Pausing stops sim
-  ticks and goes through the command stream (port event 63, subtype `kPortPauseSubtype` "PA"), so replays stay valid: a
-  pause changes when ticks run, never what they compute.
+- **Pause:** a pause button on the galactic and the tactical level, plus a rebindable pause hotkey. A pause goes through
+  the command stream (port event 63, subtype `kPortPauseSubtype` "PA"), so replays stay valid. In a battle it stops the sim
+  ticks: it changes when they run, never what they compute. On the campaign map it stops the galaxy, as in retail, and the
+  ticks go on, so orders, story events and scripts still run (2026-12-26, #2149; `docs/re/GALACTIC_PAUSE.md`).
 - **Camera FOV:** adjustable field of view for the galactic and the tactical camera, separate settings. Presentation
   only, never read by the sim. A chosen tactical FOV also holds in the overview levels, and keyboard and edge
   panning scales with it, so the view moves across the screen as fast as with the data's FOV (2026-12-25, #1816, #1817).

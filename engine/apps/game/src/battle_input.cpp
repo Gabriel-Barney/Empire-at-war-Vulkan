@@ -10,11 +10,8 @@ namespace {
 
 std::optional<ui::Vec3> ground(const TargetingInput& in) {
     ui::Vec3 p{};
-    if (!ui::ray_plane_z(in.ray, 0.0f, p)) return std::nullopt;
-    if (in.ground_height)
-        for (int i = 0; i < 4; ++i)
-            if (!ui::ray_plane_z(in.ray, in.ground_height(p.x, p.y), p)) return std::nullopt;
-    return p;
+    if (in.ground_height ? ui::ray_ground(in.ray, in.ground_height, p) : ui::ray_plane_z(in.ray, 0.0f, p)) return p;
+    return std::nullopt;
 }
 
 // HUD_GAPS §1.6: a click over a reticle can miss the hull. Replace the resulting movement with an attack.
