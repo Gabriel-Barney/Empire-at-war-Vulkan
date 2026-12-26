@@ -1094,7 +1094,7 @@ void CombatSystem::turret_slew(const Unit& u, Hardpoint& h, ObjectId& main_cache
     if (t) {
         Vec3 o, x, y, z;
         turret_frame(u, hd, o, x, y, z);
-        const Vec3 d = t->pos - o;
+        const Vec3 d = undo_turret(u, hd, u.turret_turn, t->pos) - o;
         const float lx = dot(d, x), ly = dot(d, y), lz = dot(d, z);
         float ty = wrap_deg(dmath::atan2(ly, lx) * kRadToDeg + 90.0f);
         float tp = dmath::atan2(lz, dmath::sqrt(lx * lx + ly * ly)) * kRadToDeg;
@@ -1137,7 +1137,7 @@ bool CombatSystem::turret_on_target(const Unit& u, const Hardpoint& h, Vec3 targ
     const HardpointDesc& hd = data_->hardpoints[h.desc];
     Vec3 o, x, y, z;
     turret_frame(u, hd, o, x, y, z);
-    Vec3 d = target - o;
+    Vec3 d = undo_turret(u, hd, u.turret_turn, target) - o;
     const float len2 = dot(d, d);
     if (len2 > 0.0f) d = d * (1.0f / dmath::sqrt(len2));
     const float yr = h.turret_yaw / kRadToDeg, pr = h.turret_pitch / kRadToDeg;

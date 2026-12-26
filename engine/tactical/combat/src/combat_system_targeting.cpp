@@ -15,16 +15,40 @@ bool CombatSystem::unit_can_attack(const Unit& u) const {
     return false;
 }
 
-bool CombatSystem::in_cone(const Unit& a, const Hardpoint& h, Vec3 aim) const {
+CombatSystem::TurretTurn CombatSystem::turret_turn_of(const Unit& u) const {
+    TurretTurn turn;
+    if (!hooks_) return turn;
+    for (uint32_t i = 0; i < u.hp_count; ++i) {
+        if (!data_->hardpoints[hps_[u.hp_begin + i].desc].on_unit_turret) continue;
+        if (const float yaw = hooks_->turret_yaw(u.id); yaw != 0.0f) dmath::sincos(yaw / kRadToDeg, turn.sin, turn.cos);
+        break;
+    }
+    return turn;
+}
+
+Vec3 CombatSystem::undo_turret(const Unit& u, const HardpointDesc& hd, TurretTurn turn, Vec3 p) const {
+    if (!hd.on_unit_turret || (turn.sin == 0.0f && turn.cos == 1.0f)) return p;
+    const UnitDesc& ud = desc_of(u);
+    const Vec3 o = local_to_world(u, ud.turret_pivot);
+    const Vec3 k = local_to_world(u, ud.turret_axis) - u.pos;
+    const Vec3 v = p - o;
+    const Vec3 across{k.y * v.z - k.z * v.y, k.z * v.x - k.x * v.z, k.x * v.y - k.y * v.x};
+    return o + v * turn.cos - across * turn.sin + k * (dot(k, v) * (1.0f - turn.cos));
+}
+
+bool CombatSystem::in_cone(const Unit& a, const Hardpoint& h, Vec3 aim, TurretTurn turn) const {
     // HP_In_Fire_Cone (0x383ba0), TACTICAL_COMBAT §2.9 Q2 step 5: not a turret: the point in the fire bone's world frame,
     // |yaw| (wrapped) <= Fire_Cone_Width / 2 and |pitch| <= Fire_Cone_Height / 2; turret: the point in the attachment-bone
     // frame, |yaw + 90| (normalised) <= Turret_Rotate_Extent_Degrees, no elevation limit. refixf t06 [port]: the bone
     // frames are the model's bind-pose bone axes (HardpointDesc::fire_* / attach_*) turned by the unit's yaw (the port's
-    // units have no pitch / roll; animated bone orientations are not read); without a model frame the unit's facing (yaw
-    // only) + fire_yaw_deg [L] stands in. A cone of >= 360 x >= 180 (or a turret extent >= 180) passes every point.
+    // units have no pitch / roll) and, below its Turret_Bone_Name, by the turret's yaw (#1871, #2016; retail reads the
+    // bone's current matrix, 0x12d2c0, so the turret's pitch and animated bones move it too: not modelled, nor is a turret
+    // in space, which stays at rest); without a model frame the unit's facing (yaw only) + fire_yaw_deg [L] stands in.
+    // A cone of >= 360 x >= 180 (or a turret extent >= 180) passes every point.
     const HardpointDesc& hd = data_->hardpoints[h.desc];
     if (!hd.turret && hd.fire_cone_width >= 360.0f && hd.fire_cone_height >= 180.0f) return true;
     if (hd.turret && hd.turret_rotate_extent >= 180.0f) return true;
+    aim = undo_turret(a, hd, turn, aim);
     float fx = a.facing.x, fy = a.facing.y;
     const float len2 = fx * fx + fy * fy;
     if (len2 > 0.0f) {
@@ -35,14 +59,14 @@ bool CombatSystem::in_cone(const Unit& a, const Hardpoint& h, Vec3 aim) const {
         fx = 1.0f;
         fy = 0.0f;
     }
-    auto turn = [fx, fy](Vec3 l) { return Vec3{l.x * fx - l.y * fy, l.x * fy + l.y * fx, l.z}; };
+    auto face = [fx, fy](Vec3 l) { return Vec3{l.x * fx - l.y * fy, l.x * fy + l.y * fx, l.z}; };
     if (hd.turret ? hd.has_attach_frame : hd.has_fire_frame) {
         const Vec3 o = local_to_world(a, hd.turret ? hd.attach_offset : hd.bone_a);
         const Vec3 d = aim - o;
-        const float lx = dot(d, turn(hd.turret ? hd.attach_x : hd.fire_x));
-        const float ly = dot(d, turn(hd.turret ? hd.attach_y : hd.fire_y));
+        const float lx = dot(d, face(hd.turret ? hd.attach_x : hd.fire_x));
+        const float ly = dot(d, face(hd.turret ? hd.attach_y : hd.fire_y));
         if (hd.turret) return abs_f(wrap_deg(dmath::atan2(ly, lx) * kRadToDeg + 90.0f)) <= hd.turret_rotate_extent;
-        const float lz = dot(d, turn(hd.fire_z));
+        const float lz = dot(d, face(hd.fire_z));
         const float yaw = dmath::atan2(ly, lx) * kRadToDeg;
         const float pitch = dmath::atan2(lz, dmath::sqrt(lx * lx + ly * ly)) * kRadToDeg;
         return abs_f(yaw) <= hd.fire_cone_width * 0.5f && abs_f(pitch) <= hd.fire_cone_height * 0.5f;

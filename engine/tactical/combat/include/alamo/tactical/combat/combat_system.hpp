@@ -328,6 +328,10 @@ private:
         float turret_pitch = 0.0f, turret_yaw = 0.0f;
         float aim_pitch = 0.0f, aim_yaw = 0.0f;
     };
+    // How far the unit's turret (CombatHooks::turret_yaw) is turned from the bind pose.
+    struct TurretTurn {
+        float cos = 1.0f, sin = 0.0f;
+    };
     struct Unit {
         ObjectId id = kNoObject;
         uint32_t desc = 0;
@@ -436,6 +440,7 @@ private:
         std::array<float, kModKindCount> own_mult{};
         std::array<float, kModKindCount> mult{};  // = own_mult (a member never takes the squad value)
         UnitAbilityState ability_state;  // #416 / #417: the abilities module's state of this unit's slots (not saved)
+        TurretTurn turret_turn;  // turret_turn_of, refreshed in phase B2
         uint8_t needs_scan = 0;  // phase C output
         uint8_t scan_due = 0;
         ObjectId share_group = kNoObject;  // squadron of the shared team target (host, per tick)
@@ -621,7 +626,12 @@ private:
     bool candidate_ok(const Unit& a, const Unit& t, float range) const;  // filters 2.3 (without score)
     float score(const Unit& a, const Unit& t) const;
     bool aimable(const Unit& a, const Unit& t) const;
-    bool in_cone(const Unit& a, const Hardpoint& h, Vec3 aim) const;
+    bool in_cone(const Unit& a, const Hardpoint& h, Vec3 aim) const { return in_cone(a, h, aim, a.turret_turn); }
+    bool in_cone(const Unit& a, const Hardpoint& h, Vec3 aim, TurretTurn turn) const;
+    TurretTurn turret_turn_of(const Unit& u) const;  // no turn when the unit's turret carries none of its hard points
+    // `p` turned back about the unit's turret by `turn` when the turret carries the hard point: a test of the result in
+    // the bind-pose bone frame equals one of `p` in the turned frame.
+    Vec3 undo_turret(const Unit& u, const HardpointDesc& hd, TurretTurn turn, Vec3 p) const;
     float broadside_offset(const Unit& u, float d) const;  // #1205: UNIT_AI 0x4f5800 / 0x4f4c60
     void gather(uint32_t unit_index, QueryContext& ctx);
     void decide(Unit& u, std::vector<Candidate>& cands, uint32_t frame, SimRng& rng);  // decide_target + space hp step

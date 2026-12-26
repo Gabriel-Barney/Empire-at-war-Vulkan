@@ -191,7 +191,7 @@ bool CombatSystem::special_weapon_can_fire(ObjectId station, ObjectId target) co
     const HardpointDesc& hd = data_->hardpoints[h.desc];
     if (h.destroyed || !is_enemy(u->owner, t->owner) || !desc_of(*t).is_valid_target) return false;
     if (target_hidden(u->owner, t->id, true)) return false;  // force 1: never at hidden targets (FOG_OF_WAR §5.3)
-    if (!in_cone(*u, h, t->pos)) return false;
+    if (!in_cone(*u, h, t->pos, turret_turn_of(*u))) return false;  // asked between ticks, also right after a load
     Vec3 bone = local_to_world(*u, hd.bone_a);
     if (hd.has_bone_b) bone = (bone + local_to_world(*u, hd.bone_b)) * 0.5f;
     const float d = distance_xy(bone, t->pos);
