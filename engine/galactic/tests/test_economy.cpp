@@ -1524,8 +1524,11 @@ void test_diplomacy_and_build_locks() {
     VictoryRules vr;
     vr.human.conditions = {VictoryCondition::AllPlanetsControlled};
     CHECK(!victory_condition_met(s, vr.human, VictoryCondition::AllPlanetsControlled, pEmpire));  // Underworld still holds E
-    // Make_Ally: both directions; no blockade, E counts as held by an ally, no hostile planet left.
+    // Make_Ally writes the caller's own entry (#1841). Both ways: no blockade, E counts as held by an ally, no hostile
+    // planet left.
     s.set_relation(pEmpire, pUnder, Relation::Ally);
+    CHECK(s.relation(pEmpire, pUnder) == Relation::Ally && s.relation(pUnder, pEmpire) == Relation::Enemy);
+    s.set_relation(pUnder, pEmpire, Relation::Ally);
     CHECK(s.relation(pUnder, pEmpire) == Relation::Ally && !s.is_hostile(pUnder, pEmpire) && s.allied(pEmpire, pUnder));
     CHECK(s.relation(pEmpire, pNeutral) == Relation::Neutral);  // untouched pairs keep their defaults
     CHECK(!s.blockaded(rE, pEmpire) && s.player_view(pEmpire).held_by_ally.test(rE));
@@ -1541,11 +1544,12 @@ void test_diplomacy_and_build_locks() {
     CHECK(s.relation(pEmpire, pEmpire) == Relation::Self && s.relation(pEmpire, pNeutral) == Relation::Neutral);
     // Make_Enemy restores hostility (the table stays hashed); reset_relations drops the tail.
     s.set_relation(pUnder, pEmpire, Relation::Enemy);
+    s.set_relation(pEmpire, pUnder, Relation::Enemy);
     CHECK(s.is_hostile(pEmpire, pUnder) && s.blockaded(rE, pEmpire) && digest() != fresh);
     s.set_relation(pEmpire, pNeutral, Relation::Enemy);  // a neutral faction made an enemy explicitly
-    CHECK(s.is_hostile(pNeutral, pEmpire));
+    CHECK(s.is_hostile(pEmpire, pNeutral) && !s.is_hostile(pNeutral, pEmpire));
     s.reset_relations();
-    CHECK(s.diplomacy_state_default() && digest() == fresh && !s.is_hostile(pNeutral, pEmpire));
+    CHECK(s.diplomacy_state_default() && digest() == fresh && !s.is_hostile(pEmpire, pNeutral));
 
     // Build locks. Lock_Tech list: refused by buildable / enqueue until unlocked.
     CHECK(s.buildable(rA, pEmpire, tFrigate));
@@ -2060,9 +2064,9 @@ void test_oi_base_info() {
     CHECK(s.can_see_starbase_info(pEmpire, rA) && !s.can_see_starbase_info(pUnder, rA) && s.can_see_groundbase_info(pUnder, rA));
     w.rules.types[tPlanetA].groundbase_stealth = true;
     CHECK(s.can_see_groundbase_info(pEmpire, rA) && !s.can_see_groundbase_info(pUnder, rA));
-    s.set_relation(pEmpire, pUnder, Relation::Ally);
+    s.set_relation(pUnder, pEmpire, Relation::Ally);
     CHECK(s.can_see_starbase_info(pUnder, rA) && s.can_see_groundbase_info(pUnder, rA));
-    s.set_relation(pEmpire, pUnder, Relation::Enemy);
+    s.set_relation(pUnder, pEmpire, Relation::Enemy);
     // The flag without a base owner falls through to step 3.
     w.rules.types[tPlanetB].starbase_stealth = w.rules.types[tPlanetB].groundbase_stealth = true;
     CHECK(s.can_see_starbase_info(pUnder, rB) && s.can_see_groundbase_info(pUnder, rB));

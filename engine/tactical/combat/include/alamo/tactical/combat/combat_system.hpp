@@ -95,9 +95,12 @@ public:
 
     const CombatConfig& config() const { return cfg_; }
     uint32_t player_count() const { return static_cast<uint32_t>(players_.size()); }
-    // Relation matrix (attacker player +0x370[id]); default: different players are enemies.
-    void set_enemy(int32_t a, int32_t b, bool enemy);
-    bool is_enemy(int32_t a, int32_t b) const;
+    // The battle's relation table (player a's +0x370[b]: 0 friendly, 1 enemy, 2 neutral), read live by every test, so a
+    // change during the battle holds from the next one. One direction per entry. Default: different players are enemies.
+    void set_relation(int32_t a, int32_t b, uint8_t relation);
+    int32_t relation(int32_t a, int32_t b) const;  // -1 for a player outside the table
+    void set_enemy(int32_t a, int32_t b, bool enemy) { set_relation(a, b, enemy ? 1 : 0); }
+    bool is_enemy(int32_t a, int32_t b) const { return relation(a, b) == 1; }
     // skm2 t01 (SKIRMISH_SETUP 1.1, AI_GALACTIC §1.2 Set_Difficulty 0x4b0dc0): the AI player's new DifficultyAdjustments
     // multipliers. PlayerInfo takes the new values, then every live unit of `player` has its hull and shield scaled by new /
     // old Health_ / Shield_Multiplier (in unit id order) and each destroyable hard point with health > 0 by new / old
@@ -788,7 +791,7 @@ private:
     const CombatData* data_;
     CombatConfig cfg_;
     std::vector<PlayerInfo> players_;
-    std::vector<uint8_t> enemy_;  // [a * n + b]
+    std::vector<uint8_t> relation_;  // [a * n + b]
     std::vector<uint8_t> sw_hp_enabled_;  // per player, player tactical data +0x2f0 (starts 1)
     std::vector<ModifierSet> player_mods_;
     std::vector<Unit> units_;  // sorted by id

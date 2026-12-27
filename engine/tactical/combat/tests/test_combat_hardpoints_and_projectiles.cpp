@@ -677,7 +677,7 @@ void test_save_rejects() {
     bad = saved;
     put_u32_at(bad, 0, 99);
     CHECK(rejected(bad));
-    for (const uint32_t v : {20u, 22u}) {  // only the current version (21: #367 hit event travel) is read (cu6)
+    for (const uint32_t v : {21u, 23u}) {  // only the current version (22: #1841 the relation table) is read (cu6)
         bad = saved;
         put_u32_at(bad, 0, v);
         CHECK(rejected(bad));
@@ -687,6 +687,9 @@ void test_save_rejects() {
     CHECK(rejected(bad));
     bad = saved;
     put_u32_at(bad, 8, 7);  // unit descriptor count
+    CHECK(rejected(bad));
+    bad = saved;
+    bad[4 + 24 + 8 + 1] = 3;  // the first player's relation to the second: past 2 (neutral)
     CHECK(rejected(bad));
     // the first unit's descriptor index out of range: header (version, 6 counts, frame, serial), relations P x P,
     // special-weapon flags P, the player modifier sets (version, count, 21 bytes per entry), weather row, unit count, id
@@ -893,7 +896,7 @@ void test_stickiness_override() {
         std::vector<size_t> at;
         for (size_t i = 0; i + 4 <= img.size(); ++i)
             if (std::memcmp(&img[i], pat, 4) == 0) at.push_back(i);
-        CHECK(at.size() == 1u && img[0] == 21u);
+        CHECK(at.size() == 1u && img[0] == 22u);
         if (at.size() == 1u) {
             img.erase(img.begin() + static_cast<std::ptrdiff_t>(at[0]), img.begin() + static_cast<std::ptrdiff_t>(at[0]) + 4);
             img[0] = 13;

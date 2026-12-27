@@ -105,6 +105,17 @@ bool TacticalBattle::bt_owner_neutral(int32_t owner) const {
 }
 
 int32_t TacticalBattle::bt_relation(int32_t p, int32_t q) const {
+    const int32_t r = combat_->relation(p, q);
+    return r >= 0 ? r : p == q ? 0 : 1;
+}
+
+void TacticalBattle::set_relation(int32_t p, int32_t q, galactic::Relation r) {
+    const uint8_t relation = r == galactic::Relation::Enemy ? 1 : r == galactic::Relation::Neutral ? 2 : 0;
+    combat_->set_relation(p, q, relation);
+    if (fog_state_.enabled) fog_state_.system.set_relation(p, q, relation == 0 ? 0 : 1);
+}
+
+uint8_t TacticalBattle::bt_start_relation(int32_t p, int32_t q) const {
     // S7 t30 (TACTICAL_COMBAT §2.10) [H]. Players without a galactic player: enemies of everyone else (the old default).
     const auto& ps = galaxy_->players();
     if (p < 0 || q < 0 || static_cast<size_t>(p) >= ps.size() || static_cast<size_t>(q) >= ps.size()) return p == q ? 0 : 1;
@@ -138,7 +149,7 @@ int32_t TacticalBattle::bt_relation(int32_t p, int32_t q) const {
     // synthetic test data has such factions; every shipped non-neutral faction lists its Enemies.
     if (fs[fp].allies.empty() && fs[fp].enemies.empty()) return 1;
     const std::string& gname = fs[fq].name;
-    int32_t v = 2;  // the constructor's value ("undefined feelings")
+    uint8_t v = 2;  // the constructor's value ("undefined feelings")
     for (const std::string& n : fs[fp].allies)
         if (ascii_iequals(n, gname)) v = 0;
     for (const std::string& n : fs[fp].enemies)  // Enemies wins over Allies
@@ -373,8 +384,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
     //   * selectable / mobile objects (map units, turrets, base layouts): battle combat units (map participants; a third
     //     party when owned by neither side). #334 t01: an Is_Neutral owner's too [M: the map load's spawn has no owner
     //     test]; the relation table (TACTICAL_COMBAT §2.10 [H]: an Is_Neutral player is 2 towards everyone; every combat
-    //     path reads 1) keeps them out of combat [port: the table is read when the battle is built, so a Make_Enemy made
-    //     before the battle counts, one made during it does not];
+    //     path reads 1) keeps them out of combat until a script's Make_Enemy;
     //   * map1 t03 (company expansion 0x2ab060, after the record loop [H]): a company / squadron type (Company_Units /
     //     Squadron_Units) is not an object of its own: each one, in map order, becomes its members through the company
     //     spawn 0x29e960 (every member created at the placement's position and facing for its owner, then the TEAM helper of

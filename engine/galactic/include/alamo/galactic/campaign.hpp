@@ -532,8 +532,8 @@ public:
     // Hostility = relation(a, b) == Enemy (every galactic consumer: interception, blockade, conflicts, victory, AI).
     bool is_hostile(int32_t a, int32_t b) const { return hostile(a, b); }
     // ---- diplomacy (Lua Make_Ally / Make_Enemy / Is_Ally / Is_Enemy) ----
-    // relation(): Neutral for an invalid player. set_relation() sets both directions (Make_Ally / Make_Enemy are
-    // symmetric [inferred]); ignored for a == b, r == Self or an invalid player. The table is hashed (diplomacy tail)
+    // relation(): Neutral for an invalid player. set_relation() writes a's own entry for b only, as Make_Ally / Make_Enemy
+    // do (0x288800 [H]); ignored for a == b, r == Self or an invalid player. The table is hashed (diplomacy tail)
     // once anything was set; reset_relations() returns to the defaults (and drops the tail).
     Relation relation(int32_t a, int32_t b) const;
     void set_relation(int32_t a, int32_t b, Relation r);

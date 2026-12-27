@@ -600,14 +600,13 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     }
     combat_ = std::make_unique<tc::CombatSystem>(tables_state_.data->combat, cc, std::move(infos));
     // S7 t30 (TACTICAL_COMBAT §2.10) [H]: the relation table (0 friendly, 1 enemy, 2 neutral) from the skirmish / campaign
-    // rules (bt_relation). Every combat path reads "enemy" = 1 (auto-target, formation target, the human attack, projectile
-    // hits, area damage, stun, turret drop), so a relation-2 player (Is_Neutral faction) is attacked by nobody and attacks
-    // nobody.
+    // rules (bt_start_relation); a script's Make_Ally / Make_Enemy writes it later (set_relation). Every combat path reads
+    // "enemy" = 1 (auto-target, formation target, the human attack, projectile hits, area damage, stun, turret drop), so a
+    // relation-2 player (Is_Neutral faction) is attacked by nobody and attacks nobody.
     for (uint32_t p = 0; p < players; ++p)
         for (uint32_t q = 0; q < players; ++q)
-            if (q != p)
-                combat_->set_enemy(static_cast<int32_t>(p), static_cast<int32_t>(q),
-                                   bt_relation(static_cast<int32_t>(p), static_cast<int32_t>(q)) == 1);
+            combat_->set_relation(static_cast<int32_t>(p), static_cast<int32_t>(q),
+                                  bt_start_relation(static_cast<int32_t>(p), static_cast<int32_t>(q)));
     combat_->reserve(256, 2048, 32, 256);
     attach_rocket_terrain();  // refixf t01
     combat_->set_trees(&mode.trees());  // between-tick detonations (also right after a load)

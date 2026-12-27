@@ -431,6 +431,9 @@ public:
     // before the owner change: `player`'s orbit objects get the battle retreat's move (0x2ba6c0) and its surface units
     // retreat into a fleet (0x2ba850, flag clear). Without hooks nothing leaves.
     virtual void evacuate_owner_change(PlanetIndex /*planet*/, int32_t /*player*/) {}
+    // #1841: `a`'s relation entry for `b` was written (GalacticSim::set_relation). Retail has one table for the galaxy and
+    // the battle, so the running battle's table follows.
+    virtual void on_relation(int32_t /*a*/, int32_t /*b*/, Relation /*r*/) {}
 };
 
 }  // namespace alamo::galactic
