@@ -1,22 +1,9 @@
-// #802 OI host (alamo_game): the tactical HUD feed - a running battle plus the host's view state in, the battle-state
-// parts of a ui::TacticalHudFrame out. Presentation only: const reads of the battle between ticks, nothing the sim reads.
-// #810: the battle is read only through its read view (sim::BattleReadView), so a test can hand-build it.
-//
-//   TacticalHudFeed::fill  the frame's battle feed: the hostile test and selection blobs, credits / tech / population /
-//                          fleet cohesion, the overhead status of the drawn records, the sidebar, garrison re-delivery,
-//                          the queued-order markers, the movement path lines, the reinforcement pad, the tactical buy
-//                          bar and build queue, the order buttons (HUD_GAPS §5), the land bombing-run / space special
-//                          weapon button (§9), the bombardment and TSW switches (#717 / #718), the squadron wings, the
-//                          fleet groups and the command buttons (b_retreat, b_reinforcement, beacon, movie mode).
-//   reinforcement_pad      #1483: the reinforcement pad entries, one per reserve type (0x316260).
-//
-// The host keeps what needs the renderer, the window or the text database: the camera view, the cursor and drag box, the
-// hover pick, the radar picture, the story objectives, the abilities
-// provider and the advisor movie. BattleObservers adds radar events, sell, palette, fleet goals and fly texts.
-// It fills `world.view` before fill (the buy bar projects through it).
+// BattleCapture builds an owned copy after a tick or a change in local focus.
+// TacticalHudReader combines that copy with the objects on screen and UI settings.
 // Needs engine/ui's alamo_ui_hud (ALAMO_GAME_HAVE_CONTROLS).
 #pragma once
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -74,6 +61,19 @@ std::vector<ui::HudQueueEntry> tactical_build_queue(const sim::BattleReadView& b
 bool show_build_list(const TacticalBuildList& list, ui::TacticalHudFrame& frame);
 
 // The host's view state for one frame.
+// #1058: the first matching Ctrl+N wins, with 0 after 9.
+class HudControlGroups {
+public:
+    void add(uint8_t key, std::span<const objects::ObjectId> ids) {
+        if (key < groups_.size()) groups_[key] = ids;
+    }
+    bool empty() const;
+    int8_t operator()(uint32_t id) const;
+
+private:
+    std::array<std::span<const objects::ObjectId>, 10> groups_{};
+};
+
 struct TacticalHudView {
     int32_t local_player = -1;
     bool space = true;                 // a space battle (else land)
@@ -85,27 +85,17 @@ struct TacticalHudView {
     bool fleet_groups_option = false;  // SessionSpec::fleet_groups
     bool show_path_lines = false;      // Camera and Controls > Show Unit Path Lines
     const terrain::MapData* ground = nullptr;  // land: the map (path line heights)
-    double now_s = 0.0;                // wall seconds
     const objects::GameObjectTypes* types = nullptr;
     std::span<const ui::HudTypeInfo> hud_types;
-    const ui::HudConstants* consts = nullptr;
     // #1058: the Ctrl+N group (0..9) an object id is in, -1 none (the host's SimHost::control_group); empty: no digits.
     std::function<int8_t(uint32_t)> control_group;
     // [port: Gabriel 2026-12-04] #157: the local player's own name for the galactic unit a battle object came from (""
     // none); read for the selected own units (HudUnit::name). Empty: no names (a skirmish has no galactic units).
     std::function<std::u32string(uint32_t)> unit_name;
-    // command buttons
-    bool interface_hidden = false;
-    bool objectives_hidden = false;
-    bool reinforce_selected = false;   // a reinforcement drop point is being picked
-    bool beacon_ready = false;         // no beacon placed within BeaconPlaceDelay
-    bool beacon_selected = false;      // the beacon point is being picked
-    bool movie_mode = false;
     // special weapons
     int32_t faction_icon = 3;          // space_weapon_faction_icon of the local faction
     int32_t space_weapon_icon = -1;    // the local player's space weapon (App::space_weapon), < 0 none
     float space_weapon_ready = 0.0f;
-    bool tsw_pressed = false;
 };
 
 // #1483 (0x316260 [H]): the reinforcement pad - one entry per type of the local player's reserves (count = its reserves,
@@ -277,15 +267,13 @@ private:
     std::unique_ptr<Data> data_;
 };
 
-// One reader per battle. Like the feed it remembers surface icons across changes of selection.
+// One reader per battle. Remembers surface icons across changes of selection.
 class TacticalHudReader {
 public:
     void fill(const TacticalHudCopy& copy, const ui::HudConstants& constants, ui::TacticalHudFrame& frame);
     // Fills all tactical HUD fields strictly from an immutable TacticalHudCopy and static/UI inputs (zero live sim reads).
     void fill_full(const TacticalHudCopy& copy, const ui::HudConstants& constants, const TacticalHudStaticInfo& info,
                    std::span<ui::HudUnit> live_units, ui::TacticalHudFrame& frame);
-    bool matches(const TacticalHudCopy& copy, std::span<const ui::HudUnit> live,
-                 const ui::TacticalHudFrame& frame, const ui::HudConstants& constants);
     std::span<const ui::HudWing> wings() const { return wings_; }
     bool buy_bar_behind_camera() const { return buy_bar_behind_camera_; }
     std::vector<ui::HudUnit> units;
@@ -306,44 +294,6 @@ private:
     std::vector<std::string> land_blobs_;
     std::vector<std::string> land_garrison_blobs_;
     bool buy_bar_behind_camera_ = false;
-};
-
-class TacticalHudFeed {
-public:
-    // Fills `hf` from `battle` (null: no battle - only the view parts) and `galaxy` (null: no credits / population).
-    // `store` = the battle mode's primary store (the buy bar); `units` = the HUD records (their overhead status icons).
-    // The spans `hf` gets point into this feed and stay valid until the next fill.
-    void fill(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy, const objects::ObjectStore* store,
-              const TacticalHudView& v, std::span<ui::HudUnit> units, ui::TacticalHudFrame& hf);
-
-    std::span<const ui::HudWing> wings() const { return wings_; }
-    const std::vector<ui::HudOrderQueue>& queues() const { return queues_; }
-    const std::vector<ui::HudWaypointLine>& waypoints() const { return waypoints_; }
-    // q6: the selected build pad was behind the camera this frame.
-    bool buy_bar_behind_camera() const { return buy_bar_behind_camera_; }
-
-private:
-    std::vector<ui::HudOrderQueue> queues_;
-    std::vector<ui::HudWaypointLine> waypoints_;
-    TacticalBuildList build_list_;
-    std::vector<ui::HudWing> wings_;
-    std::vector<ui::HudFleetGroup> fleet_groups_;
-    std::vector<ui::UnitIconLink> icons_;
-    std::vector<ui::Rgba8> selection_colors_;
-    const galactic::GalacticSim* selection_colors_galaxy_ = nullptr;
-    std::vector<uint8_t> wing_type_cache_;
-    uint64_t wing_cached_types_ = 0;  // the id of the types' category converter (EnumConverter::id): new with every load
-    uint64_t wing_fighter_mask_ = 0x1;
-    uint64_t wing_bomber_mask_ = 0x2;
-    ui::SidebarInput sidebar_;
-    bool buy_bar_behind_camera_ = false;
-    // #296 surface_mod_icon: per unit id the surface last seen under it and the icon string (retail keeps the string on the
-    // object, TacticalCombatantDataPackClass +0x168; the port's sim does not, so the feed holds it between frames).
-    struct SurfaceIcon {
-        uint32_t surface = 0;
-        std::string icon;
-    };
-    std::unordered_map<uint32_t, SurfaceIcon> surface_icons_;
 };
 
 }  // namespace alamo::game

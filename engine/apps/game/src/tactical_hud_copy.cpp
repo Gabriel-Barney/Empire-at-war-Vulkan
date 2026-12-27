@@ -294,6 +294,19 @@ float TacticalHudCopy::bribe_cost(uint32_t target) const {
     return data_ && data_->full.present && target != 0 && target == data_->full.bribe_target ? std::max(0.0f, data_->full.bribe_cost) : 0.0f;
 }
 
+bool HudControlGroups::empty() const {
+    return std::ranges::all_of(groups_, [](auto ids) { return ids.empty(); });
+}
+
+int8_t HudControlGroups::operator()(uint32_t id) const {
+    for (const uint8_t key : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0}) {
+        const auto ids = groups_[key];
+        if (!ids.empty() && std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id)))
+            return static_cast<int8_t>(key);
+    }
+    return -1;
+}
+
 bool HudFocusChannel::set(HudFocus focus) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (focus == focus_) return false;
@@ -689,7 +702,6 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     f.tsw.present = true;
     f.tsw.shown = view.space && view.faction_icon == 1 && tsw != objects::kNoObjectId;
     f.tsw.ready = f.tsw.shown && b.tsw_state(tsw) == tactical::abilities::kTswReady;
-    f.tsw.pressed = view.tsw_pressed;
 
     ui::HudCommandButtons& c = f.command_buttons;
     c = {};
@@ -786,15 +798,9 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
 }
 
 void TacticalHudReader::fill(const TacticalHudCopy& copy, const ui::HudConstants& constants, ui::TacticalHudFrame& frame) {
-    const auto& d = *copy.data_;
-    frame.world.local_player = d.me;
-    frame.world.land = d.land;
-    frame.world.hostile = {};
-    if (d.me >= 0) frame.world.hostile = [enemies = d.enemies](int32_t owner) {
-        return owner >= 0 && static_cast<size_t>(owner) < enemies.size() && enemies[static_cast<size_t>(owner)];
-    };
-    frame.order_buttons = d.buttons;
     units.clear();
+    if (!copy.data_) return;
+    const auto& d = *copy.data_;
     units.reserve(d.units.size());
     for (const auto& x : d.units) {
         auto& u = units.emplace_back();
@@ -812,36 +818,8 @@ void TacticalHudReader::fill(const TacticalHudCopy& copy, const ui::HudConstants
         u.script_hidden = x.script;
         u.fog_hidden = x.fog;
         u.fog_ghost = x.ghost;
-        u.shield_on = x.shield_on;
-        u.team = x.team;
-        u.team_type = x.team_type;
-        u.team_position = x.team_position;
-        u.control_group = x.group;
-        u.name = x.name;
-        if (!x.selected && !x.hovered) continue;
-        u.shield = x.shield;
-        u.bribed = x.bribed;
-        u.bomb = x.bomb;
-        u.garrison_flag = x.garrison;
-        u.garrison_slots = x.slots;
-        u.garrison_used = x.used;
-        u.weather_icon = ui::weather_status_icon(d.weather, x.accuracy, x.sight, constants.min_accuracy_for_icon, constants.min_sight_range_for_icon);
-        if (!x.surface) surfaces_.erase(x.id);
-        else {
-            auto& [surface, icon] = surfaces_[x.id];
-            if (surface != x.surface && !x.keep) icon = x.surface_icon;
-            surface = x.surface;
-            u.surface_icon = icon;
-        }
-        for (size_t i = 0; i < 2; ++i) u.ability_icon[i] = x.ability[i];
     }
-    ui::assign_unit_icons(units, d.icons);
-    queues_.clear();
-    for (const auto& entry : d.orders) {
-        if (queues_.empty() || queues_.back().unit != entry.unit) queues_.push_back({entry.unit, entry.start, {}});
-        queues_.back().steps.push_back(entry.step);
-    }
-    frame.order_queues = queues_;
+    fill_full(copy, constants, {}, units, frame);
 }
 
 void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudConstants& constants,
@@ -976,7 +954,7 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
     frame.tsw.pressed = info.tsw_pressed;
     frame.command_buttons = f.command_buttons;
     frame.command_buttons.reinforce_selected = info.reinforce_selected;
-    frame.command_buttons.beacon_enabled = info.beacon_ready && info.standalone;  // #2180, as fill_command_buttons
+    frame.command_buttons.beacon_enabled = info.beacon_ready && info.standalone;  // #2180: only in skirmish
     frame.command_buttons.beacon_selected = info.beacon_selected;
     frame.command_buttons.movie_mode = info.movie_mode;
     frame.command_buttons.story_enabled = !f.objectives.empty();
@@ -1013,46 +991,6 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
     objectives_ = f.objectives;
     frame.objectives = objectives_;
     frame.paused = f.meta.paused;
-}
-
-bool TacticalHudReader::matches(const TacticalHudCopy& copy, std::span<const ui::HudUnit> live,
-                                const ui::TacticalHudFrame& frame, const ui::HudConstants& constants) {
-    ui::TacticalHudFrame out;
-    fill(copy, constants, out);
-    const auto& a = frame.order_buttons;
-    const auto& b = out.order_buttons;
-    if (frame.world.local_player != out.world.local_player || frame.world.land != out.world.land ||
-        a.can_attack != b.can_attack || a.can_move != b.can_move || a.controls_locked != b.controls_locked ||
-        frame.order_queues.size() != out.order_queues.size() || units.size() != live.size() ||
-        static_cast<bool>(frame.world.hostile) != static_cast<bool>(out.world.hostile)) return false;
-    if (frame.world.hostile)
-        for (int32_t owner = -1; owner < static_cast<int32_t>(sim::kMaxPlayers); ++owner)
-            if (frame.world.hostile(owner) != out.world.hostile(owner)) return false;
-    for (size_t i = 0; i < live.size(); ++i) {
-        const auto& x = live[i];
-        const auto& y = units[i];
-        if (x.id != y.id || x.owner != y.owner || x.type != y.type || x.health != y.health || !same_position(x.position, y.position) ||
-            x.selected != y.selected || x.hovered != y.hovered || x.jammed != y.jammed || x.stealthed != y.stealthed ||
-            x.fog_hidden != y.fog_hidden || x.script_hidden != y.script_hidden || x.fog_ghost != y.fog_ghost || x.contained != y.contained ||
-            x.background != y.background || x.name != y.name || x.control_group != y.control_group || x.shield != y.shield ||
-            x.shield_on != y.shield_on || x.team != y.team || x.team_type != y.team_type || !same_position(x.team_position, y.team_position) ||
-            x.bribed != y.bribed || x.bomb != y.bomb || x.garrison_flag != y.garrison_flag || x.garrison_slots != y.garrison_slots ||
-            x.garrison_used != y.garrison_used || x.weather_icon != y.weather_icon || x.surface_icon != y.surface_icon ||
-            x.ability_icon[0] != y.ability_icon[0] || x.ability_icon[1] != y.ability_icon[1] || x.unit_icon != y.unit_icon ||
-            x.icon_anchored != y.icon_anchored || x.icon_health != y.icon_health || !same_position(x.icon_anchor, y.icon_anchor) ||
-            (frame.world.hostile && frame.world.hostile(x.owner) != out.world.hostile(y.owner))) return false;
-    }
-    for (size_t i = 0; i < frame.order_queues.size(); ++i) {
-        const auto& x = frame.order_queues[i];
-        const auto& y = out.order_queues[i];
-        if (x.unit != y.unit || !same_position(x.position, y.position) || x.steps.size() != y.steps.size()) return false;
-        for (size_t k = 0; k < x.steps.size(); ++k) {
-            const auto& p = x.steps[k];
-            const auto& q = y.steps[k];
-            if (p.kind != q.kind || p.has_point != q.has_point || !same_position(p.point, q.point)) return false;
-        }
-    }
-    return true;
 }
 
 }  // namespace alamo::game

@@ -26,8 +26,7 @@ namespace alamo::game {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 // Builds the minimal TacticalHudView used by both reduced inline baselines and the reduced dedicated trial
 // so copied HUD costs (TacticalHudCopy::capture + clone_immutable) are identical across every side.
-TacticalHudView build_reduced_tactical_hud_view(const GameSession& session, const ui::HudConstants& hud_consts,
-                                                std::vector<uint32_t>& sel_storage);
+TacticalHudView build_reduced_tactical_hud_view(const GameSession& session, std::vector<uint32_t>& sel_storage);
 #endif
 
 struct HeldTickCameraSample {
@@ -44,7 +43,6 @@ struct ThreadedBenchConfig {
     StoryTextLookup story_text;
     const commands::CommandRecording* replay = nullptr;
     commands::CommandRecording* record = nullptr;
-    const ui::HudConstants* hud_consts = nullptr;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     std::span<const ui::HudTypeInfo> hud_types;
 #endif
@@ -115,7 +113,6 @@ private:
     SimOwner owner_;
     BattleView::StartInfo start_info_;
     const GameData* data_ = nullptr;
-    const ui::HudConstants* hud_consts_ = nullptr;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     std::span<const ui::HudTypeInfo> hud_types_;
 #endif
@@ -178,7 +175,6 @@ struct DedicatedSkirmishConfig {
     StoryTextLookup story_text;
     CommandAdmissionQueue* admission_queue = nullptr;
     MediaGateFence* media_gate = nullptr;
-    const ui::HudConstants* hud_consts = nullptr;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     std::span<const ui::HudTypeInfo> hud_types;
 #endif
@@ -216,7 +212,6 @@ struct DedicatedCampaignConfig {
     StoryTextLookup story_text;
     CommandAdmissionQueue* admission_queue = nullptr;
     MediaGateFence* media_gate = nullptr;
-    const ui::HudConstants* hud_consts = nullptr;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     std::span<const ui::HudTypeInfo> hud_types;
 #endif

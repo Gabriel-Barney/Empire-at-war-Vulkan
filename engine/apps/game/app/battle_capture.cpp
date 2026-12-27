@@ -158,8 +158,7 @@ BattleCapture::BattleCapture(BattleCaptureConfig cfg)
       target_poses_(cfg.target_poses)
 #ifdef ALAMO_GAME_HAVE_CONTROLS
       ,
-      hud_types_(cfg.hud_types),
-      hud_consts_(cfg.hud_consts)
+      hud_types_(cfg.hud_types)
 #endif
 {
 #ifdef ALAMO_GAME_HAVE_UI
@@ -247,8 +246,7 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
     std::vector<uint32_t> sel_ids;
     std::vector<HudObject> hud_objs;
     std::vector<ui::HudUnit> snap_drawn;
-    std::array<std::span<const objects::ObjectId>, 10> cgroups{};
-    std::vector<std::pair<int8_t, std::span<const objects::ObjectId>>> active_groups;
+    HudControlGroups groups;
     std::vector<ui::HudObjective> objectives;
     TacticalHudView owned_view;
     const HudFocus* focus = input.hud_focus;
@@ -262,9 +260,7 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
                     sel_ids.push_back(static_cast<uint32_t>(oid));
             std::sort(sel_ids.begin(), sel_ids.end());
             for (uint8_t key = 0; key < 10; ++key)
-                cgroups[key] = host.control_group(static_cast<uint8_t>(local_player_), key);
-            for (const uint8_t key : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0})
-                if (!cgroups[key].empty()) active_groups.emplace_back(static_cast<int8_t>(key), cgroups[key]);
+                groups.add(key, host.control_group(static_cast<uint8_t>(local_player_), key));
         }
         hud_objs.reserve(snap.objects.size());
         for (const render::SnapshotObject& o : snap.objects)
@@ -280,15 +276,8 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
         owned_view.ground = !space_ ? &view->map() : nullptr;
         owned_view.types = types_;
         owned_view.hud_types = hud_types_;
-        owned_view.consts = hud_consts_;
         owned_view.faction_icon = faction_icon_;
-        if (!active_groups.empty()) {
-            owned_view.control_group = [&active_groups](uint32_t id) -> int8_t {
-                for (const auto& [key, ids] : active_groups)
-                    if (std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id))) return key;
-                return -1;
-            };
-        }
+        if (!groups.empty()) owned_view.control_group = std::cref(groups);
         if (space_ && store) {
             const SpaceWeaponPick sw = pick_space_weapon(*view, *store, local_player_, false);
             owned_view.space_weapon_icon = sw.icon;

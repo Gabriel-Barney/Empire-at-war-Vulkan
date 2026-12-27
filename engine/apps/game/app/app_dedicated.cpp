@@ -177,7 +177,6 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
     dcfg.story_text = ui_.story_text_lookup();
     dcfg.admission_queue = &admission.queue();
     dcfg.media_gate = media_gate.get();
-    dcfg.hud_consts = &hud_consts_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     dcfg.hud_types = ui_.hud_types;
 #endif

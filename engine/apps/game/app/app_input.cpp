@@ -44,7 +44,7 @@ void App::post_tick() {
             const auto capture_start = Clock::now();
 #ifdef ALAMO_GAME_HAVE_CONTROLS
             std::vector<uint32_t> sel;
-            const TacticalHudView hv = build_reduced_tactical_hud_view(*session_, hud_consts_, sel);
+            const TacticalHudView hv = build_reduced_tactical_hud_view(*session_, sel);
             const BattleCaptureOutput res = bview_.capture_with_hud(*session_, hv);
             ft_.hud_copy = static_cast<float>(res.hud_copy_ms);
             ft_.hud_bytes = static_cast<uint32_t>(res.hud_alloc_bytes);

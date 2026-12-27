@@ -54,7 +54,6 @@ struct BattleCaptureConfig {
     render::TargetPoseConstants target_poses;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     std::span<const ui::HudTypeInfo> hud_types;
-    const ui::HudConstants* hud_consts = nullptr;
 #endif
 };
 
@@ -149,7 +148,6 @@ private:
     render::TargetPoseConstants target_poses_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     std::span<const ui::HudTypeInfo> hud_types_;
-    const ui::HudConstants* hud_consts_ = nullptr;
 #endif
 
     // Producer-owned incremental state (never read directly by presentation).

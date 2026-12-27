@@ -323,7 +323,7 @@ public:
     static bool capture_start_info(const GameSession& session, StartInfo& out, std::string* err = nullptr);
 
     bool start_from_info(GpuCore& gpu, const GameData& data, const StartInfo& info, uint32_t width, uint32_t height,
-                         std::string* err = nullptr, std::span<const ui::HudTypeInfo> hud_types = {}, const ui::HudConstants* hud_consts = nullptr);
+                         std::string* err = nullptr, std::span<const ui::HudTypeInfo> hud_types = {});
     void stop(GpuCore& gpu);
     bool active() const { return scene_ != nullptr; }
     const std::string& map() const { return start_info_.map; }

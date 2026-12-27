@@ -1,7 +1,6 @@
 #include "alamo/game/tactical_hud_state.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <utility>
 
 #include "alamo/data/game_database.hpp"
@@ -95,43 +94,6 @@ void TacticalHudState::assemble(const TacticalHudCopy& copy, const ui::HudConsta
         return owner < 0 || static_cast<size_t>(owner) >= factions.size() || factions[static_cast<size_t>(owner)] == neutral;
     };
     frame.radar_neutral_color = info.radar_neutral_color;
-}
-
-void TacticalHudState::step(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy,
-                            const objects::ObjectStore* store, TacticalHudView view, ui::TacticalHudFrame& frame,
-                            std::vector<ui::HudObjective> objectives, const HudControlGroups& groups, HudCopySample* sample) {
-    // ui3 t07 / #1214: a story's objectives, SET_SANDBOX_OBJECTIVES' (0x32bd10, 0x327e00) too. A battle without any draws no
-    // box (0x2fdef0 [H]): the sandbox plot belongs to a campaign's conflict, so a skirmish has none (#2247).
-    frame.command_buttons.story_enabled = !objectives.empty();  // #2180
-    objectives_ = std::move(objectives);
-    frame.objectives = objectives_;
-    view.objectives_hidden = objectives_hidden_;
-    heroes = battle && store ? tactical_heroes(*battle, *store, view.local_player, view.hud_types, galaxy) : std::vector<HudHero>{};
-    // #1058: first matching Ctrl+N in key order 1..9, 0. Skip empty groups in the per-unit lookup.
-    groups_.clear();
-    for (const uint8_t key : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0})
-        if (!groups[key].empty()) groups_.emplace_back(static_cast<int8_t>(key), groups[key]);
-    if (!groups_.empty())
-        view.control_group = [this](uint32_t id) -> int8_t {
-            for (const auto& [key, ids] : groups_)
-                if (std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id))) return key;
-            return -1;
-        };
-    if (sample) {
-        sample->matched = false;
-        sample->ms = 0;
-        sample->bytes = 0;
-    }
-    if (sample && battle) {
-        const auto start = std::chrono::steady_clock::now();
-        if (copy_.capture(sample->tick, *battle, store, view, units)) {
-            sample->ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
-            sample->bytes = copy_.allocated_bytes();
-        }
-    }
-    feed_.fill(battle, galaxy, store, view, units, frame);
-    if (sample && sample->verify && battle && view.consts)
-        sample->matched = reader_.matches(copy_, units, frame, *view.consts);
 }
 
 }  // namespace alamo::game

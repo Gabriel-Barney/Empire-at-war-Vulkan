@@ -643,7 +643,7 @@ bool BattleView::capture_start_info(const GameSession& session, StartInfo& out, 
 }
 
 bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const StartInfo& info, uint32_t width, uint32_t height,
-                                 std::string* err, std::span<const ui::HudTypeInfo> hud_types, const ui::HudConstants* hud_consts) {
+                                 std::string* err, std::span<const ui::HudTypeInfo> hud_types) {
     gpu_ = &gpu;
     types_ = &data.types;
     start_info_ = info;
@@ -865,10 +865,8 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     cap_cfg.target_poses = target_poses_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     cap_cfg.hud_types = hud_types;
-    cap_cfg.hud_consts = hud_consts;
 #else
     (void)hud_types;
-    (void)hud_consts;
 #endif
     capture_ = std::make_unique<BattleCapture>(std::move(cap_cfg));
     captured_any_ = false;

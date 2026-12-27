@@ -41,22 +41,11 @@ struct HardPointRef {
     uint8_t kind = 0;
 };
 
-using HudControlGroups = std::array<std::span<const objects::ObjectId>, 10>;
-
-struct HudCopySample {
-    uint64_t tick = 0;
-    bool verify = false;
-    bool matched = false;
-    float ms = 0;
-    size_t bytes = 0;
-};
-
 // The part of a HUD frame that needs only the camera, the same whether the battle is live or published by its own thread.
 ui::TacticalHudFrame begin_hud_frame(const ui::TacticalCameraController& camera, const ui::CameraParams& params, uint32_t width,
                                      uint32_t height);
 
-// One battle's HUD. The frame borrows storage until the next step. The caller keeps
-// the read view and the selection alive through TacticalHud::build.
+// Per-battle interaction and owned storage for the frame on screen.
 class TacticalHudState {
 public:
     // The cursor hits a reticle from the previous frame, before this frame rebuilds the list and draws it. The ship's hard
@@ -76,10 +65,6 @@ public:
     void assemble(const TacticalHudCopy& copy, const ui::HudConstants& constants, const TacticalHudStaticInfo& info,
                   ui::TacticalHudFrame& frame);
     const TacticalHudReader& reader() const { return reader_; }
-    void step(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy, const objects::ObjectStore* store,
-              TacticalHudView view, ui::TacticalHudFrame& frame, std::vector<ui::HudObjective> objectives = {},
-              const HudControlGroups& groups = {}, HudCopySample* sample = nullptr);
-
     // Both action planning and drawing consume the same ascending-id snapshot format.
     template<class Snapshot>
     std::span<const HudObject> objects(const Snapshot& drawn) {
@@ -96,7 +81,6 @@ public:
     BattleInput input;
     std::vector<ui::HudUnit> units;
     std::vector<HudHero> heroes;  // of both hero bars, drawn by the panels after this HUD (#2282)
-    const TacticalHudFeed& feed() const { return feed_; }
 
 private:
     void show_reticles(std::span<const ReticleHardpoint> points, ui::Vec3 position, ui::Vec3 facing, bool enemy, uint32_t ship,
@@ -108,12 +92,8 @@ private:
     std::vector<ui::HudHardPoint> hardpoints_;
     std::vector<HardPointRef> refs_;
     std::vector<ReticleHardpoint> live_points_;
-    TacticalHudFeed feed_;
-    TacticalHudCopy copy_;
     TacticalHudReader reader_;
-    std::vector<std::pair<int8_t, std::span<const objects::ObjectId>>> groups_;
     bool objectives_hidden_ = false;
-    std::vector<ui::HudObjective> objectives_;
 };
 
 }  // namespace alamo::game

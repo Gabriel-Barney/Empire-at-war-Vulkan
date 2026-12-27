@@ -3,7 +3,7 @@
 //   day_cycle_fraction / galactic_cycle_fraction   §4: the fiscal-cycle (income) timer behind the 10 day pips:
 //                        (mode frame - cycle start frame) / round(30 x Fiscal_Cycle_Time_In_Secs), clamped 0..1; < 0
 //                        (pips hidden) without a cycle length.
-//   (the command-bar buttons of §5 / §9 are filled by TacticalHudFeed, tactical_hud_feed.hpp)
+//   (the command-bar buttons of §5 / §9 are filled by TacticalHudReader, tactical_hud_feed.hpp)
 //   bombing_run_style    §9.4 / §9.5: the faction's Bombing_Run_Shadow_Blob_Material_Name and Bombing_Run_Blob_Size.
 //   bombardment_style    #717: the bombardment pick's blob.
 //   hardpoint_type_name  §1.5: HardPointType name of a combat HardpointKind (the reticle texture table key).

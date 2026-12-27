@@ -16,11 +16,9 @@
 namespace alamo::game {
 
 #ifdef ALAMO_GAME_HAVE_CONTROLS
-TacticalHudView build_reduced_tactical_hud_view(const GameSession& session, const ui::HudConstants& hud_consts,
-                                                std::vector<uint32_t>& sel_storage) {
+TacticalHudView build_reduced_tactical_hud_view(const GameSession& session, std::vector<uint32_t>& sel_storage) {
     TacticalHudView v;
     v.local_player = session.local_player();
-    v.consts = &hud_consts;
     const sim::TacticalMode* tm = session.host().modes().top_tactical();
     v.space = !tm || tm->kind() == objects::ModeKind::Space;
     v.standalone = session.spec().kind == SessionKind::Skirmish;
@@ -36,7 +34,6 @@ ThreadedBenchReplay::~ThreadedBenchReplay() { owner_.join(); }
 
 bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err) {
     data_ = cfg.data;
-    hud_consts_ = cfg.hud_consts;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     hud_types_ = cfg.hud_types;
 #endif
@@ -190,8 +187,8 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
         in.show_path_lines = show_path_lines_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         TacticalHudView hv;
-        if (reduced_ && hud_consts_) {
-            hv = build_reduced_tactical_hud_view(s, *hud_consts_, sel_scratch_);
+        if (reduced_) {
+            hv = build_reduced_tactical_hud_view(s, sel_scratch_);
             in.hud_view = &hv;
         }
 #endif
@@ -267,7 +264,6 @@ bool ThreadedBenchReplay::attach_view_and_capture_initial(const BattleView& bvie
     cap_cfg.target_poses = bview.target_poses();
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     cap_cfg.hud_types = hud_types_;
-    cap_cfg.hud_consts = hud_consts_;
 #endif
     capture_ = std::make_unique<BattleCapture>(std::move(cap_cfg));
     owner_audio_.begin(audio_rules_, start_info_.player_factions);
@@ -386,7 +382,6 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
         BattleAudioCapture audio;
         BattleAudioRules audio_rules;
         const GameData* data = nullptr;
-        const ui::HudConstants* hud_consts = nullptr;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         std::span<const ui::HudTypeInfo> hud_types;
 #endif
@@ -397,7 +392,6 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
     };
     auto st = std::make_shared<SharedCaptureState>();
     st->data = cfg.data;
-    st->hud_consts = cfg.hud_consts;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     st->hud_types = cfg.hud_types;
 #endif
@@ -484,7 +478,6 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
         cap_cfg.target_poses = bview.target_poses();
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         cap_cfg.hud_types = st->hud_types;
-        cap_cfg.hud_consts = st->hud_consts;
 #endif
         st->capture = std::make_unique<BattleCapture>(std::move(cap_cfg));
         if (!host.owner() || !host.owner()->trigger_initial_capture(attach_err)) return false;
@@ -528,7 +521,6 @@ struct SharedCampaignCapture {
     BattleAudioRules audio_rules;
     int32_t battle_local_player = 0;
     const GameData* data = nullptr;
-    const ui::HudConstants* hud_consts = nullptr;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     std::span<const ui::HudTypeInfo> hud_types;
 #endif
@@ -644,7 +636,6 @@ static std::shared_ptr<const render::GalacticSnapshot> capture_galactic_detached
 bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, DedicatedCampaignRuntime& out, std::string* err) {
     auto st = std::make_shared<SharedCampaignCapture>();
     st->data = cfg.data;
-    st->hud_consts = cfg.hud_consts;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     st->hud_types = cfg.hud_types;
 #endif
@@ -812,7 +803,6 @@ bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& b
     cap_cfg.target_poses = bview.target_poses();
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     cap_cfg.hud_types = st->hud_types;
-    cap_cfg.hud_consts = st->hud_consts;
 #endif
     {
         std::lock_guard<std::mutex> lk(st->battle_mu);
