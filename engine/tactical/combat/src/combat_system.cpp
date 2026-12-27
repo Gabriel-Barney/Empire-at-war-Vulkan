@@ -29,9 +29,9 @@ CombatSystem::CombatSystem(const CombatData& data, CombatConfig config, std::vec
     if (cfg_.fps == 0) cfg_.fps = kDefaultFps;
     if (cfg_.grain == 0) cfg_.grain = 1;
     const auto n = static_cast<uint32_t>(players_.size());
-    enemy_.assign(static_cast<size_t>(n) * n, 0);
+    relation_.assign(static_cast<size_t>(n) * n, 0);
     for (uint32_t a = 0; a < n; ++a)
-        for (uint32_t b = 0; b < n; ++b) enemy_[static_cast<size_t>(a) * n + b] = a != b ? 1 : 0;
+        for (uint32_t b = 0; b < n; ++b) relation_[static_cast<size_t>(a) * n + b] = a != b ? 1 : 0;
     player_mods_.resize(n);
     sw_hp_enabled_.assign(n, 1);  // player tactical data +0x2f0 init (0x526890)
     for (ModifierSet& s : player_mods_) s.reserve(16);
@@ -104,16 +104,16 @@ void apply_game_constants(CombatConfig& c, const data::GameConstants& gc) {
     }
 }
 
-void CombatSystem::set_enemy(int32_t a, int32_t b, bool enemy) {
+void CombatSystem::set_relation(int32_t a, int32_t b, uint8_t relation) {
     const auto n = static_cast<int32_t>(players_.size());
     if (a < 0 || b < 0 || a >= n || b >= n) return;
-    enemy_[static_cast<size_t>(a) * static_cast<size_t>(n) + static_cast<size_t>(b)] = enemy ? 1 : 0;
+    relation_[static_cast<size_t>(a) * static_cast<size_t>(n) + static_cast<size_t>(b)] = relation;
 }
 
-bool CombatSystem::is_enemy(int32_t a, int32_t b) const {
+int32_t CombatSystem::relation(int32_t a, int32_t b) const {
     const auto n = static_cast<int32_t>(players_.size());
-    if (a < 0 || b < 0 || a >= n || b >= n) return false;
-    return enemy_[static_cast<size_t>(a) * static_cast<size_t>(n) + static_cast<size_t>(b)] != 0;
+    if (a < 0 || b < 0 || a >= n || b >= n) return -1;
+    return relation_[static_cast<size_t>(a) * static_cast<size_t>(n) + static_cast<size_t>(b)];
 }
 
 void CombatSystem::set_player_difficulty(int32_t player, float damage_multiplier, float health_multiplier, float shield_multiplier) {
