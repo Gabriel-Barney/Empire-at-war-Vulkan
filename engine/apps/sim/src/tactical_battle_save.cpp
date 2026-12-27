@@ -98,7 +98,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
         x(p.galactic, p.galactic_id, p.owner, save_io::type(p.type), p.side, p.reserve, p.starbase, p.structure, p.deployed, p.built);
         x(p.pop, p.power, p.spawned, p.alive, p.map, p.third, p.unplaced, save_io::type(p.other_type), p.spots);
         x(p.script_block);  // #1174 (state version 32)
-        x(p.released);      // #2147 (state version 37)
+        x(p.released);      // #2147 (state version 38)
     });
     // #758 (state version 30): the contained units, after the participants their releases created
     a.seq(b.contained_, [](auto& x, auto& c) { x(c.galactic, c.flagship, c.owner, save_io::type(c.type), c.state, c.at, c.face, c.participant); });
