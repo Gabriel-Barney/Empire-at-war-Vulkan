@@ -8,10 +8,10 @@
 //   IDD_DIALOG_BOX_SMALL           -> MessageBoxResult{tag, button index} (Esc: -1)
 //   IDD_BATTLE_END_DIALOG          title, planet, battle time, bounty, losses (IDC_YOUR/ENEMY_UNIT0..11 icons + names,
 //                                  IDC_YOUR/ENEMY_HERO0..4), trackbars scroll the loss lists, countdown text;
-//                                  Continue -> BattleEndContinue, Save replay -> SaveReplay (IDC_LAND_INVADE_BUTTON
+//                                  Continue / Esc -> BattleEndContinue, Save replay -> SaveReplay (IDC_LAND_INVADE_BUTTON
 //                                  stays hidden, as both retail openers leave it: #465)
 //   IDD_CAMPAIGN_SCORE_DIALOG      victory text, rank title, military / conquest / kill efficiency, list, image;
-//                                  IDC_QUIT_BUTTON -> CampaignScoreClosed
+//                                  IDC_QUIT_BUTTON / Esc -> CampaignScoreClosed
 //   IDD_RETREAT_DIALOG             Retreat -> commands::ev::retreat(true) + RetreatConfirmed; Autoresolve -> AutoResolve;
 //                                  Cancel / Esc -> RetreatCancelled
 //   IDD_INGAME_CHAT_DIALOG         Enter -> SendChat{text, team_only} (the network layer turns it into the non-scheduled

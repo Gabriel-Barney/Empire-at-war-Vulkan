@@ -591,6 +591,7 @@ int main() {
     test_custom_faction_list();
     test_skirmish_start_icons();
     test_screens();
+    test_escape_of_session_dialogs();
     test_advanced_video();
     test_video_vsync_mode();
     test_video_port_text();
