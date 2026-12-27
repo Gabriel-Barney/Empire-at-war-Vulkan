@@ -9,6 +9,7 @@
 #include "../app/battle_overlays.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_observers.hpp"
+#include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
@@ -28,6 +29,45 @@
 using ::alamo::test::g_fail;
 using namespace alamo;
 
+
+// #2262: the space weapon button finds the local player's planetary gun in the store (it has no space model, so no
+// snapshot object): the first ready one, else the first; the hotkey skips a station.
+static void test_pick_space_weapon() {
+    test::MemoryFiles files;
+    files.add_object_types(
+              "<Objects><SpecialStructure Name=\"Gun\"><Land_Model_Name>gun.alo</Land_Model_Name>"
+              "<Special_Weapon_Index>1</Special_Weapon_Index><Special_Weapon_Target_Action_Index>1</Special_Weapon_Target_Action_Index>"
+              "</SpecialStructure><SpaceUnit Name=\"Station\"/></Objects>");
+    objects::ObjectTypeDatabase raw;
+    objects::GameObjectTypes types;
+    CHECK(raw.load(files) && types.build(raw, &files));
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    const auto make = [&](const char* type, int32_t owner) {
+        objects::SpawnParams sp;
+        sp.type = types.resolve_name(type);
+        sp.owner = owner;
+        return store.id(store.create(sp));
+    };
+    const objects::ObjectId enemy = make("Gun", 1), station = make("Station", 0), first = make("Gun", 0), second = make("Gun", 0);
+    test::StubBattleView view;
+    for (const objects::ObjectId id : {enemy, first, second}) {
+        view.units[id].sw_kinds = tactical::abilities::kSwSpecialWeapon;
+        view.units[id].sw_readiness = id == first ? 0.5f : 1.0f;
+    }
+    game::SpaceWeaponPick p = game::pick_space_weapon(view, store, 0, false);
+    CHECK(p.id == static_cast<uint32_t>(second) && p.icon == 1 && p.ready == 1.0f && !p.station);
+    CHECK(p.pointer == game::special_weapon_pointer_index(1));
+    view.units[second].sw_readiness = 0.25f;
+    CHECK(game::pick_space_weapon(view, store, 0, false).id == static_cast<uint32_t>(first));
+    view.units[station].combat = true;
+    view.units[station].station_weapon = 1.0f;
+    p = game::pick_space_weapon(view, store, 0, false);
+    CHECK(p.id == static_cast<uint32_t>(station) && p.station && p.icon == 2);
+    CHECK(game::pick_space_weapon(view, store, 0, true).id == static_cast<uint32_t>(first));
+    store.destroy(store.find(first));
+    CHECK(game::pick_space_weapon(view, store, 0, true).id == static_cast<uint32_t>(second));
+    CHECK(game::pick_space_weapon(view, store, 2, false).id == 0 && game::pick_space_weapon(view, store, -1, false).id == 0);
+}
 
 // #1913 (05b): Ordered battle notices (bombardment, reserve, radar, superweapon camera) across skipped frames,
 // repeated frames, queue saturation bursts, and minimized pumping.
@@ -525,7 +565,8 @@ int main() {
     CHECK(state.frame(picks, hud, {.battle = true, .space = true}, 5).drop_models.empty());
     const auto& clear = state.frame(picks, hud, {.battle = true, .space = true}, 5);
     CHECK(!clear.space_reinforcement && clear.heal_selection.empty());
-        test_ordered_battle_notices_05b();
+    test_pick_space_weapon();
+    test_ordered_battle_notices_05b();
 
     test_space_reinforce_pause_toggle();
 

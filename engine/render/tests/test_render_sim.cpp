@@ -38,6 +38,7 @@
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/jobs/scratch.hpp"
 #include "alamo/render/lighting.hpp"
+#include "alamo/render/map_scene.hpp"
 #include "alamo/render/png.hpp"
 #include "alamo/render/sim_session.hpp"
 #include "alamo/render/sim_snapshot.hpp"
@@ -55,6 +56,7 @@
 #include "alamo/core/sim_rng.hpp"                   // #1203
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/tree_set.hpp"  // #1203 live hull
+#include "alamo/test/memory_files.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/tactical/abilities/ability_data.hpp"  // #1294
 #include "alamo/tactical/abilities/ability_system.hpp"  // #1294 AbilityVisualKind
@@ -300,6 +302,43 @@ struct FakeProjectileView {
     float speed = 0.0f;
     bool alive = true;
 };
+
+// #2262 (0x375380 [H]): a type has the model of the mode's own field or none. A planetary gun (land model only) is no
+// snapshot object in space, so nothing draws it and the radar has no unit for it; on land it is drawn. The typed view
+// and the map resolver agree.
+static void test_mode_models() {
+    test::MemoryFiles files;
+    files.add_object_types(
+              "<Objects><SpecialStructure Name=\"Gun\"><Land_Model_Name>gun.alo</Land_Model_Name></SpecialStructure>"
+              "<SpaceUnit Name=\"Ship\"><Space_Model_Name>ship.alo</Space_Model_Name><Galactic_Model_Name>icon.alo</Galactic_Model_Name>"
+              "</SpaceUnit></Objects>");
+    objects::ObjectTypeDatabase raw;
+    objects::GameObjectTypes types;
+    CHECK(raw.load(files) && types.build(raw, &files));
+    data::GameDatabase db;
+    (void)db.load(files);  // the other lists are absent
+    const render::GameTypeResolver resolver(db);
+    const objects::TypeIndex gun = types.resolve_name("Gun"), ship = types.resolve_name("Ship");
+    CHECK(gun != objects::kNone && ship != objects::kNone);
+    if (gun == objects::kNone || ship == objects::kNone) return;
+    for (const objects::ModeKind mode : {objects::ModeKind::Space, objects::ModeKind::Land}) {
+        const bool space = mode == objects::ModeKind::Space;
+        objects::ObjectStore store(mode, objects::StoreKind::Primary, types);
+        for (const objects::TypeIndex t : {gun, ship}) {
+            objects::SpawnParams sp;
+            sp.type = t;
+            store.create(sp);
+        }
+        for (const render::GameTypeResolver* r : {static_cast<const render::GameTypeResolver*>(nullptr), &resolver}) {
+            render::SnapshotTypeTable table;
+            table.build(types, mode, r);
+            CHECK(table[gun].model == (space ? "" : "gun.alo") && table[ship].model == (space ? "ship.alo" : ""));
+            render::SimSnapshot snap;
+            render::build_snapshot(store, 1, 1, table, snap);
+            CHECK(snap.objects.size() == 1 && snap.objects[0].type == (space ? ship : gun));
+        }
+    }
+}
 
 static void test_projectiles(const render::SyntheticSimWorld& w) {
     render::SnapshotTypeTable table;
@@ -2266,6 +2305,7 @@ int main() {
     test_battle_health();
     test_battle_turret();
 #endif
+    test_mode_models();
     test_billboards();
     test_ordered_transient_effects_04b();
     test_camera_aligned_billboards_follow_the_camera();

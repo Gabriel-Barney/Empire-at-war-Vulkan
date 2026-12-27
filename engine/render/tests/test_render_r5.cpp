@@ -720,10 +720,8 @@ static void test_builder() {
     CHECK(a0.mesh_visible == std::vector<uint8_t>({1, 1, 0}));
     // R3 detached corpses: added to the snapshot as kSnapCorpse objects, drawn faded with the pose of the same id.
     {
-        objects::TypeIndex drawable = objects::kNone;
-        for (objects::TypeIndex t = 0; t < table.size() && drawable == objects::kNone; ++t)
-            if (!table[t].model.empty()) drawable = t;
-        CHECK(drawable != objects::kNone);
+        const objects::TypeIndex drawable = 0;
+        table.set_model(drawable, "BOX");  // the synthetic types have a space model only
         render::SimSnapshot s;
         s.mode = objects::ModeKind::Land;
         s.objects = {sobj(1, 0), sobj(5, 1)};
@@ -2549,6 +2547,13 @@ static void test_stealth_type_table() {
     CHECK(u.has_stealth_color && close_to(u.stealth_color[1], 64.0f / 255.0f) && close_to(u.stealth_color[3], 120.0f / 255.0f) && close_to(u.stealth_time, 0.6f));
     CHECK(table[phantom].has_stealth_color && close_to(table[phantom].stealth_time, 0.8f) && close_to(table[phantom].stealth_color[3], 1.0f));
     CHECK(table[luke].has_cloak_color && close_to(table[luke].cloak_time, 0.4f) && !table[luke].has_stealth_color);
+    // #2262: the skirmish's planetary guns have a land model only, so none in space.
+    render::SnapshotTypeTable land;
+    land.build(types, objects::ModeKind::Land);
+    for (const char* gun : {"Ground_Ion_Cannon", "Ground_Empire_Hypervelocity_Gun"}) {
+        const objects::TypeIndex g = table.find(gun);
+        CHECK(g != objects::kNone && table[g].model.empty() && !land[g].model.empty());
+    }
     // Playtest V3: map marker flags have no drawable model (so no snapshot object); real units keep theirs. The In_Background
     // Death_Star_Position marker (on every planet's space map) is hidden too: only the Death_Star unit spawned at it shows.
     for (const char* flag : {"Attacker Entry Position", "Defending Forces Position", "Garrison Position", "Space Station Position",
