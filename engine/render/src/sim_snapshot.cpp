@@ -1313,9 +1313,10 @@ float tick_alpha(uint32_t now_ms, uint32_t last_tick_ms, uint32_t period_ms) {
 namespace {
 // Object frame of a facing: f = forward (normalised; zero -> kIdentityFacing), u = world up made orthogonal to f
 // (facing (anti)parallel to up uses +Y as the reference instead), l = u x f (left); then a pitch of `pitch` radians
-// about l (positive = nose down) and a roll of `roll` radians about the pitched f. The model's columns are X = l,
-// Y = -f (Alamo models face -Y), Z = u. #335: then the map placement tilt in model space, M = F Ry(tilt_y) Rx(tilt_x)
-// (retail 0x3ac530's order after the yaw; sim::MapPlacementPose).
+// about l (positive = nose down) and a roll of `roll` radians about the pitched f. #335: then the map placement tilt about
+// the object's own axes (X = f, Y = l, Z = u), Ry(tilt_y) Rx(tilt_x) (retail 0x3ac530's order after the yaw;
+// sim::MapPlacementPose). The model's columns are X = l, Y = -f (Alamo models face
+// -Y), Z = u.
 assets::Mat3x4 facing_frame(const Vec3& position, const Vec3& facing, float scale, float roll, float pitch, float tilt_x = 0.0f,
                             float tilt_y = 0.0f) {
     Vec3 f = facing;
@@ -1344,22 +1345,21 @@ assets::Mat3x4 facing_frame(const Vec3& position, const Vec3& facing, float scal
         l = {l0.x * c + u0.x * s, l0.y * c + u0.y * s, l0.z * c + u0.z * s};
         u = {u0.x * c - l0.x * s, u0.y * c - l0.y * s, u0.z * c - l0.z * s};
     }
-    Vec3 c0 = l, c1{-f.x, -f.y, -f.z}, c2 = u;
-    if (tilt_y != 0.0f && finite(tilt_y)) {  // x Ry: c0' = c0 cos - c2 sin, c2' = c2 cos + c0 sin
+    if (tilt_y != 0.0f && finite(tilt_y)) {  // x Ry: f' = f cos - u sin, u' = u cos + f sin
         const float c = std::cos(tilt_y), s = std::sin(tilt_y);
-        const Vec3 a = c0, b = c2;
-        c0 = {a.x * c - b.x * s, a.y * c - b.y * s, a.z * c - b.z * s};
-        c2 = {b.x * c + a.x * s, b.y * c + a.y * s, b.z * c + a.z * s};
+        const Vec3 a = f, b = u;
+        f = {a.x * c - b.x * s, a.y * c - b.y * s, a.z * c - b.z * s};
+        u = {b.x * c + a.x * s, b.y * c + a.y * s, b.z * c + a.z * s};
     }
-    if (tilt_x != 0.0f && finite(tilt_x)) {  // x Rx: c1' = c1 cos + c2 sin, c2' = c2 cos - c1 sin
+    if (tilt_x != 0.0f && finite(tilt_x)) {  // x Rx: l' = l cos + u sin, u' = u cos - l sin
         const float c = std::cos(tilt_x), s = std::sin(tilt_x);
-        const Vec3 a = c1, b = c2;
-        c1 = {a.x * c + b.x * s, a.y * c + b.y * s, a.z * c + b.z * s};
-        c2 = {b.x * c - a.x * s, b.y * c - a.y * s, b.z * c - a.z * s};
+        const Vec3 a = l, b = u;
+        l = {a.x * c + b.x * s, a.y * c + b.y * s, a.z * c + b.z * s};
+        u = {b.x * c - a.x * s, b.y * c - a.y * s, b.z * c - a.z * s};
     }
     const float s = finite(scale) && scale > 0.0f ? scale : 1.0f;
     assets::Mat3x4 m;
-    const float cols[3][3] = {{c0.x, c0.y, c0.z}, {c1.x, c1.y, c1.z}, {c2.x, c2.y, c2.z}};
+    const float cols[3][3] = {{l.x, l.y, l.z}, {-f.x, -f.y, -f.z}, {u.x, u.y, u.z}};
     for (int c = 0; c < 3; ++c)
         for (int r = 0; r < 3; ++r) m.m[r][c] = cols[c][r] * s;
     m.m[0][3] = position.x;

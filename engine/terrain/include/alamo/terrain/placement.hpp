@@ -13,8 +13,8 @@
 //     shows, so the default is "use z as stored". PlacementOptions::snap_to_terrain replaces z with
 //     Terrain::sample_height(x, y) (useful for edited maps).
 //   * rotation: mini 05, Euler degrees; z = yaw. 6633 vanilla placements (374 of the 445 FoC + EaW maps) also have
-//     x / y (props, asteroids, debris; #335). Matrix R = Rz(z) * Ry(y) * Rx(x): retail's object matrix 0x3ac530 is
-//     Rz(z) Ry(y) Rx(x) Rz(90 deg) [H], the trailing Rz(90) being the model-side frame the port's yaw convention takes.
+//     x / y (props, asteroids, debris; #335). Matrix R = Rz(z) Ry(y) Rx(x) Rz(90 deg), retail's object matrix 0x3ac530
+//     [H]: the nose of a model (-Y) at yaw z points along (cos z, sin z), as an object's facing (#2240).
 //   * scale: the type's Scale_Factor (XML, default 1). Mini 03 is NOT a scale: it is the starting
 //     health fraction (health / max tactical health), exposed as initial_health_fraction for the
 //     sim (non-finite -> 1.0 with a warning). Some vanilla props store < 1 (Endor mineral pads 0.08).

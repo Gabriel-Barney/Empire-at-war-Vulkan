@@ -280,10 +280,9 @@ public:
     // Effective look-at limits: x in [min + Side, max - Side], y in [min + Bottom, max - Top] (a positive buffer shrinks).
     CameraBox limits() const;
 
-    // Pitch / yaw / distance / FOV / spline fraction back to the XML defaults (snapped); the look-at point stays.
-    // The End key (hotkey slot 73, 0x2cf800(cam, 0)): retail restores the pose saved at map load (0x2d0770), value and
-    // target with zero velocity, which is these defaults except the space distance: retail saves the distance at spline
-    // fraction 1 (Distance_Max, 1900 vanilla) where this restores Distance_Default (1000) [M: nothing after the load traced].
+    // The pose of a battle's start (snapped); the look-at point stays. Pitch, yaw and FOV are the XML defaults. The distance
+    // is Distance_Max: the map loaders 0x4d80b0 / 0x3b8cd0 zoom out fully after the defaults (0x2d0600(cam, 1, 1) [H]).
+    // The End key (hotkey slot 73, 0x2cf800(cam, 0)) restores the same pose, saved at map load (0x2d0770).
     void reset();
     // #47 t11 (legacy docs/re/P1_CAMERA_INPUT.md 4.4 [H]). The Centre key (slot 74, 0x2ce460): pitch, yaw, FOV and distance
     // to the XML defaults (snapped), the look-at to the camera box centre on land or the origin in space, its height
@@ -295,7 +294,7 @@ public:
     // free-rotation pitch offset and roll count as pitch.
     bool pitch_yaw_at_defaults() const;
     void reset_pitch_yaw();
-    // The home look-at (0x2d0770, saved at map load from the map's 0x103 camera look-at): stored clamped to the current
+    // The home look-at (0x2d0770, saved at map load from the map's own look-at): stored clamped to the current
     // limits, z as given. Default the origin.
     void set_home(Vec3 p);
     Vec3 home_look_at() const { return home_; }

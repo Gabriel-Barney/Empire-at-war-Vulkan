@@ -44,6 +44,8 @@ std::string map1_types(std::string t) {
         " <SpecialStructure Name=\"M1_Yard\"><Variant_Of_Existing_Type>M1_Station</Variant_Of_Existing_Type></SpecialStructure>\n"
         " <Marker Name=\"M1_Yard_Position\"><Behavior>MARKER</Behavior>"
         "<Marker_For_Specific_Object_Type>M1_Yard</Marker_For_Specific_Object_Type></Marker>\n"
+        " <Marker Name=\"Team_00_Spawn_Point_Marker\"><Behavior>MARKER</Behavior></Marker>\n"
+        " <Marker Name=\"Team_01_Spawn_Point_Marker\"><Behavior>MARKER</Behavior></Marker>\n"
         " <SpecialStructure Name=\"M1_Shield\"><Base_Position>In_Base</Base_Position><Tactical_Health>500</Tactical_Health>"
         "<CategoryMask>Structure</CategoryMask><Behavior>SELECTABLE</Behavior></SpecialStructure>\n"
         " <StarBase Name=\"M1_Star_Base_E\"><Variant_Of_Existing_Type>S10_Star_Base_1</Variant_Of_Existing_Type>"
@@ -108,7 +110,8 @@ uint32_t count_of(const objects::ObjectStore& st, uint32_t type, int32_t owner) 
 // One map battle on `map` (start_map_battle), ticked until the battle's first frame; `check` sees the running battle.
 template <class Check>
 void run_map_battle(const Data& d, bool land, const terrain::MapData& map, galactic::GalacticSetup setup,
-                    const std::function<void(galactic::GalacticSim&, galactic::BattleRequest&)>& prepare, const Check& check) {
+                    const std::function<void(galactic::GalacticSim&, galactic::BattleRequest&)>& prepare, const Check& check,
+                    BattleConfig battle = {}) {
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -118,6 +121,7 @@ void run_map_battle(const Data& d, bool land, const terrain::MapData& map, galac
     CHECK(gs != nullptr);
     if (!gs) return;
     CampaignBattleOptions opt;
+    opt.battle = std::move(battle);
     opt.battle.max_frames = 0;
     CampaignBattles battles(host, d.crules, *d.catalog,
                             [map](const std::string& name, terrain::MapData& m) {
@@ -341,12 +345,13 @@ void test_land_placement_pose(const Data& d) {
 }
 
 // #709 (0x2a00b0 [H]): a land campaign defender's start company stands at the Defending Forces marker and its members
-// search from the carrier's door: the marker (yaw 0, facing -Y) + Exit_Door_Distance 400 along the facing turned by
+// search from the carrier's door: the marker (yaw 270, facing -Y) + Exit_Door_Distance 400 along the facing turned by
 // Exit_Door_Angle_Degrees 90, i.e. (900, 600). The plain S10_Squad (no door) stands at the marker itself.
 void test_land_exit_door(const Data& d, bool door) {
     const uint32_t trooper = type_of(d, "S10_Trooper");
     terrain::MapData m = land_map();
     m.objects.push_back(place("Defending Forces Position", 500.0f, 600.0f, 0));
+    m.objects.back().rotation_deg[2] = 270.0f;
     m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
     galactic::GalacticSetup setup = make_setup(d, true);
     const uint32_t company = type_of(d, door ? "M1_Door_Squad" : "S10_Squad");
@@ -532,19 +537,49 @@ void test_space(const Data& d) {
                 if (st.type(h) == fort) CHECK(pos.x == 350.0f && pos.y == 500.0f && pos.z == -150.0f);
             }
             CHECK(s.escorts == 2 && count_of(st, co, 0) == 2 && count_of(st, esc, 0) == 1);
-            CHECK(f0 && focus.x == 1000.0f && focus.y == 0.0f && !f1);
-            // #72 t01: the host's start view looks at that focus for the local defender; the attacker (no focus) looks at
-            // its own battle units (the frigate, its one unit).
+            // #2182: the Defending Forces marker wins over the station's; the attacker starts at its entry marker.
+            CHECK(f0 && focus.x == 800.0f && focus.y == 0.0f && f1 && other.x == -2000.0f && other.y == 0.0f);
+            CHECK(!b.start_camera_focus(2, other));
             const Vec3 look0 = b.start_look_at(tm, 0), look1 = b.start_look_at(tm, 1);
-            Vec3 frigate{};
-            for (const objects::ObjectHandle h : st.all_objects())
-                if (st.alive(h) && st.owner(h) == 1 && st.type(h) == fr) frigate = st.position(h);
-            std::printf("  start look-at: defender (%.0f, %.0f), attacker (%.0f, %.0f), frigate (%.0f, %.0f)\n",
-                        static_cast<double>(look0.x), static_cast<double>(look0.y), static_cast<double>(look1.x),
-                        static_cast<double>(look1.y), static_cast<double>(frigate.x), static_cast<double>(frigate.y));
-            CHECK(look0.x == 1000.0f && look0.y == 0.0f && look0.z == 0.0f);
-            CHECK(look1.x == frigate.x && look1.y == frigate.y && look1.z == 0.0f);
+            std::printf("  start look-at: defender (%.0f, %.0f), attacker (%.0f, %.0f)\n", static_cast<double>(look0.x),
+                        static_cast<double>(look0.y), static_cast<double>(look1.x), static_cast<double>(look1.y));
+            CHECK(look0.x == 800.0f && look0.y == 0.0f && look0.z == 0.0f);
+            CHECK(look1.x == -2000.0f && look1.y == 0.0f && look1.z == 0.0f);
         });
+}
+
+// #2182 (0x2a4fc0 [H]): a space skirmish side starts at the last of its team's spawn-point markers in map order.
+void test_space_skirmish_spawn_marker(const Data& d) {
+    const uint32_t fr = type_of(d, "S10_Frigate");
+    terrain::MapData m = space_map();
+    m.objects.push_back(place("Team_00_Spawn_Point_Marker", 1000.0f, 0.0f, 2));
+    m.objects.push_back(place("Team_01_Spawn_Point_Marker", -1000.0f, 0.0f, 2));
+    m.objects.push_back(place("Team_01_Spawn_Point_Marker", -1000.0f, 500.0f, 2));
+    m.objects.push_back(place("Team_00_Spawn_Point_Marker", 1500.0f, 500.0f, 2));
+    galactic::GalacticSetup setup = make_setup(d, false);
+    setup.forces = {{0, 1, fr}, {1, 2, fr}};
+    BattleConfig battle;
+    battle.skirmish = battle.skirmish_map = true;
+    run_map_battle(
+        d, false, m, setup,
+        [&](galactic::GalacticSim& gs, galactic::BattleRequest& r) {
+            r.forces.resize(2);
+            for (const objects::ObjectHandle h : galactic_of(gs, fr)) {
+                const int32_t owner = gs.store().owner(h);
+                r.forces[static_cast<size_t>(owner)].player = owner;
+                r.forces[static_cast<size_t>(owner)].start.push_back(h);
+            }
+        },
+        [&](galactic::GalacticSim&, TacticalBattle& b, TacticalMode&) {
+            const BattleStats& s = b.stats();
+            std::printf("  space skirmish: side 0 starts at (%.0f, %.0f), side 1 at (%.0f, %.0f)\n", static_cast<double>(s.skirmish_marker[0].x),
+                        static_cast<double>(s.skirmish_marker[0].y), static_cast<double>(s.skirmish_marker[1].x),
+                        static_cast<double>(s.skirmish_marker[1].y));
+            CHECK(s.skirmish_marked[0] && s.skirmish_marker[0].x == 1500.0f && s.skirmish_marker[0].y == 500.0f);
+            CHECK(s.skirmish_marked[1] && s.skirmish_marker[1].x == -1000.0f && s.skirmish_marker[1].y == 500.0f);
+            CHECK(s.first_start[0].x > 1400.0f && s.first_start[1].y > 400.0f);  // the start units stand there
+        },
+        std::move(battle));
 }
 
 // ---- t08: every retail map through the TacticalBattle map load ----
@@ -761,7 +796,7 @@ void write_spawn_bone_model(const fs::path& root) {
 
 // #44 t02 (R3G_ANIM_TIMED_RE §3 [H]; 0x594dc0 and 0x593960 read 2026-11-23): with Spawned_Squadron_Location_Bones the
 // spawn facing is the bone's world x axis (matrix column 0) and the fly-out point is spawn point + that facing x the bone's
-// fly-out distance. M1_Bone_Hangar faces +x (map yaw 90); its SPAWN_00 bone sits 30 in front of the nose (model
+// fly-out distance. M1_Bone_Hangar faces +x; its SPAWN_00 bone sits 30 in front of the nose (model
 // (0, -30, 0); ALO model space: nose -Y, left +X) with its x axis at model (0.6, -0.8): 0.8 forward and 0.6 to the left.
 // In the world: spawn point = hangar + (30, 0), facing (0.8, 0.6), fly-out point hangar + (110, 60); along the structure's
 // facing (the port before t02) it was hangar + (130, 0).
@@ -774,7 +809,6 @@ void test_land_spawn_bone(const Data& d, bool garrison) {
     m.objects.push_back(place("Defending Forces Position", 600.0f, 600.0f, 0));
     m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
     terrain::ObjectPlacement hp = place(garrison ? "M1_Bone_Garrison" : "M1_Bone_Hangar", 1000.0f, 1000.0f, 0);
-    hp.rotation_deg[2] = 90.0f;  // the map yaw: 0 faces -y, 90 faces +x
     m.objects.push_back(hp);
     // the battle as run_map_battle, ticked until the hangar's trooper shows up (the launch: ordered; the garrison: at the
     // fly-out point)
@@ -867,7 +901,7 @@ void test_land_spawner_cycle(const Data& d) {
     m.objects.push_back(place("Defending Forces Position", 600.0f, 600.0f, 0));
     m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
     terrain::ObjectPlacement hp = place("M1_Bone_Hangar", 1000.0f, 1000.0f, 0);
-    hp.rotation_deg[2] = 90.0f;  // faces +x: the fly-out point is hangar + (110, 60) (test_land_spawn_bone)
+    // It faces +x: the fly-out point is hangar + (110, 60) (test_land_spawn_bone).
     m.objects.push_back(hp);
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
@@ -1010,6 +1044,7 @@ int main(int argc, char** argv) {
     test_land_always_side(*d);       // #699
     std::printf("map1: space start (starbase pick, escorts, camera focus)\n");
     test_space(*d);
+    test_space_skirmish_spawn_marker(*d);  // #2182
     std::printf("map1: a map special weapon stays registered (#57 t05)\n");
     test_land_special_weapon(*d);
     std::printf("map1: land spawner fly-out along the spawn bone (#44 t02)\n");

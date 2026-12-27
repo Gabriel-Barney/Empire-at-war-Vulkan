@@ -502,15 +502,9 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                     owned_view.controls_locked = log->state().controls_locked;
             }
 #endif
-            // #2045: the campaign-only fields the App fills from the live galaxy in inline play: the ground cargo kept in
-            // orbit (#1603) and a selected unit's galactic name (#157, the galaxy's name: the App's pending renames are
-            // not on this thread).
+            // #2045: the campaign-only field the App fills from the live galaxy in inline play: a selected unit's galactic
+            // name (#157, the galaxy's name: the App's pending renames are not on this thread).
             const galactic::GalacticSim* galaxy = session.galaxy();
-            if (galaxy && space_ && !standalone_ && session.battle() && session.battles()) {
-                const auto& conflicts = session.battles()->conflicts();
-                for (const auto unit : conflicts.orbit_cargo(conflicts.active_request().info.planet, local_player_))
-                    owned_view.orbit_cargo_types.push_back(galaxy->store().type(unit));
-            }
             if (galaxy) {
                 owned_view.unit_name = [view, galaxy](uint32_t id) -> std::u32string {
                     const auto gid = view->galactic_unit(static_cast<objects::ObjectId>(id));

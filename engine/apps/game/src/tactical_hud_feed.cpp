@@ -196,8 +196,10 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
                                                     std::span<const ui::HudTypeInfo> hud_types) {
     std::vector<ui::HudReinforcement> out;
     std::vector<uint32_t> types;  // the entries' types, parallel to out
-    const auto add = [&](uint32_t type, uint32_t unit, bool available) {
-        const auto it = std::find(types.begin(), types.end(), type);
+    for (const auto& r : b.reserves(v.local_player)) {
+        const auto unit = static_cast<uint32_t>(r.galactic_id);
+        const bool available = reinforce_available(&b, v, r.galactic_id);
+        const auto it = std::find(types.begin(), types.end(), r.type);
         if (it != types.end()) {
             ui::HudReinforcement& e = out[static_cast<size_t>(it - types.begin())];
             ++e.count;
@@ -205,22 +207,16 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
                 e.unit = unit;
                 e.available = true;
             }
-            return;
+            continue;
         }
         ui::HudReinforcement e;
         e.unit = unit;
-        e.icon = type < hud_types.size() ? hud_types[type].icon_name : std::string();
+        e.icon = r.type < hud_types.size() ? hud_types[r.type].icon_name : std::string();
         e.count = 1;
         e.available = available;
         out.push_back(std::move(e));
-        types.push_back(type);
-    };
-    for (const auto& r : b.reserves(v.local_player))
-        add(r.type, static_cast<uint32_t>(r.galactic_id), reinforce_available(&b, v, r.galactic_id));
-    // Cargo has no tactical unit id, drop command or fleet group. Use only spare slots.
-    for (const uint32_t type : v.orbit_cargo_types)
-        if (out.size() < ui::kReinforceRows * ui::kReinforceColumns || std::find(types.begin(), types.end(), type) != types.end())
-            add(type, 0, false);
+        types.push_back(r.type);
+    }
     std::vector<size_t> order(out.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](size_t x, size_t y) { return types[x] < types[y]; });

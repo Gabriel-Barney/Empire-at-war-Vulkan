@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <numeric>
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/tactical/movement/corridor.hpp"  // passability_ray (the conform cut)

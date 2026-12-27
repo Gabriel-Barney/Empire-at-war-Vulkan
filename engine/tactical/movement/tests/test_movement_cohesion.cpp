@@ -1,7 +1,7 @@
 // alamo_tactical_movement_cohesion_tests (no framework; non-zero exit on failure).
 // [port: Gabriel 2026-11-13] Fleet cohesion (MoveOrder::cohesion_tight), not in retail: a tight space order caps every
-// ship that is not a fighter at the order's slowest such ship's max speed, so the fleet keeps its spacing in flight. A
-// loose order (the default, every AI / Lua move) is retail behaviour and hashes as before.
+// ship that is not a fighter at the order's slowest such ship's max speed, so the fleet keeps its spacing in flight. In a
+// loose order (the default, every AI / Lua move) each ship slows down so that all arrive together, as in retail.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -89,11 +89,10 @@ void test_cap() {
     MovementSystem sys{space_cfg()};
     fleet(sys, true);
     SimRng rng(7);
-    // Loose: no cap on anyone (retail).
+    // Loose: the ship that needs longest flies at its own speed, the others as much slower as they have less of a way.
     order(sys, {10, 11, 12, 20}, false, rng);
-    bool none = true;
-    for (ObjectId id : {10, 11, 12, 20}) none = none && sys.view(id).cohesion_speed == kNone;
-    CHECK(none);
+    CHECK(sys.view(10).cohesion_speed == kNone && sys.view(20).cohesion_speed == kNone);
+    for (ObjectId id : {11, 12}) CHECK(std::fabs(sys.view(id).cohesion_speed - sys.view(10).max_speed) < 0.05f);
     // Tight: the frigates share the slowest frigate's effective max speed; the fighter keeps its own flight.
     order(sys, {10, 11, 12, 20}, true, rng);
     const float slow = sys.view(10).max_speed;
@@ -115,10 +114,10 @@ void test_cap() {
 }
 
 void test_spacing() {
-    // After 400 frames a loose fleet has strung out (speeds 2 / 3 / 4 x the mode multiplier); a tight one has not.
+    // Neither fleet has strung out after 400 frames (speeds 2 / 3 / 4 x the mode multiplier).
     const float loose = spread_after(false, 400), tight = spread_after(true, 400);
     std::printf("cohesion spread after 400 frames: loose %.1f, tight %.1f\n", static_cast<double>(loose), static_cast<double>(tight));
-    CHECK(loose > 500.0f);
+    CHECK(loose < 300.0f);
     CHECK(tight < 60.0f);
 }
 
@@ -148,14 +147,16 @@ uint64_t speed_hash(const MovementSystem& sys) {
 }
 
 void test_hash_and_save() {
-    // A loose order adds nothing to the speed hash (the goldens keep their CRCs); a tight one does.
+    // An order without a slower ship adds nothing to the speed hash; a loose one with slower ships and a tight one do.
     MovementSystem a{space_cfg()}, b{space_cfg()};
     fleet(a);
     fleet(b);
     const uint64_t before = speed_hash(a);
     SimRng ra(7), rb(7);
-    order(a, {10, 11, 12}, false, ra);
+    order(a, {11}, false, ra);
     CHECK(speed_hash(a) == before);
+    order(a, {10, 11, 12}, false, ra);
+    CHECK(speed_hash(a) != before);
     order(b, {10, 11, 12}, true, rb);
     CHECK(speed_hash(b) != before);
     for (uint32_t f = 0; f < 50; ++f) b.tick(f, rb);

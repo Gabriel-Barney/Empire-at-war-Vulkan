@@ -52,14 +52,6 @@ int32_t team_marker_slot(std::string_view name) {
     return (name[5] - '0') * 10 + (name[6] - '0');
 }
 
-// Facing of a map placement: its yaw rotates the model as authored, whose nose is model -Y (ALO convention), so the
-// facing is Rz(yaw) x (0, -1, 0) (render::object_transform of it equals the placement transform).
-Vec3 yaw_facing(float yaw_deg) {
-    float s = 0.0f, c = 1.0f;
-    dmath::sincos(yaw_deg * (dmath::kPiF / 180.0f), s, c);
-    return {s, -c, 0.0f};
-}
-
 // Map_Load_Spawn_Table: {type, weight} pairs -> {type, cumulative weight} (24-byte entries, type +0x20b0). Unresolved
 // names are skipped [M].
 std::vector<std::pair<objects::TypeIndex, float>> spawn_table(const objects::GameObjectTypes& types, objects::TypeIndex t) {
@@ -554,7 +546,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             ++map_state_.map_stats.hangar_off;
         int32_t owner = static_cast<int32_t>(pl.owner);
         const Vec3 pos{pl.position[0], pl.position[1], pl.position[2]};
-        const Vec3 face = yaw_facing(pl.rotation_deg[2]);
+        const Vec3 face = facing_of_yaw(pl.rotation_deg[2]);
         if (t == objects::kNone || t >= types.size()) {
             const uint8_t k = marker_kind(pl.type_crc);
             if (k == kMkDeathStar && !bt_.have_ds) {
@@ -613,18 +605,6 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
         sp.owner = owner;
         sp.position = pos;
         sp.facing = face;
-        // [port] #1605 tier 1: TR's space-demo hint markers use both the model nose
-        // (-Y, Orinda) and the editor arrow (+X, Hapan Assault). Teleport_And_Face
-        // copies the marker's axis. Pick the one facing into the engagement, without
-        // rotating placed models or changing an already inward-facing formation.
-        if (space_demo() && !pl.hint.empty() && kMarker != objects::kNoBehavior &&
-            types.has_behavior(t, objects::BehaviorSet::Union, kMarker)) {
-            const Vec3 arrow{-face.y, face.x, 0.0f};
-            const float inward = -(face.x * pos.x + face.y * pos.y);
-            const float lateral = -(arrow.x * pos.x + arrow.y * pos.y);
-            // Require a clear broadside. A diagonal approach (Orinda's flank) keeps its authored yaw.
-            if (lateral > 2.0f * std::fabs(inward)) sp.facing = arrow;
-        }
         const uint8_t kind = marker_kind(names[t]);
         if (kind == kMkDeathStar && !bt_.have_ds) {  // battle host: super-weapon spawner 0x2a00b0 (TACTICAL_GAPS §4.8)
             bt_.ds_pos = {pos.x, pos.y, space_ ? 0.0f : pos.z};
@@ -680,7 +660,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             m.kind = kind;
             m.owner = owner;
             m.pos = pos;
-            m.facing = sp.facing;
+            m.facing = face;
             m.map_id = static_cast<int32_t>(pl.object_id);
             for (const std::string_view s : types.get(t, objects::tags::Marker_For_Specific_Object_Type)) {
                 const objects::TypeIndex x = types.resolve_name(ascii_trim(s));
@@ -716,14 +696,15 @@ std::string_view TacticalBattle::map_marker_name(objects::ObjectId id) const {
 }
 
 bool TacticalBattle::start_camera_focus(int32_t player, Vec3& out) const {
-    if (!map_state_.have_focus || player < 0 || player != map_state_.focus_player) return false;
-    out = map_state_.focus;
-    return true;
+    const BattleMapState::StartLook* s = player < 0 ? nullptr : map_state_.start_look(player);
+    if (s) out = s->at;
+    return s != nullptr;
 }
 
 Vec3 TacticalBattle::start_look_at(const TacticalMode& mode, int32_t player) const {
     Vec3 f{};
     if (start_camera_focus(player, f)) return {f.x, f.y, 0.0f};
+    if (const BattleMapState::StartLook* own = map_state_.start_look(-1)) return {own->at.x, own->at.y, 0.0f};
     const objects::ObjectStore& st = mode.primary();
     double sx = 0, sy = 0;
     uint32_t n = 0;
@@ -819,7 +800,7 @@ void TacticalBattle::bt_sky_domes(TacticalMode& mode) {
         sp.type = t;
         sp.owner = owner;
         sp.position = pos;
-        sp.facing = yaw_facing(env.skydome_angle_deg[k][1]);
+        sp.facing = facing_of_yaw(env.skydome_angle_deg[k][1]);
         (void)mode.primary().create(sp);
         ++map_state_.map_stats.sky_domes;
     }
@@ -839,7 +820,7 @@ void TacticalBattle::bt_expand_company(TacticalMode& mode, const terrain::Object
     ++map_state_.map_stats.companies;
     objects::ObjectStore& st = mode.primary();
     const Vec3 pos{pl.position[0], pl.position[1], pl.position[2]};
-    const Vec3 face = yaw_facing(pl.rotation_deg[2]);
+    const Vec3 face = facing_of_yaw(pl.rotation_deg[2]);
     static const objects::BehaviorTypeId kHint = objects::behavior_type_id("HINT");
     // q6 t31 (Q6_T30 §1 / §3 [H]): only a company object with HINT (its type, or the record's 0x4B7 list) has a hint pack
     // for chunk 0x482, so only then do its members inherit.

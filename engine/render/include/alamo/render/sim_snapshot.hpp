@@ -357,8 +357,9 @@ struct SnapshotObject {
     // #728: how far a HOLSTER_WEAPON hero's holster bone is drawn (BattleReadView::holster_draw): 1 drawn, 0
     // holstered, -1 no holster. Not in digest().
     float holster = -1.0f;
-    // #335: a map placement's tilt (radians, sim::MapPlacementPose; apply_battle_placements): the model is drawn
-    // F Ry(tilt_y) Rx(tilt_x), F the facing frame above (roll / pitch included). 0 for everything else. Not in digest().
+    // #335: a map placement's tilt (radians, sim::MapPlacementPose; apply_battle_placements): turned by
+    // Ry(tilt_y) Rx(tilt_x) about its own axes (nose, left, up), after the facing frame above (roll / pitch
+    // included). 0 for everything else. Not in digest().
     float tilt_x = 0.0f;
     float tilt_y = 0.0f;
     // R5: active unit-ability types (bit t of ability_bits[t / 64], AbilitySystem::is_active; apply_battle_state) and the
@@ -479,7 +480,7 @@ struct SimWorldEffect {
     // R4 scalar setter caller (STRATEGIC_GAPS §6.2, SurfaceFX 0x5ee570: index 0 = intensity, smoothing 0.1 s); < 0 = none.
     float intensity = -1.0f;
     // #76 t08: an effect without an owner placed with retail Euler angles instead of `facing`: (roll, pitch, yaw) in
-    // degrees, drawn with terrain::placement_transform (R = Rz(yaw) Ry(pitch) Rx(roll), the map placements' rule).
+    // degrees, drawn with terrain::placement_transform (the matrix of every object, map placements included).
     bool use_rotation = false;
     float rotation_deg[3] = {0.0f, 0.0f, 0.0f};
     // #76 t08 [port]: != none (and no owner): `position` is an offset from this object's position, drawn from the
@@ -887,8 +888,8 @@ float interp_angle(float a, float b, float t);
 inline constexpr Vec3 kIdentityFacing{0.0f, -1.0f, 0.0f};
 // Model -> world of a sim object: the model's nose (-Y) along the facing (normalised; zero -> kIdentityFacing), its
 // up (+Z) = world up made orthogonal to the facing (facing straight up -> +Y as the reference), its +X = up x facing
-// (the object's left), uniform `scale`, translation = position. For the facing (sin yaw, -cos yaw, 0) this equals
-// terrain::placement_transform with rotation (0, 0, yaw) - a map placement's yaw rotates the model as authored.
+// (the object's left), uniform `scale`, translation = position. For the facing (cos yaw, sin yaw, 0) this equals
+// terrain::placement_transform with rotation (0, 0, yaw).
 assets::Mat3x4 object_transform(const Vec3& position, const Vec3& facing, float scale);
 // R3: the same with a roll of `roll` radians about the facing axis applied first (spin-away corpses). roll = 0 gives
 // exactly object_transform.
@@ -899,7 +900,7 @@ assets::Mat3x4 object_transform(const Vec3& position, const Vec3& facing, float 
 // roll-only overload.
 assets::Mat3x4 object_transform(const Vec3& position, const Vec3& facing, float scale, float roll, float pitch);
 // Model -> world of a snapshot object: position, facing, roll, pitch and the map placement tilt with `scale` (the type's
-// Scale_Factor). For facing (sin z, -cos z, 0), tilt (x, y) and no roll / pitch this equals terrain::placement_transform
+// Scale_Factor). For facing (cos z, sin z, 0), tilt (x, y) and no roll / pitch this equals terrain::placement_transform
 // with rotation (x, y, z) in degrees.
 assets::Mat3x4 object_transform(const SnapshotObject& o, float scale);
 

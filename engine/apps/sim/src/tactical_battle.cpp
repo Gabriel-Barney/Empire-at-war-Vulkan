@@ -344,7 +344,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         mv::MovementConfig mc;
         mc.mode = space_ ? mv::MoveMode::Space : mv::MoveMode::Land;
         mc.constants = catalog_->movement_constants();  // the movement GameConstants (mods)
-        mc.space_plan_spread = cfg_.settings.space_plan_spread;
         // [port] #1605 tier 1: simultaneous scripted approaches need live steering. Independent
         // fallback paths can overlap and snap to a new heading on reaching the same target.
         mc.space_demo = space_demo();

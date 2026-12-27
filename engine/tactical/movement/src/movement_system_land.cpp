@@ -60,6 +60,7 @@ void MovementSystem::fill_air_request(const Unit& u, uint32_t frame, SpaceReques
     q.now = frame;
     q.accel = u.lp.accel;
     q.decel = u.lp.decel;
+    q.land = true;  // [port] planned from the plan speed: how a jetpack's take-off turn meets the start leg is not traced
     q.goal_facing = u.facing;
     q.threat_threshold = u.threat;
     q.space_layer_type = u.d.space_layer_type;

@@ -217,12 +217,13 @@ terrain::MapData space_map(bool with_marker) {
         m.playable.outer_min[i] = -6000.0f;
         m.playable.outer_max[i] = 6000.0f;
     }
-    if (with_marker) {  // yaw 0: facing (0, -1, 0) (map placement convention) -> flight direction (0, 1, 0)
+    if (with_marker) {  // yaw 270: facing (0, -1, 0) -> flight direction (0, 1, 0)
         terrain::ObjectPlacement mk;
         mk.type_crc = name_crc("Attacker Entry Position");
         mk.owner = 1;
         mk.position[0] = kMarkerX;
         mk.position[1] = kMarkerY;
+        mk.rotation_deg[2] = 270.0f;
         m.objects.push_back(mk);
     }
     return m;

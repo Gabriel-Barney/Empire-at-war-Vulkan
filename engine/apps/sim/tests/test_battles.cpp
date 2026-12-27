@@ -232,6 +232,8 @@ QueueRun run_orders(const Data& d, int32_t workers, uint64_t ticks) {
             }
             CHECK(fid != objects::kNoObjectId && cid != objects::kNoObjectId && eid != objects::kNoObjectId);
             if (fid == objects::kNoObjectId || cid == objects::kNoObjectId || eid == objects::kNoObjectId) break;
+            // the test is about the queue: F has to outlive its orders
+            alamo::sim::TacticalBattleTestAccess::combat(*b).make_invulnerable(fid, 1000000, b->frame());
             SimRng& rng = host.random().synced();
             const Vec3 p0 = st.position(st.find(fid));
             const Vec3 e0 = st.position(st.find(eid));
@@ -4989,7 +4991,7 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             out.stale_refused = !b->read_part(TacticalBattle::SavePart::State, rs);
             out.stale_refused = out.stale_refused && warnings.size() == 1 && warnings[0].find("battle.state") != std::string::npos &&
                                 warnings[0].find("save version 34;") != std::string::npos &&
-                                warnings[0].find("reads only version 37") != std::string::npos;
+                                warnings[0].find("reads only version 38") != std::string::npos;
             // #961: the module parts read only version 3 (1 and 2 were read before): each part stamped with them is refused
             // before anything is read, and the warning names the part's chunk and the version.
             out.parts_old_refused = true;

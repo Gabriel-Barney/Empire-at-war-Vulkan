@@ -89,12 +89,12 @@ static void test_math() {
     CHECK(render::tick_alpha(1040, 1000, 33) == 1.0f);
     CHECK(near(render::tick_alpha(5, 0xFFFFFFF0u, 33), 21.0f / 33.0f));  // wrap
     CHECK(render::tick_alpha(7, 3, 0) == 1.0f);
-    // object_transform of the facing (sin yaw, -cos yaw, 0) == placement_transform of yaw (models face -Y).
+    // object_transform of the facing (cos yaw, sin yaw, 0) == placement_transform of yaw.
     for (float yaw : {0.0f, 37.0f, 90.0f, 181.5f, 300.0f}) {
         const float r = yaw * 0.017453292519943295f;
         const float pos[3] = {10, -20, 5}, rot[3] = {0, 0, yaw};
         const assets::Mat3x4 p = terrain::placement_transform(pos, rot, 2.5f);
-        const assets::Mat3x4 o = render::object_transform({10, -20, 5}, {std::sin(r), -std::cos(r), 0}, 2.5f);
+        const assets::Mat3x4 o = render::object_transform({10, -20, 5}, {std::cos(r), std::sin(r), 0}, 2.5f);
         bool same = true;
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 4; ++j) same = same && near(p.m[i][j], o.m[i][j], 1e-4f);
@@ -1343,7 +1343,7 @@ static void test_damage_alt() {
 }
 
 // #335: the map placement tilt. object_transform of a snapshot object with yaw facing z and tilt (x, y) = retail's
-// order Rz(z) Ry(y) Rx(x) = terrain::placement_transform of (x, y, z) degrees.
+// matrix Rz(z) Ry(y) Rx(x) Rz(90) = terrain::placement_transform of (x, y, z) degrees.
 static void test_placement_tilt() {
     constexpr float k = 0.017453292519943295f;
     const float rots[][3] = {{0, 0, 0}, {12, 0, 0}, {0, -25, 90}, {30, 45, 210}, {-80, 170, 33.5f}, {5, 3, -120}};
@@ -1352,7 +1352,7 @@ static void test_placement_tilt() {
         const assets::Mat3x4 p = terrain::placement_transform(pos, r, 1.5f);
         render::SnapshotObject o;
         o.position = {4, -7, 2};
-        o.facing = {std::sin(r[2] * k), -std::cos(r[2] * k), 0};
+        o.facing = {std::cos(r[2] * k), std::sin(r[2] * k), 0};
         o.tilt_x = r[0] * k;
         o.tilt_y = r[1] * k;
         const assets::Mat3x4 m = render::object_transform(o, 1.5f);
@@ -1361,13 +1361,13 @@ static void test_placement_tilt() {
             for (int j = 0; j < 4; ++j) same = same && near(p.m[i][j], m.m[i][j], 1e-4f);
         CHECK(same);
     }
-    // the tilt is model-side: x alone turns the model about its own X (left) axis, whatever the yaw.
+    // x alone rolls the object about its nose, whatever the yaw.
     render::SnapshotObject o;
-    o.facing = {1, 0, 0};  // yaw 90: model X -> world +Y
+    o.facing = {0, 1, 0};
     o.tilt_x = 90.0f * k;
     const assets::Mat3x4 m = render::object_transform(o, 1.0f);
-    CHECK(near3v(column(m, 0), {0, 1, 0}, 1e-5f));  // X (left) stays
-    CHECK(near3v(column(m, 2), {1, 0, 0}, 1e-5f));  // Z (up) leans onto the nose (Rx(90): Z' = -Y = forward)
+    CHECK(near3v(column(m, 1), {0, -1, 0}, 1e-5f));  // the nose (-Y) stays
+    CHECK(near3v(column(m, 0), {0, 0, 1}, 1e-5f));   // the left side goes up
 }
 
 #ifdef ALAMO_SIM_HAVE_BATTLES

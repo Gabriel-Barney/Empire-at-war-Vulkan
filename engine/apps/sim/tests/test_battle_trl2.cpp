@@ -125,12 +125,13 @@ void space_battle(Data& d, uint32_t max_frames, F per_tick, float retreat_countd
                                     bd.position[1] = 2500.0f;
                                     m.objects.push_back(bd);
                                 }
-                                // yaw 0: facing (0, -1, 0) (map placement convention) -> the retreat heading (0, 1, 0), 90 degrees
+                                // yaw 270: facing (0, -1, 0) -> the retreat heading (0, 1, 0), 90 degrees
                                 terrain::ObjectPlacement mk;
                                 mk.type_crc = name_crc("Attacker Entry Position");
                                 mk.owner = 1;
                                 mk.position[0] = 1000.0f;
                                 mk.position[1] = -2000.0f;
+                                mk.rotation_deg[2] = 270.0f;
                                 m.objects.push_back(mk);
                                 return true;
                             },

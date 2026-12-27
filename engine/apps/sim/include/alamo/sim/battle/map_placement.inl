@@ -12,11 +12,6 @@ public:  // #817 BattleAi host interface
     std::optional<MapUnitAiStamps> take_unit_ai_stamps(objects::ObjectId id);
 private:
     bool campaign_space() const { return space_ && !cfg_.skirmish && !cfg_.map_battle; }
-    // Campaign fleets use the entry marker's +X arrow (0x2a1eb0, 0x42c1c0).
-    // MapMarker::facing follows the placed model's -Y nose.
-    Vec3 entry_facing(Vec3 facing) const {
-        return campaign_space() ? Vec3{-facing.y, facing.x, 0.0f} : facing;
-    }
     void bt_map_prepass();                                  // setup: base-level filter + discard rule, map types -> tables
     void bt_map_load(TacticalMode& mode, SimRng& rng);      // setup: spawn the kept placements (spawn-table draws)
     void bt_spawn_team_swaps(TacticalMode& mode, SimRng& rng);  // #414: skirmish team-marker pads after pick_environment / mv_adopt (vf9, no TTM stamps)
@@ -60,7 +55,7 @@ private:
     void bt_skirmish_pad_sell(const objects::ObjectStore& st);  // Pad_Sell at a start without pre-build
     void bt_skirmish_base(TacticalMode& mode);        // t50 / skai t08 setup: the land skirmish's pre-built base (every slot pad
                                                       // whose type respects the pre-build option)
-    // t50 setup: skirmish start positions from the slot's map markers (on land the last matching marker); s78n t20:
+    // t50 setup: skirmish start positions from the slot's map markers (the last match in map order); s78n t20:
     // returns bit `side` set for each side whose spawn-point marker was found (that side's anchor and facing then come from
     // the marker only).
     uint8_t bt_skirmish_anchors();
