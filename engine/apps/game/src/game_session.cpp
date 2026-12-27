@@ -2,6 +2,7 @@
 #include <unordered_map>
 #include <cassert>
 #include "alamo/game/game_session.hpp"
+#include "alamo/core/diagnostics.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/log_file.hpp"
 
@@ -80,6 +81,7 @@ GameSession::GameSession(const GameData& data, jobs::JobSystem& js, SessionSpec 
     : data_(&data), js_(&js), spec_(std::move(spec)), story_text_lookup_(std::move(story_text)) {}
 
 GameSession::~GameSession() {
+    diagnostics::end_session(this);
     { std::lock_guard<std::mutex> lock(owner_guard_mutex()); auto& tbl = owner_guard_table(); if (const auto it = tbl.find(this); it != tbl.end()) { if (it->second.bound) owner_guard_active_count().fetch_sub(1, std::memory_order_release); tbl.erase(it); } }
     // The galactic AI lets go of the story's player world first; then CampaignBattles (it clears its host hooks), the
     // host (its controllers and CRC hashers reference the AI and the animation), then the AI and the animation.
@@ -692,13 +694,21 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     }
 #endif
     started_ = true;
-    if (!loading_) publish_session_start();
+    if (!loading_) publish_diagnostics();
     return true;
 }
 
-void GameSession::publish_session_start() const {
+void GameSession::publish_diagnostics(uint64_t previous_mode) const {
+    if (previous_mode != active_mode_instance()) {
+        if (in_battle()) {
+            const auto& map = spec_.kind == SessionKind::Skirmish ? spec_.skirmish_map : battle()->request().map;
+            diagnostics::set_session(this, spec_.seed, battle()->is_space() ? "space" : "land", map);
+        } else {
+            diagnostics::set_session(this, spec_.seed, "galactic", spec_.campaign);
+        }
+    }
     log::publish_tick(host_->frame());
-    if (log::FileSession::active()) log::infof("session", "seed %u", spec_.seed);
+    if (previous_mode == 0 && log::FileSession::active()) log::infof("session", "seed %u", spec_.seed);
 }
 
 bool GameSession::pause_for_story() {
@@ -754,9 +764,10 @@ void GameSession::pause_galaxy(bool pause, bool story) {
 
 bool GameSession::single_step_tick() {
     if (!host_ || replay_ || !pause_.stopped) return false;
+    const uint64_t previous_mode = active_mode_instance();
     if (!host_->tick_once()) return false;
     ++ticks_;
-    after_tick();
+    after_tick(previous_mode);
     return true;
 }
 
@@ -773,10 +784,11 @@ void GameSession::set_story_text_lookup(std::function<bool(std::string_view id, 
 
 bool GameSession::tick() {
     if (pause_.stopped && !replay_) return false;
+    const uint64_t previous_mode = active_mode_instance();
     if (!host_ || !host_->tick_once()) return false;
     if (pause_.stopped) pause_.pending = false;
     ++ticks_;
-    after_tick();
+    after_tick(previous_mode);
     return true;
 }
 
@@ -796,11 +808,12 @@ void GameSession::land_skirmish_invade() {
 
 bool GameSession::loop_iteration(uint32_t now_ms) {
     if (!host_ || (pause_.stopped && !replay_)) return false;
+    const uint64_t previous_mode = active_mode_instance();
     const bool t = host_->loop_iteration(now_ms);
     if (pause_.stopped) pause_.pending = false;
     if (t) {
         ++ticks_;
-        after_tick();
+        after_tick(previous_mode);
     }
     return t;
 }
@@ -1162,8 +1175,8 @@ void GameSession::tap_events(bool story_drains) {
     }
 }
 
-void GameSession::after_tick() {
-    log::publish_tick(host_->frame());
+void GameSession::after_tick(uint64_t previous_mode) {
+    publish_diagnostics(previous_mode);
     save_cache_.reset();  // N1 / t09: a checked save is stale once the session ticked
     save_checked_ = false;
     collect_presentation();

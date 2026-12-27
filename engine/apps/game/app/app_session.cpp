@@ -1240,8 +1240,7 @@ void App::end_on_device_loss() {
     char driver[64];
     std::snprintf(driver, sizeof driver, "0x%08X, Vulkan %u.%u.%u", gpu.driver_version, VK_API_VERSION_MAJOR(gpu.api_version),
                   VK_API_VERSION_MINOR(gpu.api_version), VK_API_VERSION_PATCH(gpu.api_version));
-    std::string mods;
-    for (const vfs::ModDescriptor& m : data_.mods) mods += (mods.empty() ? "" : ", ") + m.name + " (" + m.id + ")";
+    const std::string mods = data_.mod_list();
     const SessionSpec* spec = active_spec();
     rhi::LossReport r;
     r.facts = {{"reason", "GPU device lost"},

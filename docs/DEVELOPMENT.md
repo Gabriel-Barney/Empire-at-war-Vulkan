@@ -71,6 +71,15 @@ The file and the 200 recent lines default to Info. Use `--log jobs=debug,vk=warn
 continues to show warnings and errors. The file writer flushes warnings and errors. Use `--log-flush`
 to flush every line. If the disk stalls and the queue fills, the writer reports a gap in the file.
 
+## Crash reports
+
+By default, look in %LOCALAPPDATA%\alamo\crashes. ALAMO_CRASHDUMP_DIR overrides the directory.
+The text report beside a minidump is also embedded in its CommentStreamA stream. It includes the Windows
+build identifier (PE timestamp and image size), seed, mode, map, last tick, mods in load order and up to
+200 recent log lines. Before a session starts the report says “session: none”. The snapshot reserves
+2,304 bytes per line, 4 KiB for session details and 32 KiB for mods. Longer entries end in an ellipsis.
+Command Center’s **Copy bug report** includes the newest dump filename for that process and launch window.
+
 ## Automatic landing
 
 For implementation work, continue through merge and sync unless the user sets an earlier stopping point

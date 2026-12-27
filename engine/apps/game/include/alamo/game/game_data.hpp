@@ -100,6 +100,7 @@ struct GameData {
     // one descriptor per mounted mod folder, Vfs::mod_dirs() order (ModEnvironment::mounted(): name, version,
     // content hash, game tag). Saves store them; nothing in gameplay reads them.
     std::vector<vfs::ModDescriptor> mods;
+    std::string mod_list() const;
     // #1515: the host's battle settings (BattleConfig::settings) every session built on this data gives its battles: alamo_game
     // sets its live-play modes here (and AiData::tactical's amortize_ai); the defaults elsewhere. Not saved: a load takes
     // the host's again.

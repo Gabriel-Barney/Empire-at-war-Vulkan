@@ -30,7 +30,10 @@ pub fn default_saves_dir() -> Option<PathBuf> {
 
 /// Where the game leaves its crash dumps and GPU reports (`default_dump_dir` in engine/apps/crash).
 pub fn crash_dir() -> Option<PathBuf> {
-    alamo_dir().map(|d| d.join("crashes"))
+    std::env::var_os("ALAMO_CRASHDUMP_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| alamo_dir().map(|d| d.join("crashes")))
 }
 
 pub fn video_options_path() -> Option<PathBuf> {

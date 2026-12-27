@@ -463,8 +463,8 @@ private:
     // P4 host: galactic special events (presentation tap) and the open dialog.
     void tap_events(bool story_drains);
     void tap_event(const galactic::GalacticSim& gs, const galactic::GalacticEvent& e);
-    void publish_session_start() const;
-    void after_tick();
+    void publish_diagnostics(uint64_t previous_mode = 0) const;
+    void after_tick(uint64_t previous_mode);
     void collect_presentation();  // ref2 t02
     // OI host: after-T9 hook (rate lock -> pacing + parity) and its state.
     void after_story(sim::SimHost& h);

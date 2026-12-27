@@ -124,6 +124,7 @@ pub struct Finished {
 /// Exactly what the game was last started with.
 #[derive(Clone, Debug)]
 pub struct RunInfo {
+    pub pid: u32,
     pub exe: PathBuf,
     /// The arguments as passed, one per element.
     pub args: Vec<String>,
@@ -240,6 +241,7 @@ impl Runner {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: output comes to us instead
         }
+        let started = SystemTime::now();
         let mut child = cmd.spawn().map_err(|e| format!("Couldn't start {}: {e}", exe.display()))?;
 
         let (tx, rx) = channel();
@@ -250,6 +252,7 @@ impl Runner {
         if let Some(err) = child.stderr.take() {
             readers.push(spawn_reader(err, LineKind::Err, tx.clone(), ctx.clone()));
         }
+        let pid = child.id();
         let child = Arc::new(Mutex::new(child));
         {
             let child = child.clone();
@@ -280,13 +283,14 @@ impl Runner {
         self.last_exit = None;
         self.runs += 1;
         self.last_run = Some(RunInfo {
+            pid,
             exe: exe.to_path_buf(),
             args: args.to_vec(),
             work_dir: work_dir.to_path_buf(),
             profile_id,
             profile_name: profile_name.to_owned(),
             mods: mods_from_args(args),
-            started: SystemTime::now(),
+            started,
         });
 
         let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
@@ -535,6 +539,7 @@ pub struct ReportExit {
     pub code: Option<i32>,
     pub ran_for: Duration,
     pub ended: String,
+    pub dump: Option<String>,
 }
 
 /// Everything a bug report is built from, already as plain values.
@@ -622,6 +627,9 @@ pub fn build_report(r: &ReportInput) -> String {
             });
             line(format!("  Ran for: {}", minutes(e.ran_for)));
             line(format!("  Ended: {}", e.ended));
+            if let Some(name) = &e.dump {
+                line(format!("  Crash dump: {name}"));
+            }
         }
         (None, Some(d)) => line(format!("  Result: still running after {}", minutes(d))),
         (None, None) => line("  Result: unknown".into()),
@@ -734,6 +742,7 @@ mod tests {
                 .collect();
         assert_eq!(mods_from_args(&args), vec![PathBuf::from(r"C:\Mods\A B"), PathBuf::from("D:\\ws\\123")]);
         let run = RunInfo {
+            pid: 42,
             exe: PathBuf::from(r"C:\Program Files\alamo\alamo_game.exe"),
             args,
             work_dir: PathBuf::from(r"C:\Program Files\alamo"),
@@ -782,6 +791,7 @@ mod tests {
                 code: Some(0xC0000005u32 as i32),
                 ran_for: Duration::from_secs(75),
                 ended: "12 Nov 2026, 20:29".into(),
+                dump: Some("alamo_game_20261112-202915_42.dmp".into()),
             }),
             running_for: None,
             lines: vec![
@@ -822,6 +832,7 @@ Last run
   Exit code: -1073741819 (0xC0000005)
   Ran for: 1:15
   Ended: 12 Nov 2026, 20:29
+  Crash dump: alamo_game_20261112-202915_42.dmp
 
 Output (last 3 of 950 lines; ! = error stream, # = launcher):
 [    0.000]# Started C:\Users\<user>\Games\alamo\alamo_game.exe
@@ -848,7 +859,7 @@ Output (last 3 of 950 lines; ! = error stream, # = launcher):
         assert!(text.contains("\n  File: not found\n"), "{text}");
         assert!(text.ends_with("Output: none\n"), "{text}");
 
-        r.exit = Some(ReportExit { summary: "Ended without an exit code.".into(), code: None, ran_for: Duration::ZERO, ended: "now".into() });
+        r.exit = Some(ReportExit { summary: "Ended without an exit code.".into(), code: None, ran_for: Duration::ZERO, ended: "now".into(), dump: None });
         r.lines = sample_report().lines;
         r.total_lines = 3;
         let text = build_report(&r);

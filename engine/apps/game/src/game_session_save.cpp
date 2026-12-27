@@ -581,7 +581,7 @@ bool GameSession::start_from_save(const SaveFile& save, std::string* err, const 
         host_->record_after_load(record, load_point_);
     }
     loaded_ = true;
-    publish_session_start();
+    publish_diagnostics();
     return true;
 }
 

@@ -5,9 +5,13 @@
 // PDB give the name of the function it crashed in.
 #include "alamo/crash/crash_handler.hpp"
 #include "alamo/core/log.hpp"
+#include "alamo/core/diagnostics.hpp"
 #include "alamo/core/log_file.hpp"
 #include "alamo/test/support.hpp"
 
+#include <atomic>
+#include <charconv>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -78,6 +82,55 @@ fs::path fresh_dir(const std::string& kind) {
     return d;
 }
 
+// Overwrite the ring repeatedly while the reader copies it. A racing reader
+// may miss an entry, but cannot see a torn payload or a line out of order.
+void check_snapshot_race() {
+    alamo::test::section("snapshot during log wraparound");
+    std::vector<std::string> messages;
+    unsigned seed = 2196;
+    for (int i = 0; i < 6000; ++i) {
+        seed = 1664525u * seed + 1013904223u;
+        messages.push_back(std::to_string(i) + " " + std::string(1 + seed % 512, static_cast<char>('a' + seed % 26)));
+    }
+    std::atomic<bool> done = false;
+    alamo::log::set_sink([](auto, auto, auto) {});
+    std::thread writer([&] {
+        for (const auto& message : messages) alamo::log::write(alamo::log::Level::Info, "race", message);
+        done.store(true);
+    });
+    static char storage[alamo::diagnostics::kSnapshotBytes];
+    constexpr std::string_view prefix = "[info] race: ";
+    size_t count = 0;
+    do {
+        const bool final = done.load();
+        std::string_view text(storage, alamo::diagnostics::copy_snapshot(storage));
+        count = 0;
+        int last = -1;
+        while (!text.empty()) {
+            const auto end = text.find('\n');
+            if (end == text.npos) {
+                CHECK(false);
+                break;
+            }
+            auto line = text.substr(0, end);
+            text.remove_prefix(end + 1);
+            if (!line.starts_with(prefix)) continue;
+            line.remove_prefix(prefix.size());
+            int index = -1;
+            const auto result = std::from_chars(line.data(), line.data() + line.size(), index);
+            CHECK(result.ec == std::errc() && index > last && static_cast<size_t>(index) < messages.size() &&
+                  line == messages[static_cast<size_t>(index)]);
+            last = index;
+            ++count;
+        }
+        CHECK(count <= 200);
+        if (final) break;
+    } while (true);
+    writer.join();
+    alamo::log::set_sink(nullptr);
+    CHECK(count == 200);
+}
+
 void check_kind(const std::string& kind, const char* reason) {
     alamo::test::section(kind.c_str());
     const fs::path dir = fresh_dir(kind);
@@ -91,15 +144,37 @@ void check_kind(const std::string& kind, const char* reason) {
     CHECK(dumps.size() == 1);
     CHECK(notes.size() == 1);
     if (dumps.size() == 1) {
-        const std::string d = alamo::test::read_file(dumps[0]);
+        std::string d = alamo::test::read_file(dumps[0]);
         CHECK(d.size() > 1024);
         CHECK(d.compare(0, 4, "MDMP") == 0);
+        MINIDUMP_DIRECTORY* entry = nullptr;
+        void* bytes = nullptr;
+        ULONG length = 0;
+        CHECK(MiniDumpReadDumpStream(d.data(), CommentStreamA, &entry, &bytes, &length));
+        if (bytes && notes.size() == 1) {
+            std::string_view stream(static_cast<char*>(bytes), length);
+            if (stream.ends_with('\0')) stream.remove_suffix(1);
+            CHECK(stream == alamo::test::read_file(notes.front()));
+        }
     }
     if (notes.size() == 1) {
         const std::string t = alamo::test::read_file(notes[0]);
         CHECK(t.find(reason) != std::string::npos);
         CHECK(t.find("(FAILED)") == std::string::npos);
-        std::printf("%s", t.c_str());
+        CHECK(t.find("build: ") != std::string::npos);
+        CHECK(t.find("session: before crash") != std::string::npos);
+        if (kind == "early") {
+            CHECK(t.find("session: none") != std::string::npos);
+        } else {
+            CHECK(t.find("seed: 1234") != std::string::npos);
+            CHECK(t.find("tick: 987") != std::string::npos);
+            CHECK(t.find("mode: space") != std::string::npos);
+            CHECK(t.find("map: TestMap") != std::string::npos);
+            CHECK(t.find("mods in load order: Patch (2), Base (1)") != std::string::npos);
+            CHECK(t.find("test: retained [1]") == std::string::npos);
+            CHECK(t.find(kind == "locked" ? "test: retained [3]" : "test: retained [2]") != std::string::npos);
+        }
+        if (kind == "locked") CHECK(t.find("test: sink entered") != std::string::npos);
     }
 }
 
@@ -167,12 +242,51 @@ int main(int argc, char** argv) {
             alamo::crash::end_process(alamo::crash::write_report("_gpu.txt", "reason: test\n").empty() ? 1u : 0xE0475055u);
         }
         alamo::log::FileSession log_file(o.dump_dir);
+        if (kind != "early") {
+            alamo::diagnostics::set_mods("Patch (2), Base (1)");
+            alamo::diagnostics::set_session(&o, 1234, "space", "TestMap");
+            alamo::log::publish_tick(987);
+        }
+        alamo::log::set_min_level(alamo::log::Level::Warn);
+        for (int i = 0; i < 201; ++i) alamo::log::infof("test", "retained [%d]", i);
         alamo::log::infof("session", "before crash");
+        if (kind == "locked") {
+            std::atomic<bool> entered = false;
+            alamo::log::set_sink([&](auto, auto, auto) {
+                entered.store(true);
+                Sleep(INFINITE);
+            });
+            std::thread blocked([] { alamo::log::warnf("test", "sink entered"); });
+            while (!entered.load()) Sleep(1);
+            alamo::crash::crash_now("access");
+            blocked.join();
+        }
+        if (kind == "early") alamo::crash::crash_now("access");
         alamo::crash::crash_now(kind);
         return 0;  // a kind that did not crash
     }
 #ifdef _WIN32
     if (argc == 3 && std::string_view(argv[1]) == "--symbols") return check_symbols(argv[2]);
+    alamo::test::section("retiring an old session preserves its replacement");
+    {
+        static char storage[alamo::diagnostics::kSnapshotBytes];
+        auto snapshot = [&] { return std::string_view(storage, alamo::diagnostics::copy_snapshot(storage)); };
+        int previous = 0, current = 0;
+        alamo::diagnostics::set_session(&previous, 1, "galactic", "First");
+        alamo::log::publish_tick(43);
+        alamo::diagnostics::set_session(&current, 2, "land", "Next");
+        alamo::log::publish_tick(99);
+        alamo::diagnostics::end_session(&current);
+        CHECK(snapshot().find("map: First\ntick: 43") != std::string_view::npos);
+        alamo::diagnostics::set_session(&current, 2, "land", "Next");
+        alamo::diagnostics::end_session(&previous);
+        CHECK(snapshot().find("mode: land\nmap: Next") != std::string_view::npos);
+        alamo::diagnostics::end_session(&current);
+        CHECK(snapshot().starts_with("session: none"));
+    }
+    check_snapshot_race();
+    check_kind("early", "unhandled exception");
+    check_kind("locked", "unhandled exception");
     check_kind("access", "unhandled exception");
     check_kind("thread", "unhandled exception");
     check_kind("stack", "unhandled exception");

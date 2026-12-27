@@ -10,6 +10,7 @@
 #include <optional>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/diagnostics.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/xml.hpp"
@@ -26,6 +27,12 @@
 #endif
 
 namespace alamo::game {
+
+std::string GameData::mod_list() const {
+    std::string result;
+    for (const auto& m : mods) result += (result.empty() ? "" : ", ") + m.name + " (" + m.id + ")";
+    return result;
+}
 
 void GameData::enable_live_play_modes() {
     battle_settings.space_steering = true;
@@ -116,6 +123,7 @@ bool load_game_data(const std::string& root, const std::vector<std::string>& arg
     out.env = opened.env.get();
     out.vfs = &opened.env->vfs();
     out.mods = opened.env->mounted();
+    alamo::diagnostics::set_mods(out.mod_list());
     out.files = std::move(opened.env);
     if (opened.status == OpenedGameData::Status::Refused) {  // D1: FoC mods only; *err names the mod
         if (err) *err = opened.error;
