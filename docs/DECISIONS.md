@@ -290,15 +290,15 @@ itself carries no names (#157). Other players' names are not shown.
 
 Gabriel, 2026-11-13, built as a port feature (not retail).
 
-A per-player Loose / Tight setting for space battles. Loose is the default and retail behaviour (each ship flies at its
-own speed), and every AI, Lua and script move is Loose. Tight: the player's own UI moves, queued ones too, cap every
-non-fighter ship at the order's slowest such ship's max speed (`MoveOrder::cohesion_tight`); fighters and a lone ship are
-not capped; a stop or a later loose order clears it. Toggled by **O** (hotkey slot 162 `FleetCohesion`) through the port
-command subtype `kPortFleetCohesionSubtype` ("FC"), so replays carry it; the battle HUD shows "Fleet cohesion: Loose /
-Tight (O)", and a left click on that line toggles it as O does (#157). The preference lasts across the battles of a
-session and is kept in the options profile (`fleet_cohesion`, #157): a new game starts with the last choice, a loaded save
-keeps its battle's. Loose runs hash as before. Land ignores it (land group moves already share the slowest member's
-speed).
+A per-player Loose / Tight setting for space battles. Loose is the default and retail behaviour (each ship slows down so
+that the ships of an order arrive together, 0x5d4730; #2217), and every AI, Lua and script move is Loose. Tight: the
+player's own UI moves, queued ones too, cap every non-fighter ship at the order's slowest such ship's max speed
+(`MoveOrder::cohesion_tight`); fighters and a lone ship are not capped; a stop or a later loose order clears it. Toggled
+by **O** (hotkey slot 162 `FleetCohesion`) through the port command subtype `kPortFleetCohesionSubtype` ("FC"), so
+replays carry it; the battle HUD shows "Fleet cohesion: Loose / Tight (O)", and a left click on that line toggles it as
+O does (#157). The preference lasts across the battles of a session and is kept in the options profile
+(`fleet_cohesion`, #157): a new game starts with the last choice, a loaded save keeps its battle's. Land ignores it
+(land group moves already share the slowest member's speed).
 
 Pace (#157, 2026-12-04): the capped ships of one tight order form a pace group (`MovementSystem` `Unit::cohesion_group`,
 saved and hashed only when set). Each frame a member's progress is how much nearer its goal it is than at its path's

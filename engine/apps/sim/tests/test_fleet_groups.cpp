@@ -636,7 +636,8 @@ FleetRun run_fleet_battle(const Data& d, int32_t workers, bool on) {
         for (const FleetMember& m : g->members) {
             const float dist = mv::distance(b->movement().view(m.id).pos, m.goal);
             out.worst_goal = std::max(out.worst_goal, dist);
-            if (dist > 120.0f) out.arrived = false;
+            // 0x59a900: a move with a final facing may end anywhere in the goal's cell, 200 units wide here
+            if (dist > 283.0f) out.arrived = false;
         }
         break;
     }

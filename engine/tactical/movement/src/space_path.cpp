@@ -1081,7 +1081,7 @@ static bool blocks_spot(const SpaceOccupancy::Covered& c, uint32_t layer, Object
 // 0x5d1d30: the room a ship of a group is given.
 static float group_room(const MovementConstants& k, const SpaceGroupShip& s) {
     const float turn_radius = s.turn_rate > 0.0f ? s.speed / s.turn_rate * kRadToDeg : 0.0f;
-    return s.radius * k.occupation_radius_coefficient_space + turn_radius * k.wait_operator_speed_coefficient;
+    return s.footprint * k.occupation_radius_coefficient_space + turn_radius * k.wait_operator_speed_coefficient;
 }
 
 std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const MovementConstants& k, V2 goal,
@@ -1090,8 +1090,13 @@ std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const Movemen
     std::vector<SpaceGroupMove> out(ships.size());
     if (ships.empty()) return out;
     V2 centre{};
-    for (const SpaceGroupShip& s : ships) centre = centre + s.pos;
+    float height = 0.0f;
+    for (const SpaceGroupShip& s : ships) {
+        centre = centre + s.pos;
+        height += s.z;
+    }
     centre = centre * (1.0f / static_cast<float>(ships.size()));
+    height /= static_cast<float>(ships.size());
     std::vector<uint32_t> order(ships.size());
     std::vector<ObjectId> group;
     for (uint32_t i = 0; i < order.size(); ++i) {
@@ -1099,9 +1104,11 @@ std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const Movemen
         group.push_back(ships[i].id);
     }
     // 0x5d1980: the ship nearest the centre first
-    std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-        return length_sq(ships[a].pos - centre) < length_sq(ships[b].pos - centre);
-    });
+    const auto off_centre = [&](uint32_t i) {
+        const float up = ships[i].z - height;
+        return length_sq(ships[i].pos - centre) + up * up;
+    };
+    std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return off_centre(a) < off_centre(b); });
     V2 base = goal;
     for (size_t n = 0; n < order.size(); ++n) {
         const SpaceGroupShip& s = ships[order[n]];

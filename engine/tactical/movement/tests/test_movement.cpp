@@ -18,6 +18,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -2945,6 +2946,70 @@ static void test_space_group_placement() {
         for (ObjectId back : {1, 4, 7}) CHECK(started[static_cast<size_t>(front)] != 0 && started[static_cast<size_t>(front)] < started[static_cast<size_t>(back)]);
 }
 
+// #2217, 0x5d4730 / 0x5d05c0: two moves of six frigates and two star destroyers, recorded in retail. The ships keep their
+// arrangement and arrive together, each at its own speed. The trace does not hold the ordered point; the two below fit all
+// eight speeds of a move. Of five ships retail's path ended elsewhere in the cell of the goal, so only the speed is compared.
+static void test_space_group_retail() {
+    struct Ship {
+        V2 pos;
+        float z, yaw, speed;
+        std::optional<V2> stop;
+    };
+    const auto fly = [](V2 goal, const std::vector<Ship>& recorded) {
+        MovementConfig cfg;
+        cfg.mode = MoveMode::Space;
+        cfg.constants.space_speed_multiplier = 1.0f;  // as the recorded mod sets it
+        MovementSystem sys(cfg);
+        sys.space().set_box({-16000.0f, -16000.0f}, {16000.0f, 16000.0f});
+        MoveOrder move;
+        for (const Ship& s : recorded) {
+            const bool destroyer = move.units.size() >= 6;
+            UnitDesc ship;
+            ship.id = 1 + static_cast<ObjectId>(move.units.size());
+            ship.pos = s.pos;
+            ship.z = s.z;
+            ship.yaw_deg = s.yaw;
+            ship.max_speed = destroyer ? 3.5f : 3.85f;
+            ship.turn_rate = destroyer ? 0.375f : 0.4f;
+            ship.accel = 0.175f;
+            ship.decel = 0.35f;
+            ship.radius = 60.0f;
+            ship.type_hx = ship.type_hy = 0.45f;
+            ship.space_layer = destroyer ? kLayerFrigate : kLayerCorvette;
+            CHECK(sys.add_unit(ship));
+            move.units.push_back(ship.id);
+        }
+        move.destination = goal;
+        SimRng rng(3);
+        sys.move(move, rng, 0);
+        std::vector<float> fastest(recorded.size(), 0.0f);
+        for (uint32_t f = 0; f < 700; ++f) {
+            sys.tick(f, rng, serial_for);
+            for (size_t i = 0; i < recorded.size(); ++i) fastest[i] = std::max(fastest[i], sys.view(move.units[i]).speed);
+        }
+        for (size_t i = 0; i < recorded.size(); ++i) {
+            CHECK(std::fabs(fastest[i] - recorded[i].speed) < 0.002f);
+            if (recorded[i].stop) CHECK(distance(sys.view(move.units[i]).goal, *recorded[i].stop) < 1.5f);
+        }
+    };
+    fly({-180.2f, 9294.0f}, {{{-326.98f, 5113.49f}, -520.0f, 246.62f, 3.8500f, V2{-197.79f, 9184.62f}},
+                             {{-72.44f, 5171.55f}, -580.0f, 246.11f, 3.7958f, V2{265.22f, 9233.28f}},
+                             {{-112.49f, 5064.30f}, -460.0f, 179.57f, 3.6204f, V2{24.19f, 9150.99f}},
+                             {{-518.22f, 5375.19f}, -460.0f, 175.86f, 3.4003f, V2{-642.12f, 9677.83f}},
+                             {{-416.42f, 5300.64f}, -580.0f, 94.53f, 3.1552f, V2{-437.24f, 9532.42f}},
+                             {{-429.90f, 5201.50f}, -400.0f, 105.38f, 3.2559f, {}},
+                             {{77.05f, 5133.84f}, -320.0f, 119.43f, 3.3261f, {}},
+                             {{-268.51f, 5268.64f}, -440.0f, 109.78f, 3.2080f, V2{-281.10f, 9333.49f}}});
+    fly({3827.3f, 9294.9f}, {{{-197.79f, 9184.62f}, -520.0f, 72.45f, 3.3835f, {}},
+                             {{265.22f, 9233.28f}, -580.0f, 69.75f, 3.0293f, V2{4316.49f, 9187.88f}},
+                             {{24.19f, 9150.99f}, -460.0f, 78.91f, 3.2310f, V2{4064.71f, 9110.15f}},
+                             {{-642.12f, 9677.83f}, -460.0f, 84.57f, 3.7976f, V2{3515.36f, 9543.75f}},
+                             {{-437.24f, 9532.42f}, -580.0f, 90.24f, 3.6593f, V2{3715.39f, 9393.32f}},
+                             {{-312.56f, 9249.75f}, -400.0f, 87.91f, 3.5205f, {}},
+                             {{12.29f, 9272.53f}, -320.0f, 89.76f, 3.2640f, V2{3933.46f, 9272.25f}},
+                             {{-281.10f, 9333.49f}, -440.0f, 89.61f, 3.5000f, {}}});
+}
+
 // #2217: ships that meet on their way go around each other. Every ship arrives, no two hulls of one layer ever touch, and
 // no ship swings from side to side.
 static void test_space_ships_meet() {
@@ -4344,7 +4409,7 @@ static CrcLog space_crc_run(const ParallelFor& pf) {
 // s78n t26.2 (MOVEMENT §3.5.2 A / B): the speed controller (End Move T = a, 0x15 restarts), the start turn in place.
 // s78n t26 closing review (FIGHTER_FLYING §7.5 item 4): formation mates side-step by their footprint overlap.
 static constexpr uint64_t kGoldenLand = 0x115781e4407dc80full;  // #334: playable-box edge cells are Obstacle; #282 (MSVC): a 0x15 restart ends its frame; mov2 t01 / t03 / t08 / t09 and review fixes: formation path copies, 3-D recruitment, rejoin tracker, squad re-order at speed; tracker snapshot before the walk; mov1: Starved count, tie-break extent, terrain corners, +0x28c, overtake rank, step 10, SvS kept, tick order; sp6: tree-hash layout (movement / combat / objects hashes); bkm1: lane fallback / stop point, shield-free class, recruitment, stored z, secondary facing; s78p: formation path and lanes; s78n t26 review round 2 (mixed formations, range rank); closing review; t26.4 the move step C; t26.3 the corner pass
-static constexpr uint64_t kGoldenSpace = 0xf1e8ee793aea1815ull;  // #2185 / #2217: retail's planner operators, group placement and starts
+static constexpr uint64_t kGoldenSpace = 0x452ee4e6592a5427ull;  // #2185 / #2217: retail's planner operators, group placement, starts and pace
 
 static void test_determinism() {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
@@ -5077,6 +5142,7 @@ int main() {
     test_space_retail_turn();  // #2185
     test_space_fields();         // #2217
     test_space_group_placement();
+    test_space_group_retail();
     test_space_ships_meet();
     test_space_arrival();
     test_space_plan_budget();

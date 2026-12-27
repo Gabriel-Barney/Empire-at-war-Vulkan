@@ -464,7 +464,9 @@ V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 go
 struct SpaceGroupShip {
     ObjectId id = 0;
     V2 pos;
+    float z = 0.0f;
     float radius = 0.0f, speed = 0.0f, turn_rate = 0.0f;
+    float footprint = 0.0f;  // 0x3969f0: the radius of its hard extents
     uint32_t layer = 0;
     uint32_t mask = kSpaceDefaultMask;
 };
