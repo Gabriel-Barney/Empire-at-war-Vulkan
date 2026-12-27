@@ -453,6 +453,12 @@ void GameScreens::on_cancel(const GuiEvent& e, std::vector<ScreenAction>& out) {
         a.button = -1;
         close(std::string(msg_dialog_));
         out.push_back(std::move(a));
+    } else if (iequals(n, dlg::kBattleEnd)) {  // as Continue (0x88af0 event 0 [H])
+        gui_->close(n);
+        out.push_back(act(ScreenAction::Kind::BattleEndContinue));
+    } else if (iequals(n, dlg::kCampaignScore)) {  // as its Quit button (0x93fc0 event 0 [H])
+        gui_->close(n);
+        out.push_back(act(ScreenAction::Kind::CampaignScoreClosed));
     } else if (iequals(n, dlg::kRetreat)) {
         gui_->close(n);
         out.push_back(act(ScreenAction::Kind::RetreatCancelled));
@@ -468,7 +474,7 @@ void GameScreens::on_cancel(const GuiEvent& e, std::vector<ScreenAction>& out) {
         gui_->close(n);
         out.push_back(act(ScreenAction::Kind::MapSelectCancelled));
     }
-    // Battle end and campaign score ignore Esc (the player must choose) [port].
+    // The retry question ignores Esc: 0xdcc40 takes only its two buttons [H].
 }
 
 void GameScreens::update(std::span<const GuiEvent> events, std::vector<ScreenAction>& out,
