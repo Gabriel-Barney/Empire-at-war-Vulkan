@@ -2595,7 +2595,8 @@ void test_build_option_row() {
     units[0].id = 5;
     units[1].id = 6;
     for (HudUnit& u : units) u.selected = true;
-    const std::vector<HudTypeInfo> types(1);
+    std::vector<HudTypeInfo> types(1);
+    types[0].icon_name = "i_icon_unit.tga";
     std::vector<HudBuildOption> options(26);
     for (size_t i = 0; i < options.size(); ++i) {
         options[i].type_index = static_cast<uint16_t>(100 + i);
@@ -2650,6 +2651,13 @@ void test_build_option_row() {
     };
     const Vec2f slot = hud.layout().placement(static_cast<uint32_t>(t.find("s_select_00"))).center;
     CHECK2(has_quad(HudList::Alpha, slot, atlas.find("i_button_hologram.tga")) && !has_quad(HudList::Alpha, slot, atlas.find("i_button_build.tga")));
+    f.builder = commands::kNoObject;  // a portrait stands in the pad's place (#2254)
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 1 && has_quad(HudList::Alpha, slot, atlas.find("i_icon_unit.tga")) &&
+           !has_quad(HudList::Alpha, slot, atlas.find("i_button_hologram.tga")) &&
+           !has_quad(HudList::Alpha, slot, atlas.find("i_button_build.tga")));
+    f.builder = 777;
+    hud.build(f, units, types);
     CHECK2(has_quad(HudList::Text, {slot.x, slot.y - 16.0f}, nullptr) && !has_quad(HudList::Text, {slot.x, slot.y + 16.0f}, nullptr));
     CHECK2(bought("s_select_00") == 100 && bought("s_select_23") == 123 && click("s_select_24").second.empty());
     CHECK2(state("s_select_00")->text2 == U"0" && state("s_select_00")->tooltip_index < 0);  // its text is the pop-up's
