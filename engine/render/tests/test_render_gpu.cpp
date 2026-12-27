@@ -1228,70 +1228,6 @@ int run_gpu(const std::string& src_dir) {
                 CHECK(sh_subs > 0 && unlit_standins == 0);
                 CHECK(unlit.stats.draws == 3 && unlit.stats.triangles == 4017);
                 save("render_thrawn_sd.png", unlit);
-                // #1607. A ship leaves a 55 degree view (half width 52 at depth 100)
-                // before its 200-unit shadow. The hull itself should stay culled.
-                {
-                    const render::Lighting saved = rr.lighting();
-                    render::Lighting side = saved;
-                    side.sun.direction = {0, 1, 0};
-                    rr.set_lighting(side);
-                    render::OrbitCamera camera;
-                    camera.yaw = camera.pitch = 0;
-                    const auto view = render::make_view(camera, 512, 512, 1, 500);
-                    const auto hull = gm->drawn_sphere();
-                    const float scale = 4.0f / hull.radius;
-                    render::RecordOptions options;
-                    options.space = true;
-                    options.dynamic_lod = false;
-                    auto ship_at = [&](float y) {
-                        render::Instance ship;
-                        ship.model = gm;
-                        ship.transform = Mat3x4::from_trs({-scale * hull.center.x, y - scale * hull.center.y, -scale * hull.center.z},
-                                                          {}, {scale, scale, scale});
-                        return ship;
-                    };
-                    auto at = [&](float y, bool casts = true) {
-                        auto ship = ship_at(y);
-                        ship.no_shadow = !casts;
-                        render::DrawStats stats;
-                        CHECK(render_settled(g, rr, o, view, {&ship, 1}, gm, stats, render::DrawMode::Lit, options));
-                        return stats;
-                    };
-                    const auto visible = at(48);
-                    CHECK(visible.shadow_volumes > 0);
-                    const auto edge = at(65);
-                    CHECK(edge.shadow_volumes == visible.shadow_volumes);
-                    CHECK(edge.draws == edge.shadow_volumes);
-                    CHECK(at(-65).draws == 0);
-                    CHECK(at(265).draws == 0);
-                    CHECK(at(65, false).draws == 0);
-                    options.shadows = false;
-                    CHECK(at(65).culled == 1);
-                    options.shadows = true;
-                    options.shader_detail = 0;
-                    CHECK(at(65).culled == 1);
-
-                    // A second ship sits in the shadow. Its pixels must match the
-                    // reference with culling disabled, including across the screen edge.
-                    options.shader_detail = 3;
-                    options.bloom_strength = 0;
-                    auto receive = [&](float y, bool cull, bool casts) {
-                        render::Instance pair[] = {ship_at(0), ship_at(y)};
-                        pair[1].no_shadow = !casts;
-                        options.frustum_cull = cull;
-                        render::DrawStats stats;
-                        CHECK(render_settled(g, rr, o, view, pair, gm, stats, render::DrawMode::Lit, options));
-                        std::vector<uint8_t> pixels;
-                        for (uint32_t row = 224; row < 288; ++row)
-                            pixels.insert(pixels.end(), o.px(224, row), o.px(288, row));
-                        return pixels;
-                    };
-                    const auto reference = receive(65, false, true);
-                    CHECK(reference != receive(65, false, false));
-                    for (float y : {52.0f, 56.0f, 60.0f, 65.0f})
-                        CHECK(receive(y, true, true) == receive(y, false, true));
-                    rr.set_lighting(saved);
-                }
                 render::Instance inst;
                 inst.model = gm;
                 const auto f0 = std::chrono::steady_clock::now();
@@ -2155,6 +2091,111 @@ int run_gpu(const std::string& src_dir) {
                 CHECK(space.proj.m[2][2] == -1.0f);
                 check_shadow(space, ShadowMode::Hard);
                 check_shadow(space, ShadowMode::Soft);
+                {   // #2263: the volume reaches 200 units of the caster. A box 300 units up and outside the view shades the
+                    // ground at scale 3 and not at scale 1.
+                    auto ground = empty_model("SHADOW_GROUND"), box = empty_model("SHADOW_CASTER");
+                    add_plane(*ground, 6.0f);
+                    ground->bounds = {{-6, -6, 0}, {6, 6, 0}};
+                    ground->sphere = {{0, 0, 0}, 8.5f};
+                    const float blo[3] = {-0.5f, -0.5f, -0.5f}, bhi[3] = {0.5f, 0.5f, 0.5f};
+                    add_box_volume(*box, blo, bhi);
+                    box->bounds = {{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}};
+                    box->sphere = {{0, 0, 0}, 0.9f};
+                    render::GpuModel ground_gpu, box_gpu;
+                    upload_wait(ground, none_tex, ground_gpu);
+                    upload_wait(box, none_tex, box_gpu);
+                    render::Instance pair[2];
+                    pair[0].model = &ground_gpu;
+                    pair[1].model = &box_gpu;
+                    render::RecordOptions r2;
+                    r2.bloom_strength = 0.0f;
+                    for (const float scale : {3.0f, 1.0f}) {
+                        pair[1].transform = assets::Mat3x4::from_trs({300.0f - 1.2f, 0.0f, 300.0f}, {0, 0, 0, 1}, {scale, scale, scale});
+                        settle(v, pair, ground_gpu, r2);
+                        settle(v, pair, box_gpu, r2);
+                        render::DrawStats st;
+                        CHECK(render_settled(g, rr, o, v, pair, nullptr, st, render::DrawMode::Lit, r2));
+                        const int shade = o.px(sp[0], sp[1])[0];
+                        std::printf("shadow of a caster at scale %.0f, 300 units up: %u volumes, ground %d\n", scale, st.shadow_volumes, shade);
+                        CHECK(st.shadow_volumes == (scale > 1.0f ? 1u : 0u) && std::abs(shade - (scale > 1.0f ? 100 : 200)) <= 3);
+                    }
+                    g.ring.wait_idle();
+                    rr.destroy_model(ground_gpu);
+                    rr.destroy_model(box_gpu);
+                }
+                g.ring.wait_idle();
+                rr.destroy_model(sg);
+                rr.set_lighting(kuat_light);
+            }
+            {   // (a1) #1607: a caster leaves a 55 degree view (half width 52 at depth 100) before its 200-unit shadow, while its
+                // hull stays culled.
+                auto m = empty_model("SHADOW_CASTER_SHIP");
+                const float h = 2.3f, face = h + 0.05f;  // the hull's side towards the camera, just outside its own volume
+                add_mesh(*m, "HULL", {vtx(face, -h, -h, 1, 0, 0, 200), vtx(face, h, -h, 1, 0, 0, 200), vtx(face, h, h, 1, 0, 0, 200),
+                                      vtx(face, -h, h, 1, 0, 0, 200)},
+                         {0, 1, 2, 0, 2, 3}, nullptr, "alD3dVertNU2C", 0);
+                const float lo[3] = {-h, -h, -h}, hi[3] = {h, h, h};
+                add_box_volume(*m, lo, hi);
+                m->bounds = {{-h, -h, -h}, {face, h, h}};
+                m->sphere = {{0, 0, 0}, 4.1f};
+                render::GpuModel sg;
+                upload_wait(m, none_tex, sg);
+                render::Lighting side = render::Lighting::land_default();
+                side.sun.direction = {0, 1, 0};
+                side.fog_enabled = false;
+                side.shadow_color = {0.5f, 0.5f, 0.5f};
+                rr.set_lighting(side);
+                render::OrbitCamera camera;
+                camera.yaw = camera.pitch = 0;
+                const auto view = render::make_view(camera, 512, 512, 1, 500);
+                render::RecordOptions options;
+                options.space = true;
+                options.dynamic_lod = false;
+                options.bloom_strength = 0;
+                auto ship_at = [&](float y, float x = 0.0f) {
+                    render::Instance ship;
+                    ship.model = &sg;
+                    ship.transform.m[0][3] = x;
+                    ship.transform.m[1][3] = y;
+                    return ship;
+                };
+                auto at = [&](float y, bool casts = true) {
+                    auto ship = ship_at(y);
+                    ship.no_shadow = !casts;
+                    render::DrawStats stats;
+                    CHECK(render_settled(g, rr, o, view, {&ship, 1}, &sg, stats, render::DrawMode::Lit, options));
+                    return stats;
+                };
+                const auto visible = at(48);
+                CHECK(visible.shadow_volumes > 0);
+                const auto edge = at(65);
+                CHECK(edge.shadow_volumes == visible.shadow_volumes);
+                CHECK(edge.draws == edge.shadow_volumes);
+                CHECK(at(-65).draws == 0);
+                CHECK(at(265).draws == 0);
+                CHECK(at(65, false).draws == 0);
+                options.shadows = false;
+                CHECK(at(65).culled == 1);
+                options.shadows = true;
+                options.shader_detail = 0;
+                CHECK(at(65).culled == 1);
+                options.shader_detail = 3;
+
+                // A second ship sits in the shadow. Its pixels must match the reference with culling disabled, including across
+                // the screen edge.
+                auto receive = [&](float y, bool cull, bool casts) {
+                    render::Instance pair[] = {ship_at(0), ship_at(y, 1.0f)};
+                    pair[1].no_shadow = !casts;
+                    options.frustum_cull = cull;
+                    render::DrawStats stats;
+                    CHECK(render_settled(g, rr, o, view, pair, &sg, stats, render::DrawMode::Lit, options));
+                    std::vector<uint8_t> pixels;
+                    for (uint32_t row = 224; row < 288; ++row) pixels.insert(pixels.end(), o.px(224, row), o.px(288, row));
+                    return pixels;
+                };
+                const auto reference = receive(65, false, true);
+                CHECK(reference != receive(65, false, false));
+                for (float y : {52.0f, 56.0f, 60.0f, 65.0f}) CHECK(receive(y, true, true) == receive(y, false, true));
                 g.ring.wait_idle();
                 rr.destroy_model(sg);
                 rr.set_lighting(kuat_light);

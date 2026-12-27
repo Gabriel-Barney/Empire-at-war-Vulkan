@@ -75,7 +75,8 @@ BlendMode blend_mode_for_key(const materials::PsoKey& k);
 // role is Color (assets::texture_role_for_param). "" if none.
 std::string diffuse_texture_name(const assets::MaterialRef& m);
 
-// SHADOW_EXTRUSION_DISTANCE: a constant 200 world units in the original (legacy docs/re/SPACE_AND_OPEN.md B.5 [H]).
+// SHADOW_EXTRUSION_DISTANCE: a constant 200 in the original (0x196980 [H]). MeshShadowVolume applies it in object space,
+// where the light direction is normalized (0x1970b0 [H]), so a scaled object's volume reaches 200 x its scale (#2263).
 inline constexpr float kShadowExtrusionDistance = 200.0f;
 
 // legacy docs/re/RENDER.md 1.3 bucket order.
@@ -792,8 +793,8 @@ bool setup_validation_env(const std::string& source_dir);
 
 // ALO bone billboard (legacy docs/formats/SPEC.md 2.2): the world matrix `world` (instance x bone) of a static submesh on a bone
 // with billboard `mode` re-oriented for the camera (eye, right / up / forward axes) and `sun` (towards the light). 1
-// parallel, 2 face, 3 z_axis_view, 5 z_axis_light; 6 sun_glow = parent origin + sun x bone_distance (model units, x the
-// parent's scale), 7 sun = eye + sun x bone_distance; 0 / 4 (wind) unchanged. Facing modes turn local -Y towards the
+// parallel, 2 face, 3 z_axis_view, 4 z_axis_light; 6 sun_glow = parent origin + sun x bone_distance (model units, x the
+// parent's scale), 7 sun = eye + sun x bone_distance; 0 / 5 (wind) unchanged. Facing modes turn local -Y towards the
 // camera, keeping the column lengths [port: axis use not traced]. Applied by the renderer to every static submesh.
 Mat3x4 billboard_world(const Mat3x4& world, uint32_t mode, const Mat3x4& parent_world, float bone_distance, const Float3& eye,
                        const Float3& cam_right, const Float3& cam_up, const Float3& cam_forward, const Float3& sun);

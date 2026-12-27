@@ -394,6 +394,10 @@ static void test_billboards() {
     CHECK(near3(render::billboard_world(world, 0, parent, 1.0f, eye, right, up, fwd, sun).translation(), 10, 0, 0));
     const assets::Mat3x4 par = render::billboard_world(world, 1, parent, 1.0f, eye, {0, 1, 0}, up, {-1, 0, 0}, sun);
     CHECK(near3(par.transform_dir({1, 0, 0}), 0, 2, 0) && near3(par.transform_dir({0, 0, 1}), 0, 0, 2));
+    // #2263 (0x147390 [H]): 4 turns about local Z to the light, a low sun at +X here (the shadow cards of tall buildings).
+    const assets::Mat3x4 lit = render::billboard_world(world, 4, parent, 1.0f, eye, right, up, fwd, {3, 0, 1});
+    CHECK(near3(lit.transform_dir({0, -1, 0}), 2, 0, 0) && near3(lit.transform_dir({0, 0, 1}), 0, 0, 2));
+    CHECK(near3(render::billboard_world(world, 5, parent, 1.0f, eye, right, up, fwd, {3, 0, 1}).transform_dir({0, -1, 0}), 0, -2, 0));
 }
 
 // ledger: verifies GameObjectType.Camera_Aligned
