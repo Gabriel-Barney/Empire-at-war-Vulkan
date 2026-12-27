@@ -66,6 +66,27 @@ void BattleAi::ensure_type_facts() {
     }
 }
 
+// #1841: on every fill, since a script's Make_Ally / Make_Enemy changes the battle's table: retail's perception (0x656400 ->
+// 0x2823e0 [H]) and Lua read the players' own. The AI scripts' world follows the changes.
+void BattleAi::fill_relations(at::PerceptionWorld& w) {
+    const size_t n = host_->players();
+    const bool first = w.relation.size() != n * n;
+    if (first) w.relation.assign(n * n, 0);
+    for (size_t a = 0; a < n; ++a)
+        for (size_t q = 0; q < n; ++q) {
+            if (a == q) continue;
+            const auto p = static_cast<int32_t>(a), other = static_cast<int32_t>(q);
+            const auto now = static_cast<uint8_t>(b_->bt_relation(p, other));
+            uint8_t& known = w.relation[a * n + q];
+            if (known == now) continue;
+            known = now;
+            if (!first)
+                world_->player_world().set_relation(p, other, now == 0   ? lua::PlayerRelation::Ally
+                                                              : now == 1 ? lua::PlayerRelation::Enemy
+                                                                         : lua::PlayerRelation::Neutral);
+        }
+}
+
 void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& out) {
     ensure_type_facts();  // before the parallel build below reads it
     const objects::ObjectStore& st = mode_->primary();
@@ -174,7 +195,6 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             // --- end A2 tactical ---
         }
         w.players.resize(players);
-        w.relation.assign(static_cast<size_t>(players) * players, 0);
         for (uint32_t a = 0; a < players; ++a) {
             at::PerceptionPlayerInfo& pi = w.players[a];
             pi.id = static_cast<int32_t>(a);
@@ -191,13 +211,6 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             static constexpr const char* kLevels[3] = {"Easy", "Normal", "Hard"};
             const int32_t d = pi.is_human ? -1 : world_->difficulty(static_cast<int32_t>(a));
             pi.ai_difficulty = d >= 0 && d <= 2 ? kLevels[d] : "";
-            for (uint32_t bq = 0; bq < players; ++bq) {
-                if (a == bq) continue;
-                const bool hostile = c.is_enemy(static_cast<int32_t>(a), static_cast<int32_t>(bq));
-                // an ally (relation 0: a skirmish team mate) is friendly to the perception, as the combat table says.
-                const bool ally = !hostile && b_->bt_relation(static_cast<int32_t>(a), static_cast<int32_t>(bq)) == 0;
-                w.relation[static_cast<size_t>(a) * players + bq] = static_cast<uint8_t>(hostile ? 1 : ally ? 0 : 2);
-            }
         }
         // S9 hard points (AI_TACTICAL_PERCEPTION �sec. 4): kind, weapon range, health; power = the unit's AI_Combat_Power
         // shared by its weapon hard points [port M].
@@ -220,6 +233,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             };
         }
     }
+    fill_relations(w);
     for (uint32_t a = 0; a < players && a < w.players.size(); ++a) {
         w.players[a].credits = a < g.players().size() ? g.credits(static_cast<int32_t>(a)) : 0.0f;
         w.players[a].pad_price_factor = b_->pad_price_factor(static_cast<int32_t>(a));  // b0147: the Score / Commit pad price

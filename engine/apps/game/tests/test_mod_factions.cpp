@@ -884,6 +884,86 @@ void test_space_battle_plots(const game::GameData& m) {
     CHECK(s.in_battle() && story.lua_messages().size() == before);
 }
 
+// The Fleet Builder's battle, in its setup. The mod's own tactical script runs `code`.
+bool start_fleet_builder(game::GameSession& s) {
+    CHECK(s.start());
+    if (!s.started()) return false;
+    play_to_battle(s);
+    for (int i = 0; i < 200 && s.in_battle(); ++i) s.tick();
+    CHECK(s.in_battle());
+    return s.in_battle();
+}
+bool run_battle_script(game::GameSession& s, const char* code) {
+    const lua::StoryModel* model = s.host().story() ? s.host().story()->tactical_model() : nullptr;
+    for (uint32_t plot = 0; model && plot < model->plot_count(); ++plot)
+        if (lua::LuaVm* vm = model->script_vm(plot)) {
+            std::string err;
+            const bool ran = vm->run(code, "test", &err);
+            if (!ran) std::printf("TR battle script: %s\n", err.c_str());
+            return ran;
+        }
+    return false;
+}
+game::SessionSpec fleet_builder() {
+    game::SessionSpec spec;
+    spec.kind = game::SessionKind::Campaign;
+    spec.seed = 1;
+    spec.campaign = "Campaign_InstantAction_Rebel";
+    spec.faction = "Rebel";
+    return spec;
+}
+objects::ObjectHandle battle_object(const objects::ObjectStore& battle, const game::GameData& m, std::string_view type) {
+    for (const objects::ObjectHandle h : battle.all_objects())
+        if (battle.alive(h) && ascii_iequals(m.rules.types[battle.type(h)].name, type)) return h;
+    return {};
+}
+
+// #2254: the mod spreads its ship names over fifteen ShipNameTextFiles elements; these two types are in the first and the third.
+void test_ship_names(const game::GameData& m) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, fleet_builder());
+    if (!start_fleet_builder(s)) return;
+    CHECK(run_battle_script(s, "local at = Find_First_Object('Attacker Entry Position') "
+                               "Spawn_Unit(Find_Object_Type('MC80B'), at, Find_Player('Rebel')) "
+                               "Spawn_Unit(Find_Object_Type('Imperial_I_Star_Destroyer'), at, Find_Player('Empire'))"));
+    for (int i = 0; i < 5; ++i) s.tick();
+    const objects::ObjectStore& battle = s.host().modes().top_tactical()->primary();
+    for (const char* type : {"MC80B", "Imperial_I_Star_Destroyer"}) {
+        const objects::ObjectHandle ship = battle_object(battle, m, type);
+        const std::string name(s.host().ship_name_of(battle, ship));
+        std::printf("TR ship names: %s is %s\n", type, name.empty() ? "nameless" : name.c_str());
+        CHECK(ship && name.size() > 2);
+    }
+}
+
+// #1841: through the setup, in which the mod's script has allied every faction, an AI player's ship stays where it arrived
+// (retail, two runs: the Imperial I does not move). The mod's battle start button makes the factions enemies: then it attacks.
+void test_setup_ai_waits(const game::GameData& m) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, fleet_builder());
+    if (!start_fleet_builder(s)) return;
+    CHECK(run_battle_script(s, "Spawn_Unit(Find_Object_Type('MC80B'), Find_First_Object('Attacker Entry Position'), Find_Player('Rebel')) "
+                               "Spawn_Unit(Find_Object_Type('Imperial_I_Star_Destroyer'), Find_Hint('STORY_TRIGGER_ZONE_00', "
+                               "'instantaction-faction-switcher'), Find_Player('Empire'))"));
+    const objects::ObjectStore& battle = s.host().modes().top_tactical()->primary();
+    const objects::ObjectHandle ship = battle_object(battle, m, "Imperial_I_Star_Destroyer");
+    CHECK(static_cast<bool>(ship));
+    if (!ship) return;
+    const auto travelled = [&](int ticks) {
+        const auto from = battle.position(ship);
+        for (int i = 0; i < ticks && s.in_battle(); ++i) s.tick();
+        const auto to = battle.position(ship);
+        return s.in_battle() && battle.alive(ship) ? std::hypot(to.x - from.x, to.y - from.y) : 0.0f;
+    };
+    travelled(300);  // it arrives
+    const float setup = travelled(1500);
+    s.host().story()->notify_ui({sim::StoryUiEvent::ClickGui, s.local_player(), 0, "b_camera_t", true});
+    const float fight = travelled(1500);
+    std::printf("TR Fleet Builder: the AI's Imperial I moved %.0f in the setup, %.0f in the fight\n", static_cast<double>(setup),
+                static_cast<double>(fight));
+    CHECK(setup < 1.0f && fight > 100.0f);
+}
+
 void test_ai_planets(const game::GameData& m) {
     test_ai_planet_structures(m);
     for (const char* planet : {"Bakura", "Duro"})
@@ -985,6 +1065,8 @@ void test_shipped_data_and_tr() {
     test_ai_planets(m);
     for (const bool in_orbit : {true, false}) test_orbit_hero_brings_company(m, in_orbit);
     test_space_battle_plots(m);
+    test_ship_names(m);
+    test_setup_ai_waits(m);
     test_menu_flybys(m);
 #ifdef ALAMO_GAME_HAVE_AUDIO
     test_fire_audio(m);
