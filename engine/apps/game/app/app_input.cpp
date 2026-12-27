@@ -400,7 +400,7 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
                                                             predicted_sel.value_or(std::vector<uint32_t>{}), rename_object, rename_name);
     if (accepted.refused()) {
         if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->record_request_refused(accepted.id);
-        std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), game::admission_refusal_name(accepted.refusal), detail.c_str());
+        log::warnf("input", "submit %s refused: %s%s", name.c_str(), game::admission_refusal_name(accepted.refusal), detail.c_str());
         ++totals_.refused;
         return accepted;
     }
@@ -428,7 +428,7 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
         const char* why = out.refusal == game::AdmissionRefusal::SchedulerRejected
                               ? commands::reject_reason_name(out.reject_reason).data()
                               : game::admission_refusal_name(out.refusal);
-        std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), why, detail.c_str());
+        log::warnf("input", "submit %s refused: %s%s", name.c_str(), why, detail.c_str());
         ++totals_.refused;
     }
     if (std::getenv("ALAMO_GAME_TRACE")) std::printf("trace: submit %s at tick %" PRIu64 "\n", name.c_str(), session_->host().frame());

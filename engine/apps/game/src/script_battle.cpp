@@ -1,3 +1,4 @@
+#include "alamo/core/log.hpp"
 #include "script_steps.hpp"
 
 #include <algorithm>
@@ -47,7 +48,7 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
                      const uint32_t tabs = a.ui().tactical_hud.stats().fleet_tabs;
                      std::printf("script: fleet groups: %u header tab(s) in the selected-unit bar\n", tabs);
                      if (tabs == 0) {
-                         std::fprintf(stderr, "script: no fleet group tab in the selected-unit bar\n");
+                         alamo::log::errorf("script", "no fleet group tab in the selected-unit bar");
                          a.control().failed = true;
                      }
                      return true;
@@ -70,7 +71,7 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
                      if (st->phase < 0) {  // released last frame: done
                          std::printf("script: fleet groups: move preview shown while aiming %d\n", st->shown ? 1 : 0);
                          if (!st->shown) {
-                             std::fprintf(stderr, "script: no fleet group move preview while aiming\n");
+                             alamo::log::errorf("script", "no fleet group move preview while aiming");
                              a.control().failed = true;
                          }
                          return true;
@@ -146,7 +147,7 @@ void add_control_group_steps(std::vector<ScriptStep>& s) {
                      const double dx = cp.target.x - (k ? x / k : 0.0), dy = cp.target.y - (k ? y / k : 0.0);
                      std::printf("script: control group 1: %zu units, camera %.0f units from their centroid\n", g.size(), std::sqrt(dx * dx + dy * dy));
                      if (k == 0 || dx * dx + dy * dy > 400.0 * 400.0) {
-                         std::fprintf(stderr, "script: the camera did not jump to control group 1\n");
+                         alamo::log::errorf("script", "the camera did not jump to control group 1");
                          a.control().failed = true;
                      }
                      return true;
@@ -189,7 +190,7 @@ void add_card_click_steps(std::vector<ScriptStep>& s) {
                 return true;
             }
             if (++st->frames < 60) return false;
-            std::fprintf(stderr, "script: card click %s: still %zu of %zu units, %u of %u cards\n", when.c_str(), a.selection().size(),
+            alamo::log::errorf("script", "card click %s: still %zu of %zu units, %u of %u cards", when.c_str(), a.selection().size(),
                          st->units, cards(a), st->cards);
             return a.control().failed = true;
         }, 300));
@@ -212,7 +213,7 @@ void add_card_click_steps(std::vector<ScriptStep>& s) {
                 return true;
             }
             if (++*frames < 60) return false;
-            std::fprintf(stderr, "script: %s in a pause: still %zu units, %u cards\n", what.c_str(), a.selection().size(), cards(a));
+            alamo::log::errorf("script", "%s in a pause: still %zu units, %u cards", what.c_str(), a.selection().size(), cards(a));
             return a.control().failed = true;
         }, 300));
     };

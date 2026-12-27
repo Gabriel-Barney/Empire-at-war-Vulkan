@@ -114,7 +114,7 @@ void App::toggle_profile_capture() {
                     cap.duration_s, cap.frames.size(), cap.ticks.size(), cap.gpu.size(), txt_path.c_str(), trace_path.c_str());
         overlay_.set_status(std::string("saved ") + stem + ".{txt,trace.json}", now_s_ + 6.0);
     } else {
-        std::fprintf(stderr, "profile: capture write failed (%s / %s)\n", txt_path.c_str(), trace_path.c_str());
+        log::errorf("profile", "capture write failed (%s / %s)", txt_path.c_str(), trace_path.c_str());
         overlay_.set_status("profile save failed (see console)", now_s_ + 6.0);
     }
 }
@@ -610,13 +610,13 @@ bool App::render_frame() {
         radar_models = ui_.tactical_hud.radar_models();
         std::string merr;
         if (!radar_models.empty() && !ui_.radar_drawer.prepare(gpu_.renderer, radar_models, &merr))
-            std::fprintf(stderr, "radar event models: %s\n", merr.c_str());
+            log::warnf("render", "radar event models: %s", merr.c_str());
         ui_.radar_drawer.make_resident(gpu_.renderer);
     }
     const std::vector<ui::HudModelDraw> story_arrows = std::exchange(info_ui_.story_arrows, {});
     if (!story_arrows.empty()) {
         std::string aerr;
-        if (!ui_.story_arrow_drawer.prepare(gpu_.renderer, story_arrows, &aerr)) std::fprintf(stderr, "story arrows: %s\n", aerr.c_str());
+        if (!ui_.story_arrow_drawer.prepare(gpu_.renderer, story_arrows, &aerr)) log::warnf("render", "story arrows: %s", aerr.c_str());
         ui_.story_arrow_drawer.make_resident(gpu_.renderer);
     }
     ft_.gui_build += static_cast<float>(ms_since(gb0));
@@ -832,9 +832,9 @@ void App::frame() {
                 std::fflush(stdout);
             }
             if (result == SmokeDriver::Result::Timeout) {
-                std::fprintf(stderr, "script: step '%s' timed out (%s); dialogs:", name.c_str(), screen_name(screen()));
-                for (const std::string& n : ui_.gui.open_names()) std::fprintf(stderr, " %s", n.c_str());
-                std::fprintf(stderr, "\n");
+                std::string dialogs;
+                for (const auto& n : ui_.gui.open_names()) dialogs += " " + n;
+                log::errorf("script", "step '%s' timed out (%s); dialogs:%s", name.c_str(), screen_name(screen()), dialogs.c_str());
                 flow_.on(ScreenEvent::Quit);
                 return;
             }
@@ -1144,7 +1144,7 @@ void App::frame() {
     ft_.render = static_cast<float>(ms_since(render0));
     if (!rendered && ctx_.device_lost()) return;  // #1961: App::run ends the game
     if (!rendered) {
-        std::fprintf(stderr, "render failed\n");
+        log::errorf("render", "render failed");
         script_.control.smoke_ok = false;
         flow_.on(ScreenEvent::Quit);
         return;
@@ -1235,7 +1235,7 @@ bool App::crc_check() {
         // #2045: --sim-thread dedicated records no command stream to replay (start_session keeps smoke and bench runs,
         // the only callers, on the inline session or the threaded bench), so it has no presentation-off log to compare.
         const bool dedicated = game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
-        std::fputs(dedicated ? "crc check: the dedicated sim thread records no command stream\n" : "crc check: no session\n", stderr);
+        log::errorf("replay", "crc check: %s", dedicated ? "the dedicated sim thread records no command stream" : "no session");
         return false;
     }
     if (session_) session_->host().capture_crc_now();  // both logs end with the current tick (checkpoint cadence)
@@ -1249,7 +1249,7 @@ bool App::crc_check() {
         std::unique_ptr<GameSession> replay =
             load_game(data_, js, save_path, &err, &recording_, nullptr, nullptr, false, nullptr, ui_.story_text_lookup());
         if (!replay) {
-            std::fprintf(stderr, "replay: %s\n", err.c_str());
+            log::errorf("replay", "%s", err.c_str());
             return false;
         }
         if (opt_.crc_every > 0) replay->host().set_crc_cadence(opt_.crc_every);
@@ -1262,7 +1262,7 @@ bool App::crc_check() {
         GameSession replay(data_, js, session_->spec(), ui_.story_text_lookup());
         std::vector<std::string> diag;
         if (!replay.start(&diag, &recording_, nullptr)) {
-            for (const std::string& d : diag) std::fprintf(stderr, "replay: %s\n", d.c_str());
+            for (const std::string& d : diag) log::errorf("replay", "%s", d.c_str());
             return false;
         }
         for (uint64_t i = 0; i < ticks; ++i) replay.tick();
@@ -1272,7 +1272,7 @@ bool App::crc_check() {
     if (!opt_.png_dir.empty() && !opt_.smoke.empty()) {  // the run's CRC log and command stream, for cross-build comparisons
         std::string e;
         const std::string base = opt_.png_dir + "/game_smoke_" + opt_.smoke;
-        if (!on.save(base + ".crc", &e) || !recording_.save(base + ".rec", &e)) std::fprintf(stderr, "crc / recording save: %s\n", e.c_str());
+        if (!on.save(base + ".crc", &e) || !recording_.save(base + ".rec", &e)) log::errorf("replay", "crc / recording save: %s", e.c_str());
     }
     const CrcDivergence d = first_divergence(on, off);
     std::printf("presentation on vs off (replay of %zu recorded batches): %zu vs %zu records, final %016" PRIx64 " vs %016" PRIx64 ": %s\n",

@@ -22,6 +22,7 @@
 // save names there before it starts (a re-run would otherwise meet the overwrite question on the first save).
 // The run ends with the usual presentation-on/off check of the last loaded session (its save + the stream recorded after
 // the load replayed) and 0 validation messages.
+#include "alamo/core/log.hpp"
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -71,16 +72,16 @@ uint64_t autosave_tick(AppProbe& a) {
 }
 
 void fail(AppProbe& a, const std::string& step, const std::string& why) {
-    std::fprintf(stderr, "saveload: %s: FAILED: %s\n", step.c_str(), why.c_str());
+    alamo::log::errorf("saveload", "%s: FAILED: %s", step.c_str(), why.c_str());
     a.control().notes.push_back("saveload " + step + ": " + why);
     a.control().smoke_ok = false;
 }
 // A failure the rest of the script cannot build on: the run stops here.
 bool stop(AppProbe& a, const std::string& step, const std::string& why) {
     fail(a, step, why);
-    std::fprintf(stderr, "saveload: dialogs:");
-    for (const std::string& n : a.ui().gui.open_names()) std::fprintf(stderr, " %s", n.c_str());
-    std::fprintf(stderr, "\n");
+    std::string dialogs = "dialogs:";
+    for (const auto& n : a.ui().gui.open_names()) dialogs += " " + n;
+    alamo::log::write(alamo::log::Level::Error, "saveload", dialogs);
     a.control().failed = true;
     a.quit();
     return true;

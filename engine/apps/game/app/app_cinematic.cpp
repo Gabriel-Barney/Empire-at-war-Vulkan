@@ -843,7 +843,7 @@ bool App::start_attract_map() {
         for (const std::string& n : names)
             if (!read && data_.files->read(n, bytes)) read = true;
         const std::string m = read ? attract_rec_map(bytes) : std::string();
-        if (m.empty()) std::fprintf(stderr, "[warn] attract: %s: %s - entry skipped\n", entry.c_str(), read ? "no map path in the header" : "not found");
+        if (m.empty()) log::warnf("attract", "%s: %s - entry skipped", entry.c_str(), read ? "no map path in the header" : "not found");
         entry = m;
     }
     if (!entry.empty()) maps.push_back(entry);

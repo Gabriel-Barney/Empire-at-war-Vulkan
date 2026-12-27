@@ -68,6 +68,11 @@ set_tests_properties(alamo_core_dmath_tests PROPERTIES TIMEOUT 120)
 find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
 find_program(ALAMO_LINT_PYTHON NAMES python python3)
 if(ALAMO_LINT_PYTHON)
+  add_test(NAME alamo_core_stderr_lint
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_stderr.py)
+  add_test(NAME alamo_core_stderr_lint_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_stderr.py --selftest)
+  set_tests_properties(alamo_core_stderr_lint alamo_core_stderr_lint_selftest PROPERTIES TIMEOUT 120)
   add_test(NAME alamo_core_maintainability_lint
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_maintainability.py)
   add_test(NAME alamo_core_maintainability_lint_selftest
@@ -195,3 +200,8 @@ add_executable(alamo_core_profile_tests tests/test_profile.cpp)
 target_link_libraries(alamo_core_profile_tests PRIVATE alamo_core alamo_test_support)
 add_test(NAME alamo_core_profile_tests COMMAND alamo_core_profile_tests)
 set_tests_properties(alamo_core_profile_tests PROPERTIES TIMEOUT 60)
+
+add_executable(alamo_core_log_tests tests/test_log.cpp)
+target_link_libraries(alamo_core_log_tests PRIVATE alamo_core alamo_test_support)
+add_test(NAME alamo_core_log_tests COMMAND alamo_core_log_tests)
+set_tests_properties(alamo_core_log_tests PROPERTIES TIMEOUT 60)

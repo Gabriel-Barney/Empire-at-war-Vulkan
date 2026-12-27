@@ -1,3 +1,4 @@
+#include "alamo/core/log.hpp"
 #include "script_steps.hpp"
 
 namespace alamo_game_app::script {
@@ -29,7 +30,7 @@ ScriptStep step_wait_owner(std::string name, std::function<bool(AppProbe&)> cond
         if (cond(a)) return true;
         if (!*until) *until = Clock::now() + std::chrono::seconds(seconds);
         if (Clock::now() < **until) return false;
-        std::fprintf(stderr, "script: step '%s' timed out after %d s\n", name.c_str(), seconds);
+        alamo::log::errorf("script", "step '%s' timed out after %d s", name.c_str(), seconds);
         a.control().smoke_ok = false;
         a.control().failed = true;
         a.quit();
@@ -48,7 +49,7 @@ ScriptStep step_click_control(std::string dialog, std::string control) {
                 if (!d || d != a.ui().gui.top()) return false;  // wait for the dialog
                 const int32_t i = d->find(control);
                 if (i < 0) {
-                    std::fprintf(stderr, "script: %s has no %s\n", dialog.c_str(), control.c_str());
+                    alamo::log::errorf("script", "%s has no %s", dialog.c_str(), control.c_str());
                     a.control().failed = true;
                     return true;
                 }
@@ -260,7 +261,7 @@ ScriptStep step_click_row(std::string dialog, std::string control, std::function
                 if (!a.ui().gui.list_row_point(*d, control, want, p)) {
                     a.scroll_list_to(dialog, control, want);
                     if (!a.ui().gui.list_row_point(*d, control, want, p)) {
-                        std::fprintf(stderr, "script: %s/%s has no visible row %d\n", dialog.c_str(), control.c_str(), static_cast<int>(want));
+                        alamo::log::errorf("script", "%s/%s has no visible row %d", dialog.c_str(), control.c_str(), static_cast<int>(want));
                         a.control().failed = true;
                         return true;
                     }
@@ -337,7 +338,7 @@ void add_pause_steps(std::vector<ScriptStep>& s, std::string shot) {
                      if (*n == 0) *frame0 = now;
                      if (++*n < 20) return false;
                      if (now != *frame0) {
-                         std::fprintf(stderr, "script: the game ran while paused (%" PRIu64 " -> %" PRIu64 ")\n", *frame0, now);
+                         alamo::log::errorf("script", "the game ran while paused (%" PRIu64 " -> %" PRIu64 ")", *frame0, now);
                          a.control().failed = true;
                      }
                      return true;
@@ -353,7 +354,7 @@ ScriptStep step_hotkey(std::string name, uint16_t slot) {
     return {std::move(name), [st, slot](AppProbe& a, ui::InputFrame& f) {
                 const ui::HotkeyBinding b = a.ui().hotkeys.binding(slot);
                 if (b.key < 0) {
-                    std::fprintf(stderr, "script: hotkey slot %u is unbound\n", slot);
+                    alamo::log::errorf("script", "hotkey slot %u is unbound", slot);
                     a.control().failed = true;
                     return true;
                 }

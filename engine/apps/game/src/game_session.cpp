@@ -2,6 +2,8 @@
 #include <unordered_map>
 #include <cassert>
 #include "alamo/game/game_session.hpp"
+#include "alamo/core/log.hpp"
+#include "alamo/core/log_file.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -690,7 +692,13 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     }
 #endif
     started_ = true;
+    if (!loading_) publish_session_start();
     return true;
+}
+
+void GameSession::publish_session_start() const {
+    log::publish_tick(host_->frame());
+    if (log::FileSession::active()) log::infof("session", "seed %u", spec_.seed);
 }
 
 bool GameSession::pause_for_story() {
@@ -1155,6 +1163,7 @@ void GameSession::tap_events(bool story_drains) {
 }
 
 void GameSession::after_tick() {
+    log::publish_tick(host_->frame());
     save_cache_.reset();  // N1 / t09: a checked save is stale once the session ticked
     save_checked_ = false;
     collect_presentation();

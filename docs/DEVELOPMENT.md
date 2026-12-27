@@ -60,6 +60,17 @@ Project code compiles with `/WX`. Configure with `-DALAMO_WARNINGS_AS_ERRORS=OFF
 
 To play and test mods directly from the build tree without making a test package, run `.\dev.cmd play` or double-click `build\bin\command-center.exe` (staged by `.\dev.cmd launcher` and `.\dev.cmd sync`). When `command-center.exe` sits next to `alamo_game.exe`, it automatically targets that build instead of an older remembered path. To keep your local `main` checkout and `build\bin\` inline with GitHub after pull requests merge, run `.\dev.cmd sync`.
 
+## Game logs
+
+Each game run creates a separate `%LOCALAPPDATA%\alamo\logs\engine-*.log` file. The engine keeps the newest five
+runs and leaves files open in other games alone. Command Center also keeps its own console capture.
+Each file line gives UTC time, Windows thread ID, the last completed simulation tick, level and channel.
+
+The file and the 200 recent lines default to Info. Use `--log jobs=debug,vk=warn` to change channels or
+`--log "*=trace"` to change the default. Levels are trace, debug, info, warn and error. The console
+continues to show warnings and errors. The file writer flushes warnings and errors. Use `--log-flush`
+to flush every line. If the disk stalls and the queue fills, the writer reports a gap in the file.
+
 ## Automatic landing
 
 For implementation work, continue through merge and sync unless the user sets an earlier stopping point

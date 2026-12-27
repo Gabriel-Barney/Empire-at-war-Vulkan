@@ -31,6 +31,7 @@ alamo_core_frame_casts_lint
 alamo_core_frame_casts_lint_selftest
 alamo_core_limits_lint
 alamo_core_limits_lint_selftest
+alamo_core_log_tests
 alamo_core_maintainability_lint
 alamo_core_maintainability_lint_selftest
 alamo_core_mod_names_lint
@@ -45,6 +46,8 @@ alamo_core_sim_scope_selftest
 alamo_core_sim_tests
 alamo_core_simulation_paths_lint
 alamo_core_simulation_paths_lint_selftest
+alamo_core_stderr_lint
+alamo_core_stderr_lint_selftest
 alamo_core_tests
 alamo_core_ui_text_lint
 alamo_core_ui_text_lint_selftest

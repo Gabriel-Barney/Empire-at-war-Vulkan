@@ -1,5 +1,6 @@
 // Presentation only. Fade uses render time, bars and rotation use modal-aware time,
 // camera keys use battle frames, and SCROLL_CAMERA follows game seconds.
+#include "alamo/core/log.hpp"
 #include "alamo/game/story_overlay.hpp"
 
 #include <algorithm>
@@ -142,7 +143,7 @@ void StoryOverlay::restore(const std::vector<uint8_t>& bytes) {
         fade_ = fade;
         box_ = box;
     } else {
-        std::fprintf(stderr, "session: the saved story fade / letterbox did not read; none restored\n");
+        alamo::log::warnf("session", "the saved story fade / letterbox did not read; none restored");
     }
 }
 
