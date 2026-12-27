@@ -633,8 +633,14 @@ private:
     BattleMapState map_state_;
     uint32_t desc_of(uint32_t type) const;
 public:  // #817 BattleAi host interface
-    std::vector<uint32_t> spawn_types(const Participant& p) const;
+    std::vector<uint32_t> spawn_types(const Participant& p) const;  // a company in space: its ships (#2147)
 private:
+    bool flies_as_transport(const Participant& p) const {
+        return space_ && !p.released && rules_->type(p.type).space_transport != galactic::kNoIndex;
+    }
+    std::vector<uint32_t> participant_members(const Participant& p) const;
+    // The type a unit's removal is recorded under: a squadron, the company of a transport (0x57d0c0 [H]), or its own.
+    uint32_t recorded_type(const Unit& u) const;
 
     BattleTypeTables tables_state_;
     void tables_extend();  // tables_state_.data / tables_state_.descs := the build of tables_state_.types_used (only the appended types are built)

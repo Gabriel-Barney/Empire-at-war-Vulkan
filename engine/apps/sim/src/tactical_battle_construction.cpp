@@ -26,7 +26,11 @@ void TacticalBattle::prepare_models(const BattleCatalog& catalog, const galactic
                 const auto t = static_cast<uint32_t>(gs.type(h));
                 const galactic::ConflictTypeInfo& ti = rules.type(t);
                 use(t);
-                for (const auto& [mt, n] : ti.members) use(mt);
+                for (const auto& [mt, n] : ti.members) {
+                    use(mt);
+                    if (space) use(rules.type(mt).unique_space_unit);
+                }
+                if (space) use(ti.space_transport);  // #2147; kNoIndex is no type
             }
     const TypeCrcIndex& index = catalog.type_crc_index();
     const auto placed = [&](objects::TypeIndex t) {

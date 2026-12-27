@@ -21,6 +21,16 @@ bool company_team_lost(const ConflictRules& rules, uint32_t company_type, std::s
     return false;
 }
 
+std::vector<CompanyShip> company_ships(const ConflictRules& rules, uint32_t company_type, std::span<const uint32_t> members) {
+    CompanyShip transport{rules.type(company_type).space_transport, {}};
+    std::vector<CompanyShip> out;
+    for (const uint32_t m : members)
+        if (const uint32_t own = rules.type(m).unique_space_unit; own != kNoIndex) out.push_back({own, {m}});
+        else transport.members.push_back(m);
+    if (!transport.members.empty()) out.insert(out.begin(), std::move(transport));
+    return out;
+}
+
 // `space`: [port] the space-only rule that a TRANSPORT combatant fires no own shot (0x60d2a0) lives in make_ar_cargo (the
 // port has no transport objects), so the battle kind no longer changes the combatant.
 ArCombatant make_ar_combatant(const GalacticRules& galactic, const ConflictRules& rules, uint32_t t, int32_t owner,

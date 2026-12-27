@@ -699,6 +699,16 @@ void test_force_split() {
     w.cm->split_space_forces(pEmpire, units, f, tCorvette, false, {});
     CHECK(f.reserve.size() == 8);
     CHECK(f.start.size() == 2 && f.start[0] == units[0] && f.start[1] == units[3]);
+
+    // #2147 [H]: transports start first, up to the cap in a count of their own, and leave the ships' share alone.
+    c.types[tInfantry].space_transport = tCorvette;
+    c.factions[0].space_unit_cap = 2.0f;
+    units = {mk(tCorvette), mk(tInfantry), mk(tCorvette), mk(tInfantry), mk(tInfantry), mk(tCorvette)};
+    w.cm->split_space_forces(pEmpire, units, f);
+    CHECK(f.start.size() == 4 && f.start[0] == units[1] && f.start[1] == units[3]);
+    CHECK(f.reserve.size() == 2 && f.reserve[0] == units[4] && f.reserve[1] == units[0]);
+    w.cm->split_space_forces(pEmpire, units, f, tFrigate, true, {units[2]});  // behind a lead they all wait
+    CHECK(f.start.size() == 1 && f.start[0] == units[2] && f.reserve.size() == 5);
 }
 
 // ---- 4. conflict flow ---------------------------------------------------------------------------------------------

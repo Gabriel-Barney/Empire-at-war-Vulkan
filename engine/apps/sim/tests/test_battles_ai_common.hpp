@@ -439,9 +439,9 @@ inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
             // contained units); #335: version 31 (map placement tilts and 0x2B ALTs); #1174: version 32 (the participants' Reinforce_Unit block);
             // #1171: version 33 (the hyperspace arrival's target, direction and start); #1205: version 34 (the structure
             // turrets), #733: version 35 (turned / attached hit particles), #1778: version 36 (cinematic arrivals), #2240:
-            // version 37 (the facings of map placements).
+            // version 37 (the facings of map placements), #2147: version 38 (the released contents' mark).
             std::vector<uint8_t> stale(w.bytes().begin(), w.bytes().end());
-            for (const uint32_t v : {34u, 35u, 36u, 38u}) {
+            for (const uint32_t v : {35u, 36u, 37u, 39u}) {
                 for (size_t k = 0; k < 4; ++k) stale[k] = static_cast<uint8_t>(v >> (8 * k));
                 ByteReader rs(stale);
                 CHECK(!b->read_part(TacticalBattle::SavePart::State, rs));

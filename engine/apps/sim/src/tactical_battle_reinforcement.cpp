@@ -197,7 +197,7 @@ bool TacticalBattle::space_drop_valid(const TacticalMode& mode, int32_t player, 
     };
     const auto unoccupied = [&](const Participant& part) {
         if (!movement_) return false;
-        const auto ti = static_cast<objects::TypeIndex>(part.type);
+        const auto ti = static_cast<objects::TypeIndex>(flies_as_transport(part) ? spawn_types(part).front() : part.type);
         if (ti >= types.size()) return false;
         const mv::UnitDesc ud = mv::unit_desc_from_type(types, ti);
         auto layer = static_cast<uint32_t>(types.get(ti, objects::tags::Space_Layer));

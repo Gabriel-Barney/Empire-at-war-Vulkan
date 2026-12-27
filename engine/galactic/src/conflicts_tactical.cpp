@@ -15,13 +15,18 @@ namespace alamo::galactic {
 
 // ---- tactical battle ----
 
-void ConflictManager::split_space_forces(int32_t player, const std::vector<ObjectHandle>& units, BattleForces& out) const {
+void ConflictManager::split_space_forces(int32_t player, const std::vector<ObjectHandle>& all, BattleForces& out) const {
     out.player = player;
     out.start.clear();
     out.reserve.clear();
     const auto& store = sim_->store();
     const uint32_t f = player >= 0 && static_cast<size_t>(player) < sim_->players().size() ? sim_->players()[static_cast<size_t>(player)].faction : kNoIndex;
     float cap = rules_->faction(f).space_unit_cap;
+    // #2147 (0x2bd500 [H]): the transports start first, up to the cap in a count of their own; they take nothing from the ships' share.
+    std::vector<ObjectHandle> units;
+    for (ObjectHandle h : all)
+        if (!flies_as_transport(h)) units.push_back(h);
+        else (static_cast<float>(out.start.size()) < cap ? out.start : out.reserve).push_back(h);
     enum class Slot : uint8_t { Reserve, Fixed, Plain };
     std::vector<Slot> slots(units.size(), Slot::Reserve);
     // Containers (squadron / company holders) take one cap slot each, list order [M: slot = 1].
@@ -318,9 +323,9 @@ bool ConflictManager::begin_battle(const ConflictInfo& head, Linked linked, uint
             if (linked == Linked::Sandbox && !human(pl)) {
                 f.player = pl;  // §2.9.5 sandbox: AI sides get nothing
             } else if (linked == Linked::Sandbox) {  // 0x2bce30 with Param6 / Param14
-                const std::vector<ObjectHandle> units = orbit_units(head.planet, pl);
+                const std::vector<ObjectHandle> units = space_battle_units(head.planet, pl);
                 std::vector<ObjectHandle> leads;  // rule 3: the fleet-lead units (UI record +0x32, #515; legacy docs/re/UI.md §7.4)
-                for (ObjectHandle m : units)
+                for (ObjectHandle m : orbit_units(head.planet, pl))  // [port] a company's mark is for the landing, not its transport
                     if (sim_->pathfinder(m)) leads.push_back(m);
                 split_space_forces(pl, units, f, forced_type, flagship, leads);
             } else if (pl == head.attacker && human(pl)) {
@@ -328,13 +333,13 @@ bool ConflictManager::begin_battle(const ConflictInfo& head, Linked linked, uint
                 // in the reserve for the player to bring in, as rule 3 (flagship split) does for a sandbox battle; with no
                 // lead set, the cap split. The defender's orbit forces are already there and an AI side places no
                 // reinforcements, so they keep the cap split.
-                const std::vector<ObjectHandle> units = orbit_units(head.planet, pl);
+                const std::vector<ObjectHandle> units = space_battle_units(head.planet, pl);
                 std::vector<ObjectHandle> leads;
-                for (ObjectHandle m : units)
+                for (ObjectHandle m : orbit_units(head.planet, pl))
                     if (sim_->pathfinder(m)) leads.push_back(m);
                 split_space_forces(pl, units, f, kNoIndex, true, leads);
             } else {
-                split_space_forces(pl, orbit_units(head.planet, pl), f);
+                split_space_forces(pl, space_battle_units(head.planet, pl), f);
             }
             if (cfg_.attach_to_flagship) add_flagship_contents(head.planet, f);  // #754
             req.forces.push_back(std::move(f));

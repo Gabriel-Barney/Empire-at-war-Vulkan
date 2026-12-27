@@ -531,7 +531,8 @@ bool TacticalBattle::hg_engine_unit(const Unit& u) const {
     if (!space_ || !u.movable || !movement_ || !movement_->has_unit(u.id)) return false;
     if (movement_->locomotor_of(u.id) == mv::LocomotorKind::Fighter) return false;
     if ((u.flags_3a2 & 2u) != 0) return false;
-    return rules_->type(parts_[u.participant].type).members.empty();
+    const Participant& p = parts_[u.participant];
+    return flies_as_transport(p) || rules_->type(p.type).members.empty();
 }
 
 bool TacticalBattle::hg_walk_engine_unit(const Unit& u) const {

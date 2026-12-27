@@ -153,6 +153,10 @@ bool load_conflict_rules(const FileProvider& provider, const data::GameDatabase&
         i.company = !types.get(t, objects::tags::Company_Units).empty();
         if (const auto u = types.resolve_name(trimmed(types.get(t, objects::tags::Unique_Space_Unit))); u != objects::kNone)
             i.unique_space_unit = static_cast<uint32_t>(u);
+        if (const auto transports = types.get_type_refs(t, objects::tags::Company_Transport_Unit); i.company && !transports.empty())
+            if (const objects::TypeIndex x = transports.front(); x != objects::kNone && types.get(x, objects::tags::Can_Participate_In_Space_Battle))
+                i.space_transport = static_cast<uint32_t>(x);
+        i.toughness = types.columns().tactical_health[t] + types.columns().shield_points[t];
         // MCX4_T09_RE_ANSWERS Q9 (0x374010 over the type's <Abilities>): an ability with a non-zero
         // Unit_Strength_Category mask and a non-zero Unit_Strength_Factor gives one (bit, factor) pair per set low bit.
         // Shipped data sets no factor, so every pair list is empty in base FoC.
@@ -356,21 +360,27 @@ void ConflictManager::release_pause() {
 // ---- participants ----
 
 // #754 (legacy MCX4_T11_T12_RE_ANSWERS B2 note [H]: 0x2a00b0 queues a flagged unit of an arriving fleet entry and creates
-// it inside the fleet's flagship). Per fleet in orbit of the side's player: the flagship is the fleet lead (#515's
-// pathfinder mark, BATTLE_TRANSITIONS §2.3 rule 3 [M: that this lead is 0x2a00b0's flagship id was not read]); each
-// content that is not a space unit and whose type, or a company member's type, has Attach_To_Flagship_During_Space_Battle
-// rides in it (FoC: the hero teams). [M] a fleet without a flagship in the start forces: none (retail creates the unit
-// normally for the "no flagship id" value 0x3fffff and not at all without the 0x390740 container; not modelled). A lead
-// that split_space_forces put in the reserve is not a flagship here either, so its fleet's contents stay out [M: whether
-// retail creates them with the lead when it arrives; #759 decides with the goldens].
+// it inside the flagship). The flagship is the toughest ship that starts, squadrons, transports and super weapons aside
+// (#2147). [port] A fleet lead that starts (#515's pathfinder mark) goes before it for its own fleet: the player chose it.
+// Each content that is not a space unit and whose type, or a company member's type, has
+// Attach_To_Flagship_During_Space_Battle rides in it (FoC: the hero teams); [port] a company rides whole. Without a ship
+// to ride in, a company flies in its own transport.
 void ConflictManager::add_flagship_contents(PlanetIndex planet, BattleForces& f) const {
     if (planet >= sim_->planets().size()) return;
     const auto& store = sim_->store();
     const auto& types = sim_->rules().types;
+    ObjectHandle toughest;
+    float most = -1.0f;
+    for (ObjectHandle h : f.start) {
+        const ConflictTypeInfo& ti = rules_->type(static_cast<uint32_t>(store.type(h)));
+        if (!ti.members.empty() || ti.super_weapon || ti.toughness <= most) continue;
+        toughest = h;
+        most = ti.toughness;
+    }
     for (uint32_t fi : sim_->planets()[planet].orbit) {
         const FleetState& fl = sim_->fleets()[fi];
         if (!fl.alive || fl.moving || fl.owner != f.player) continue;
-        ObjectHandle lead;
+        ObjectHandle lead = toughest;
         for (ObjectHandle m : fl.contents)
             if (store.alive(m) && sim_->pathfinder(m) && std::find(f.start.begin(), f.start.end(), m) != f.start.end()) {
                 lead = m;
@@ -384,7 +394,10 @@ void ConflictManager::add_flagship_contents(PlanetIndex planet, BattleForces& f)
             // the flag is read per created unit: the content's own type, or a member of a company (a hero team)
             bool flagged = types[t].attach_to_flagship;
             for (const auto& [mt, n] : rules_->type(t).members) flagged = flagged || (mt < types.size() && types[mt].attach_to_flagship);
-            if (flagged) f.flagship_contents.push_back({m, lead});
+            if (!flagged) continue;
+            f.flagship_contents.push_back({m, lead});
+            std::erase(f.start, m);  // its transport stays empty and does not fly
+            std::erase(f.reserve, m);
         }
     }
 }
@@ -411,6 +424,17 @@ std::vector<ObjectHandle> ConflictManager::orbit_units(PlanetIndex planet, int32
 
 std::vector<ObjectHandle> ConflictManager::orbit_cargo(PlanetIndex planet, int32_t player) const {
     return orbit_contents(planet, player, [](UnitKind k) { return k == UnitKind::GroundUnit; });
+}
+
+std::vector<ObjectHandle> ConflictManager::space_battle_units(PlanetIndex planet, int32_t player) const {
+    std::vector<ObjectHandle> out = orbit_units(planet, player);
+    for (ObjectHandle h : orbit_cargo(planet, player))
+        if (flies_as_transport(h)) out.push_back(h);
+    return out;
+}
+
+bool ConflictManager::flies_as_transport(ObjectHandle h) const {
+    return rules_->type(static_cast<uint32_t>(sim_->store().type(h))).space_transport != kNoIndex;
 }
 
 std::vector<ObjectHandle> ConflictManager::surface_units(PlanetIndex planet, int32_t player) const {

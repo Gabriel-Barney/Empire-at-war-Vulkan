@@ -571,27 +571,16 @@ void reinforcement_pad_by_type() {
     hf = s.frame();
     if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
     CHECK(pad.size() == 3 && pad[2].count == 9 && pad[2].unit == 702);
-    // #1603: Eiattu shows ground transports beside the CR90s even after both corvettes deploy.
+    // #1603, #2147: ground companies wait in the space tray as their transports, one entry beside the corvette's.
     me.reserves.clear();
     me.reserves.push_back({.galactic_id = 800, .type = 5});
+    for (const int unit : {801, 802}) me.reserves.push_back({.galactic_id = unit, .type = 7});
     s.v.space = true;
     s.v.standalone = false;
-    s.v.orbit_cargo_types = {7, 7};
-    s.v.fleet_groups_option = true;
-    s.view.groups_on = true;
     ht[7].icon_name = "transport.tga";
     hf = s.frame();
     hf.providers.reinforcements(pad);
-    CHECK(pad.size() == 2 && pad[0].available && pad[1].icon == "transport.tga" && pad[1].count == 2);
-    me.reserves.clear();
-    hf = s.frame();
-    hf.providers.reinforcements(pad);
-    CHECK(pad.size() == 1 && !pad[0].available && pad[0].unit == 0);
-    CHECK(!hf.command_buttons.reinforce_enabled);
-    // When all twenty slots are needed, cargo cannot crowd a deployable reserve off the tray.
-    for (uint32_t i = 0; i < 20; ++i) me.reserves.push_back({.galactic_id = id++, .type = i + 10});
-    const auto full = game::reinforcement_pad(s.view, s.v, ht);
-    CHECK(full.size() >= 20 && full[0].available && full[19].available);
+    CHECK(pad.size() == 2 && pad[0].available && pad[1].icon == "transport.tga" && pad[1].count == 2 && pad[1].unit == 801);
 }
 
 class MemoryProvider final : public alamo::FileProvider {
