@@ -24,6 +24,15 @@ namespace fs = std::filesystem;
 namespace {
 
 #ifdef _WIN32
+constexpr long kAccessCaught = 73;
+
+// Stand in for Windows Error Reporting when the engine leaves the original filter in place.
+LONG WINAPI catch_access(EXCEPTION_POINTERS* ep) {
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION)
+        TerminateProcess(GetCurrentProcess(), kAccessCaught);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 // Runs a command line and returns its exit code (or -1).
 long run_command(const std::wstring& cmd) {
     STARTUPINFOW si{};
@@ -143,12 +152,16 @@ int main(int argc, char** argv) {
         alamo::crash::Options o;
         o.app_name = "crashtest";
         o.dump_dir = argv[2];
+        const std::string_view kind = argv[3];
+#ifdef _WIN32
+        if (kind == "access") SetUnhandledExceptionFilter(catch_access);
+#endif
         alamo::crash::install(o);
-        if (std::string_view(argv[3]) == "report") {  // buffered output, a report, then an exit code past the C runtime's exit
+        if (kind == "report") {  // buffered output, a report, then an exit code past the C runtime's exit
             std::printf("report child\n");
             alamo::crash::end_process(alamo::crash::write_report("_gpu.txt", "reason: test\n").empty() ? 1u : 0xE0475055u);
         }
-        alamo::crash::crash_now(argv[3]);
+        alamo::crash::crash_now(kind);
         return 0;  // a kind that did not crash
     }
 #ifdef _WIN32
@@ -163,8 +176,9 @@ int main(int argc, char** argv) {
 
     alamo::test::section("ALAMO_CRASHDUMP=0");
     const fs::path off = fresh_dir("off");
-    CHECK(run_child(off, "access", "ALAMO_CRASHDUMP", "0") != 0);
+    CHECK(run_child(off, "access", "ALAMO_CRASHDUMP", "0") == kAccessCaught);
     CHECK(files_with(off, ".dmp").empty());
+    CHECK(files_with(off, ".txt").empty());
 
     alamo::test::section("a report beside the dumps, and an exit code of its own");
     const fs::path rep = fresh_dir("report");
