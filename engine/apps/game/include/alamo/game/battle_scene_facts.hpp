@@ -1,6 +1,7 @@
-// #2069 / #2071: the battle facts the battle cam (app_cinematic.cpp) and the smoke probes (app_probe.cpp) read, copied
-// from the battle once per captured tick and published with its snapshot (PublishedSnapshot::scene_facts_payload), so
-// inline and dedicated play read the same values. Presentation only: never hashed, never read by the sim.
+// #2069 / #2071: the battle facts the battle cam (app_cinematic.cpp), the info card (app_encyclopedia.cpp) and the smoke
+// probes (app_probe.cpp) read, copied from the battle once per captured tick and published with its snapshot
+// (PublishedSnapshot::scene_facts_payload), so inline and dedicated play read the same values. Presentation only: never
+// hashed, never read by the sim.
 #pragma once
 #include <cstdint>
 #include <map>
