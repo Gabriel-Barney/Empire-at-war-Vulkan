@@ -616,6 +616,27 @@ PlanetIndex planet_named(const galactic::GalacticSim& g, std::string_view name) 
     return it == names.end() ? kInvalidPlanet : static_cast<PlanetIndex>(it - names.begin());
 }
 
+// #2287: danger does not bind a hidden fleet, so Han Solo's shortest way to Bomis Koori leads over Deep Space, which the
+// campaign's story closes. He flies past it.
+void test_hidden_fleet_passes_closed_system(const game::GameData& m) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, tr_campaign());
+    if (!start_tr_campaign(s)) return;
+    galactic::GalacticSim& g = *s.host().galactic_mode()->sim();
+    const PlanetIndex endor = planet_named(g, "Endor"), closed = planet_named(g, "Katana_Space"), target = planet_named(g, "Bomis_Koori");
+    if (std::max({endor, closed, target}) == kInvalidPlanet) return;
+    const std::vector<uint32_t> fleets = g.fleets_at(endor, g.local_player());
+    const auto han = std::find_if(fleets.begin(), fleets.end(), [&](uint32_t f) {
+        return m.rules.types[g.store().type(g.fleets()[f].contents.front())].name == "Han_Solo_Team";
+    });
+    CHECK(han != fleets.end() && g.is_planet_hidden(closed));
+    if (han == fleets.end()) return;
+    CHECK(g.move_fleet(g.local_player(), *han, target) == commands::RejectReason::None);
+    CHECK(g.fleets()[*han].path == (std::vector<PlanetIndex>{endor, closed, target}));
+    for (int i = 0; i < 6000 && g.fleets()[*han].moving; ++i) s.tick();
+    CHECK(!g.fleets()[*han].moving && g.fleets()[*han].planet == target);
+}
+
 // #1819: the mod's own script gives AI planets their structures and moves a planet to another owner. Bakura starts as retail
 // shows it. When the Empire takes Thyferra, the Warlords' starbase there goes (retail has no object the script could move to
 // another Warlords planet, 0x400b40) and the script builds the Empire's own.
@@ -965,6 +986,7 @@ void test_setup_ai_waits(const game::GameData& m) {
 }
 
 void test_ai_planets(const game::GameData& m) {
+    test_hidden_fleet_passes_closed_system(m);
     test_ai_planet_structures(m);
     for (const char* planet : {"Bakura", "Duro"})
         for (const bool space : {true, false}) test_ai_planet_battle_entry(m, planet, space);
