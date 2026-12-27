@@ -3195,6 +3195,64 @@ static void test_space_plan_budget() {
     CHECK(hashes[0] == hashes[1]);
 }
 
+// #2217, 0x5d2060: ships that attack one target stop side by side on an arc around it, each at least its own room from the
+// next, in the order they come from left to right. More than half a circle holds go on a smaller one.
+static void test_space_attack_arc() {
+    const MovementConstants k;
+    const auto place = [&](uint32_t count, float radius, float stand_off, SpaceOccupancy& occ, std::vector<SpaceAttackShip>& ships) {
+        ships.clear();
+        for (uint32_t i = 0; i < count; ++i) {
+            SpaceAttackShip s;
+            s.ship.id = static_cast<ObjectId>(i + 1);
+            s.ship.pos = {-6000.0f - 40.0f * static_cast<float>(i % 3), 260.0f * (static_cast<float>(i) - 0.5f * static_cast<float>(count - 1))};
+            s.ship.radius = radius;
+            s.ship.speed = 3.85f;
+            s.ship.turn_rate = 0.4f;
+            s.ship.layer = kLayerCorvette;
+            s.stand_off = stand_off;
+            ships.push_back(s);
+        }
+        std::vector<ReservedSpot> taken;
+        return place_space_attack(occ, k, {}, {}, ships, 0, taken);
+    };
+    const auto closest = [](const std::vector<std::optional<V2>>& at) {
+        float d = 1.0e9f;
+        for (size_t i = 0; i < at.size(); ++i)
+            for (size_t j = 0; j < i; ++j)
+                if (at[i] && at[j]) d = std::min(d, distance(*at[i], *at[j]));
+        return d;
+    };
+    SpaceOccupancy occ;
+    occ.set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+    std::vector<SpaceAttackShip> ships;
+    const auto arc = place(8, 112.0f, 2500.0f, occ, ships);
+    float widest = 0.0f;
+    for (size_t i = 0; i < arc.size(); ++i) {
+        CHECK(arc[i] && std::fabs(length(*arc[i]) - 2500.0f) < 1.0f && arc[i]->x < 0.0f);
+        if (i > 0 && arc[i] && arc[i - 1]) {
+            CHECK(arc[i]->y > arc[i - 1]->y);
+            widest = std::max(widest, distance(*arc[i], *arc[i - 1]));
+        }
+    }
+    CHECK(closest(arc) > 224.0f && widest < closest(arc) * 1.01f);
+
+    // one ship alone: straight at the target, or beside what stands there
+    CHECK(distance(*place(1, 112.0f, 2500.0f, occ, ships)[0], {-2500.0f, 0.0f}) < 1.0f);
+    occ.add_static(-1, {-2500.0f, 0.0f}, 300.0f, kSpaceStatic);
+    const auto beside = place(1, 112.0f, 2500.0f, occ, ships);
+    CHECK(beside[0] && std::fabs(length(*beside[0]) - 2500.0f) < 1.0f && distance(*beside[0], {-2500.0f, 0.0f}) > 412.0f);
+
+    const auto rings = place(11, 112.0f, 1200.0f, occ, ships);
+    size_t inner = 0;
+    for (const auto& at : rings) {
+        CHECK(at && length(*at) < 1201.0f);
+        inner += at && length(*at) < 1199.0f;
+    }
+    CHECK(inner > 0 && inner < rings.size() && closest(rings) > 224.0f);
+    std::printf("attack arc: %.0f apart, %zu of 11 on smaller arcs, %.0f apart\n", static_cast<double>(closest(arc)), inner,
+                static_cast<double>(closest(rings)));
+}
+
 // The times of a path never go back, also when a ship reaches a slow circle at speed: one that need not slow down first
 // (no OverrideAcceleration), or one so near its goal that its speed is cut. The playback looks a time up by bisection.
 static void test_space_facing_times() {
@@ -5081,6 +5139,7 @@ int main() {
     test_space_arrival();
     test_space_plan_budget();
     test_space_facing_times();
+    test_space_attack_arc();
     test_space_order_during_flight();
     test_space_group();
     test_oi_land();  // OI tactical

@@ -67,6 +67,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -475,6 +476,19 @@ struct SpaceGroupMove {
 std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const MovementConstants& k, V2 goal,
                                               std::span<const SpaceGroupShip> ships, uint32_t now,
                                               std::vector<ReservedSpot>& taken, bool validate);
+// Where one order's ships of one space layer stop to attack `target` (0x5d2060, 0x5d31e0): side by side on an arc around
+// it, on the side they come from; those that do not fit on it on a smaller one, at last behind the target. `holding` = the
+// order's ships that stay where they are. `taken` as above. No spot: every arc is taken.
+struct SpaceAttackShip {
+    SpaceGroupShip ship;
+    float yaw_deg = 0.0f;
+    float stand_off = 0.0f;  // the distance it attacks from
+    float nearest = 0.0f;    // its minimum attack distance
+};
+std::vector<std::optional<V2>> place_space_attack(SpaceOccupancy& occ, const MovementConstants& k, V2 target,
+                                                  std::span<const SpaceGroupShip> holding,
+                                                  std::span<const SpaceAttackShip> ships, uint32_t now,
+                                                  std::vector<ReservedSpot>& taken);
 
 struct SpacePose {
     V2 pos;

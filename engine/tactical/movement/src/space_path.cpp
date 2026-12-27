@@ -1084,6 +1084,17 @@ static float group_room(const MovementConstants& k, const SpaceGroupShip& s) {
     return s.radius * k.occupation_radius_coefficient_space + turn_radius * k.wait_operator_speed_coefficient;
 }
 
+// Whether a ship with `room` around it can stand at `p`: inside the box, off the spots given out and off what it avoids.
+static bool spot_free(SpaceOccupancy& occ, const SpaceGroupShip& s, V2 p, float room, uint32_t now,
+                      std::span<const ObjectId> group, std::span<const ReservedSpot> taken) {
+    if (!occ.inside_box(p)) return false;
+    for (const ReservedSpot& r : taken)
+        if (distance(p, r.pos) < r.radius + room) return false;
+    for (const SpaceOccupancy::Covered& c : occ.covered_near(now, p, room))
+        if (c.within(p, room) && blocks_spot(c, s.layer, s.id, group, s.mask)) return false;
+    return true;
+}
+
 std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const MovementConstants& k, V2 goal,
                                               std::span<const SpaceGroupShip> ships, uint32_t now,
                                               std::vector<ReservedSpot>& taken, bool validate) {
@@ -1118,13 +1129,9 @@ std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const Movemen
             base = goal + (spot - want);
         } else {  // 0x5d0d90: outward from the group's goal along the ship's own side of the group
             const auto free = [&](V2 p) {
-                if (validate && !occ.inside_box(p)) return false;
-                for (const ReservedSpot& r : taken)
-                    if (distance(p, r.pos) < r.radius + room) return false;
-                if (!validate) return true;
-                for (const SpaceOccupancy::Covered& c : occ.covered_near(now, p, room))
-                    if (c.within(p, room) && blocks_spot(c, s.layer, s.id, group, s.mask)) return false;
-                return true;
+                if (validate) return spot_free(occ, s, p, room, now, group, taken);
+                return std::none_of(taken.begin(), taken.end(),
+                                    [&](const ReservedSpot& r) { return distance(p, r.pos) < r.radius + room; });
             };
             const V2 step = dir * std::max(50.0f, room * 0.25f);
             constexpr int kSteps = 30;
@@ -1141,6 +1148,206 @@ std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const Movemen
         return dot(ships[a].pos - centre, way) > dot(ships[b].pos - centre, way);
     });
     for (uint32_t n = 0; n < order.size(); ++n) out[order[n]].delay = n * k.space_pathfind_frame_delay_delta;
+    return out;
+}
+
+namespace {
+
+// One arc of an attacking group (0x5d31e0) around the target. Its radius is negative on the far side. An angle is counted
+// from the side the group comes from, clockwise as the group looks at the target.
+struct AttackArc {
+    SpaceOccupancy& occ;
+    const MovementConstants& k;
+    V2 target, centre;
+    uint32_t now;
+    std::span<const ObjectId> group;
+    std::vector<ReservedSpot>& taken;
+    float radius = 0.0f;
+
+    static constexpr float kGap = 1.02f;  // between two neighbours
+
+    float room(const SpaceAttackShip& s) const { return group_room(k, s.ship); }
+    V2 at(float angle) const {
+        const V2 out = normalize_retail(centre - target) * radius;
+        const float c = dmath::cos(angle), s = dmath::sin(angle);
+        return target + V2{out.x * c - out.y * s, out.x * s + out.y * c};
+    }
+    bool free(const SpaceAttackShip& s, float angle, float room) const {
+        return spot_free(occ, s.ship, at(angle), room, now, group, taken);
+    }
+    // The angle between two ships that stand `room` apart.
+    float spacing(float room) const {
+        const float half = room * kGap * 0.5f;
+        return dmath::acos(std::sqrt(std::max(0.0f, radius * radius - half * half)) / std::fabs(radius)) * 2.0f;
+    }
+    // How far to the left of its course `s` turns before it flies to the target (0x5cf4a0).
+    float drift(const SpaceAttackShip& s) const {
+        const float off = wrap_deg(s.yaw_deg - heading_deg(target - centre));
+        const float turn = s.ship.turn_rate > 0.0f ? s.ship.speed / s.ship.turn_rate * kRadToDeg : 0.0f;
+        return std::copysign((1.0f - dmath::cos(std::min(std::fabs(off), 180.0f - std::fabs(off)) * kDegToRad)) * turn, off);
+    }
+
+    // 0x5d11e0: the free angle nearest to the middle, in steps of 4 degrees to both sides.
+    float nearest_free(const SpaceAttackShip& s, float room) const {
+        constexpr float kStep = 4.0f * kDegToRad;
+        float a = 0.0f;
+        while (std::fabs(a) < kPi * 0.5f && !free(s, a, room)) a = a > 0.0f ? -a : kStep - a;
+        return a;
+    }
+    // 0x5d07e0: the middle of the first free stretch of `width`, from one end of the arc on, else of the widest one.
+    float free_stretch(const SpaceAttackShip& s, float room, float share, float width) const {
+        const float step = std::copysign(4.0f * kDegToRad, share);
+        float from = 0.0f, to = 0.0f, begin = 0.0f;
+        bool open = false;
+        for (float a = std::copysign(width * 0.5f, -share); std::fabs(a) <= kPi * 0.5f; a += step) {
+            if (free(s, a, room)) {
+                if (!open) begin = a;
+                open = true;
+                if (std::fabs(a - begin) >= width) return (a + begin) * 0.5f;
+            } else if (open) {
+                open = false;
+                if (const float end = a - share; std::fabs(end - begin) > std::fabs(to - from)) {
+                    from = begin;
+                    to = end;
+                }
+            }
+        }
+        return (from + to) * 0.5f;
+    }
+    // 0x5cfce0, 0x5cf810: the angle of the group's middle.
+    float middle(std::span<const SpaceAttackShip* const> ships) const {
+        float width = 0.0f, side = 0.0f;
+        for (const SpaceAttackShip* s : ships) {
+            width += room(*s) * 2.0f * kGap;
+            side += drift(*s);
+        }
+        const float n = static_cast<float>(ships.size());
+        const float share = width / n / std::fabs(radius), half = width / n * 0.5f, dist = distance(centre, target);
+        if (ships.size() == 1 || dist > radius * 3.0f) return nearest_free(*ships[0], half);
+        width /= std::fabs(radius);
+        const float want = -side / n / dist;
+        const float left = free_stretch(*ships[0], half, share, width), right = free_stretch(*ships[0], half, -share, width);
+        return std::fabs(want - left) < std::fabs(want - right) ? left : right;
+    }
+
+    // Places all of `ships`, the middle one first, then to the left and to the right of it. False: they do not fit, or
+    // the arc is out of reach. `next` is the radius of the next arc.
+    bool place(std::vector<const SpaceAttackShip*> ships, float want, float& next, std::span<std::optional<V2>> out,
+               const SpaceAttackShip* base) {
+        float reach = ships[0]->stand_off, nearest = 0.0f, widest = 0.0f;
+        for (const SpaceAttackShip* s : ships) {
+            reach = std::min(reach, s->stand_off);
+            nearest = std::max(nearest, s->nearest);
+            widest = std::max(widest, room(*s));
+        }
+        const auto inward = [&](float r) { return std::fabs(r - widest) < widest ? -widest : r - widest; };
+        radius = std::min(inward(want), reach);
+        if (radius < -reach) return false;
+        if (std::fabs(radius) < nearest) radius = std::copysign(nearest, radius);
+        if (radius == 0.0f) return false;
+        next = inward(radius);
+        const V2 left = perp_left(normalize_retail(target - centre));
+        std::stable_sort(ships.begin(), ships.end(), [&](const SpaceAttackShip* a, const SpaceAttackShip* b) {
+            return dot(a->ship.pos - centre, left) + drift(*a) > dot(b->ship.pos - centre, left) + drift(*b);
+        });
+        const float base_angle = middle(ships);
+        const size_t mid = ships.size() / 2;
+        float before = 0.0f, after = 0.0f;
+        for (size_t i = 0; i < ships.size(); ++i)
+            if (i != mid) (i < mid ? before : after) += room(*ships[i]) * 2.0f * kGap;
+        const float limit = dmath::atan2(before + after + room(*ships[mid]), std::fabs(radius));
+        const float side = radius > 0.0f ? 1.0f : -1.0f;
+        constexpr float kStep = 5.0f * kDegToRad;
+        const size_t given = taken.size();
+        const auto give = [&](const SpaceAttackShip* s, float angle) {
+            taken.push_back({at(angle), room(*s)});
+            out[static_cast<size_t>(s - base)] = at(angle);
+        };
+        const auto fail = [&] {
+            taken.resize(given);
+            for (const SpaceAttackShip* s : ships) out[static_cast<size_t>(s - base)].reset();
+            return false;
+        };
+        float angle = base_angle + side * spacing((before - after) * 0.5f) * 0.5f;
+        while (std::fabs(angle - base_angle) < limit && !free(*ships[mid], angle, room(*ships[mid])))
+            angle = angle > 0.0f ? -angle : kStep - angle;
+        if (!(std::fabs(angle - base_angle) < limit)) return fail();
+        give(ships[mid], angle);
+        const auto along = [&](int step) {
+            const float turn = static_cast<float>(step) * side;
+            float a = angle;
+            for (size_t i = mid + static_cast<size_t>(step), prev = mid; i < ships.size(); prev = i, i += static_cast<size_t>(step)) {
+                a += turn * spacing(room(*ships[prev]) + room(*ships[i]));
+                while (std::fabs(a - base_angle) < limit && !free(*ships[i], a, room(*ships[i]))) a += turn * kStep;
+                if (!(std::fabs(a - base_angle) < limit)) return false;
+                give(ships[i], a);
+            }
+            return true;
+        };
+        return (along(-1) && along(1)) || fail();
+    }
+};
+
+}  // namespace
+
+std::vector<std::optional<V2>> place_space_attack(SpaceOccupancy& occ, const MovementConstants& k, V2 target,
+                                                  std::span<const SpaceGroupShip> holding,
+                                                  std::span<const SpaceAttackShip> ships, uint32_t now,
+                                                  std::vector<ReservedSpot>& taken) {
+    std::vector<std::optional<V2>> out(ships.size());
+    if (ships.empty()) return out;
+    std::vector<ObjectId> group;
+    std::vector<const SpaceAttackShip*> left;
+    V2 centre{};
+    for (const SpaceAttackShip& s : ships) {
+        group.push_back(s.ship.id);
+        left.push_back(&s);
+        centre = centre + s.ship.pos;
+    }
+    for (const SpaceGroupShip& s : holding) {
+        taken.push_back({s.pos, group_room(k, s)});
+        centre = centre + s.pos;
+    }
+    centre = centre * (1.0f / static_cast<float>(ships.size() + holding.size()));
+    AttackArc arc{occ, k, target, centre, now, group, taken};
+    // 0x5d0740: the farthest from the target first
+    std::stable_sort(left.begin(), left.end(), [&](const SpaceAttackShip* a, const SpaceAttackShip* b) {
+        return dot(a->ship.pos - b->ship.pos, centre - target) > 0.0f;
+    });
+    float ring = 100000.0f, widest = 0.0f;
+    while (!left.empty()) {
+        // 0x5d1a50: how many fit on half the circle
+        size_t fit = 0;
+        float width = 0.0f, reach = std::fabs(ring);
+        for (size_t i = 0; i < left.size(); ++i) {
+            width += arc.room(*left[i]);
+            reach = std::min(reach, left[i]->stand_off);
+            if (width <= reach * kPi) fit = i + 1;
+        }
+        float next = ring;
+        size_t placed = 0;
+        for (size_t end = fit + 1, n = fit; n > placed && n < end; n = (placed + end) / 2) {
+            if (arc.place({left.begin(), left.begin() + static_cast<std::ptrdiff_t>(n)}, ring, next, out, ships.data())) {
+                placed = n;
+                if (n == fit) break;
+                // the largest number is searched by halves, so the ships of this trial give their spots back
+                for (size_t i = 0; i < n; ++i) out[static_cast<size_t>(left[i] - ships.data())].reset();
+                taken.resize(taken.size() - n);
+            } else {
+                end = n;
+            }
+        }
+        if (placed > 0) {
+            if (placed != fit)
+                arc.place({left.begin(), left.begin() + static_cast<std::ptrdiff_t>(placed)}, ring, next, out, ships.data());
+            left.erase(left.begin(), left.begin() + static_cast<std::ptrdiff_t>(placed));
+        } else {
+            next -= 200.0f;
+        }
+        ring = next;
+        widest = std::max(widest, ring);
+        if (ring < -widest) break;
+    }
     return out;
 }
 
