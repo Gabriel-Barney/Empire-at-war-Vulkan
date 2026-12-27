@@ -714,7 +714,10 @@ void drive_synthetic(GalacticSim& s, ConflictManager& cm, const objects::ObjectS
             s.set_bm_tutorial(pEmpire, true);
             s.count_corruption(pUnder, 1);
             break;
-        case 35: s.set_relation(pEmpire, pNeutral, Relation::Ally); break;
+        case 35:
+            s.set_relation(pEmpire, pNeutral, Relation::Ally);
+            s.set_relation(pNeutral, pEmpire, Relation::Ally);
+            break;
         case 40:
             s.claim_victory(pUnder, 3, 100000);
             s.victory_hold_raise();  // the galactic monitor hold (save v2)

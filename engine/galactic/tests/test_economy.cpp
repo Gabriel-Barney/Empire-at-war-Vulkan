@@ -2064,9 +2064,9 @@ void test_oi_base_info() {
     CHECK(s.can_see_starbase_info(pEmpire, rA) && !s.can_see_starbase_info(pUnder, rA) && s.can_see_groundbase_info(pUnder, rA));
     w.rules.types[tPlanetA].groundbase_stealth = true;
     CHECK(s.can_see_groundbase_info(pEmpire, rA) && !s.can_see_groundbase_info(pUnder, rA));
-    s.set_relation(pEmpire, pUnder, Relation::Ally);
+    s.set_relation(pUnder, pEmpire, Relation::Ally);
     CHECK(s.can_see_starbase_info(pUnder, rA) && s.can_see_groundbase_info(pUnder, rA));
-    s.set_relation(pEmpire, pUnder, Relation::Enemy);
+    s.set_relation(pUnder, pEmpire, Relation::Enemy);
     // The flag without a base owner falls through to step 3.
     w.rules.types[tPlanetB].starbase_stealth = w.rules.types[tPlanetB].groundbase_stealth = true;
     CHECK(s.can_see_starbase_info(pUnder, rB) && s.can_see_groundbase_info(pUnder, rB));
