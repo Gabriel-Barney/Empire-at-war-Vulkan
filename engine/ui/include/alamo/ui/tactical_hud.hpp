@@ -588,8 +588,9 @@ private:
         Vec2f center{}, size{};
         uint32_t layer = 0;
     };
-    void build_panel(const TacticalHudFrame& f, std::span<const HudTypeInfo> types);
-    SlotRect draw_slot_pad(int32_t component, int32_t faction_alt, Rgba8 tint);
+    void build_panel(std::span<const HudTypeInfo> types);
+    SlotRect slot_rect(int32_t component) const;
+    void draw_slot_pad(int32_t component, const SlotRect& at, Rgba8 tint);
     void draw_slot_icon(int32_t component, const SlotRect& at, const std::string& icon, Rgba8 tint);
     void build_abilities(const TacticalHudFrame& f, std::span<const SelectedGroup> groups);
     void build_queue(const TacticalHudFrame& f);
