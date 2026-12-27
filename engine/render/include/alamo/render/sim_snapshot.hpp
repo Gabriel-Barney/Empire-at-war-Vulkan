@@ -355,7 +355,8 @@ struct SnapshotObject {
     // holstered, -1 no holster. Not in digest().
     float holster = -1.0f;
     // #335: a map placement's tilt (radians, sim::MapPlacementPose; apply_battle_placements): turned by
-    // Ry(tilt_y) Rx(tilt_x) about its own axes (nose, left, up), after the facing frame above (roll / pitch included). 0 for everything else. Not in digest().
+    // Ry(tilt_y) Rx(tilt_x) about its own axes (nose, left, up), after the facing frame above (roll / pitch
+    // included). 0 for everything else. Not in digest().
     float tilt_x = 0.0f;
     float tilt_y = 0.0f;
     // R5: active unit-ability types (bit t of ability_bits[t / 64], AbilitySystem::is_active; apply_battle_state) and the

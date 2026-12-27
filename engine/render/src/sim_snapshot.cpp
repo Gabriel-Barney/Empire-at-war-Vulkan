@@ -1314,8 +1314,9 @@ float tick_alpha(uint32_t now_ms, uint32_t last_tick_ms, uint32_t period_ms) {
 namespace {
 // Object frame of a facing: f = forward (normalised; zero -> kIdentityFacing), u = world up made orthogonal to f
 // (facing (anti)parallel to up uses +Y as the reference instead), l = u x f (left); then a pitch of `pitch` radians
-// about l (positive = nose down) and a roll of `roll` radians about the pitched f. #335: then the map placement tilt about the object's own axes (X = f, Y = l, Z = u), Ry(tilt_y) Rx(tilt_x)
-// (retail 0x3ac530's order after the yaw; sim::MapPlacementPose). The model's columns are X = l, Y = -f (Alamo models face
+// about l (positive = nose down) and a roll of `roll` radians about the pitched f. #335: then the map placement tilt about
+// the object's own axes (X = f, Y = l, Z = u), Ry(tilt_y) Rx(tilt_x) (retail 0x3ac530's order after the yaw;
+// sim::MapPlacementPose). The model's columns are X = l, Y = -f (Alamo models face
 // -Y), Z = u.
 assets::Mat3x4 facing_frame(const Vec3& position, const Vec3& facing, float scale, float roll, float pitch, float tilt_x = 0.0f,
                             float tilt_y = 0.0f) {
