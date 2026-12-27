@@ -894,13 +894,16 @@ bool battle_auto_resolve_run(const game::GameData& data, const game::SessionSpec
     if (!s.in_battle()) return false;
     // the b_retreat state - reason 2 and a partial dial while the retreat-allowed countdown runs.
     if (const sim::TacticalBattle* bt = s.battle()) {
-        CHECK(bt->retreat_block(s.local_player()) == 2 && bt->retreat_allowed_progress() < 1.0f && bt->retreat_countdown_progress() < 0.0f);
+        CHECK(bt->retreat_block(s.local_player()) == 2 && bt->retreat_allowed_progress(s.local_player()) < 1.0f && bt->retreat_countdown_progress() < 0.0f);
         CHECK(bt->retreat_block(-5) == 1);
+        s.battles()->battle()->set_retreat_off(s.local_player(), true);  // #2238: no dial once the story disabled the retreat
+        CHECK(bt->retreat_allowed_progress(s.local_player()) == 1.0f);
+        s.battles()->battle()->set_retreat_off(s.local_player(), false);
     }
     // Past the retreat countdown (Space_Retreat_Allowed_Countdown_Seconds 5 = 150 frames): the gate lets it through.
     for (int i = 0; i < 200 && s.in_battle(); ++i, ++t) s.tick();
     if (const sim::TacticalBattle* bt = s.battle())
-        CHECK(bt->retreat_allowed_progress() == 1.0f && (bt->retreat_block(s.local_player()) == 0 || bt->retreat_block(s.local_player()) == 6));
+        CHECK(bt->retreat_allowed_progress(s.local_player()) == 1.0f && (bt->retreat_block(s.local_player()) == 0 || bt->retreat_block(s.local_player()) == 6));
     CHECK(s.in_battle() && s.auto_resolve_battle());
     uint64_t waited = 0;
     while (waited < 10 && s.in_battle()) {

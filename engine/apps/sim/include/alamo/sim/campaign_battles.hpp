@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -209,6 +210,12 @@ public:
         }
     };
     const LastBattleEnd& last_battle_end() const { return last_end_; }
+    // #2187: how the running battle ends when `loser` quits it now (0x5f6b0 [H]); it keeps running. Nothing without a battle.
+    struct QuitBattle {
+        LastBattleEnd end;
+        std::vector<BattleHostState::RemovalRecord> losses;
+    };
+    std::optional<QuitBattle> quit_battle(int32_t loser) const;
     uint32_t battles_fought() const { return fought_; }
     // S10-int: Change_Owner of an object of the running battle (store, trees, combat / abilities, side). Hosts set
     // lua::ObjectBridge::change_owner of their tactical story VMs to this (story_session owner). False when no

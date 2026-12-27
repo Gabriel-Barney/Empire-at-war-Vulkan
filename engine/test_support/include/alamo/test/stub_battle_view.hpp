@@ -316,7 +316,7 @@ public:
     int32_t tsw_state(ObjectId id) const override { return id == tsw && tsw != objects::kNoObjectId ? tsw_state_value : -1; }
     int32_t retreat_block(int32_t p) const override { return get(p).retreat_block; }
     bool retreat_cancellable(int32_t p) const override { return get(p).retreat_cancellable; }
-    float retreat_allowed_progress() const override { return retreat_allowed; }
+    float retreat_allowed_progress(int32_t) const override { return retreat_allowed; }
     float retreat_countdown_progress() const override { return retreat_countdown; }
     // #812 snapshot fill (is_space / contained_by: #811 below)
     sim::ObjectLook object_look(ObjectId id) const override {

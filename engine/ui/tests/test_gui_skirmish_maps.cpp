@@ -573,10 +573,14 @@ void test_skirmish_options() {
     rig.select(0);
     // t06: the AI slot combos
     CHECK(rig.control("IDC_PLAYER_NAME_1")->items == (std::vector<std::u32string>{U"Easy", U"Medium", U"Hard"}) &&
-          rig.control("IDC_PLAYER_NAME_1")->selected == 1);
+          rig.control("IDC_PLAYER_NAME_1")->selected == 0);
     CHECK(rig.control("IDC_PLAYER_NAME_2")->items == (std::vector<std::u32string>{U"Open", U"Easy", U"Medium", U"Hard"}) &&
           rig.control("IDC_PLAYER_NAME_2")->selected == 0);
     auto opts = [&](const GuiDialog* o, const char* id) { return o ? o->get(id) : nullptr; };
+    // #2187: after a skirmish the setup is back in place of the main menu, with the last map.
+    rig.fe.show_main_menu();
+    rig.fe.show_skirmish_setup();
+    CHECK(rig.fe.top() == kStaging && rig.env.gui.open_names().size() == 1 && selected_of(rig.env.gui) == 0);
     // Select Options on Land: the skirmish dialog, the defaults, the Land rows with 0x13 selected.
     rig.click(kStaging, "IDC_SELECT_OPTIONS");
     CHECK(rig.fe.top() == kSkirmishOptions);

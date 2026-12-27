@@ -148,8 +148,8 @@ int32_t TacticalBattle::retreat_refusal(int32_t player) const {
     return retreat_rules().gate(*this, player, retreat_.side).refusal;
 }
 
-float TacticalBattle::retreat_allowed_progress() const {
-    return retreat_rules().allowed_progress();
+float TacticalBattle::retreat_allowed_progress(int32_t player) const {
+    return retreat_off(player) ? 1.0f : retreat_rules().allowed_progress();
 }
 
 float TacticalBattle::retreat_seconds_left() const {

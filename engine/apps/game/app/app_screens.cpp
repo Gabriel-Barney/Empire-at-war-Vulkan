@@ -261,16 +261,8 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 if (session_ui_.transition.continue_game()) audio_.galactic_resume();  // the win / lose music ends with the screen
                 if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && !session_ && live->campaign_poll()) {
                     (void)live->resume_galaxy_after_battle_end();
-                } else if (session_ && session_->spec().kind == SessionKind::Skirmish) {
-                    session_ui_.transition.skirmish_ended = true;
-                    flow_.on(ScreenEvent::MainMenu);
-                    if (opt_.smoke.empty()) session_.reset();  // smoke runs keep it for the CRC check
-                    open_main_menu();
-                } else if (live && !session_) {  // #2044: a dedicated skirmish's summary closed
-                    session_ui_.transition.skirmish_ended = true;
-                    end_session();
-                    flow_.on(ScreenEvent::MainMenu);
-                    open_main_menu();
+                } else if (session_ ? session_->spec().kind == SessionKind::Skirmish : live != nullptr) {
+                    leave_skirmish();
                 }
                 break;
             case K::MessageBoxResult:

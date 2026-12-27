@@ -147,6 +147,17 @@ bool reinforce_available(const sim::BattleReadView* b, const TacticalHudView& v,
     return b && !v.controls_locked && b->reinforce_block(v.local_player, galactic_id) == commands::RejectReason::None;
 }
 
+}  // namespace
+
+void fill_retreat_button(const sim::BattleReadView& b, int32_t me, bool standalone, ui::HudCommandButtons& c) {
+    c.retreat_enabled = !standalone && (b.retreat_block(me) == 0 || b.retreat_cancellable(me));  // the second click cancels
+    const float running = b.retreat_countdown_progress();
+    const float allowed = standalone ? 1.0f : b.retreat_allowed_progress(me);
+    c.retreat_dial = running >= 0.0f ? running : allowed < 1.0f ? allowed : -1.0f;
+}
+
+namespace {
+
 void fill_command_buttons(const sim::BattleReadView* b, const TacticalHudView& v, ui::TacticalHudFrame& hf) {
     hf.world.interface_hidden = v.interface_hidden;
     if (v.consts) hf.world.health_bar_spacing_px = v.consts->health_bar_spacing;  // Health_Bar_Spacing
@@ -157,10 +168,7 @@ void fill_command_buttons(const sim::BattleReadView* b, const TacticalHudView& v
     c.present = true;
     c.controls_locked = v.controls_locked;
     const int32_t me = v.local_player;
-    c.retreat_enabled = b->retreat_block(me) == 0 || b->retreat_cancellable(me);  // the second click cancels
-    const float running = b->retreat_countdown_progress();
-    const float allowed = b->retreat_allowed_progress();
-    c.retreat_dial = running >= 0.0f ? running : allowed < 1.0f ? allowed : -1.0f;
+    fill_retreat_button(*b, me, v.standalone, c);
     for (const sim::BattleReadView::Reserve& r : b->reserves(me)) {
         ++c.reinforce_count;
         if (reinforce_available(b, v, r.galactic_id)) c.reinforce_enabled = true;

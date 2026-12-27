@@ -10,7 +10,8 @@
 //      session with a new dedicated host: the galaxy runs on from the save's tick;
 //   5. #2070: Quit to the main menu and Load of the same save from there: a dedicated host again, not an inline session;
 //   6. #2069 / #2071: a space skirmish on the dedicated sim thread, driven by the probes' published state: select all, a
-//      control group, a move order, the forces fighting and a save; the battle cam (Movie Mode) starts and keeps running;
+//      control group, a move order, the forces fighting and a save; the battle cam (Movie Mode) starts and keeps running.
+//      #2187: its quit shows the results, then the skirmish setup, where the campaign's save loads again;
 //   7. the run ends with the dedicated session still running, so App::shutdown stops it (no end_session first).
 // There is no presentation-on/off check: the dedicated sim thread records no command stream (App::crc_check).
 // PNGs (--png-dir): game_smoke_dedicated_*.png. Saves: --saves-dir (default <png-dir>/saves).
@@ -88,6 +89,22 @@ void quit_to_menu(std::vector<ScriptStep>& s) {
     act.kind = ui::MenuAction::Kind::QuitToMainMenu;
     s.push_back(step_menu("quit to the main menu", act));
     s.push_back(step_wait("main menu", [](AppProbe& a) { return a.screen() == Screen::Menu && !a.dedicated_live(); }, 300));
+}
+
+// #2187: the results first, then the skirmish setup.
+void quit_skirmish(std::vector<ScriptStep>& s) {
+    ui::MenuAction act;
+    act.kind = ui::MenuAction::Kind::QuitToMainMenu;
+    s.push_back(step_menu("quit the skirmish", act));
+    s.push_back(step_wait("the skirmish's results", [](AppProbe& a) {
+        return a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd) != nullptr;
+    }, 300));
+    s.push_back(step_shot("game_smoke_dedicated_skirmish_results.png"));
+    s.push_back(step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"));
+    s.push_back(step_wait("skirmish setup", [](AppProbe& a) {
+        return a.screen() == Screen::Menu && !a.dedicated_live() && a.ui().gui.find("IDD_SKIRMISH_STAGING_DIALOG") != nullptr;
+    }, 300));
+    s.push_back(step_shot("game_smoke_dedicated_skirmish_setup.png"));
 }
 
 // Loads kSaveName and waits for its galaxy to run on the owner.
@@ -301,7 +318,9 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
     // 6. a skirmish, fought.
     quit_to_menu(s);
     add_skirmish(s);
-    // 7. no Quit: the run ends with the dedicated session live (App::shutdown stops its owner).
+    quit_skirmish(s);
+    // 7. no Quit: the run ends with a dedicated session live (App::shutdown stops its owner).
+    load_the_save(s, "from the skirmish setup", saved_tick);
 }
 
 }  // namespace alamo_game_app::script

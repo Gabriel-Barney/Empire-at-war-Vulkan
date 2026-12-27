@@ -194,7 +194,7 @@ public:
     // --- retreat ---
     virtual int32_t retreat_block(int32_t player) const = 0;        // 0: a retreat may start
     virtual bool retreat_cancellable(int32_t player) const = 0;
-    virtual float retreat_allowed_progress() const = 0;
+    virtual float retreat_allowed_progress(int32_t player) const = 0;
     virtual float retreat_countdown_progress() const = 0;           // < 0: no countdown running
 
     // --- #811: the game host's remaining reads (each forwards one const read of the battle or a battle subsystem) ---
@@ -431,7 +431,7 @@ public:
     int32_t tsw_state(ObjectId tsw) const override;
     int32_t retreat_block(int32_t player) const override;
     bool retreat_cancellable(int32_t player) const override;
-    float retreat_allowed_progress() const override;
+    float retreat_allowed_progress(int32_t player) const override;
     float retreat_countdown_progress() const override;
     // #811
     bool is_space() const override;
