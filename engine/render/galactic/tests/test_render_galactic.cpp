@@ -196,6 +196,10 @@ static void test_r2_records() {
         fx.expire(1219, end);
         fx.expire(1220, end);
         CHECK(ended == std::vector<uint64_t>({7, 8}));
+        // #2266 a save loaded on frame 4320: of the badges put up on 1216, 2416 and 3616 only the last still lives.
+        using Fx = render::GalacticParticleLifetimes;
+        CHECK(!Fx::alive(1216, 1119, 4320) && !Fx::alive(2416, 1119, 4320) && Fx::alive(3616, 1119, 4320));
+        CHECK(Fx::alive(3616, 1119, 4734) && !Fx::alive(3616, 1119, 4735));
     }
     const render::GalacticCorruptionSettings cs = render::load_galactic_corruption_settings(gc_doc.root());
     CHECK(cs.planet_particle == "Light_Galactic_Corruption_Particles" && cs.line_particle == "Galactic_Corruption_Line_Particles" &&

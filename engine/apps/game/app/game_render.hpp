@@ -198,11 +198,11 @@ public:
     void start_light_pulse(uint64_t id, render::LightPulse p, double now) { (void)render::start_light_pulse(pulses_, id, p, now); }
     // A one-shot particle of the Particle type `type` (its Galactic_Model_Name) attached to the planet with object id
     // `planet` at the first of `bones` its model has, else ROOT (GalacticSceneBuilder::planet_attach_transform); its
-    // system is released after `lifetime_frames` galactic mode frames (the particle object's removal). False when not shown
-    // (no such planet this frame, no particle model, no particle renderer). `lua`: a Lua Attach_Particle_Effect with no
+    // system is released `lifetime_frames` galactic mode frames after `start_frame` (the particle object's removal; none =
+    // now). False when not shown (its life is over, no such planet this frame, no particle model, no particle renderer). `lua`: a Lua Attach_Particle_Effect with no
     // bone, placed by GalacticSceneBuilder::planet_lua_effect_transform.
     bool spawn_planet_particle(std::string_view type, uint32_t planet, std::span<const std::string> bones, int32_t lifetime_frames,
-                               bool lua = false);
+                               std::optional<int32_t> start_frame = {}, bool lua = false);
 
     std::vector<render::Instance> main, background;
     render::RecordOptions ropt;
