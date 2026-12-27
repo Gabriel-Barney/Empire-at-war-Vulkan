@@ -720,10 +720,8 @@ static void test_builder() {
     CHECK(a0.mesh_visible == std::vector<uint8_t>({1, 1, 0}));
     // R3 detached corpses: added to the snapshot as kSnapCorpse objects, drawn faded with the pose of the same id.
     {
-        objects::TypeIndex drawable = objects::kNone;
-        for (objects::TypeIndex t = 0; t < table.size() && drawable == objects::kNone; ++t)
-            if (!table[t].model.empty()) drawable = t;
-        CHECK(drawable != objects::kNone);
+        const objects::TypeIndex drawable = 0;
+        table.set_model(drawable, "BOX");  // the synthetic types have a space model only
         render::SimSnapshot s;
         s.mode = objects::ModeKind::Land;
         s.objects = {sobj(1, 0), sobj(5, 1)};
