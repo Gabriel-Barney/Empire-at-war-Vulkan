@@ -1,5 +1,6 @@
 #pragma once
 
+#include "alamo/game/world_pick.hpp"
 #include "alamo/ui/hotkeys.hpp"
 #include "alamo/ui/hud_input.hpp"
 #include "alamo/ui/mouse_cursor.hpp"

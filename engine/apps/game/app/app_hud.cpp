@@ -822,8 +822,8 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
             }
         }
     }
-    if (published) hud.hover(*published, hover, reticle, session_ui_.battle.observers);
-    else hud.hover(space_battle, local_player(), hover, reticle, session_ui_.battle.observers);
+    if (published) hud.hover(*published, hover, reticle, session_ui_.battle.observers, hf);
+    else hud.hover(space_battle, local_player(), hover, reticle, session_ui_.battle.observers, hf);
 }
 
 // HUD_GAPS §1.6: sample only on a world click with a selection.

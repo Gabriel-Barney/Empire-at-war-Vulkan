@@ -557,11 +557,12 @@ void test_published_hardpoint_bars_1839() {
     const auto publish = [&](uint64_t tick) { return game::capture_pick_view(mode, &battle, types, {}, 0, {}, tick, 1, 1); };
     game::BattleObservers observers;
     game::TacticalHudState live, dedicated;
+    ui::TacticalHudFrame live_frame, dedicated_frame;  // what the HUD draws
     const auto same = [&](const game::PublishedPickView& pv, objects::ObjectId id, size_t count) {
         const auto s = static_cast<uint32_t>(id);
-        live.hover(&battle, 0, s, -1, observers);
-        dedicated.hover(pv, s, -1, observers);
-        const auto a = live.hardpoints(), b = dedicated.hardpoints();
+        live.hover(&battle, 0, s, -1, observers, live_frame);
+        dedicated.hover(pv, s, -1, observers, dedicated_frame);
+        const auto &a = live_frame.hardpoints, &b = dedicated_frame.hardpoints;
         return a.size() == count &&
                std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const ui::HudHardPoint& x, const ui::HudHardPoint& y) {
                    return x.type == y.type && x.parent == y.parent && x.health == y.health && x.enemy == y.enemy &&
@@ -576,7 +577,7 @@ void test_published_hardpoint_bars_1839() {
         battle.unit(ship[0]).hardpoints[0].health = health;
         battle.unit(ship[1]).hardpoints[2].health = health;
         const float shown = dedicated.hardpoints().empty() ? -1.0f : dedicated.hardpoints().back().health;
-        dedicated.hover(pv, static_cast<uint32_t>(ship[1]), -1, observers);
+        dedicated.hover(pv, static_cast<uint32_t>(ship[1]), -1, observers, dedicated_frame);
         CHECK(dedicated.hardpoints().size() == 2 && dedicated.hardpoints().back().health == shown);  // the old tick is unchanged
         pv = publish(pv.tick + 1);
         CHECK(same(pv, ship[0], 3) && same(pv, ship[1], 2));
@@ -585,8 +586,8 @@ void test_published_hardpoint_bars_1839() {
     battle.unit(ship[1]).hardpoints[2].targetable = false;  // destroyed
     pv = publish(9);
     CHECK(same(pv, ship[1], 1));
-    dedicated.hover(pv, 0, -1, observers);
-    CHECK(dedicated.hardpoints().empty() && dedicated.hover_ship() == 0);
+    dedicated.hover(pv, 0, -1, observers, dedicated_frame);
+    CHECK(dedicated.hardpoints().empty() && dedicated_frame.hardpoints.empty() && dedicated.hover_ship() == 0);
 }
 
 // #1934: Land terrain-height ray picking, infantry team squad expansion, fog/build-pad visibility,
