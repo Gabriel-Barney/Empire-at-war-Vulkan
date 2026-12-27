@@ -437,7 +437,7 @@ static void test_cloaked_ship_is_no_wreck() {
         p.alive = p.active = p.selectable = true;
         p.enemy_to_local = id == kEnemy;
         p.stealthed = true;
-        p.pick_radius = 40.0f;
+        p.sphere.radius = 40.0f;
     }
     render::apply_battle_state(battle, snap);
     render::apply_battle_fog(battle, 0, snap);
