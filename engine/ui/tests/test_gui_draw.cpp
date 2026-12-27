@@ -1310,9 +1310,9 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
         market.resize(W, H);
         pshells.apply(heroes.layout());
         pshells.apply(market.layout());
-        const ui::HeroEntry hero_list[3] = {{6001, "i_button_darth_vader.tga", 0.8f, -1.0f, true, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}},
-                                            {6002, "i_button_boba_fett.tga", 0.35f, -1.0f, false, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}},
-                                            {6003, "i_button_captain_firmus_piett.tga", 0.0f, 0.6f, false, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}}};
+        const ui::HeroEntry hero_list[3] = {{6001, "i_button_darth_vader.tga", 0.8f, -1.0f, true, false, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}},
+                                            {6002, "i_button_boba_fett.tga", 0.35f, -1.0f, false, false, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}},
+                                            {6003, "i_button_captain_firmus_piett.tga", 0.0f, 0.6f, false, false, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}}};
         ui::HeroPanelFrame hf;
         hf.open = true;
         hf.good = false;

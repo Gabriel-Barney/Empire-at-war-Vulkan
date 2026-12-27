@@ -641,7 +641,7 @@ void test_panels() {
         const auto additive = [&] {
             std::vector<std::pair<uint32_t, HudQuad>> out;
             for (uint32_t layer = 0; layer < kHudLayers; ++layer)
-                for (const HudQuad& q : heroes.draw_list().list(layer, HudList::Additive)) out.emplace_back(layer, q);
+                for (const HudQuad& q : heroes.draw_list().items(layer, HudList::Additive)) out.emplace_back(layer, q);
             return out;
         };
         HudQuad ring;
