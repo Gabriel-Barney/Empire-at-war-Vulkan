@@ -454,6 +454,7 @@ static void test_database_synthetic() {
     CHECK(db.load(dp, {}, &diag));
     CHECK(db.constants().max_fleet_move_distance == 120.5f);
     CHECK(db.constants().get("foo") == std::string_view("2"));  // last occurrence
+    CHECK((db.constants().get_all("foo") == std::vector<std::string_view>{"1", "2"}) && db.constants().get_all("bar").empty());
     CHECK(db.constants().get_int("FOO", 0) == 2);
     CHECK(!db.constants().get("bar"));
 

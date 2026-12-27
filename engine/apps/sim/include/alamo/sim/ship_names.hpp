@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,10 +29,10 @@ public:
     // Reads a whole file by name as written (the session's file resolution); nullopt when it is missing.
     using ReadFile = std::function<std::optional<std::vector<uint8_t>>(const std::string& name)>;
 
-    // Builds the lists from the ShipNameTextFiles text: tokens split at space, comma, tab and newline, read as (type,
-    // file) pairs. Types resolve case-insensitively ("None" or an unknown name: no type). Pairs naming an equal file
+    // Builds the lists from the texts of every ShipNameTextFiles element, in document order (parser code 0x36 appends, it
+    // never clears [H]): in each, tokens split at space, comma, tab and newline, read as (type, file) pairs. Types resolve case-insensitively ("None" or an unknown name: no type). Pairs naming an equal file
     // (case-insensitive) share one list; a missing or empty file gives none. Problems are appended to `log`.
-    void load(std::string_view spec, const objects::GameObjectTypes& types, const ReadFile& read,
+    void load(std::span<const std::string_view> specs, const objects::GameObjectTypes& types, const ReadFile& read,
               std::vector<std::string>* log = nullptr);
     // The names of a list file (UTF-16LE): the first code unit skipped (BOM), LF ends a line, CR and NUL dropped,
     // nothing else trimmed, empty lines skipped; UTF-8 out.

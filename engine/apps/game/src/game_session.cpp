@@ -514,10 +514,10 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         if (story_text_lookup_) host.set_story_text_lookup(story_text_lookup_);
         // ref5 t04 (MCX8_BINDINGS_OBJECTS §"Ship names"): GameConstants ShipNameTextFiles, read through the session's files;
         // the attract demo names nothing.
-        if (const auto ship_lists = d.db.constants().get("ShipNameTextFiles"); ship_lists && d.files && !spec_.attract) {
+        if (const auto ship_lists = d.db.constants().get_all("ShipNameTextFiles"); !ship_lists.empty() && d.files && !spec_.attract) {
             auto names = std::make_unique<sim::ShipNames>();
             const FileProvider* fp = d.files.get();
-            names->load(*ship_lists, d.types,
+            names->load(ship_lists, d.types,
                         [fp](const std::string& name) -> std::optional<std::vector<uint8_t>> {
                             std::vector<uint8_t> bytes;
                             if (!fp->read(name, bytes)) return std::nullopt;

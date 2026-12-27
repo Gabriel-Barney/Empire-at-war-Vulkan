@@ -104,6 +104,14 @@ std::optional<std::string_view> GameConstants::get(std::string_view tag) const {
     return fields[it->second].second;
 }
 
+std::vector<std::string_view> GameConstants::get_all(std::string_view tag) const {
+    std::vector<std::string_view> all;
+    const std::string wanted = normalize_name(tag);
+    for (const auto& [name, value] : fields)
+        if (normalize_name(name) == wanted) all.push_back(value);
+    return all;
+}
+
 // retail's converters (MCX1_RE_ANSWERS Q1 / Q2, OBJECT_TYPES §4.5): a stored value always converts (atoi / atof
 // prefix, garbage 0; bool "1" or a first Y / T); only an absent tag gives the fallback (fields holds no empty or TBD values).
 float GameConstants::get_float(std::string_view tag, float fallback) const {
