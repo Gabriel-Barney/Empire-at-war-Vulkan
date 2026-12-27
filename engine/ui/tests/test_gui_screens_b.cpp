@@ -893,7 +893,12 @@ END
         CHECK(popup.gui.list_row_point(*dialog, list, 0, first) && popup.gui.list_row_point(*dialog, list, 3, last));
         CHECK(first.x < last.x && first.y > last.y);
         acts.clear();
-        prompt.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Cancel, dlg::kNeutralizeHero, "", 0)}, acts);
+        const std::vector<GuiEvent> escape{event(GuiEvent::Kind::Cancel, dlg::kNeutralizeHero, "", 0)};
+        FrontEnd front;  // the host shows it every event first (#2272)
+        front.init(popup.gui, {}, {});
+        std::vector<MenuAction> menu;
+        front.update(escape, InputFrame{}, menu);
+        prompt.update(escape, acts);
         const auto cancel = event(GuiEvent::Kind::Clicked, dlg::kNeutralizeHero, "IDC_NEUTRALIZE_HERO_CANCEL_BUTTON", 0);
         prompt.update(std::vector<GuiEvent>{cancel}, acts);
         CHECK(acts.empty() && prompt.neutralize_open());

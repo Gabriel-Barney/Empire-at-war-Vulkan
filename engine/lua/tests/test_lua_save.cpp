@@ -947,7 +947,7 @@ static void test_bridges() {
         a.hash(ha);
         b.hash(hb);
         CHECK(ha.digest() == hb.digest());
-        CHECK(b.relation(1, 0) == PlayerRelation::Ally && b.local_player() == 1 && b.ai_suspended());
+        CHECK(b.relation(0, 1) == PlayerRelation::Ally && b.relation(1, 0) == a.relation(1, 0) && b.local_player() == 1 && b.ai_suspended());
         CHECK(b.credits(0) == 5000.0f);
         {  // #144: the tech overrides read through a type remap (4 <-> 12) are keyed by the current index; a gone 4 refuses
             std::vector<uint32_t> swap(13);

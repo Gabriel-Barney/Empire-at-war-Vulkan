@@ -140,7 +140,7 @@ struct HudUnit {
     bool icon_fogged = false;  // no member of the squadron is seen: the marker of another player's is not drawn (0x311ab0 [H])
     Vec3 icon_anchor{};
     float icon_health = 1.0f;
-    Rgba8 team_color{255, 255, 255, 255};  // snapshot team colour (radar blips)
+    Rgba8 team_color{255, 255, 255, 255};  // the owner's colour (radar blips, unit icons)
     float yaw_deg = 0.0f;  // the facing's angle from world +X, counter-clockwise, degrees (radar icon turn)
     // R5 sensor jamming (ABILITY_VISUALS 3, radar filter 0x35b4d0): Is_Jammed this tick. The radar drops the blip of a unit that is
     // hostile to the local player and jammed; the owner's and allies' radar still shows it.

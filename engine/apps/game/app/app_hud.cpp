@@ -70,31 +70,25 @@ bool App::simplified_colors_now() const {
     return false;
 }
 
-// #468: the galactic palette / routes, and (outside skirmish, retail's MP-colour mode keeps the lobby colours [M]) the
-// battle's team colours. The battle's owners are the galaxy's player ids [M]; without a galaxy the palette stays.
+// #468: the galactic palette / routes, and a campaign battle's owner colours (radar blips, unit icons, silhouettes; a
+// skirmish keeps the lobby's MP_Color_* palette). The battle's owners are the galaxy's player ids [M].
 void App::sync_simplified_colors() {
-    if (!session_) {  // #2045: dedicated campaign play; the owner rebuilds the galactic palette (battle colours stay)
-        auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-        const render::SimplifiedColors sc = simplified_colors();
-        if (live && live->campaign_poll() && gview_.attached() && sc.on != gview_.simplified_on())
-            (void)game::set_dedicated_campaign_simplified_colors(*live, sc);
-        return;
-    }
     const render::SimplifiedColors sc = simplified_colors();
-    const galactic::GalacticSim* g = session_->galaxy();
-    if (g && gview_.attached() && gview_.set_simplified_colors(*g, sc)) capture_galactic_view();
-    if (!bview_.active()) {
-        session_ui_.battle.battle_simplified.reset();
-        return;
+    if (!session_) {  // #2045: dedicated campaign play; the owner rebuilds the galactic palette
+        auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        if (live && live->campaign_poll()) (void)game::set_dedicated_campaign_simplified_colors(*live, sc);
+    } else {
+        const galactic::GalacticSim* g = session_->galaxy();
+        if (g && gview_.attached() && gview_.set_simplified_colors(*g, sc)) capture_galactic_view();
     }
-    const bool campaign = g && session_->spec().kind != SessionKind::Skirmish;
-    const bool on = sc.on && campaign;
-    if (session_ui_.battle.battle_simplified == on) return;  // rebuilt only when the flag changes (or on battle start)
-    session_ui_.battle.battle_simplified = on;
-    // #1537: campaign tactical battles take Factions.xml <Color> (or #468 Player_Color / Enemy_Color when simplified);
-    // skirmish keeps the lobby's MP_Color_* palette.
-    bview_.set_owner_display_colors(campaign ? render::battle_owner_display_colors(*g, faction_colors_, local_player(), sc)
-                                             : std::vector<std::optional<materials::float4>>{});
+    auto& applied = session_ui_.battle.battle_simplified;
+    if (!bview_.active()) applied.reset();
+    if (!bview_.active() || bview_.start_info().standalone || applied == sc.on) return;  // rebuilt only when the flag changes
+    applied = sc.on;
+    const auto& info = bview_.start_info();
+    bview_.set_owner_display_colors(info.skirmish_rules ? render::skirmish_rules_owner_colors(data_.rules, info.owner_factions)
+                                                        : render::battle_owner_display_colors(data_.rules, info.owner_factions, faction_colors_,
+                                                                                              info.local_player, sc));  // #1537, #2189
 }
 
 bool App::local_benefits_from_corruption(const galactic::GalacticSim& g) const {
@@ -398,6 +392,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
 }
 
 void App::build_tactical_hud() {
+    const auto owner_color = [this](const render::SnapshotObject& o) { return bview_.table().owner_color(o.owner, o.type); };
     const auto hf0 = Clock::now();
     const uint32_t w = targets_.width, h = targets_.height;
     auto& hud = session_ui_.battle.hud;
@@ -441,7 +436,7 @@ void App::build_tactical_hud() {
         }
         auto& units = hud.units;
         const auto& sel = session_ui_.orders.selection();
-        ui::hud_units_from_frame(bview_.frame(), sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
+        ui::hud_units_from_frame(bview_.frame(), owner_color, sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
         {
             const std::vector<render::SnapshotObject>& fo = bview_.frame().objects;
             size_t k = 0;
@@ -557,7 +552,7 @@ void App::build_tactical_hud() {
     auto& units = hud.units;
     const auto& sel = session_ui_.orders.selection();
     // ui asks 3 / 4: the bracket radius from the model's bounding sphere x scale; one unit icon per squadron / unit.
-    ui::hud_units_from_frame(bview_.frame(), sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
+    ui::hud_units_from_frame(bview_.frame(), owner_color, sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
     {  // #1121 (0x2e7fd0 [H]): each record's anchor from the drawn model's box (both lists ascending id)
         const std::vector<render::SnapshotObject>& fo = bview_.frame().objects;
         size_t k = 0;

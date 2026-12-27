@@ -18,7 +18,7 @@
 //
 // [inferred] behaviour (not specified by RE; settle with Q2 probes):
 //   * relations (sim-less worlds): Self on the diagonal; Neutral when either faction Is_Neutral; else Enemy (the
-//     same defaults as GalacticSim::default_relation); Make_Ally / Make_Enemy set both directions;
+//     same defaults as GalacticSim::default_relation); Make_Ally / Make_Enemy write the caller's own entry only (0x288800 [H]);
 //   * Is_Ally is true for the player itself; Get_Enemy = the lowest-id player with relation Enemy (nil if none);
 //   * Find_Player("local") = the local player (set_local_player; default the first human, else 0); faction
 //     names match case-insensitively, the lowest player id wins, unknown names give nil;
@@ -185,7 +185,7 @@ public:
 
     // ---- diplomacy ----
     PlayerRelation relation(int32_t a, int32_t b) const;
-    void set_relation(int32_t a, int32_t b, PlayerRelation r);  // both directions; ignored for a == b
+    void set_relation(int32_t a, int32_t b, PlayerRelation r);  // a's entry for b; ignored for a == b
     int32_t enemy_of(int32_t p) const;  // lowest-id Enemy, -1 if none
 
     // ---- AI ----

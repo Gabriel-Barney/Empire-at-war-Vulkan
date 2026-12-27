@@ -29,8 +29,6 @@ inline constexpr const char* kLoadScreenReadySfx = "GUI_Text_Hint_SFX";
 
 enum class LoadScreenKind : uint8_t { LandBattle, SpaceBattle, Skirmish, LandMission, SpaceMission };
 const char* load_screen_dialog(LoadScreenKind k);
-// True for any of the five load dialogs (case-insensitive). They have no cancel: Esc on one is ignored (#1104).
-bool is_load_screen_dialog(std::string_view dialog);
 // legacy docs/re/UI.md §5.1 "Which dialog": a battle that names its own map opens the Mission pair: a SET_TACTICAL_MAP
 // override (0x8d930), a LINK_TACTICAL story battle (0x28f590 calls 0x8dc40 with its map) and a save taken in the battle.
 bool mission_load_screen(bool story_map, bool linked, bool from_save, std::string_view map);

@@ -220,7 +220,7 @@ void quit_skirmish(std::vector<ScriptStep>& s) {
         return a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd) != nullptr;
     }, 300));
     s.push_back(step_shot("game_smoke_dedicated_skirmish_results.png"));
-    s.push_back(step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"));
+    s.push_back(step_key("close the results", ui::vk::kEscape));  // Esc is Continue (#2272)
     s.push_back(step_wait("skirmish setup", [](AppProbe& a) {
         return a.screen() == Screen::Menu && !a.dedicated_live() && a.ui().gui.find("IDD_SKIRMISH_STAGING_DIALOG") != nullptr;
     }, 300));

@@ -153,14 +153,13 @@ PlayerRelation LuaPlayerWorld::relation(int32_t a, int32_t b) const {
 
 void LuaPlayerWorld::set_relation(int32_t a, int32_t b, PlayerRelation r) {
     if (!valid(a) || !valid(b) || a == b || r == PlayerRelation::Self) return;
-    if (sim_) {  // OI lua: GalacticSim::set_relation sets both directions (hashed / saved by the sim)
+    if (sim_) {  // OI lua: hashed / saved by the sim
         sim_->set_relation(a, b, static_cast<galactic::Relation>(static_cast<uint8_t>(r)));
         return;
     }
     const size_t n = state_.size();
     if (relation_.size() != n * n) reset_relations();
     relation_[static_cast<size_t>(a) * n + static_cast<size_t>(b)] = static_cast<uint8_t>(r);
-    relation_[static_cast<size_t>(b) * n + static_cast<size_t>(a)] = static_cast<uint8_t>(r);
 }
 
 int32_t LuaPlayerWorld::enemy_of(int32_t p) const {

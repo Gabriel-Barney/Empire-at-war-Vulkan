@@ -787,6 +787,7 @@ void App::step_dedicated_live_session() {
         session_ui_.orders.set_selection({});
         session_ui_.admission.selection.reset();
     }
+    sync_simplified_colors();  // #468
     drain_live_story(*live);
     drain_and_reconcile_admission();
     if (screen() == Screen::Galactic) {

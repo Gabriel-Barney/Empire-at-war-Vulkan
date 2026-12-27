@@ -563,6 +563,7 @@ inline InputFrame key_frame(std::initializer_list<uint16_t> down, std::initializ
 
 // Tests defined in the part files.
 void test_screens();
+void test_escape_of_session_dialogs();
 void test_advanced_video();
 void test_resolution_confirm();
 void test_video_port_text();

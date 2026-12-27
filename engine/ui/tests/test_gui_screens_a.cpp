@@ -197,6 +197,53 @@ void test_screens() {
 }
 
 // ---- advanced video options in the options flow -------------------------------------------------------------------
+// #2272: Esc on a dialog that ends a battle or a session, through the handlers in the host's order. The front end must leave
+// the dialogs of the others alone.
+void test_escape_of_session_dialogs() {
+    Env env;
+    env.script.merge(R"(
+IDD_RETRY_DIALOG DIALOGEX 0, 0, 200, 80
+STYLE DS_SETFONT | WS_POPUP
+FONT 8, "MS Sans Serif", 0, 0, 0x0
+BEGIN
+    DEFPUSHBUTTON   "Retry",IDC_RETRY_BUTTON,10,50,60,20
+    PUSHBUTTON      "Quit",IDC_QUIT_BUTTON,120,50,60,20
+END
+)");
+    FrontEnd fe;
+    fe.init(env.gui, {}, {});
+    GameScreens gs;
+    gs.init(env.gui);
+    std::vector<MenuAction> menu;
+    std::vector<ScreenAction> acts;
+    std::vector<commands::EventData> cmds;
+    const auto escape = [&] {
+        menu.clear();
+        acts.clear();
+        env.frame({5, 5}, false);
+        const std::vector<GuiEvent> events = env.frame({5, 5}, false, {vk::kEscape});
+        fe.update(events, InputFrame{}, menu);
+        gs.update(events, acts, cmds);
+        return menu.empty() && cmds.empty();
+    };
+    using K = ScreenAction::Kind;
+    CHECK(gs.show_battle_end({}) && escape());  // 0x88af0: the results' Esc is Continue
+    CHECK(acts.size() == 1 && acts[0].kind == K::BattleEndContinue && !env.gui.top());
+    CHECK(gs.show_campaign_score({}) && escape());  // 0x93fc0: the score's Esc is its Quit button
+    CHECK(acts.size() == 1 && acts[0].kind == K::CampaignScoreClosed && !env.gui.top());
+    CHECK(gs.show_retry() && escape());  // 0xdcc40: the retry question waits for a button
+    CHECK(acts.empty() && env.gui.find(dlg::kRetry));
+    gs.update(env.click(dlg::kRetry, "IDC_QUIT_BUTTON"), acts, cmds);
+    CHECK(acts.size() == 1 && acts[0].tag == "retry" && acts[0].button == 1 && !env.gui.top());
+    CHECK(gs.show_retreat_confirm() && escape());
+    CHECK(acts.size() == 1 && acts[0].kind == K::RetreatCancelled && !env.gui.top());
+    MessageBoxSpec box;  // the front end asks its tutorial question in the same dialog
+    box.tag = "tutorial_quit";
+    box.buttons = {U"Yes", U"No"};
+    CHECK(gs.show_message(box) && escape());
+    CHECK(acts.size() == 1 && acts[0].tag == "tutorial_quit" && acts[0].button == -1 && !env.gui.top());
+}
+
 void test_advanced_video() {
     Env env;
     CHECK(env.script.extend(kPortDialogExtensionsRc));
