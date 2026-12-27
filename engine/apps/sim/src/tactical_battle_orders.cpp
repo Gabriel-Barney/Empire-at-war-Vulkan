@@ -319,22 +319,26 @@ void TacticalBattle::fleet_tick(const TacticalMode& mode) {
 
 std::vector<TacticalBattle::QueuedOrder> TacticalBattle::queued_orders(objects::ObjectId unit) const {
     std::vector<QueuedOrder> out;
-    // #489: the waypoints below the running block of the unit's land formation stack (player waypoints, run order)
-    if (!space_ && !land_formations_.all().empty())
-        if (const LandFormationRecord* r = land_formation(attack_mover(unit))) {
-            const size_t run = r->running_end();
-            for (size_t i = run > 0 ? run - 1 : 0; i-- > 0;) {
-                const mv::FighterBlock& b = r->blocks[i];
-                if (b.kind != mv::kFighterBlockPosition || (b.flags & mv::kMoveFlagPlayerOrder) == 0) continue;
-                QueuedOrder q;
-                q.x = b.point.x;
-                q.y = b.point.y;
-                q.facing = b.facing;
-                q.attack_move = (b.flags & mv::kMoveFlagAttackMove) != 0;
-                q.flags = static_cast<uint8_t>(b.flags & ~(mv::kMoveFlagAttackMove | LandFormationRecord::kStackFlags));
-                out.push_back(q);
-            }
-        }
+    // #489, #2274: the waypoints below the running block of the unit's formation stack (player waypoints, run order)
+    std::span<const mv::FighterBlock> blocks;
+    if (!space_) {
+        if (!land_formations_.all().empty())
+            if (const LandFormationRecord* r = land_formation(attack_mover(unit))) blocks = r->blocks;
+    } else if (const Unit* u = movement_ ? unit_by_id(unit) : nullptr) {
+        if (const mv::FighterFormation* f = movement_->fighter_formation(fighter_key(*u))) blocks = f->blocks;
+    }
+    const size_t run = LandFormationRecord::running_end(blocks);
+    for (size_t i = run > 0 ? run - 1 : 0; i-- > 0;) {
+        const mv::FighterBlock& b = blocks[i];
+        if (b.kind != mv::kFighterBlockPosition || (b.flags & mv::kMoveFlagPlayerOrder) == 0) continue;
+        QueuedOrder q;
+        q.x = b.point.x;
+        q.y = b.point.y;
+        q.facing = b.facing;
+        q.attack_move = (b.flags & mv::kMoveFlagAttackMove) != 0;
+        q.flags = static_cast<uint8_t>(b.flags & ~(mv::kMoveFlagAttackMove | LandFormationRecord::kStackFlags));
+        out.push_back(q);
+    }
     if (const OrderQueue* q = fleet_state_.find_queue(unit)) out.insert(out.end(), q->orders.begin(), q->orders.end());
     return out;
 }
