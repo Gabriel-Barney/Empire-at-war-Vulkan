@@ -2047,7 +2047,7 @@ PadRun run_pads(const Data& d, int32_t workers, bool skirmish = false) {
                 out.run_dial.push_back(b->bombing_run_cooldown_fraction(p));
                 out.run_available = out.run_available || b->bombing_run_available(p);
                 out.bombard_shown.push_back(b->bombardment_shown(p));
-                CHECK(!b->bombardment_available(p) && b->bombardment_recharge(p) == 0.0f);  // the skirmish gate is closed
+                if (skirmish) CHECK(!b->bombardment_available(p) && b->bombardment_recharge(p) == 0.0f);  // the gate is closed
             }
             objects::SpawnParams sp;
             sp.type = static_cast<objects::TypeIndex>(type_of(d, "L1_Build_Pad"));
@@ -2193,8 +2193,8 @@ void test_pads(const Data& d) {
     CHECK(!k.run_available);
     for (const int32_t t : a.run_type) CHECK(t < 0);
     // #2247: the same players' faction has a Bombardment_Required_Orbital_Ships type, so their bombardment switch shows; the
-    // Empire (no such ship) and Neutral have none, and the campaign battle has no such ship in orbit.
-    for (size_t p = 0; p < k.run_type.size(); ++p) CHECK(k.bombard_shown[p] == (k.run_type[p] >= 0) && !a.bombard_shown[p]);
+    // Empire (no such ship) and Neutral have none. The campaign battle keeps the attacker-only rule (S10_Frigate in orbit).
+    for (size_t p = 0; p < k.run_type.size(); ++p) CHECK(k.bombard_shown[p] == (k.run_type[p] >= 0) && a.bombard_shown[p] == (p == 1));
 }
 // --- end Int-final ---
 
