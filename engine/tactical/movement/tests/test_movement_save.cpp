@@ -2104,7 +2104,9 @@ void test_rejections() {
     CHECK(rejects(u.sys, bad));
     put_u32(bad, 0, 42);  // 42: before #2217's Unit::tries (43)
     CHECK(rejects(u.sys, bad));
-    put_u32(bad, 0, 44);
+    put_u32(bad, 0, 43);  // 43: before #2217's steering state (44)
+    CHECK(rejects(u.sys, bad));
+    put_u32(bad, 0, 45);
     CHECK(rejects(u.sys, bad));
     bad = good;
     bad[4] = static_cast<uint8_t>(bad[4] ^ 3);  // mode

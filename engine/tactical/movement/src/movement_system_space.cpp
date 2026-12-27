@@ -236,7 +236,27 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         park_space(u, frame);
     };
     profile::Steps steps;
-    if (cfg_.space_steering) {
+    // The two modes can follow each other: with the number of ships, or in a battle save loaded under other settings. A
+    // steered ship has a waypoint to go for (m.next), a planned one has none.
+    uint32_t ships_here = 0;
+    for (const Unit& u : units_) ships_here += !is_fighter(u) && !u.d.no_locomotor;
+    const uint32_t from = cfg_.space_steering_ships;
+    steering_ = cfg_.space_steering && ships_here >= (steering_ ? from - from / 4 : from);
+    const bool steering = steering_;
+    for (Unit& u : units_) {
+        if (!u.following || is_fighter(u) || steering == (u.m.next != 0)) continue;
+        u.need_path = true;
+        u.start_frame = std::min(u.start_frame, frame);
+        if (steering) continue;  // planned on this tick
+        // A steered route has no times: straight on until its path is planned.
+        constexpr float kCoast = 100.0f;
+        const V2 ahead = u.m.pos + dir_from_deg(u.m.yaw) * (u.m.speed * kCoast);
+        u.wps = {{u.m.pos, u.m.yaw, u.m.speed, 0.0f}, {ahead, u.m.yaw, u.m.speed, kCoast}};
+        u.path_start = frame;
+        u.path_lag = 0.0f;
+        u.m.next = 0;
+    }
+    if (steering) {
         // [port] Space steering mode (--space-steering): 2D static/threat navgrid + parallel turn-clamped ORCA/RVO.
         std::vector<uint32_t> req;
         for (uint32_t i = 0; i < units_.size(); ++i)
@@ -696,6 +716,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                 continue;
             }
             u.wps = std::move(out[r].wps);
+            u.m.next = 0;
             u.fs.idx = 0;  // fighters: path +0x60
             u.path_start = frame;
             u.path_lag = 0.0f;  // S10-int

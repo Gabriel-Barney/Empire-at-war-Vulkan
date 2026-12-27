@@ -276,6 +276,7 @@ void MovementSystem::register_crc(CrcRegistry& registry, const std::string& name
     registry.add(name + ".grid", [this](StateHasher& h) { grid_.hash(h); });
     registry.add(name + ".space", [this](StateHasher& h) {
         space_.hash(h);
+        if (steering_) h.u8(0x53);  // [port] #2217
         if (fgrids_.built) fgrids_.hash(h);  // FIGHTER_FLYING §5: cell membership (only once the grids exist)
     });
 }
