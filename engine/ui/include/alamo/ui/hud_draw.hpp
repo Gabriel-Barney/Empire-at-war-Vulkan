@@ -246,6 +246,9 @@ float add_text(HudDrawList& dl, uint32_t layer, HudList list, FontCache& fonts, 
 // `max_width_px` pixels (FontCache advances); '\n' forces a break, a word wider than the limit is split between
 // code points, runs of spaces at a break are dropped. max_width_px <= 0: one line per '\n' only.
 std::vector<std::u32string> wrap_text(FontCache& fonts, int32_t font, std::u32string_view text, float max_width_px);
+// A dialog's static text (0x1ee440 -> 0x26e460 [H]): retail's line splitter gives no line for an empty one, so a blank line
+// in the text (TR's Fleet Builder description) takes no room.
+std::u32string without_empty_lines(std::u32string_view text);
 // The encyclopedia card's wrap (0x2df0c0 [H]): it counts characters, not pixels. Every line stays shorter than `limit`
 // characters and breaks at its last space, or before the character that reaches the limit when it has none.
 std::u32string wrap_columns(std::u32string_view text, size_t limit);

@@ -3,9 +3,12 @@
 // inline and dedicated play read the same values. Presentation only: never hashed, never read by the sim.
 #pragma once
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -57,11 +60,13 @@ struct BattleSceneFacts {
     sim::BattleStats stats;
     BattleOrderStats orders;
     std::vector<objects::ObjectId> selection;  // the local player's
+    std::shared_ptr<const std::map<objects::ObjectId, std::string>> ship_names;  // sim::ShipNames::names; ticks share a copy
 
     const Unit* unit(objects::ObjectId id) const;  // null: not in `units`
     std::span<const Hardpoint> hardpoints_of(objects::ObjectId id) const;
     const Hardpoint* hardpoint(objects::ObjectId id, uint32_t index) const;  // null: no such hardpoint
     bool hostile(int32_t a, int32_t b) const;
+    std::string_view ship_name(objects::ObjectId id) const;  // #2254: the object's own name, quoted ("" none)
     size_t retained_bytes() const;
 };
 
