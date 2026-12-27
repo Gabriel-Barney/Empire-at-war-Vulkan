@@ -968,6 +968,13 @@ void LiveSessionHost::publish_if_paused() {
     });
 }
 
+void LiveSessionHost::refresh_hud() {
+    if (!owner_ || !cfg_.refresh_hud_fn) return;
+    (void)owner_->enqueue_session_op([refresh = cfg_.refresh_hud_fn](GameSession& session) {
+        if (session.in_battle()) refresh(session);
+    });
+}
+
 void LiveSessionHost::begin_run(int64_t t0_ns) {
     if (owner_) owner_->begin_run(t0_ns);
 }

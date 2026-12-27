@@ -297,6 +297,162 @@ BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::Job
     return out;
 }
 
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+bool BattleCapture::capture_hud(const GameSession& session, const render::SimSnapshot& snap, const BattleCaptureInput& input,
+                                BattleCaptureOutput& out) {
+    const auto hud_t0 = std::chrono::steady_clock::now();
+    const sim::SimHost& host = session.host();
+    const auto view = sim::live_battle_view(session.battle());
+    const sim::TacticalMode* tm = host.modes().top_tactical();
+    const objects::ObjectStore* store = tm ? &tm->primary() : nullptr;
+
+    std::vector<uint32_t> sel_ids;
+    std::vector<HudObject> hud_objs;
+    std::vector<ui::HudUnit> snap_drawn;
+    std::array<std::span<const objects::ObjectId>, 10> cgroups{};
+    std::vector<std::pair<int8_t, std::span<const objects::ObjectId>>> active_groups;
+    std::vector<ui::HudObjective> objectives;
+    TacticalHudView owned_view;
+    const TacticalHudView* hv = input.hud_view;
+    if (!hv) {
+        if (input.hud_focus) sel_ids = input.hud_focus->selection;
+        if (local_player_ >= 0 && static_cast<uint32_t>(local_player_) < host.players()) {
+            if (!input.hud_focus)
+                for (const objects::ObjectId oid : host.selection(static_cast<uint8_t>(local_player_)))
+                    sel_ids.push_back(static_cast<uint32_t>(oid));
+            std::sort(sel_ids.begin(), sel_ids.end());
+            for (uint8_t key = 0; key < 10; ++key)
+                cgroups[key] = host.control_group(static_cast<uint8_t>(local_player_), key);
+            for (const uint8_t key : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0})
+                if (!cgroups[key].empty()) active_groups.emplace_back(static_cast<int8_t>(key), cgroups[key]);
+        }
+        hud_objs.reserve(snap.objects.size());
+        for (const render::SnapshotObject& o : snap.objects)
+            hud_objs.push_back({static_cast<uint32_t>(o.id), o.type, o.owner, o.position});
+        owned_view.local_player = local_player_;
+        owned_view.space = space_;
+        owned_view.standalone = standalone_;
+        owned_view.view_active = true;
+        owned_view.objects = hud_objs;
+        owned_view.selection = sel_ids;
+        owned_view.fleet_groups_option = fleet_groups_option_;
+        owned_view.show_path_lines = input.show_path_lines;
+        owned_view.ground = !space_ ? &view->map() : nullptr;
+        owned_view.types = types_;
+        owned_view.hud_types = hud_types_;
+        owned_view.consts = hud_consts_;
+        owned_view.faction_icon = faction_icon_;
+        if (!active_groups.empty()) {
+            owned_view.control_group = [&active_groups](uint32_t id) -> int8_t {
+                for (const auto& [key, ids] : active_groups)
+                    if (std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id))) return key;
+                return -1;
+            };
+        }
+        if (space_ && types_) {
+            const SpaceWeaponPick sw = capture_space_weapon(*view, *types_, snap.objects, local_player_, false);
+            owned_view.space_weapon_icon = sw.icon;
+            owned_view.space_weapon_ready = sw.ready;
+        }
+#ifdef ALAMO_SIM_HAVE_STORY
+        if (const sim::StorySession* story = host.story()) {
+            if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation())
+                owned_view.controls_locked = log->state().controls_locked;
+        }
+#endif
+        // #2045: the campaign-only fields the App fills from the live galaxy in inline play: the ground cargo kept in
+        // orbit (#1603) and a selected unit's galactic name (#157, the galaxy's name: the App's pending renames are
+        // not on this thread).
+        const galactic::GalacticSim* galaxy = session.galaxy();
+        if (galaxy && space_ && !standalone_ && session.battle() && session.battles()) {
+            const auto& conflicts = session.battles()->conflicts();
+            for (const auto unit : conflicts.orbit_cargo(conflicts.active_request().info.planet, local_player_))
+                owned_view.orbit_cargo_types.push_back(galaxy->store().type(unit));
+        }
+        if (galaxy) {
+            owned_view.unit_name = [view, galaxy](uint32_t id) -> std::u32string {
+                const auto gid = view->galactic_unit(static_cast<objects::ObjectId>(id));
+                if (gid == objects::kNoObjectId) return {};
+                const objects::ObjectHandle h = galaxy->store().find(gid);
+                return galaxy->store().alive(h) ? ui::utf8_to_utf32(galaxy->object_name(h)) : std::u32string();
+            };
+        }
+        hv = &owned_view;
+    }
+
+    std::span<const ui::HudUnit> drawn = input.hud_drawn;
+    if (drawn.empty()) {
+        snap_drawn.reserve(snap.objects.size());
+        for (const render::SnapshotObject& o : snap.objects) {
+            if ((o.flags & (render::kSnapDying | render::kSnapDeathClone)) != 0 || o.fade <= 0.0f) continue;
+            ui::HudUnit u;
+            u.id = static_cast<uint32_t>(o.id);
+            u.type = o.type;
+            u.owner = o.owner;
+            u.position = {o.position.x, o.position.y, o.position.z};
+            u.health = o.health_fraction;
+            u.selected = std::binary_search(hv->selection.begin(), hv->selection.end(), u.id);
+            u.hovered = input.hud_focus && u.id == input.hud_focus->hovered;
+            u.shield_on = view->base_shield_on(o.id);
+            u.jammed = snap.jamming.is_jammed(o.id);
+            u.stealthed = snap.jamming.is_stealthed(o.id);
+            u.script_hidden = o.script_hidden;
+            u.fog_hidden = (o.flags & render::kSnapFogHidden) != 0;
+            u.contained = (o.flags & render::kSnapContained) != 0;
+            u.background = (o.flags & render::kSnapBackground) != 0;
+            snap_drawn.push_back(u);
+        }
+        drawn = snap_drawn;
+    }
+
+    TacticalHudExtra extra;
+    if (input.hud_focus) extra.hovered = input.hud_focus->hovered;
+    extra.galaxy = session.galaxy();
+    extra.paused = session.pause_requested();
+    extra.fast_forward = session.fast_forward_active();
+    extra.end_hold_active = view->end_hold_active();
+    extra.end_hold_frames_left = view->end_hold_frames_left();
+#ifdef ALAMO_SIM_HAVE_STORY
+    if (const sim::StorySession* story = host.story()) {
+        const auto& marked = story->tutorial().marked_players;
+        extra.tutorial_player = std::find(marked.begin(), marked.end(), local_player_) != marked.end();
+        if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation()) {
+            const lua::PresentationState& ps = log->state();
+            extra.presentation_cinematic = ps.cinematic_mode || ps.camera == lua::CameraMode::Cinematic;
+        }
+#ifdef ALAMO_UI_HAVE_LUA
+        if (const lua::StoryModel* m = story->tactical_model()) objectives = ui::hud_objectives(*m);
+#endif
+    }
+#endif
+    extra.objectives = objectives;
+    if (space_ && types_) {  // #2069
+        extra.weapons.space = capture_space_weapon(*view, *types_, snap.objects, local_player_, false);
+        extra.weapons.space_no_station = capture_space_weapon(*view, *types_, snap.objects, local_player_, true);
+    }
+    capture_tsw(*view, snap.objects, local_player_, extra.weapons);
+    capture_autofire(*view, snap.objects, local_player_, autofire_seen_);
+    extra.autofire = autofire_seen_;
+
+    const bool changed = hud_scratch_.capture(snap.tick, *view, store, *hv, drawn,
+                                              input.capture_full_hud ? &extra : nullptr);
+    const bool fresh = changed || !last_hud_;
+    if (fresh) last_hud_ = hud_scratch_.clone_immutable();
+    out.hud_copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - hud_t0).count();
+    out.hud_alloc_bytes = hud_scratch_.allocated_bytes();
+    out.hud_retained_bytes = last_hud_ ? last_hud_->retained_bytes() : 0;
+    out.hud_digest = last_hud_ ? last_hud_->digest() : 0;
+    return fresh;
+}
+
+std::shared_ptr<const TacticalHudCopy> BattleCapture::refresh_hud(const GameSession& session, const BattleCaptureInput& input) {
+    if (!prev_snapshot_ || !session.in_battle()) return nullptr;
+    BattleCaptureOutput out;
+    capture_hud(session, *prev_snapshot_, input, out);
+    return last_hud_;
+}
+#endif
+
 BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, jobs::JobSystem& sim_js,
                                                     const BattleCaptureInput& input) {
     BattleCaptureOutput out;
@@ -446,144 +602,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     std::shared_ptr<const void> hud_payload;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     if (view && (input.hud_view || input.capture_full_hud)) {
-        const auto hud_t0 = std::chrono::steady_clock::now();
-        const sim::TacticalMode* tm = host.modes().top_tactical();
-        const objects::ObjectStore* store = tm ? &tm->primary() : nullptr;
-
-        std::vector<uint32_t> sel_ids;
-        std::vector<HudObject> hud_objs;
-        std::vector<ui::HudUnit> snap_drawn;
-        std::array<std::span<const objects::ObjectId>, 10> cgroups{};
-        std::vector<std::pair<int8_t, std::span<const objects::ObjectId>>> active_groups;
-        std::vector<ui::HudObjective> objectives;
-        TacticalHudView owned_view;
-        const TacticalHudView* hv = input.hud_view;
-        if (!hv) {
-            if (local_player_ >= 0 && static_cast<uint32_t>(local_player_) < host.players()) {
-                for (const objects::ObjectId oid : host.selection(static_cast<uint8_t>(local_player_)))
-                    sel_ids.push_back(static_cast<uint32_t>(oid));
-                std::sort(sel_ids.begin(), sel_ids.end());
-                for (uint8_t key = 0; key < 10; ++key)
-                    cgroups[key] = host.control_group(static_cast<uint8_t>(local_player_), key);
-                for (const uint8_t key : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0})
-                    if (!cgroups[key].empty()) active_groups.emplace_back(static_cast<int8_t>(key), cgroups[key]);
-            }
-            hud_objs.reserve(snap->objects.size());
-            for (const render::SnapshotObject& o : snap->objects)
-                hud_objs.push_back({static_cast<uint32_t>(o.id), o.type, o.owner, o.position});
-            owned_view.local_player = local_player_;
-            owned_view.space = space_;
-            owned_view.standalone = standalone_;
-            owned_view.view_active = true;
-            owned_view.objects = hud_objs;
-            owned_view.selection = sel_ids;
-            owned_view.fleet_groups_option = fleet_groups_option_;
-            owned_view.show_path_lines = input.show_path_lines;
-            owned_view.ground = !space_ ? &view->map() : nullptr;
-            owned_view.types = types_;
-            owned_view.hud_types = hud_types_;
-            owned_view.consts = hud_consts_;
-            owned_view.faction_icon = faction_icon_;
-            if (!active_groups.empty()) {
-                owned_view.control_group = [&active_groups](uint32_t id) -> int8_t {
-                    for (const auto& [key, ids] : active_groups)
-                        if (std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id))) return key;
-                    return -1;
-                };
-            }
-            if (space_ && types_) {
-                const SpaceWeaponPick sw = capture_space_weapon(*view, *types_, snap->objects, local_player_, false);
-                owned_view.space_weapon_icon = sw.icon;
-                owned_view.space_weapon_ready = sw.ready;
-            }
-#ifdef ALAMO_SIM_HAVE_STORY
-            if (const sim::StorySession* story = host.story()) {
-                if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation())
-                    owned_view.controls_locked = log->state().controls_locked;
-            }
-#endif
-            // #2045: the campaign-only fields the App fills from the live galaxy in inline play: the ground cargo kept in
-            // orbit (#1603) and a selected unit's galactic name (#157, the galaxy's name: the App's pending renames are
-            // not on this thread).
-            const galactic::GalacticSim* galaxy = session.galaxy();
-            if (galaxy && space_ && !standalone_ && session.battle() && session.battles()) {
-                const auto& conflicts = session.battles()->conflicts();
-                for (const auto unit : conflicts.orbit_cargo(conflicts.active_request().info.planet, local_player_))
-                    owned_view.orbit_cargo_types.push_back(galaxy->store().type(unit));
-            }
-            if (galaxy) {
-                owned_view.unit_name = [view, galaxy](uint32_t id) -> std::u32string {
-                    const auto gid = view->galactic_unit(static_cast<objects::ObjectId>(id));
-                    if (gid == objects::kNoObjectId) return {};
-                    const objects::ObjectHandle h = galaxy->store().find(gid);
-                    return galaxy->store().alive(h) ? ui::utf8_to_utf32(galaxy->object_name(h)) : std::u32string();
-                };
-            }
-            hv = &owned_view;
-        }
-
-        std::span<const ui::HudUnit> drawn = input.hud_drawn;
-        if (drawn.empty()) {
-            snap_drawn.reserve(snap->objects.size());
-            for (const render::SnapshotObject& o : snap->objects) {
-                if ((o.flags & (render::kSnapDying | render::kSnapDeathClone)) != 0 || o.fade <= 0.0f) continue;
-                ui::HudUnit u;
-                u.id = static_cast<uint32_t>(o.id);
-                u.type = o.type;
-                u.owner = o.owner;
-                u.position = {o.position.x, o.position.y, o.position.z};
-                u.health = o.health_fraction;
-                u.selected = std::binary_search(hv->selection.begin(), hv->selection.end(), u.id);
-                u.shield_on = view->base_shield_on(o.id);
-                u.jammed = snap->jamming.is_jammed(o.id);
-                u.stealthed = snap->jamming.is_stealthed(o.id);
-                u.script_hidden = o.script_hidden;
-                u.fog_hidden = (o.flags & render::kSnapFogHidden) != 0;
-                u.contained = (o.flags & render::kSnapContained) != 0;
-                u.background = (o.flags & render::kSnapBackground) != 0;
-                snap_drawn.push_back(u);
-            }
-            drawn = snap_drawn;
-        }
-
-        TacticalHudExtra extra;
-        extra.galaxy = session.galaxy();
-        extra.paused = session.pause_requested();
-        extra.fast_forward = session.fast_forward_active();
-        extra.end_hold_active = view->end_hold_active();
-        extra.end_hold_frames_left = view->end_hold_frames_left();
-#ifdef ALAMO_SIM_HAVE_STORY
-        if (const sim::StorySession* story = host.story()) {
-            const auto& marked = story->tutorial().marked_players;
-            extra.tutorial_player = std::find(marked.begin(), marked.end(), local_player_) != marked.end();
-            if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation()) {
-                const lua::PresentationState& ps = log->state();
-                extra.presentation_cinematic = ps.cinematic_mode || ps.camera == lua::CameraMode::Cinematic;
-            }
-#ifdef ALAMO_UI_HAVE_LUA
-            if (const lua::StoryModel* m = story->tactical_model()) objectives = ui::hud_objectives(*m);
-#endif
-        }
-#endif
-        extra.objectives = objectives;
-        if (space_ && types_) {  // #2069
-            extra.weapons.space = capture_space_weapon(*view, *types_, snap->objects, local_player_, false);
-            extra.weapons.space_no_station = capture_space_weapon(*view, *types_, snap->objects, local_player_, true);
-        }
-        capture_tsw(*view, snap->objects, local_player_, extra.weapons);
-        capture_autofire(*view, snap->objects, local_player_, autofire_seen_);
-        extra.autofire = autofire_seen_;
-
-        const bool changed = hud_scratch_.capture(snap->tick, *view, store, *hv, drawn,
-                                                  input.capture_full_hud ? &extra : nullptr);
-        if (changed || !last_hud_) {
-            last_hud_ = hud_scratch_.clone_immutable();
-            hud_bytes = last_hud_->retained_bytes();
-        }
-        out.hud_copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - hud_t0).count();
-        out.hud_alloc_bytes = hud_scratch_.allocated_bytes();
-        out.hud_retained_bytes = last_hud_ ? last_hud_->retained_bytes() : 0;
-        out.hud_digest = last_hud_ ? last_hud_->digest() : 0;
+        if (capture_hud(session, *snap, input, out)) hud_bytes = last_hud_->retained_bytes();
         hud_payload = last_hud_;
     }
 #endif

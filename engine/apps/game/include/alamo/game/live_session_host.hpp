@@ -33,6 +33,7 @@
 namespace alamo::game {
 
 class GameSession;
+class HudFocusChannel;
 
 struct LiveBattleEnterSnapshot {
     bool active = false;
@@ -266,6 +267,9 @@ struct LiveSessionConfig {
     std::function<bool(const GameSession&, jobs::JobSystem&, uint64_t seq, std::shared_ptr<const void>& out_payload,
                        size_t& out_bytes, std::string& out_err)>
         galactic_capture_fn;
+    // What the player selected and hovers in a battle, and the owner's hook that copies the HUD for it between ticks.
+    std::shared_ptr<HudFocusChannel> hud_focus;
+    std::function<void(const GameSession&)> refresh_hud_fn;
 };
 
 class LiveSessionHost {
@@ -326,6 +330,8 @@ public:
     // #2070: captures and publishes the session as it stands when it is paused, since no tick will: a battle save taken
     // while paused has no picture otherwise. The publication comes through take_step_publication.
     void publish_if_paused();
+    const std::shared_ptr<HudFocusChannel>& hud_focus() const { return cfg_.hud_focus; }
+    void refresh_hud();  // after a change of the focus
     // #2063: the App's sim gate hold (inline sim_tick_plan's pause menu, dialogs, pause movies, ...) for the owner's
     // battle ticks; sent to the owner when it changes (a promoted save-load owner starts unheld and gets it again).
     void set_gate_hold(bool held);

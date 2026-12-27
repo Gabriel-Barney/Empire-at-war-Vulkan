@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -137,7 +138,30 @@ struct AutofireCandidate {
     std::vector<uint8_t> abilities;
 };
 
+// What the player has selected and hovers right now, for a simulation on its own thread. The battle's own selection follows
+// a tick later, and not at all while paused.
+struct HudFocus {
+    std::vector<uint32_t> selection;  // ascending
+    uint32_t hovered = 0;
+    bool operator==(const HudFocus&) const = default;
+};
+class TacticalHudCopy;
+class HudFocusChannel {
+public:
+    bool set(HudFocus focus);  // the main thread; false: unchanged
+    HudFocus focus() const;
+    // The owner's copy for a focus set after a tick was published; it stands for that tick's copy.
+    void post(std::shared_ptr<const TacticalHudCopy> copy);
+    std::shared_ptr<const TacticalHudCopy> newest(std::shared_ptr<const TacticalHudCopy> published) const;
+
+private:
+    mutable std::mutex mutex_;
+    HudFocus focus_;
+    std::shared_ptr<const TacticalHudCopy> copy_;
+};
+
 struct TacticalHudExtra {
+    uint32_t hovered = 0;
     const galactic::GalacticSim* galaxy = nullptr;
     std::span<const ui::HudObjective> objectives;
     bool paused = false;
@@ -201,8 +225,7 @@ public:
     uint32_t container_of(uint32_t id) const;
     uint32_t contained_by(uint32_t id) const;
     TacticalHudMeta meta() const;
-    // #2066: the local player's selection when copied (the dedicated battle's reconcile reads it)
-    std::span<const uint32_t> selection() const;
+    float bribe_cost(uint32_t target) const;  // by the copied selection; 0: refused, or not the hovered object
     // #2069: the local units that may autofire, sorted by id (full data only)
     std::span<const AutofireCandidate> autofire() const;
     // #2069: the local player's fleet groups (fleet_groups_on: the option and the battle allow them)

@@ -41,6 +41,7 @@ uint64_t BattleNoticeTickBatch::deterministic_digest() const {
         h = mix(h, x.tsw_cue.frame);
         for (const auto& at : {x.tsw_cue.target_position, x.tsw_cue.station_position})
             for (const float f : {at ? at->x : 0.0f, at ? at->y : 0.0f, at ? at->z : 0.0f}) h = mix_f(h, f);
+        h = mix(h, static_cast<uint64_t>(static_cast<int64_t>(x.amount)));
         h = mix_s(h, x.speech_event);
         h = mix_s(h, x.advisor_movie);
     }
@@ -87,9 +88,21 @@ BattleNoticeTickBatch capture_battle_notices_tick(const sim::BattleReadView& rv,
         }
     }
 
-    // 4. Superweapon camera cues (from tick_events).
-    const auto cues = observers.tick_events(rv, store, input.local_player, input.shot_z_adjust);
-    for (const TswCue& c : cues) {
+    // 4. The local player's bounties, and the superweapon camera cues.
+    const sim::BattleRecords* records = rv.tick_records();
+    if (records)
+        for (const auto& e : records->bounties_paid()) {
+            if (e.player != input.local_player) continue;
+            BattleNotice n;
+            n.tick = batch.tick;
+            n.kind = BattleNoticeKind::Bounty;
+            n.player = e.player;
+            n.amount = e.amount;
+            n.position = e.at;
+            if (e.type >= 0) n.position.z += input.shot_z_adjust(static_cast<objects::TypeIndex>(e.type));
+            batch.notices.push_back(std::move(n));
+        }
+    for (const TswCue& c : records ? tsw_cues(records->special_weapon_events(), store) : std::vector<TswCue>{}) {
         BattleNotice n;
         n.tick = batch.tick;
         n.kind = BattleNoticeKind::SuperweaponCamera;
