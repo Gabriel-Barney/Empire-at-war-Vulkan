@@ -462,6 +462,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
         // mcx4 t13 (Q4) a refused request plays the local faction's refusal line and opens nothing (the own running
         // retreat past its countdown: silent); else IDD_RETREAT_DIALOG asks first.
         if (e.type() == commands::EventType::Retreat && screen() == Screen::Battle) {
+            if (active_spec() && active_spec()->kind == SessionKind::Skirmish) continue;  // #2238: the key follows the button
             const auto rb = sim::live_battle_view(battle());
             game::RetreatState rs;
             bool known = false, land = false;
@@ -1358,6 +1359,14 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
             case K::ResumeGame: menu_.paused = false; break;
             case K::QuitToMainMenu:
                 menu_.paused = false;
+                if (screen() == Screen::Battle && active_spec() && active_spec()->kind == SessionKind::Skirmish) {
+                    // #2187 (0x5f6b0 -> 0x87770 [H]): the results first; their Continue goes back to the setup.
+                    if (session_) {
+                        end_battle();
+                        break;
+                    }
+                    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && live->quit_skirmish()) break;
+                }
                 end_session();
                 flow_.on(ScreenEvent::MainMenu);
                 open_main_menu();

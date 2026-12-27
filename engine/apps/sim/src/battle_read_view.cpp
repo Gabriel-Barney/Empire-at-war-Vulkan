@@ -165,7 +165,7 @@ int32_t LiveBattleReadView::tsw_state(ObjectId tsw) const { return b_->tsw_state
 
 int32_t LiveBattleReadView::retreat_block(int32_t player) const { return b_->retreat_block(player); }
 bool LiveBattleReadView::retreat_cancellable(int32_t player) const { return b_->retreat_cancellable(player); }
-float LiveBattleReadView::retreat_allowed_progress() const { return b_->retreat_allowed_progress(); }
+float LiveBattleReadView::retreat_allowed_progress(int32_t player) const { return b_->retreat_allowed_progress(player); }
 float LiveBattleReadView::retreat_countdown_progress() const { return b_->retreat_countdown_progress(); }
 
 // #811: the game host's remaining reads.

@@ -614,10 +614,7 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     c = {};
     c.present = true;
     c.controls_locked = view.controls_locked;
-    c.retreat_enabled = b.retreat_block(d.me) == 0 || b.retreat_cancellable(d.me);
-    const float running = b.retreat_countdown_progress();
-    const float allowed = b.retreat_allowed_progress();
-    c.retreat_dial = running >= 0.0f ? running : allowed < 1.0f ? allowed : -1.0f;
+    fill_retreat_button(b, d.me, view.standalone, c);
     for (const sim::BattleReadView::Reserve& r : b.reserves(d.me)) {
         ++c.reinforce_count;
         if (!view.controls_locked && b.reinforce_block(d.me, r.galactic_id) == commands::RejectReason::None)

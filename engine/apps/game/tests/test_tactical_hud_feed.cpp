@@ -271,6 +271,10 @@ void command_buttons() {
     const ui::HudCommandButtons& c = hf.command_buttons;
     CHECK(c.present && c.reinforce_count == 2 && c.reinforce_enabled);  // 502 can be called
     CHECK(c.pop_used == 3 && c.pop_cap == 7 && c.retreat_enabled && c.retreat_dial == 0.25f);
+    s.v.standalone = true;  // #2238: a skirmish has no retreat
+    const ui::TacticalHudFrame skirmish = s.frame();
+    CHECK(!skirmish.command_buttons.retreat_enabled && skirmish.command_buttons.retreat_dial < 0.0f);
+    s.v.standalone = false;
     std::vector<ui::HudReinforcement> pad;
     CHECK(hf.providers.reinforcements);
     if (hf.providers.reinforcements) hf.providers.reinforcements(pad);

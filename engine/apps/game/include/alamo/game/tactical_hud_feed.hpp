@@ -107,6 +107,8 @@ struct TacticalHudView {
 // shown "xN"), types ascending; `unit` = the first of them that may come in now, else the first; available when any may.
 std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b, const TacticalHudView& v,
                                                     std::span<const ui::HudTypeInfo> hud_types);
+// #2238 (0x312570 [H]): b_retreat. No dial when the story disabled `me`'s retreat; off, without a dial, in a skirmish.
+void fill_retreat_button(const sim::BattleReadView& b, int32_t me, bool standalone, ui::HudCommandButtons& c);
 // #1094 (0x31d360 from 0x30c3b0 [H]): the planet panel's tech level, -1 (no Tech row) in a standalone space battle
 // (0x28afb0: the current mode has no galactic parent [M]; mode type 2, space). A campaign battle's string test is not
 // traced [L]: it keeps the row.

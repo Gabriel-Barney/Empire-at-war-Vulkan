@@ -878,6 +878,7 @@ private:
     void stop_battle_view() override;
     bool reveal_battle() override { return flow_.on(ScreenEvent::LoadScreenDone); }
     void end_battle();
+    void leave_skirmish();
     // #2066: what inline begin_battle / end_battle do for the App, for a dedicated campaign battle; and the per-tick
     // selection reconcile of a dedicated battle (from the published tactical HUD copy).
     void dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter);
