@@ -80,7 +80,7 @@ public:
     // MT_CommandBar texture (any format assets decodes; mip 0..n uploaded). False on an unsupported format.
     bool set_atlas_texture(const assets::TextureAsset& tex);
     bool set_atlas_rgba(uint32_t width, uint32_t height, std::span<const uint8_t> rgba);  // tests / synthetic
-    // Dynamic page (kHudPageRadar: the radar picture, RadarImage). The pixels are copied; the next record() uploads
+    // Dynamic page (kHudPageRadar, kHudPageRadarFields: a RadarImage each). The pixels are copied; the next record() uploads
     // them through its command buffer when `generation` differs from the uploaded one. Page must be in
     // [kHudPageRadar, kHudPageFontBase).
     bool set_dynamic_page(uint16_t page, uint32_t width, uint32_t height, std::span<const uint8_t> rgba, uint64_t generation);

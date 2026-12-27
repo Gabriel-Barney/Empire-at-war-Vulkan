@@ -9,6 +9,8 @@
 //   * fleet groups, the reinforcement pad and the build queue provider.
 // The live adapter (sim::LiveBattleReadView over a running battle) is covered by alamo_game_session_tests'
 // tactical_hud_feed_test.
+#include <algorithm>
+#include <memory>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -27,6 +29,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
+#include "alamo/ui/hud_abilities.hpp"
 
 using ::alamo::test::g_fail;
 namespace game = alamo::game;
@@ -103,8 +106,8 @@ void battle_hud() {
     s.v.space = false;
     frame = draw();
     CHECK(!frame.objectives_hidden);
-    CHECK(frame.objectives.size() == 1 && frame.objectives.front().text_key == "TEXT_TACTICAL_PRIMARY_LAND_ATTACK");
-    CHECK(!frame.command_buttons.story_enabled);  // #2180: the fallback text is no story objective
+    CHECK(frame.objectives.empty());  // #2247: a skirmish has no story, so no objectives
+    CHECK(!frame.command_buttons.story_enabled);  // #2180
 }
 
 // Ctrl+0 comes after Ctrl+1, even when the same unit belongs to both groups.
@@ -193,6 +196,69 @@ void published_hud_hover() {
     CHECK(drawn(0).empty());  // retail: a selected ship away from the cursor shows none
 }
 
+// #2256: the published HUD has what the live one asks the battle for a selected or hovered object: ability buttons with their
+// state and text, the bribe cost, the status icons.
+void published_hud_abilities() {
+    Scene s;
+    auto& ship = s.view.unit(10);
+    ship.abilities = {3, 70};
+    ship.active = {3};
+    ship.autofire = {70};
+    ship.records[70].alternate_icon_name = "i_sa_a_name_too_long_for_a_small_string.tga";
+    ship.records[70].alternate_name_text = "TEXT_OF_ABILITY_70";
+    s.view.unit(20).abilities = {3};
+    s.view.unit(20).hud.bombs = 1;
+    s.view.bribe_costs = {{20, 125.0f}};
+    s.selection = {10};
+    s.v.selection = s.selection;
+    s.units.resize(2);
+    s.units[0].id = 10;
+    s.units[0].owner = kMe;
+    s.units[0].selected = true;
+    s.units[1].id = 20;
+    s.units[1].owner = kEnemy;
+    s.units[1].hovered = true;
+    game::TacticalHudExtra extra;
+    extra.hovered = 20;
+    auto copy = std::make_unique<game::TacticalHudCopy>();
+    CHECK(copy->capture(7, s.view, nullptr, s.v, s.units, &extra));
+    const auto published = copy->clone_immutable();
+    copy.reset();
+
+    ui::TacticalHudFrame frame;
+    game::TacticalHudReader reader;
+    reader.fill_full(*published, s.consts, {}, s.units, frame);
+    CHECK(s.units[1].bomb);
+    CHECK(published->bribe_cost(20) == 125.0f && published->bribe_cost(10) == 0.0f);
+    CHECK(static_cast<bool>(frame.providers.abilities));
+    if (!frame.providers.abilities) return;
+    for (const uint32_t id : {10u, 11u}) {
+        ui::SelectedGroup group;
+        group.ids = {id};
+        std::vector<ui::HudAbility> live, shown;
+        ui::group_abilities([&s](int32_t unit, uint8_t type) { return s.view.ability_display(unit, type); }, group, live);
+        frame.providers.abilities(group, shown);
+        CHECK(shown.size() == live.size() && shown.size() == (id == 10 ? 2u : 0u));
+        for (size_t i = 0; i < std::min(shown.size(), live.size()); ++i) {
+            const auto &a = shown[i], &b = live[i];
+            CHECK(a.ability_type == b.ability_type && a.icon == b.icon && a.active == b.active && a.enabled == b.enabled &&
+                  a.autofire == b.autofire && a.recharge == b.recharge && a.name_key == b.name_key && a.tooltip_key == b.tooltip_key);
+        }
+    }
+
+    // A focus set after the tick was published: the owner's copy for it stands for that tick, not for the next one.
+    game::HudFocusChannel channel;
+    CHECK(channel.set({{10}, 0}) && !channel.set({{10}, 0}) && channel.set({{10}, 20}) && channel.focus().hovered == 20);
+    game::TacticalHudCopy other;
+    CHECK(other.capture(7, s.view, nullptr, s.v, {}, &extra));
+    const auto same_tick = other.clone_immutable();
+    CHECK(other.capture(8, s.view, nullptr, s.v, {}, &extra));
+    const auto next_tick = other.clone_immutable();
+    CHECK(channel.newest(published) == published);
+    channel.post(same_tick);
+    CHECK(channel.newest(published) == same_tick && channel.newest(next_tick) == next_tick && !channel.newest(nullptr));
+}
+
 void battle_observers() {
     Scene s;
     game::BattleObservers state;
@@ -210,7 +276,7 @@ void battle_observers() {
     draw(0.1f);
     CHECK(state.radar_events.items().size() == 1);
     ui::TacticalHudFrame frame;
-    state.fill(&s.view, nullptr, kMe, {}, frame);
+    state.fill(&s.view, nullptr, 50, kMe, {}, frame);
     CHECK(frame.radar_events == &state.radar_events);
     CHECK(frame.radar_events->items().front().x == 100.0f);
     state.age_radar(2.0f);  // no HUD assembly
@@ -227,11 +293,11 @@ void battle_observers() {
     CHECK(!state.reserves_grew(s.view, kMe));
 
     s.view.frame_value = 50;
-    state.bounty(s.view, {}, 8, 0.0f);
-    CHECK(state.live_texts(s.view).size() == 1);
-    CHECK(state.live_texts(s.view).front().text == U"+8");
-    s.view.frame_value += ui::kFlyTextFrames + 1;
-    CHECK(state.live_texts(s.view).empty());
+    state.bounty(50, {}, 8);
+    CHECK(state.live_texts(49).size() == 1);  // read before its tick is on the screen
+    CHECK(state.live_texts(50).size() == 1);
+    CHECK(state.live_texts(50).front().text == U"+8");
+    CHECK(state.live_texts(50 + ui::kFlyTextFrames + 1).empty());
     s.view.result = sim::BattleReadView::Victory{kAlly, 0x13, false};
     CHECK(state.victory(s.view, kMe) == true);
     CHECK(!state.victory(s.view, kMe).has_value());
@@ -945,9 +1011,11 @@ void land_copied_hud_roundtrip_1934() {
     cp.eye = {0.0f, -100.0f, 100.0f};
     cp.target = {0.0f, 0.0f, 0.0f};
     pub_hf.world.view = ui::make_view(cp, 800, 600);
-    obs.fill_published(&pv, kMe, [](alamo::objects::TypeIndex) { return U"Turret Pad"; }, pub_hf);
+    obs.bounty(4, {0.0f, 0.0f, 0.0f}, 75);
+    obs.fill_published(&pv, 5, kMe, [](alamo::objects::TypeIndex) { return U"Turret Pad"; }, pub_hf);
     CHECK(pub_hf.sell.object == 55 && pub_hf.sell.refund == 225 && pub_hf.sell.name == U"Turret Pad");
     CHECK(pub_hf.palette.unit == 55 && pub_hf.palette.click_px.x == 10.0f);
+    CHECK(pub_hf.fly_texts.size() == 1 && pub_hf.fly_texts.front().text == U"+75");
 }
 
 }  // namespace
@@ -1011,11 +1079,24 @@ void radar_lifetime() {
     CHECK(radar.take_update(true, 1));
     display.paint(radar, {}, {}, 0, 0, true);
     CHECK(!radar.take_update(true, 1));
-    CHECK(display.picture(radar) && display.picture(radar)->width() == 128);
+    CHECK(display.pictures(radar).map && display.pictures(radar).map->width() == 128);
+    // #2247: the field layer is as large as the radar on screen, and painted again when that changes.
+    display.paint_fields(radar, {}, 300);
+    CHECK(!display.pictures(radar).fields);
+    radar.fields = {{0.0f, 0.0f, 100.0f}};
+    display.paint_fields(radar, {}, 0);
+    CHECK(!display.pictures(radar).fields);  // the radar has not been laid out yet
+    display.paint_fields(radar, {}, 300);
+    CHECK(display.pictures(radar).fields && display.pictures(radar).fields->width() == 300);
+    const uint64_t painted = display.pictures(radar).fields->generation();
+    display.paint_fields(radar, {}, 300);
+    CHECK(display.pictures(radar).fields->generation() == painted);
+    display.paint_fields(radar, {}, 200);
+    CHECK(display.pictures(radar).fields->width() == 200);
     radar.terrain = {1, 2, 3, 4};
     radar.terrain_built = true;
     session.end_battle();
-    CHECK(!display.picture(radar) && radar.terrain.empty() && !radar.terrain_built);
+    CHECK(!display.pictures(radar).map && !display.pictures(radar).fields && radar.terrain.empty() && !radar.terrain_built);
     CHECK(radar.take_update(true, 1));
 }
 
@@ -1114,6 +1195,7 @@ int main() {
     hud_group_digits();
     hud_hover();
     published_hud_hover();
+    published_hud_abilities();
     hud_frame_in_overview();
     battle_observers();
     battle_view_queries();

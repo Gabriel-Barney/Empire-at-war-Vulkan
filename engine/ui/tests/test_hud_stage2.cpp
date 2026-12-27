@@ -1592,6 +1592,11 @@ void test_radar() {
         ff.build(16, {}, 0, 0, fogged, 16, 16, s.space_fow, paint);
         CHECK2(texel(ff, 8, 8)[0] > 70 && texel(ff, 8, 8)[3] > s.space_fow.a && texel(ff, 0, 0)[0] == s.space_fow.r &&
                texel(ff, 0, 0)[3] == s.space_fow.a);
+        // #2247: two fields with a small gap run together on a coarse grid and stay apart at the radar's size on screen.
+        const RadarField pair[2] = {{-120.0f, 0.0f, 100.0f}, {120.0f, 0.0f, 100.0f}};
+        paint.fields = pair;
+        const auto gap_alpha = [&](uint32_t size) { return radar_field_layer(paint, size)[(static_cast<size_t>(size) / 2 * size + size / 2) * 4 + 3]; };
+        CHECK2(gap_alpha(32) > 0 && gap_alpha(320) == 0);
         // radar_field_layer alone: transparent without fields.
         CHECK2(radar_field_layer(RadarFieldPaint{}, 4) == std::vector<uint8_t>(64, 0));
     }
@@ -2595,7 +2600,8 @@ void test_build_option_row() {
     units[0].id = 5;
     units[1].id = 6;
     for (HudUnit& u : units) u.selected = true;
-    const std::vector<HudTypeInfo> types(1);
+    std::vector<HudTypeInfo> types(1);
+    types[0].icon_name = "i_icon_unit.tga";
     std::vector<HudBuildOption> options(26);
     for (size_t i = 0; i < options.size(); ++i) {
         options[i].type_index = static_cast<uint16_t>(100 + i);
@@ -2650,6 +2656,13 @@ void test_build_option_row() {
     };
     const Vec2f slot = hud.layout().placement(static_cast<uint32_t>(t.find("s_select_00"))).center;
     CHECK2(has_quad(HudList::Alpha, slot, atlas.find("i_button_hologram.tga")) && !has_quad(HudList::Alpha, slot, atlas.find("i_button_build.tga")));
+    f.builder = commands::kNoObject;  // a portrait stands in the pad's place (#2254)
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 1 && has_quad(HudList::Alpha, slot, atlas.find("i_icon_unit.tga")) &&
+           !has_quad(HudList::Alpha, slot, atlas.find("i_button_hologram.tga")) &&
+           !has_quad(HudList::Alpha, slot, atlas.find("i_button_build.tga")));
+    f.builder = 777;
+    hud.build(f, units, types);
     CHECK2(has_quad(HudList::Text, {slot.x, slot.y - 16.0f}, nullptr) && !has_quad(HudList::Text, {slot.x, slot.y + 16.0f}, nullptr));
     CHECK2(bought("s_select_00") == 100 && bought("s_select_23") == 123 && click("s_select_24").second.empty());
     CHECK2(state("s_select_00")->text2 == U"0" && state("s_select_00")->tooltip_index < 0);  // its text is the pop-up's

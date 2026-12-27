@@ -57,22 +57,26 @@ std::optional<TacticalHud::BuildSubject> TacticalHud::build_subject(int32_t comp
     return std::nullopt;
 }
 
-// The pad (Blank_Texture_Name per faction) of a place in the selection panel. It has no rollover look: the component has no
-// Mouse_Over_Texture_Name, and 0x34e280 draws Lower_Effect_Texture_Name only where the code asks for it [H].
-TacticalHud::SlotRect TacticalHud::draw_slot_pad(int32_t component, int32_t faction_alt, Rgba8 tint) {
+// A place in the selection panel: as large as its pad, whether the pad is drawn or not.
+TacticalHud::SlotRect TacticalHud::slot_rect(int32_t component) const {
     const auto ci = static_cast<uint32_t>(component);
     const ComponentPlacement& p = layout_.placement(ci);
     const CommandBarComponent& c = (*table_)[ci];
-    const uint32_t layer = layer_of(c, p);
-    const std::string* pad =
-        c.blank_texture.empty() ? nullptr : &c.blank_texture[std::min<size_t>(static_cast<size_t>(faction_alt), c.blank_texture.size() - 1)];
     Vec2f size = p.size.x > 0 ? p.size : Vec2f{40, 40};
     if (p.size.x <= 0)
-        if (const AtlasEntry* e = pad ? atlas_->find(*pad) : nullptr)
+        if (const AtlasEntry* e = c.blank_texture.empty() ? nullptr : atlas_->find(c.blank_texture.front()))
             size = {static_cast<float>(e->width) * c.scale, static_cast<float>(e->height) * c.scale};
-    if (!pad || !add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, *pad, p.center, size, 1.0f, tint))
-        frame_rect(dl_, layer, p.center, size, kPanelBack, kPanelEdge);
-    return {p.center, size, layer};
+    return {p.center, size, layer_of(c, p)};
+}
+
+// The pad under a build option: Blank_Texture_Name[0], for its index is the build tab (HUD +0x21ac), not the faction. It has
+// no rollover look: the component has no Mouse_Over_Texture_Name, and 0x34e280 draws Lower_Effect_Texture_Name only where the
+// code asks for it [H]. A selected unit has no pad: 0x31b590 sets its portrait as the slot's blank texture (vf +0xb0) [H].
+void TacticalHud::draw_slot_pad(int32_t component, const SlotRect& at, Rgba8 tint) {
+    const CommandBarComponent& c = (*table_)[static_cast<size_t>(component)];
+    if (c.blank_texture.empty() ||
+        !add_atlas_quad(dl_, at.layer, HudList::Alpha, *atlas_, c.blank_texture.front(), at.center, at.size, 1.0f, tint))
+        frame_rect(dl_, at.layer, at.center, at.size, kPanelBack, kPanelEdge);
 }
 
 // The icon at its picture's own size x Scale (0x34e280 [H]). [port] A larger picture is fitted to the pad.
@@ -124,7 +128,8 @@ void TacticalHud::build_option_row(const TacticalHudFrame& f) {
         r.tooltip_text.clear();
         set_option(r, o);
         const Rgba8 tint = r.disabled ? Rgba8{128, 128, 128, 255} : Rgba8{};
-        const SlotRect at = draw_slot_pad(ci, 0, tint);  // the pad is not the faction's: its index is the build tab (HUD +0x21ac)
+        const SlotRect at = slot_rect(ci);
+        draw_slot_pad(ci, at, tint);
         draw_slot_icon(ci, at, o.icon, tint);
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
         HudTextStyle st;

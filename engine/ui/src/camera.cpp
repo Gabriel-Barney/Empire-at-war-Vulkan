@@ -361,7 +361,7 @@ CameraBox TacticalCameraController::limits() const {
 void TacticalCameraController::reset() {
     yaw_ = clampf(c_.yaw_default, c_.yaw_min, c_.yaw_max);
     pitch_ = clampf(c_.pitch_default, c_.pitch_min, c_.pitch_max);
-    dist_.snap(clampf(c_.distance_default, c_.distance_min, c_.distance_max));
+    dist_.snap(c_.distance_max);
     fov_.snap(clampf(c_.fov_default, c_.fov_min, c_.fov_max));
     spl_.snap(1.0f);  // zoomed out (0x2cf800)
     ov_level_ = 0;

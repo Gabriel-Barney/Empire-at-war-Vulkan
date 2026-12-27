@@ -226,7 +226,7 @@ void TacticalCameraController::ease_reset() {
     }
     manual_pitch_ = false;
     zoom_anchor_active_ = false;
-    const float target_d = clampf(c_.distance_default, strategic_distance_min(), strategic_distance_max());
+    const float target_d = std::max(c_.distance_max, strategic_distance_min());  // as reset()
     dist_.target = target_d;
     fov_.target = clampf(c_.fov_default, c_.fov_min, c_.fov_max);
     const float def_y = clampf(c_.yaw_default, c_.yaw_min, c_.yaw_max);
@@ -729,7 +729,7 @@ void TacticalCameraController::set_overview_360(int32_t level) {
     overview_jump_ = true;
     ++ov_changes_;  // discrete Insert jump: keep FrameEffectAlpha cross-fade
     zoom_anchor_active_ = false;
-    const float target_d = level == 0 ? clampf(c_.distance_default, strategic_distance_min(), strategic_distance_max())
+    const float target_d = level == 0 ? std::max(c_.distance_max, strategic_distance_min())  // the view of the battle's start
                          : level == 1 ? clampf(c_.overview_distance, strategic_distance_min(), strategic_distance_max())
                                       : clampf(c_.overview_distance2, strategic_distance_min(), strategic_distance_max());
     dist_.target = target_d;

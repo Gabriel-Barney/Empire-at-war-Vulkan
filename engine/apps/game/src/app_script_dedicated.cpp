@@ -4,15 +4,16 @@
 //   1. the first custom campaign (ALAMO_SMOKE_CAMPAIGN_SET picks another) starts on the dedicated sim thread and its
 //      published ticks advance on the galactic map;
 //   2. the pause key stops the galaxy and a second press resumes it; the HUD's options button opens the in-game menu,
-//      which holds it too until Esc closes the menu (the skirmish checks its menu the same way);
+//      which holds it too until Esc closes the menu (the skirmish checks its menu the same way); an own fleet's button
+//      shows free slots only while it is dragged, and the menu ends the drag (#2220);
 //   3. the holocron (advisor key, then the tech tree page) opens from the published panels and Esc closes it;
 //   4. Save from the in-game menu's action writes a file through the owner's checkpoint, and Load of it replaces the
 //      session with a new dedicated host: the galaxy runs on from the save's tick;
 //   5. #2070: Quit to the main menu and Load of the same save from there: a dedicated host again, not an inline session;
-//   6. #2069 / #2071: a space skirmish on the dedicated sim thread, driven by the probes' published state: select all, a
-//      control group, an own object's hard points under the cursor, a move order, the forces fighting and a save; the
-//      battle cam (Movie Mode) starts and keeps running. #2187: its quit shows the results, then the skirmish setup,
-//      where the campaign's save loads again;
+//   6. #2069 / #2071: a space skirmish on the dedicated sim thread, driven by the probes' published state: its load screen
+//      waits for Begin (#2245); select all, a control group, an own object's hard points under the cursor, a move order,
+//      the forces fighting and a save; the battle cam (Movie Mode) starts and keeps running. #2187: its quit shows the
+//      results, then the skirmish setup, where the campaign's save loads again;
 //   7. the run ends with the dedicated session still running, so App::shutdown stops it (no end_session first).
 // There is no presentation-on/off check: the dedicated sim thread records no command stream (App::crc_check).
 // PNGs (--png-dir): game_smoke_dedicated_*.png. Saves: --saves-dir (default <png-dir>/saves).
@@ -83,6 +84,114 @@ void add_game_menu_steps(std::vector<ScriptStep>& s, const std::string& where, c
     s.push_back(step_key("close the game menu " + where, ui::vk::kEscape));
     s.push_back(step_wait("game menu closed " + where, [](AppProbe& a) { return !a.menu_dialog_open() && !a.menu_paused(); }, 120));
     s.push_back(step_game_runs("the game runs after the menu " + where));
+}
+
+// #2220: a click on an own fleet's map button selects the fleet, not its planet, and shows no free slot. Its drag shows
+// them until the in-game menu opens; the button released over the menu drops nothing and the fleet is off the cursor.
+ScriptStep step_fleet_drag_and_menu() {
+    struct State {
+        int phase = -3;  // below 0: the camera moved, its frame is not drawn yet
+        size_t planet = 0, button = 0;  // the planets in turn, and the fleet buttons on screen, until one is the player's own
+        ui::Vec2f at{};
+        ClickState click;
+    };
+    auto st = std::make_shared<State>();
+    return {"fleet drag and the game menu", [st](AppProbe& a, ui::InputFrame& f) {
+                const ui::GalacticHud& hud = a.ui().galactic_hud;
+                const auto check = [&a](bool ok, const char* why) {
+                    if (!ok) fail(a, "fleet drag", why);
+                };
+                if (st->phase < 0) {
+                    if (st->phase == -3) {
+                        const std::vector<DrawnPlanet> planets = a.drawn_planets();
+                        if (st->planet == planets.size()) {
+                            check(false, "no own fleet button on the map");
+                            return true;
+                        }
+                        const Vec3 p = planets[st->planet++].position;
+                        a.galactic_camera().set_look_at({p.x, p.y, 0.0f});
+                        st->button = 0;
+                    }
+                    ++st->phase;
+                    return false;
+                }
+                if (st->phase == 0) {
+                    std::vector<ui::Vec2f> fleets;
+                    for (const ui::HudHitBox& h : hud.hit_boxes())
+                        if (h.component == a.ui().components.find("g_planet_fleet"))
+                            fleets.push_back(hud.canvas().canvas_to_pixel(0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y)));
+                    if (st->button == fleets.size()) {
+                        st->phase = -3;
+                        return false;
+                    }
+                    st->at = fleets[st->button++];
+                    st->click = {};
+                    a.clear_selection();
+                    a.select_planet(0);
+                    st->phase = 1;
+                }
+                const auto x = static_cast<int32_t>(st->at.x), y = static_cast<int32_t>(st->at.y);
+                if (st->phase == 1) {
+                    if (click_at(st->click, f, x, y, ui::Button::Left)) st->phase = 2;
+                    return false;
+                }
+                if (st->phase == 2) {  // the frame after the click shows the selection
+                    ++st->phase;
+                    return false;
+                }
+                const uint8_t left = ui::button_bit(ui::Button::Left);
+                f.mouse_inside = true;
+                f.mouse_x = x;
+                f.mouse_y = y;
+                if (st->phase == 3) {
+                    if (a.selection().empty()) {  // not a fleet the player can select
+                        st->phase = 0;
+                        return false;
+                    }
+                    check(a.selected_planet() == 0, "the click on the fleet selected its planet");
+                    check(!hud.stats().fleet_slots_shown, "a selected fleet shows the free slots");
+                    f.buttons_down = f.buttons_pressed = left;
+                    st->phase = 4;
+                    return false;
+                }
+                f.mouse_x += 60;
+                if (st->phase < 7) {
+                    f.buttons_down = left;
+                    ++st->phase;
+                    return false;
+                }
+                if (st->phase == 7) {
+                    f.buttons_down = left;
+                    if (!hud.drag().active) {  // another player's fleet
+                        f.buttons_down = 0;
+                        f.buttons_released = left;
+                        st->phase = 0;
+                        return false;
+                    }
+                    check(hud.stats().fleet_slots_shown, "the drag shows no free slots");
+                    a.hud_actions({ui::HudAction(ui::hud_act::ButtonPress{ui::command_button_of("b_option_g")})});
+                    st->phase = 8;
+                    return false;
+                }
+                if (st->phase == 8) {
+                    if (!a.menu_paused()) return false;
+                    f.buttons_released = left;
+                    st->phase = 9;
+                    return false;
+                }
+                if (st->phase == 9) {
+                    f.keys_down.set(ui::vk::kEscape);
+                    f.keys_pressed.set(ui::vk::kEscape);
+                    st->phase = 10;
+                    return false;
+                }
+                if (a.menu_paused()) return false;
+                if (++st->phase < 14) return false;
+                check(!hud.drag().active && !hud.stats().fleet_slots_shown, "the fleet stays on the cursor after the menu");
+                a.clear_selection();
+                return true;
+            },
+            6000};
 }
 
 void quit_to_menu(std::vector<ScriptStep>& s) {
@@ -157,9 +266,34 @@ ScriptStep step_hard_points() {
     });
 }
 
-void add_skirmish(std::vector<ScriptStep>& s) {
-    s.push_back(step_wait("start the skirmish", [](AppProbe& a) {
-        const std::vector<std::string> maps = skirmish_space_maps(a.data());
+// #2256: the command bar's ability buttons, for units selected while the battle stands still.
+void add_paused_selection(std::vector<ScriptStep>& s) {
+    s.push_back(step_hotkey("pause the battle", ui::hk::kPause));
+    s.push_back(step_wait("battle paused", [](AppProbe& a) { return a.sim_paused(); }, 300));
+    s.push_back(step_wait("nothing selected", [](AppProbe& a) {
+        camera_on_local_units(a);
+        a.clear_selection();
+        return a.ui().tactical_hud.stats().ability_buttons == 0;
+    }, 60));
+    s.push_back(step_drag_box("game_smoke_dedicated_drag_box.png"));
+    auto n = std::make_shared<int>(0);
+    s.push_back(step_wait("ability buttons of units selected in a pause", [n](AppProbe& a) {
+        if (const uint32_t shown = a.ui().tactical_hud.stats().ability_buttons; shown > 0) {
+            std::printf("dedicated: %u ability buttons for %zu units selected in a pause\n", shown, a.selection().size());
+            return true;
+        }
+        if (++*n < 150) return false;
+        fail(a, "ability buttons", "none for " + std::to_string(a.selection().size()) + " selected units");
+        return true;
+    }));
+    s.push_back(step_shot("game_smoke_dedicated_abilities.png"));
+    s.push_back(step_hotkey("resume the battle", ui::hk::kPause));
+    s.push_back(step_wait("battle resumed", [](AppProbe& a) { return !a.sim_paused(); }, 300));
+}
+
+void start_skirmish(std::vector<ScriptStep>& s, const std::string& map) {
+    s.push_back(step_wait("start the skirmish", [map](AppProbe& a) {
+        const std::vector<std::string> maps = map.empty() ? skirmish_space_maps(a.data()) : std::vector{map};
         if (maps.empty()) return stop(a, "skirmish", "no space skirmish map");
         ui::MenuAction act;
         act.kind = ui::MenuAction::Kind::StartSkirmish;
@@ -176,10 +310,22 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     const size_t buy = s.size();
     s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_NEXT_BUTTON"));
     gate_steps(s, buy, no_buy_screen);
-    s.push_back(step_wait_owner("skirmish battle on the dedicated sim thread", [](AppProbe& a) {
+    // #2245: the load screen waits for Begin, and the battle with it.
+    s.push_back(step_wait_owner("skirmish loaded on the dedicated sim thread", [](AppProbe& a) {
         if (a.session() != nullptr) return stop(a, "skirmish", "the skirmish started on the inline session");
-        return a.dedicated_live() && a.in_battle() && a.battle_active() && a.screen() == Screen::Battle && !a.battle_units().empty();
+        return a.dedicated_live() && a.in_battle() && a.battle_active() && a.screen() == Screen::BattleLoad && a.ui().load.ready();
     }, 200));
+    s.push_back(step_stands_still("the battle waits for Begin"));
+    s.push_back(step_shot("game_smoke_dedicated_skirmish_load.png"));
+    s.push_back(step_load_begin());
+    s.push_back(step_wait_owner("skirmish battle shown", [](AppProbe& a) {
+        return a.screen() == Screen::Battle && !a.battle_units().empty();
+    }, 60));
+    s.push_back(step_game_runs("the battle runs after Begin"));
+}
+
+void add_skirmish(std::vector<ScriptStep>& s) {
+    start_skirmish(s, {});
 
     add_game_menu_steps(s, "in a battle", "b_option_t");
 
@@ -190,6 +336,7 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     s.push_back(step_encyclopedia("encyclopedia over a unit"));
     s.push_back(step_hard_points());
     s.push_back(step_shot("game_smoke_dedicated_hard_points.png"));
+    add_paused_selection(s);
     s.push_back(step_wait("camera on the local units", [](AppProbe& a) {
         camera_on_local_units(a);
         return true;
@@ -266,6 +413,12 @@ void add_skirmish(std::vector<ScriptStep>& s) {
 
 void add_dedicated_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_shot("game_smoke_dedicated_menu.png"));
+    // ALAMO_SMOKE_SKIRMISH_MAP=<map file>, space or land: only that skirmish's load screen and start view, by eye.
+    if (const std::string map = env_or_empty("ALAMO_SMOKE_SKIRMISH_MAP"); !map.empty()) {
+        start_skirmish(s, map);
+        s.push_back(step_shot("game_smoke_dedicated_skirmish_start.png"));
+        return;
+    }
     // 1. the campaign, started as the custom staging dialog's Play does.
     s.push_back(step_wait("start the campaign", [](AppProbe& a) {
         std::error_code ec;
@@ -288,6 +441,7 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
         a.menu_action(act);
         return true;
     }, 10));
+    if (add_story_mission_shots(s)) return;  // #2235: a story's battle, its load screen first
     s.push_back(step_wait_owner("galaxy on the dedicated sim thread", [](AppProbe& a) {
         if (a.screen() != Screen::Galactic) return false;
         if (a.session() != nullptr) return stop(a, "start", "the campaign started on the inline session");
@@ -305,6 +459,7 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_wait("owner resumed", [](AppProbe& a) { return !a.sim_paused(); }, 300));
     s.push_back(step_game_runs("galaxy runs after resume"));
     add_game_menu_steps(s, "on the map", "b_option_g");
+    s.push_back(step_fleet_drag_and_menu());
 
     // 3. the holocron from the published panels.
     s.push_back(step_hotkey("advisor key", ui::hk::kDroidAdvisor));

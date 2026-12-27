@@ -421,8 +421,6 @@ GalacticHudFeed::LandArt GalacticHudFeed::fill_from_snapshot(std::shared_ptr<con
         f.day_pip_flash = true;
     }
     f.organize_open = view_.zoomed && view_.selected_planet != 0;
-    f.show_fleet_slots = view_.selected_fleet != 0;
-    if (s) f.empty_slot_color = color(s, view_.local_player);
     f.simplified_colors = view_.simplified_colors;
     f.paused = view_.pause_requested;
     for (ui::GalacticPlanetInfo& p : planets) p.selected = p.planet == view_.selected_planet;

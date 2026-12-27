@@ -383,11 +383,6 @@ struct GalacticHudFrame {
     uint8_t faction_alt = 1;      // per-faction component lists [port] (Blank_Texture_Name 0 rebel, 1 empire)
     bool shells_loaded = false;   // shells drawn by alamo_ui_draw ShellDrawer
     bool organize_open = true;    // fleet organiser shown for the selected planet
-    // Show free fleet slots on reachable planets during selection or drag.
-    bool show_fleet_slots = false;
-    // Tint of the empty ovals (R5, base 40.jpg: Empire blue on every planet, unowned Felucia too). [inferred] the local
-    // player's Factions.xml <Color> (host); no base shot of another faction's ovals.
-    Rgba8 empty_slot_color{255, 255, 255, 255};
     bool objectives_open = true;
     std::u32string objectives_header;  // "" = TEXT_TEST_OBJECTIVE_HEADER (#45 t08)
     double time = 0.0;
@@ -468,8 +463,7 @@ struct GalacticHudFrame {
 //     button on it                                  a landing on a defended foreign surface into the invasion)
 //   map garrison -> another planet                  FleetManagement op 6 {target = its planet, a = that planet, b = 2} (#1822)
 // Same-fleet drops and land units dropped in the world do nothing. A drop swallows the click of that release.
-// Fleet-slot drops (playtest 3, base 40.jpg; the slot ovals of GalacticHudFrame::show_fleet_slots, one g_planet_fleet
-// instance per slot; [inferred] drop semantics - the specs give the slots, not the drop rules):
+// Fleet-slot drops (playtest 3, base 40.jpg; the slot ovals shown during a drag, one g_planet_fleet instance per slot; [inferred] drop semantics - the specs give the slots, not the drop rules):
 //   same planet, slot holds another own fleet   fleet / unit: FleetManagement merge {target = that fleet, fleet, unit};
 //                                                land unit: launch {target = that fleet, unit}
 //   same planet, empty slot                     whole fleet: FleetManagement slot (op 8) {target = planet, fleet,
@@ -976,7 +970,6 @@ private:
     bool slots_shown_ = false;
     std::vector<GalacticOrganiserDrag> slot_sources_;
     Button slot_order_button_ = Button::Right;
-    Rgba8 empty_slot_color_{255, 255, 255, 255};  // GalacticHudFrame::empty_slot_color
     std::vector<int32_t> fleet_header_;  // q{n}_fleet
     // #75 t06 [port]: retail parks the q{n}_fleet bones below the screen (y -606 .. -815 in both organiser models), so the
     // header is drawn on the pane's tab, right of its "Fleet n" label: the label's right edge and centre line (canvas units),

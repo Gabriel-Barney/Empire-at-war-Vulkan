@@ -198,22 +198,18 @@ public:
     void start_light_pulse(uint64_t id, render::LightPulse p, double now) { (void)render::start_light_pulse(pulses_, id, p, now); }
     // A one-shot particle of the Particle type `type` (its Galactic_Model_Name) attached to the planet with object id
     // `planet` at the first of `bones` its model has, else ROOT (GalacticSceneBuilder::planet_attach_transform); its
-    // system is released after `lifetime_frames` 30 Hz frames (the particle object's removal). False when not shown
+    // system is released after `lifetime_frames` galactic mode frames (the particle object's removal). False when not shown
     // (no such planet this frame, no particle model, no particle renderer). `lua`: a Lua Attach_Particle_Effect with no
     // bone, placed by GalacticSceneBuilder::planet_lua_effect_transform.
     bool spawn_planet_particle(std::string_view type, uint32_t planet, std::span<const std::string> bones, int32_t lifetime_frames,
-                               double now, bool lua = false);
+                               bool lua = false);
 
     std::vector<render::Instance> main, background;
     render::RecordOptions ropt;
 
 private:
     std::map<uint64_t, render::LightPulse> pulses_;  // #331 running object light effects
-    struct TimedParticle {
-        uint64_t handle = 0;
-        double release_s = 0.0;
-    };
-    std::vector<TimedParticle> timed_fx_;  // #331 ability particles, released at their object's lifetime
+    render::GalacticParticleLifetimes timed_fx_;  // spawn_planet_particle's systems
     render::GalacticTypeTable types_;
     render::GalacticPalette palette_;
     render::GalacticSnapshotBuffer buffer_;
@@ -383,6 +379,7 @@ public:
     // half-extents of the type's drawn model box x Scale_Factor (TSW firing shot E, legacy docs/re/TSW_PLANET_DESTROY.md §11.2
     // [M: the model box]); zero until the model is loaded. `scaled` false: without Scale_Factor (#1069, the radar field box).
     ui::Vec3 type_half_extents(objects::TypeIndex t, bool scaled = true);
+    bool models_finished() const { return !models_ || models_->all_finished(); }  // every model asked for is loaded or failed
     // #1069: the renderer draws a fog ghost for object `id` (render::SimInstanceBuilder::has_ghost).
     bool has_fog_ghost(objects::ObjectId id) const { return builder_ && builder_->has_ghost(id); }
     // #1121 (the record anchor 0x2e7fd0 [H]): drawn object `o`'s model box in the world - its centre and its three half

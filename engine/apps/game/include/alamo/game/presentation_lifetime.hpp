@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -79,12 +80,20 @@ struct BattlePresentation {
     BattleAudioCursor audio_cursor;
     std::unique_ptr<OrderedBattleNoticeStream> notice_stream = std::make_unique<OrderedBattleNoticeStream>();
     BattleNoticeCursor notice_cursor;
+    // #2235 / #2245: a battle of the dedicated sim thread whose view starts once its load screen is up
+    // (App::start_battle_view). The owner holds its first tick until the battle is shown.
+    struct DedicatedStart {
+        std::shared_ptr<const void> info;  // the app's BattleView::StartInfo
+        std::function<bool(LiveSessionHost&, std::string* err)> attach;
+    };
+    std::optional<DedicatedStart> dedicated_start;
     BattleRadar radar;
     std::u32string win_banner;  // mcx4 t14 (0x365150): from victory declaration until battle end
     ui::Rgba8 win_banner_color{};
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)
     uint64_t autofire_stamp = 0;          // ObjectStore::stamp() when autofire_seen was last checked
     uint64_t observers_change_frame = ~uint64_t{0};  // TacticalMode::frame() when capture_changes last ran
+    std::optional<uint64_t> bombard_tick;            // the last tick the bombardment lights stepped
     uint64_t overlay_radar_tick = ~uint64_t{0};      // #1934: last published overlay/radar batch tick consumed
     std::shared_ptr<PreviewQueryChannel> preview_channel = std::make_shared<PreviewQueryChannel>();  // #1934
     struct SpaceWeaponCache {
@@ -109,6 +118,7 @@ struct BattlePresentation {
     bool tsw_pressed = false;
     BattleCamera camera;
     Encyclopedia encyclopedia;
+    BattleObservers::Intro intro;  // picked, not said yet
     std::string intro_movie_line;
     bool interface_hidden = false;    // ToggleInterface key (byte 0x140b3069b)
 };
@@ -151,7 +161,6 @@ struct SessionPresentation {
     bool planet_map_open = false;  // GALACTIC_DIALOGS §4: the FoC planet map (organiser's advanced_planetary button)
     uint32_t planet_map_planet = 0;  // the planet the map was opened for (another selection closes it)
     BattleTransition transition;
-    uint32_t last_fleet_sel = 0;  // galactic: the fleet selection of the last frame (organiser planet)
     uint32_t selected_planet = 0;        // galactic planet selection (object id, 0 = none)
     // §2 mission holocron. The list itself is sim state (sim::StorySession::holocron, GALACTIC_DIALOGS §2.8); here the
     // presented adds (Story_Dialog events, oldest first; presentation log only), the loaded story dialog scripts and the

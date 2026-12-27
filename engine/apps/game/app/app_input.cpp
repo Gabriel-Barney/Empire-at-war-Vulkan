@@ -100,7 +100,7 @@ void App::post_tick() {
         if (const sim::TacticalBattle* b = session_->battle()) {
             const objects::ObjectStore& st = session_->host().modes().top_tactical()->primary();
             auto& observers = session_ui_.battle.observers;
-            pump_battle_post_tick(*b, st);
+            pump_battle_post_tick(*b);
             {  // radar pings (deaths, capture-point transitions) and the story's blips: read-only presentation
                 const lua::StoryModel* tac_story = nullptr;
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -809,15 +809,8 @@ void App::galactic_input() {
         if (gview_.camera().zoomed()) gview_.camera().zoom_out();
     }
     session_ui_.orders.take_move_acks();  // no ground moves in galactic
-    // A fleet selection selects the planet it orbits (the organiser's planet).
-    {
-        const uint32_t sel = session_ui_.orders.selection().empty() ? 0 : session_ui_.orders.selection().front();
-        if (sel != session_ui_.last_fleet_sel)
-            if (const uint32_t at = sel ? gview_.fleet_planet_id(sel) : 0; at != 0) session_ui_.selected_planet = at;
-        session_ui_.last_fleet_sel = sel;
-    }
-    // ui2 t06 (legacy docs/re/STORY_PRESENTATION_REWARDS.md 5.12): while the story locks planet selection a click, a wheel zoom or a fleet
-    // selection does not change the selected planet; the story's own SELECT_PLANET reward writes it outside this input pass.
+    // ui2 t06 (legacy docs/re/STORY_PRESENTATION_REWARDS.md 5.12): while the story locks planet selection a click or a wheel zoom
+    // does not change the selected planet; the story's own SELECT_PLANET reward writes it outside this input pass.
     if (session_ui_.presenter.planet_selection_locked()) session_ui_.selected_planet = planet_before_input;
     if (const auto z = session_ui_.orders.take_planet_zoom())
         for (const ui::PickSphere& s : items)
