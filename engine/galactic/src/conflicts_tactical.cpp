@@ -22,7 +22,7 @@ void ConflictManager::split_space_forces(int32_t player, const std::vector<Objec
     const auto& store = sim_->store();
     const uint32_t f = player >= 0 && static_cast<size_t>(player) < sim_->players().size() ? sim_->players()[static_cast<size_t>(player)].faction : kNoIndex;
     float cap = rules_->faction(f).space_unit_cap;
-    // #2147 [H]: the transports start first, up to the cap in a count of their own; they take nothing from the ships' share.
+    // #2147 (0x2bd500 [H]): the transports start first, up to the cap in a count of their own; they take nothing from the ships' share.
     std::vector<ObjectHandle> units;
     for (ObjectHandle h : all)
         if (!flies_as_transport(h)) units.push_back(h);
