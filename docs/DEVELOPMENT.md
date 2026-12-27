@@ -128,7 +128,7 @@ What a change runs:
 | --- | --- |
 | Prose or skills only | Ubuntu runs the doc-reference lint and self-test. Skill changes also require the generated skill check and skill, hook and gate self-tests during classification |
 | Under `launcher\` | The launcher job instead of the engine build: the pinned MSVC and Rust toolchains, the doc-reference and mod-system lints and `dev.cmd launcher-test`, with the Rust toolchain and the release build's dependencies cached by `main`'s push runs |
-| `launcher\src\testdata\game_flags.json`, or launcher changes mixed with engine changes | Both Windows jobs |
+| `launcher\src\testdata\game_flags.json`, `launcher\src\testdata\video_options.json`, or launcher changes mixed with engine changes | Both Windows jobs |
 | Anything else | The engine job: it installs the pinned toolchain without Rust (`2_setup.cmd --engine-only --accept-msvc-license`, cached by the setup scripts' hash), then runs `dev.cmd doctor` and `dev.cmd check` with compiles going through sccache and the tests four at a time (`CTEST_PARALLEL_LEVEL=4`) |
 | Push to `main` of a source tree that already passed as a pull request | The launcher job, and the `seed` job instead of the engine job (`docs\DECISIONS.md` "A tree is checked once") |
 | Push to `main` that adds only prose or skills to a commit whose own `landing` passed | The launcher job, which includes the doc-reference lint, and the skill checks when needed |

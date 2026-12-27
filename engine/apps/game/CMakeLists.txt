@@ -522,7 +522,7 @@ function(alamo_game_add_exe)
   add_executable(alamo_game ${_dir}/app/app_feedback.cpp ${_dir}/app/app_encyclopedia.cpp
                            ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/battle_overlays.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
                            ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/battle_capture.cpp ${_dir}/app/bench_threaded.cpp ${_dir}/app/present_latency.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
-                           ${_dir}/app/game_display.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
+                           ${_dir}/app/game_display.cpp ${_dir}/app/video_options.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
                            ${_dir}/app/options_pages.cpp ${_dir}/app/app_dedicated.cpp ${_dir}/app/app_probe.cpp ${_dir}/app/frame_stats.cpp ${_dir}/app/overlay_anchor.cpp)
   alamo_use_cpu_check(alamo_game WINDOWED)
   add_test(NAME alamo_cpu_check_tests
@@ -562,11 +562,16 @@ function(alamo_game_add_exe)
   if(COMMAND alamo_render_copy_xess)
     alamo_render_copy_xess(alamo_game)  # [port] XeSS upscaling runtime (libxess.dll)
   endif()
-  # the flag list the Command Center reads (alamo_game --list-flags --json) == its recorded test copy.
-  add_test(NAME alamo_game_list_flags
-           COMMAND ${CMAKE_COMMAND} -DGAME=$<TARGET_FILE:alamo_game> -DEXPECTED=${PROJECT_SOURCE_DIR}/launcher/src/testdata/game_flags.json
-                   -DOUT=${CMAKE_CURRENT_BINARY_DIR}/game_flags.json -P ${_dir}/list_flags_check.cmake)
-  set_tests_properties(alamo_game_list_flags PROPERTIES TIMEOUT 60)
+  # Keep the launcher's recorded documents in sync with the executable.
+  function(alamo_game_document test option file)
+    add_test(NAME ${test}
+             COMMAND ${CMAKE_COMMAND} -DGAME=$<TARGET_FILE:alamo_game> -DOPTION=${option}
+                     -DEXPECTED=${PROJECT_SOURCE_DIR}/launcher/src/testdata/${file}.json
+                     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/${file}.json -P ${_dir}/list_check.cmake)
+    set_tests_properties(${test} PROPERTIES TIMEOUT 60)
+  endfunction()
+  alamo_game_document(alamo_game_list_flags --list-flags game_flags)
+  alamo_game_document(alamo_game_list_video_options --list-video-options video_options)
   # a scenario whose save does not load is "scenario changed, not comparable", exit 3 (needs a window and a GPU, data-free).
   add_test(NAME alamo_game_bench_stale_scene COMMAND alamo_game_benchmark_tests --stale-exe $<TARGET_FILE:alamo_game>)
   set_tests_properties(alamo_game_bench_stale_scene PROPERTIES TIMEOUT 120)
@@ -596,7 +601,7 @@ function(alamo_game_add_exe)
   add_test(NAME alamo_game_frame_overlay_tests COMMAND alamo_game_frame_overlay_tests)
   set_tests_properties(alamo_game_frame_overlay_tests PROPERTIES TIMEOUT 60)
   # [port] video options helpers (game_display.cpp): mode list text, selection, options file, detail options mapping.
-  add_executable(alamo_game_display_tests ${_dir}/tests/test_game_display.cpp ${_dir}/app/game_display.cpp ${_dir}/app/options_pages.cpp ${_dir}/app/overlay_anchor.cpp)
+  add_executable(alamo_game_display_tests ${_dir}/tests/test_game_display.cpp ${_dir}/app/game_display.cpp ${_dir}/app/video_options.cpp ${_dir}/app/options_pages.cpp ${_dir}/app/overlay_anchor.cpp)
   target_link_libraries(alamo_game_display_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_ui_hud alamo_engine_flags alamo_test_support)
   if(WIN32)
     target_link_libraries(alamo_game_display_tests PRIVATE user32)
