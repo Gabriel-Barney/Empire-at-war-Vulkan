@@ -2827,6 +2827,16 @@ static void test_hover_highlight() {
         b.build(f, models, main, bg, &st);
         CHECK(main.size() == 2 && main[0].light_scale.x == (selectable ? 1.5f : 1.0f) && main[1].light_scale.x == 1.0f);
     }
+    f.objects.push_back(sobj(11, 20));  // #2264: the squad mate is brightened too, a member of another squad is not
+    f.objects[0].squad = f.objects[2].squad = 500;
+    f.objects[1].squad = 501;
+    b.build(f, models, main, bg, &st);
+    CHECK(main.size() == 3 && main[0].light_scale.x == 1.5f && main[1].light_scale.x == 1.0f && main[2].light_scale.x == 1.5f);
+    f.objects[2].type = f.objects[0].type + 1;  // nothing brightens if the object under the cursor cannot be selected
+    table.set_selectable(f.objects[2].type, true);
+    table.set_selectable(f.objects[0].type, false);
+    b.build(f, models, main, bg, &st);
+    CHECK(main.size() == 3 && main[0].light_scale.x == 1.0f && main[2].light_scale.x == 1.0f);
 }
 
 // #733 DYNAMIC_TRANSFORM (0x638050 / 0x638100): the pack starts at the start colour / scale, waits (int)(30 x delay) ticks,
