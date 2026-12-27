@@ -163,6 +163,15 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
     auto st_at = states_.begin();
     objects::ObjectId last_id = std::numeric_limits<objects::ObjectId>::min();  // ids are >= 1
     bool walk = true;
+    // 0x44f00 [H]: nothing brightens unless the object under the cursor is SELECTABLE itself.
+    const auto selectable = [&](const SnapshotObject& o) { return table_->valid(o.type) && (*table_)[o.type].selectable; };
+    const SnapshotObject* pointed = nullptr;
+    if (hover_ != objects::kNoObjectId)
+        for (const SnapshotObject& o : frame.objects)
+            if (o.id == hover_ && selectable(o)) pointed = &o;
+    const auto hovered = [&](const SnapshotObject& o) {
+        return pointed && selectable(o) && (o.id == hover_ || (o.squad != objects::kNoObjectId && o.squad == pointed->squad));
+    };
     for (const SnapshotObject& o : frame.objects) {
         ++st.objects;
         if (o.id <= last_id) walk = false;  // a repeat or a step back: the plain lookup from here
@@ -361,7 +370,7 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
                 float rgb[3];
                 if (light_pulse_rgb(it->second, pulse_now_, base, rgb)) in.light_scale = {rgb[0], rgb[1], rgb[2], in.light_scale.w};
             }
-        if (o.id == hover_ && hover_ != objects::kNoObjectId && tinfo && tinfo->selectable) {  // Mouse_Over_Highlight_Scale
+        if (hovered(o)) {  // Mouse_Over_Highlight_Scale
             const float k = hover_brighten(hover_scale_, 1.0f);
             in.light_scale = {in.light_scale.x * k, in.light_scale.y * k, in.light_scale.z * k, in.light_scale.w};
         }

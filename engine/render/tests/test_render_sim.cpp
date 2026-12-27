@@ -767,6 +767,7 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
         source.bribed = source.stealth_applied = true;
         source.ability_bits[0] = 1ull << render::kAbilityStealth;
         v.looks[id[1]].stealth_broken = true;
+        v.units[id[1]].container = id[0];  // #2264
         v.marked = {id[1]};
         v.beam_sources[id[0]].push_back({render::kBeamTractor, 42, id[1]});
         v.beam_sources[id[1]].push_back({render::kBeamLaserZap, 43});
@@ -783,6 +784,7 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
         CHECK(hidden && hidden->bribed && hidden->ability_active(render::kAbilityStealth) && (hidden->flags & render::kSnapStealthMeshes) &&
               (hidden->flags & render::kSnapDeathClone) == 0);  // #1841: a cloaked ship is not a wreck
         CHECK(broken && broken->stealth_time > 0 && broken->weakness_marked);
+        CHECK(hidden->squad == objects::kNoObjectId && broken->squad == id[0]);
         CHECK(visual.beams.size() == 2 && visual.beams[0].target == id[1] && visual.beams[1].fixed_end && visual.beams[1].end.z == 4);
         CHECK(visual.jamming.jammed.size() == 1 && visual.jamming.jammers.size() == 1 && visual.jamming.jammers[0].radius == 22.0f);
         // After the host clears the event, infer the same zap from a vanished enemy projectile.
