@@ -691,6 +691,7 @@ private:
     void host_request(const game::host_req::MovieModeButton& r);
     void host_request(const game::host_req::BeaconButton& r);
     void host_request(const game::host_req::OpenDroidLog& r);
+    void host_request(const game::host_req::ToggleObjectives& r);
     void host_request(const game::host_req::BombingToggle& r);
     void host_request(const game::host_req::BombardToggle& r);
     void host_request(const game::host_req::TswPress& r);
@@ -877,6 +878,7 @@ private:
     void stop_battle_view() override;
     bool reveal_battle() override { return flow_.on(ScreenEvent::LoadScreenDone); }
     void end_battle();
+    void leave_skirmish();
     // #2066: what inline begin_battle / end_battle do for the App, for a dedicated campaign battle; and the per-tick
     // selection reconcile of a dedicated battle (from the published tactical HUD copy).
     void dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter);
@@ -920,6 +922,7 @@ private:
     bool over_tactical_ui();
     bool selection_can_repair() const;
     void tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
+    void hardpoint_tooltip(ui::TacticalHudFrame& hf) const;
     std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);
     bool present_settled() const override;
     bool in_gameplay() const;  // the map or a battle, with no load, menu, summary or dialog over it

@@ -164,4 +164,20 @@ void BattleWriteback::apply(BattleOutcome outcome, const BattleEndActions& actio
     actions.commit(outcome.result, outcome.automatic);
 }
 
+std::optional<CampaignBattles::QuitBattle> CampaignBattles::quit_battle(int32_t loser) const {
+    if (!battle_) return std::nullopt;
+    const auto& info = battle_->request().info;
+    QuitBattle quit;
+    quit.end.valid = true;
+    quit.end.attacker = info.attacker;
+    quit.end.defender = info.defender;
+    quit.end.winner = loser == info.attacker ? info.defender : info.attacker;
+    quit.end.frames = battle_->frame();
+    quit.end.space = info.kind == galactic::ConflictKind::Space;
+    quit.end.planet = info.planet;
+    quit.end.bounty = battle_->stats().bounty_by_player;
+    quit.losses = battle_->unit_losses();
+    return quit;
+}
+
 }  // namespace alamo::sim

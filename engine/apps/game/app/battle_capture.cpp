@@ -227,7 +227,7 @@ BattleCapture::BattleCapture(BattleCaptureConfig cfg)
 #endif
 {
 #ifdef ALAMO_GAME_HAVE_UI
-    if (types_) pick_radii_ = mouse_sphere_radii(*types_);
+    if (types_) pick_spheres_ = mouse_spheres(*types_);
 #endif
     if (types_) {
         surface_fx_types_.resize(types_->size(), 0);
@@ -617,7 +617,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                 }
             }
             auto pv = std::make_shared<PublishedPickView>(capture_pick_view(
-                *tm, view ? &*view : nullptr, *types_, pick_radii_, local_player_,
+                *tm, view ? &*view : nullptr, *types_, pick_spheres_, local_player_,
                 [&session](objects::ObjectId id) { return session.script_hidden(id); }, snap->tick, generation_,
                 mode_instance_, &cgroups));
             pick_view_bytes = pv->retained_bytes();

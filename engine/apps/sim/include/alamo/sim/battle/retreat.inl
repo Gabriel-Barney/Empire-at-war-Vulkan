@@ -21,9 +21,9 @@
     // retreat_block, with its 6 split into 3 (an interdict entry), 4 (a Retreat_Prevention entry), 1 (the story's
     // DISABLE_RETREAT) and 6 (a super weapon in space).
     int32_t retreat_refusal(int32_t player) const;
-    // 0..1 progress of the retreat-allowed countdown (1 = allowed) and of the running retreat countdown (-1 when
-    // none runs), for the b_retreat Build_Texture_Name dial.
-    float retreat_allowed_progress() const;
+    // 0..1 progress of the retreat-allowed countdown (1 = over, or the story disabled `player`'s retreat) and of the
+    // running retreat countdown (-1 when none runs), for the b_retreat Build_Texture_Name dial.
+    float retreat_allowed_progress(int32_t player) const;
     float retreat_countdown_progress() const;
     // mcx4 t14 (presentation read; MCX4_PRES_RE_ANSWERS_2 Q1.3, 0x340030): seconds left on the running retreat countdown
     // (countdown frames / 30, 0 once it ran out); -1 when no retreat runs.

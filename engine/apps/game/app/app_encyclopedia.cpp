@@ -207,8 +207,9 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     }
     // ui4 t07 (HUD_GAPS §2.2): a hovered build pad or queue hologram shows its type's pop-up (keyed kEncyTypeKey | type: it
     // has no object), an organiser / land-forces unit pad its unit's.
+    constexpr uint32_t kEncyTypeKey = 0xE0000000u;  // [port] above every object id the sim hands out
+    constexpr uint32_t kEncyOptionKey = 0xF0000000u;  // the same for an option in the command bar's row
     if (component < 0 && screen() == Screen::Galactic && controls_.routed.hover_component >= 0) {
-        constexpr uint32_t kEncyTypeKey = 0xE0000000u;  // [port] above every object id the sim hands out
         ui::GalacticHud::PadSubject ps;
         if (ui_.galactic_hud.pad_subject(controls_.routed.hover_component, ps)) {
             objects::TypeIndex t = objects::kNone;
@@ -228,6 +229,14 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
             }
         }
     }
+    // #1841 (0x2e0c20 [H]): a battle's build option or queue entry shows its type's pop-up.
+    if (component < 0 && screen() == Screen::Battle)
+        if (const auto s = ui_.tactical_hud.build_subject(controls_.routed.hover_component); s && s->type_index < data_.types.size()) {
+            component = controls_.routed.hover_component;
+            object = (s->row ? kEncyOptionKey : kEncyTypeKey) | s->type_index;
+            type = static_cast<objects::TypeIndex>(s->type_index);
+            price = s->cost;
+        }
     const auto subject = popup().hover(component, {object, type, price}, now_s_);
     const uint32_t shown = subject.id;
     if (shown == 0) return;
@@ -261,8 +270,14 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     const bool skirmish_battle = screen() == Screen::Battle && spec && spec->kind == SessionKind::Skirmish;  // mcx4 t14
     ui::EncyclopediaEntry e = weather ? weather_entry(data_, ui_.text, shown_type)
                                       : encyclopedia_entry(data_, ui_.text, ui_.hud_types, shown_type, skirmish_battle);
-    // #1137: a build pad's pop-up shows the pad's price (the planet price, #1124), not Build_Cost_Credits.
-    if (!weather && shown_price > 0) e.cost = ui::utf8_to_utf32(std::to_string(shown_price));
+    // #1137: a build pad's pop-up shows the pad's price (the planet price, #1124), not Build_Cost_Credits. 0x2f15d0 takes a
+    // price only for a type on offer or in a queue: a unit's own pop-up has none [H].
+    if (!weather && shown_price > 0) e.cost = ui::utf8_to_utf32("$ " + std::to_string(shown_price));  // the font's credit sign, 0x2eb890
+    else if (shown < kEncyTypeKey) e.cost.clear();
+    if ((shown & 0xF0000000u) == kEncyOptionKey) {  // 0x2e0c20 [H]: an option in the row has no class line and no abilities
+        e.unit_class.clear();
+        e.abilities.clear();
+    }
     // #1030 (0x2e2910 [H]): a planet's pop-up only once it is revealed (planet data +0x2c9), with its state.
     if (screen() == Screen::Galactic && !weather)
         if (const auto gp = galactic_panels())

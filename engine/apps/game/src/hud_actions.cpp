@@ -54,6 +54,7 @@ struct Planner {
             case CB::BackButton: ask(hr::BackOrZoomOut{false}); return;
             case CB::ZoomAdvMap: ask(hr::BackOrZoomOut{true}); return;
             case CB::StoryArc: ask(hr::OpenStorySummary{}); return;  // GALACTIC_DIALOGS §2.1
+            case CB::Objectives: if (c.battle) ask(hr::ToggleObjectives{}); return;  // 0x347600 [H], as the Holocron key
             // legacy docs/re/UI.md §2.3: single-player fast mode (wall-clock pacing only).
             case CB::FastForward: if (c.session) ask(hr::ToggleFastForward{}); return;
             case CB::Other: return;

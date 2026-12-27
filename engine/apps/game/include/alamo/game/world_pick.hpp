@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -28,6 +29,10 @@ class TacticalMode;
 class TacticalBattle;
 }  // namespace alamo::sim
 
+namespace alamo::tactical::movement {
+struct AvoidModel;
+}
+
 namespace alamo::game {
 
 // Render-free view of one object's displayed interpolated pose (populated from render::InterpolatedFrame::objects).
@@ -36,6 +41,12 @@ struct DisplayedPose {
     Vec3 position{};
     float yaw = 0.0f;
     bool visible = true;
+};
+
+// The sphere an object is picked by where its mesh is missed (0x36600): radius Mouse_Collide_Override_Sphere_Radius (0: none)
+// around the object's position raised by its type's Ranged_Target_Z_Adjust (0x398440).
+struct MouseSphere {
+    float radius = 0.0f, raise = 0.0f;
 };
 
 // #1916 (07): immutable per-object pick, visibility, ownership, target-flag and formation facts captured at tick time.
@@ -47,7 +58,11 @@ struct PublishedPickObject {
     Vec3 position{};
     Vec3 facing{1.0f, 0.0f, 0.0f};
     Vec3 half_extents{5.0f, 5.0f, 5.0f};
-    float pick_radius = 0.0f;  // Mouse_Collide_Override_Sphere_Radius
+    MouseSphere sphere;
+    // The mesh the cursor is tested against, as TacticalMode::obstacle_of gives it (null: no model data, the box stands in).
+    std::shared_ptr<const tactical::movement::AvoidModel> model;
+    float scale = 1.0f;
+    bool skip_shield = false;
 
     // Visibility facts
     bool fog_hidden = false;
@@ -183,25 +198,23 @@ struct PublishedPickView {
     size_t retained_bytes() const;
 };
 
-// Mouse_Collide_Override_Sphere_Radius per type (0 when unset / not positive / not finite).
-std::vector<float> mouse_sphere_radii(const objects::GameObjectTypes& types);
+// Per type; radius 0 when unset / not positive / not finite.
+std::vector<MouseSphere> mouse_spheres(const objects::GameObjectTypes& types);
 
 // Captures an immutable PublishedPickView from the top tactical mode + BattleReadView (const reads only).
 PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::BattleReadView* battle,
-                                    const objects::GameObjectTypes& types, std::span<const float> radii,
+                                    const objects::GameObjectTypes& types, std::span<const MouseSphere> spheres,
                                     int32_t local_player,
                                     const std::function<bool(objects::ObjectId)>& script_hidden = {},
                                     uint64_t tick = 0, uint64_t generation = 0, uint64_t mode_instance = 0,
                                     const std::array<std::vector<uint32_t>, 10>* control_groups = nullptr);
 
 // Picks the nearest visible target in `view` using `displayed_poses` (the displayed interpolated frame!),
-// falling back to capture pose only for objects absent from `displayed_poses`.
-// Optional `precise` callback runs per-candidate mesh testing at the displayed pose.
+// falling back to capture pose only for objects absent from `displayed_poses`. The rule is displayed_pick_tests': the mesh,
+// then the sphere. `skip` (optional): objects the caller does not want, tested before any hit.
 std::optional<ui::PickHit> pick_displayed_world(
     const PublishedPickView& view, std::span<const DisplayedPose> displayed_poses, const ui::View& camera_view,
-    const tactical::Ray& ray, uint32_t ignore = tactical::kNoEntity,
-    const std::function<ui::PreciseOutcome(const PublishedPickObject&, const Vec3& displayed_pos,
-                                           const tactical::Ray&, float& t)>& precise = {});
+    const tactical::Ray& ray, const std::function<bool(const PublishedPickObject&)>& skip = {});
 
 // Box-selects local selectable units in `view` using their displayed interpolated positions (expanding squads).
 std::vector<uint32_t> box_select_displayed(const PublishedPickView& view,
@@ -209,14 +222,11 @@ std::vector<uint32_t> box_select_displayed(const PublishedPickView& view,
                                            const ui::DragRect& rect);
 
 // Builds ui::WorldPickTests backed by an immutable PublishedPickView + displayed poses (zero live BattleReadView reads).
-ui::WorldPickTests displayed_pick_tests(std::shared_ptr<const PublishedPickView> view, std::span<const DisplayedPose> displayed_poses,
-                                        const sim::TacticalMode* precise_mode = nullptr);
-ui::WorldPickTests displayed_pick_tests(const PublishedPickView& view, std::span<const DisplayedPose> displayed_poses,
-                                        const sim::TacticalMode* precise_mode = nullptr);
+ui::WorldPickTests displayed_pick_tests(std::shared_ptr<const PublishedPickView> view, std::span<const DisplayedPose> displayed_poses);
 
 // Legacy pick tests over `mode` (and `battle` for the garrison skip; may be null).
 ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, const sim::TacticalBattle* battle,
-                                       std::span<const float> radii,
+                                       std::span<const MouseSphere> spheres,
                                        std::function<bool(objects::ObjectId)> script_hidden = {});
 
 }  // namespace alamo::game

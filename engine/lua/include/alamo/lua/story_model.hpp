@@ -255,6 +255,7 @@ struct StoryPlot {
     uint32_t name_crc = 0;   // precomputed crc32(name) for O(1) find_plot comparisons
     std::string lua_script;  // <Lua_Script> paired with this plot ("" = none)
     bool active = false;     // false = suspended
+    int32_t player = -1;     // the plot's player, set by the host after loading; -1 = the model's (StoryModel::set_player)
     // q6 t03 (legacy docs/re/STORY.md §2.1): false when a later-loaded plot of the same file name (same model, or a later model of the
     // StoryTable) replaced it in the story manager's table: no walk, dispatch, T9 service or name lookup reaches it.
     bool in_table = true;
@@ -354,6 +355,7 @@ public:
     // ---- host: owner, clock, T9 service ----
     void set_player(int32_t player) { player_ = player; }  // the plot set's player (FILTER_*)
     int32_t player() const { return player_; }
+    int32_t player_of(uint32_t plot) const { return plots_[plot].player >= 0 ? plots_[plot].player : player_; }
     // Story clock (mode seconds) for everything that follows; paused = galactic pause (ELAPSED).
     void set_clock(uint32_t frame, double seconds, bool paused = false);
     // T9 step 2: STORY_ELAPSED for every active plot.
@@ -391,8 +393,9 @@ public:
     uint32_t trigger_event_by_name(std::string_view name);
     // Host poll of a self-evaluated type (legacy docs/re/STORY.md 1.3 / 4.1 steps 4-5: UNIT_PROXIMITY, CHECK_DESTROYED; L1/S4
     // wave 2a): walks the active plots and events in table order like dispatch and fires every armed, unfired,
-    // enabled event of `type` whose definition `match` accepts. Returns the number fired (cascades included).
-    uint32_t poll(std::string_view type, const std::function<bool(const StoryEventDef&)>& match);
+    // enabled event of `type` whose definition `match` accepts. `player` >= 0: only that player's plots, as the original
+    // sends UNIT_PROXIMITY (0x3271d0 [H]). Returns the number fired (cascades included).
+    uint32_t poll(std::string_view type, const std::function<bool(const StoryEventDef&)>& match, int32_t player = -1);
 
     // ---- Lua script delivery ----
     // Story_Event_Trigger(name) is called synchronously at Fire in `vm` (nullptr: queued instead).
@@ -546,7 +549,7 @@ private:
     void reset_event(uint32_t p, uint32_t e);  // vf4
     bool fire(uint32_t p, uint32_t e, bool forced = false);
     bool evaluate(uint32_t p, uint32_t e, std::string_view type, const StoryNotification& n);
-    bool same_side(int32_t owner) const;  // FILTER "friendly": same faction (faction_of) / player
+    bool same_side(uint32_t plot, int32_t owner) const;  // FILTER "friendly": same faction (faction_of) / player
     bool tick_timer(StoryEventState& st, double threshold);
     void apply_reward(uint32_t p, uint32_t e);
     // the rewards the model applies itself, one handler per Reward_Type name (story_model.cpp reward_handlers()).
@@ -630,6 +633,10 @@ public:
     uint32_t set_of(const StoryModel* m) const;  // UINT32_MAX when not in the table
     const std::vector<PlotRef>& order() const { return order_; }  // the table's plots, table order
     PlotRef find_plot(std::string_view name) const;
+    // Dispatches a game notification of `type` to every active plot; served(plot, fired) gets what each one's dispatch fired
+    // in its own model (cascades included).
+    using Served = std::function<void(const PlotRef&, std::span<const StoryFired>)>;
+    void dispatch(std::string_view type, const StoryNotification& n, const Served& served);
     // Return the number of events fired (cascades included, every model).
     uint32_t trigger_event_by_name(std::string_view name);
     uint32_t story_event(std::string_view name, std::string_view object_type = {}, bool has_object = false);

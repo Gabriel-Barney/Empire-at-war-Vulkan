@@ -147,7 +147,7 @@ fw::FogObject TacticalBattle::fog_object_of(const objects::ObjectStore& store, o
     // [port] Without model data for the type (no model files, synthetic data): the mode's per-type half extent around the
     // position, as before.
     if (fog_state_.mode) {
-        const TacticalMode::ModelRef m = fog_state_.mode->model_ref(t, true);
+        const TacticalMode::ModelRef& m = fog_state_.mode->model_ref(t, true);
         if (m.known) {
             o.has_model = m.model != nullptr;
             if (m.model) {
@@ -196,7 +196,7 @@ void TacticalBattle::fog_footprint_samples(const objects::ObjectStore& store, ob
                 hx = hy = 0.0f;  // no model for the mode (0x3729f0 null)
             } else {
                 float mx = 0.0f, my = 0.0f;
-                const TacticalMode::ModelRef m = fog_state_.mode->model_ref(t, false);
+                const TacticalMode::ModelRef& m = fog_state_.mode->model_ref(t, false);
                 if (m.known) {
                     if (m.model) {
                         mx = std::fabs(m.model->bound_h.x);

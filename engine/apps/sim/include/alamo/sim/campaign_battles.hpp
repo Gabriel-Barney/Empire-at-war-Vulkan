@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -56,7 +57,9 @@ class TokenResolver;
 }  // namespace alamo::ai
 
 namespace alamo::lua {
+class LuaPlayerWorld;
 class ObjectBridge;
+struct TacticalGalacticContext;
 }  // namespace alamo::lua
 
 namespace alamo::tactical::combat {
@@ -140,7 +143,7 @@ struct CampaignBattleOptions {
     // its AI participants (the S10 stand-in orders / reinforcement cadence are switched off; sides without a
     // tactical AI keep the stand-in), CRC system "battle.ai" registered. Null (default): unchanged S10 behaviour.
     std::shared_ptr<const TacticalAiSetup> tactical_ai;
-    // a1j t07 (A1_READINGS §38): the parent galaxy of the battle's AI scripts (lua::TacticalGalacticContext:
+    // a1j t07 (A1_READINGS §38): the parent galaxy of the battle's scripts (lua::TacticalGalacticContext:
     // Evaluate_In_Galactic_Context 0x69e1b0, Release_Credits_For_Tactical 0x603c70). galactic_resolver is called at each
     // battle start and returns the galaxy's perception resolver: a GalacticAiWorld's resolver(), or a GalacticSimTokenResolver
     // over the galaxy that the host refreshes. Unset or null: no context (both bindings keep their sim-less behaviour).
@@ -209,6 +212,12 @@ public:
         }
     };
     const LastBattleEnd& last_battle_end() const { return last_end_; }
+    // #2187: how the running battle ends when `loser` quits it now (0x5f6b0 [H]); it keeps running. Nothing without a battle.
+    struct QuitBattle {
+        LastBattleEnd end;
+        std::vector<BattleHostState::RemovalRecord> losses;
+    };
+    std::optional<QuitBattle> quit_battle(int32_t loser) const;
     uint32_t battles_fought() const { return fought_; }
     // S10-int: Change_Owner of an object of the running battle (store, trees, combat / abilities, side). Hosts set
     // lua::ObjectBridge::change_owner of their tactical story VMs to this (story_session owner). False when no
@@ -479,6 +488,7 @@ private:
     // inside TacticalBattle::setup before the map objects spawn (set_before_map_load), as their Base_Definitions run in
     // the spawn (OBJECT_SCRIPTS §1.2); bridge_before_spawn_ tells story_begin it is done for this battle.
     void story_bridge_begin(SimHost& host, GameMode& mode);
+    static lua::LuaPlayerWorld* script_players(SimHost& host);  // of the story, object and scoring scripts; may be null
     bool bridge_before_spawn_ = false;
     void story_feed(SimHost& host);
     // --- end L1/S4 wave 2a ---
@@ -550,7 +560,11 @@ private:
     void ai_update();
     void ai_end();
     // --- end A1 ---
-    void galactic_context_begin(ModeKind kind);  // CampaignBattleOptions::galactic_resolver -> the AI's world
+    // The parent galaxy (CampaignBattleOptions::galactic_resolver) of the running battle's scripts: the shared player
+    // world has it from before the map objects spawn until the battle's mode has ended, the AI's world while the AI runs.
+    std::optional<lua::TacticalGalacticContext> parent_galaxy(ModeKind kind);
+    void galactic_context_begin(ModeKind kind);
+    void galactic_context_end();
 #endif
 };
 

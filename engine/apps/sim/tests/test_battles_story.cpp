@@ -7,7 +7,12 @@
 #include "alamo/core/sim_crc.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/bindings.hpp"
+#include "alamo/lua/players.hpp"
 #include "alamo/sim/battle_script_hooks.hpp"
+#endif
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+#include "alamo/ai/perception_equations.hpp"
+#include "alamo/sim/battle_ai.hpp"
 #endif
 
 namespace {
@@ -26,8 +31,22 @@ struct StoryRun {
     // sets wire (taken once the battle runs); hooks_checked = the sets were seen.
     std::vector<std::string> unwired;
     bool hooks_checked = false;
+    int32_t tactical_player = -1;  // the running battle's story plots: their player and file
+    std::vector<TacticalPlots> tactical_plots;
+    // the parent galaxy the story scripts see (Evaluate_In_Galactic_Context): its target planet in the battle (-2: none
+    // seen), and whether it is still set once the battle has ended
+    int32_t parent_target = -2;
+    bool parent_after = false;
 };
-StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t workers) {
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+struct NoTokens final : ai::TokenResolver {
+    bool resolve(const ai::EvalContext&, const ai::TokenRef&, double&) const override { return false; }
+    bool implements(ai::Root, std::span<const ai::TokenId>, const ai::TokenTable&) const override { return false; }
+};
+#endif
+StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t workers,
+                          std::vector<StoryPlotSet> plot_sets = {{0, "Story_Plots_S10.xml"}},
+                          [[maybe_unused]] bool parent_galaxy = false) {
     StoryRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
     SimConfig cfg;
@@ -42,13 +61,21 @@ StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t work
     if (!gs) return out;
     StoryStart st;
     st.files = &files;  // a provider created after the story files were written
-    st.plot_sets = {{0, "Story_Plots_S10.xml"}};
+    st.plot_sets = std::move(plot_sets);
     std::vector<std::string> diag;
     CHECK(host.start_story(st, &diag));
     for (const auto& m : diag) std::printf("  story diag: %s\n", m.c_str());
     CampaignBattleOptions opt;
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.battle.max_frames = 6000;
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    const NoTokens tokens;
+    if (parent_galaxy) {
+        opt.tactical_ai = std::make_shared<TacticalAiSetup>();  // no AI definitions: nobody gives orders, the time limit ends it
+        opt.galactic_resolver = [&tokens]() -> const ai::TokenResolver* { return &tokens; };
+        opt.battle.max_frames = 300;
+    }
+#endif
     CampaignBattles battles(host, d.crules, *d.catalog,
                             [](const std::string& name, terrain::MapData& m) {
                                 if (name != "S10_Space_B") return false;
@@ -62,6 +89,15 @@ StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t work
     if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
     for (uint64_t t = 0; t < 2500; ++t) {
         host.tick_once();
+        if (host.story()) {
+            const lua::TacticalGalacticContext* parent = host.story()->player_world()->tactical_galactic();
+            if (battles.battle()) {
+                out.tactical_player = host.story()->tactical_player();
+                out.tactical_plots = {host.story()->tactical_plots().begin(), host.story()->tactical_plots().end()};
+                if (parent) out.parent_target = parent->target;
+            }
+            out.parent_after = parent != nullptr;
+        }
         if (battles.battle()) out.activations = battles.battle()->stats().activations;
         if (battles.battle() && !out.hooks_checked && host.story() && host.story()->tactical_model() && battles.battle()->frame() > 30) {
             lua::BridgeHookSets sets = battles.script_hook_sets();
@@ -568,7 +604,8 @@ void test_linked_map_objects(const Data& d) {
 // dies) whose tactical plot holds the victory monitor at its start (ENABLE_VICTORY 0), names an unknown faction at 1 s
 // (logged, nothing) and ends with VICTORY Underworld (Param2 1: 1 s, silent) at 12 s, past the 300-frame time limit, which
 // does not run while the monitor is held. The tactical script calls Resume_Hyperspace_In after 20 services: the P9 = 2
-// reinforcement hold is up at the start (TacticalBattle::arrival_held) and cleared by the script.
+// reinforcement hold is up at the start (TacticalBattle::arrival_held) and cleared by the script. The neutral player's plot
+// names plots for the battle too: they run beside the linked battle's own, which load last.
 struct StoryRewardRun {
     bool started = false, held_at_start = false, hold_at_start = false, resumed = false, ended = false;
     int32_t hold = -1;
@@ -577,6 +614,7 @@ struct StoryRewardRun {
     int32_t declared_player = -2;
     bool silent = false;
     std::string summary, log;
+    std::vector<TacticalPlots> plots;
 };
 StoryRewardRun run_story_rewards(const Data& d) {
     StoryRewardRun out;
@@ -590,6 +628,13 @@ StoryRewardRun run_story_rewards(const Data& d) {
                "<Reward_Param6></Reward_Param6><Reward_Param7>Story_Plots_VTac.xml</Reward_Param7><Reward_Param8>0</Reward_Param8>"
                "<Reward_Param9>2</Reward_Param9></Event>\n"
                "</Story>\n");
+    write_file(x / "Story_Plots_VOther.xml", "<Story_Mode_Plots><Active_Plot>Story_VOther.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(x / "Story_VOther.xml",
+               "<Story><Event Name=\"Other\"><Event_Type>STORY_SPACE_TACTICAL</Event_Type>"
+               "<Event_Param1>Story_Plots_VOther_Tac.xml</Event_Param1></Event></Story>\n");
+    write_file(x / "Story_Plots_VOther_Tac.xml", "<Story_Mode_Plots><Active_Plot>Story_VOther_Tac.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(x / "Story_VOther_Tac.xml",
+               "<Story><Event Name=\"Other_Start\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1></Event></Story>\n");
     write_file(x / "Story_Plots_VTac.xml",
                "<Story_Mode_Plots><Lua_Script>Story_VTac</Lua_Script><Active_Plot>Story_VTac.xml</Active_Plot></Story_Mode_Plots>\n");
     write_file(x / "Story_VTac.xml",
@@ -615,7 +660,7 @@ StoryRewardRun run_story_rewards(const Data& d) {
     if (!gs) return out;
     StoryStart st;
     st.files = &files;
-    st.plot_sets = {{0, "Story_Plots_VLink.xml"}};
+    st.plot_sets = {{0, "Story_Plots_VLink.xml"}, {2, "Story_Plots_VOther.xml"}};
     std::vector<std::string> diag;
     CHECK(host.start_story(st, &diag));
     CampaignBattleOptions opt;
@@ -645,6 +690,8 @@ StoryRewardRun run_story_rewards(const Data& d) {
             out.started = true;
             out.held_at_start = b->arrival_held();
             out.hold_at_start = battles.linked_presentation().hyperspace_hold;
+            const auto plots = host.story()->tactical_plots();
+            out.plots.assign(plots.begin(), plots.end());
         }
         if (out.hold < 0 && b->victory_hold() > 0) out.hold = b->victory_hold();
         if (!out.resumed && !battles.linked_presentation().hyperspace_hold) {
@@ -978,6 +1025,7 @@ void test_story_victory_rewards(const Data& d) {
     CHECK(r.win_frame > 300 && r.ended && r.end_frame == r.win_frame + 30);
     CHECK(r.summary.find("winner Underworld, victory 16, retreated Empire") != std::string::npos);
     CHECK(r.log.find("Unable to find faction Nobody to force victory") != std::string::npos);
+    CHECK(r.plots == std::vector<TacticalPlots>({{2, "Story_Plots_VOther_Tac.xml"}, {0, "Story_Plots_VTac.xml"}}));
     test_arrival_hold();
     test_scripted_arrival(0);
     test_scripted_arrival(4);
@@ -1285,6 +1333,25 @@ void test_story_battle(const Data& d) {
     CHECK(a.log.find("BattleStarted") != std::string::npos && a.log.find("BattleEnded") != std::string::npos &&
           a.log.find("TacDestroyed") != std::string::npos);
     CHECK(!a.log.empty() && a.log == b.log);
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    const StoryRun parent = run_story_battle(d, files, 0, {{0, "Story_Plots_S10.xml"}}, true);
+    CHECK(parent.log.find("BattleEnded") != std::string::npos);
+    CHECK(parent.parent_target == 1 && !parent.parent_after);  // S10_B; gone with the battle
+#endif
+    // Every player's galactic plots get the battle's start (0x32e5f0, 0x455710 [H]): the neutral player's name plots too, for
+    // that player.
+    CHECK(a.tactical_player == 0 && a.tactical_plots == std::vector<TacticalPlots>({{0, "Story_Plots_S10_Tac.xml"}}));
+    const StoryRun bystander = run_story_battle(d, files, 0, {{2, "Story_Plots_S10.xml"}});
+    CHECK(bystander.tactical_player == 0 && bystander.tactical_plots == std::vector<TacticalPlots>({{2, "Story_Plots_S10_Tac.xml"}}));
+    CHECK(bystander.log.find(" Go_Space ") != std::string::npos && bystander.log.find(" Script_Saw ") != std::string::npos);
+    write_file(x / "Story_Plots_S10_Other.xml", "<Story_Mode_Plots><Active_Plot>Story_S10_Other.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(x / "Story_S10_Other.xml",
+               "<Story><Event Name=\"Other_Space\"><Event_Type>STORY_SPACE_TACTICAL</Event_Type>"
+               "<Event_Param1>Story_Plots_S10_Missing.xml</Event_Param1></Event></Story>\n");
+    const DirectoryProvider both(path_to_utf8(d.root));
+    const StoryRun first = run_story_battle(d, both, 0, {{2, "Story_Plots_S10_Other.xml"}, {0, "Story_Plots_S10.xml"}});
+    CHECK(first.log.find(" Other_Space ") != std::string::npos);
+    CHECK(first.tactical_player == 0 && first.tactical_plots == std::vector<TacticalPlots>({{0, "Story_Plots_S10_Tac.xml"}}));
 #ifdef ALAMO_LUA_HAVE_FOG
     // fog follow-up: FogOfWar.Reveal from the tactical script -> STORY_FOG_POSITION_REVEAL -> ENABLE_FOW 0.
     std::printf("  fog: Script_Fog %d, Fog_Point %d, Fog_Object %d, FOW active seen %d / off seen %d\n", fired("Script_Fog") ? 1 : 0,

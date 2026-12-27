@@ -115,7 +115,7 @@ private:
     std::shared_ptr<const render::SnapshotTypeTable> table_;
     std::shared_ptr<const render::BeamStyleTable> beam_styles_;
     const objects::GameObjectTypes* types_ = nullptr;
-    std::vector<float> pick_radii_;
+    std::vector<MouseSphere> pick_spheres_;
     int32_t local_player_ = 0;
     bool space_ = true;
     bool standalone_ = false;

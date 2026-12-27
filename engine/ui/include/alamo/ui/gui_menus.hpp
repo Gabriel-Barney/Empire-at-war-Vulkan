@@ -574,6 +574,7 @@ class FrontEnd {
 public:
     void init(GuiManager& gui, CampaignMenu menu, MenuProviders providers);
     void show_main_menu();
+    void show_skirmish_setup();   // in place of the open menu dialog, filled as on the first visit
     void show_pause_menu();       // in-game menu (IDD_GAME_OPTIONS_DIALOG) over the HUD
     void close_pause_menu();
     bool pause_menu_open() const;

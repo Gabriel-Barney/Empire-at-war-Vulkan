@@ -533,6 +533,8 @@ void FrontEnd::show_main_menu() {
     push(kMain);
 }
 
+void FrontEnd::show_skirmish_setup() { go(kSkirmish); }
+
 void FrontEnd::show_pause_menu() {
     in_game_ = true;
     gui_->set_backdrop({});

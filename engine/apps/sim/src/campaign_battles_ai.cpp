@@ -7,6 +7,8 @@
 
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/ai/ai_lua_runtime.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/lua/players.hpp"  // TacticalGalacticContext
 #include "alamo/sim/battle_ai.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/battle_script_hooks.hpp"
@@ -44,6 +46,68 @@ void CampaignBattles::ai_begin(SimHost& host, GameMode& mode) {
 #ifdef ALAMO_SIM_HAVE_STORY
     // the story's Suspend_AI / GiveDesireBonus / Purge_Goals reach the tactical AI of the running battle.
     if (ai_ && host.story()) ai_->world().attach_story_world(host.story()->player_world());
+#endif
+    if (!ai_) return;
+    if (std::optional<lua::TacticalGalacticContext> c = parent_galaxy(mode.kind())) {
+        c->release_credits = ai_->lane_release_credits(std::move(c->release_credits));  // #634: a batch write with the AI lane on
+        ai_->world().player_world().set_tactical_galactic(std::move(*c));
+    }
+}
+
+// a1j t07 (A1_READINGS §38): the parent galaxy of the battle's scripts. Target = the battle's conflict planet (0x28a7a0 ->
+// 0x28aa50: the parent's head conflict; a map battle has none). Releases (0x6147d0 [H]) draw on the player's land credit
+// transfer: amount < 0 or not below what is left (saved - released) = all of it; Add_Credits with aiGain 0 (no
+// Credit_Multiplier); released += amount, capped at saved. [port] A player without a transfer releases nothing.
+// Evaluate_In_Galactic_Context (0x69e1b0) asks the mode manager for the parent galaxy, whichever script calls it: story
+// and object scripts get the context as the AI's do, in a battle without an AI player too.
+// #752: none in a skirmish battle. Retail evaluates only in a tactical mode spawned from a campaign (elsewhere the call
+// warns, bind_players.cpp g_evaluate_in_galactic_context [H]); the port's skirmish galaxy is not a parent galaxy.
+std::optional<lua::TacticalGalacticContext> CampaignBattles::parent_galaxy(ModeKind kind) {
+    if (!opt_.tactical_ai || !opt_.galactic_resolver || opt_.battle.skirmish) return std::nullopt;
+    const ai::TokenResolver* res = opt_.galactic_resolver();
+    GalacticMode* g = host_->galactic_mode();
+    if (!res || !g || !g->sim()) return std::nullopt;
+    galactic::GalacticSim* gs = g->sim();
+    lua::TacticalGalacticContext c;
+    c.source.equations = opt_.tactical_ai->equations;
+    c.source.resolver = res;
+    const PlanetIndex planet = pending_req_.info.planet;
+    c.target = !direct_ && planet < gs->planets().size() ? static_cast<int32_t>(planet) : -1;
+    c.land = kind == ModeKind::Land;
+    if (opt_.has_galactic_ai) {
+        c.has_galactic_ai = opt_.has_galactic_ai;
+    } else {
+        c.has_galactic_ai = [gs](int32_t p) { return p >= 0 && static_cast<size_t>(p) < gs->players().size() && gs->players()[static_cast<size_t>(p)].ai; };
+    }
+#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
+    c.release_credits = [this, gs](int32_t p, double amount) {
+        galactic::econ::CreditAccount* acct = gs->credit_account(p);
+        if (!acct) return;
+        for (CreditTransfer& ct : credits_) {
+            if (ct.player != p) continue;
+            const float left = ct.state.saved - ct.state.released;
+            float a = static_cast<float>(amount);
+            if (a < 0.0f || left <= a) a = left;
+            galactic::econ::add_credits(*acct, a, false, 1.0f);
+            ct.state.released = std::min(a + ct.state.released, ct.state.saved);
+            return;
+        }
+    };
+#endif
+    return c;
+}
+
+void CampaignBattles::galactic_context_begin([[maybe_unused]] ModeKind kind) {
+    galactic_context_end();
+#ifdef ALAMO_SIM_HAVE_STORY
+    if (lua::LuaPlayerWorld* w = script_players(*host_))
+        if (std::optional<lua::TacticalGalacticContext> c = parent_galaxy(kind)) w->set_tactical_galactic(std::move(*c));
+#endif
+}
+
+void CampaignBattles::galactic_context_end() {
+#ifdef ALAMO_SIM_HAVE_STORY
+    if (lua::LuaPlayerWorld* w = script_players(*host_)) w->clear_tactical_galactic();
 #endif
 }
 

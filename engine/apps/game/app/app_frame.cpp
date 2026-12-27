@@ -613,6 +613,12 @@ bool App::render_frame() {
             std::fprintf(stderr, "radar event models: %s\n", merr.c_str());
         ui_.radar_drawer.make_resident(gpu_.renderer);
     }
+    const std::vector<ui::HudModelDraw> story_arrows = std::exchange(info_ui_.story_arrows, {});
+    if (!story_arrows.empty()) {
+        std::string aerr;
+        if (!ui_.story_arrow_drawer.prepare(gpu_.renderer, story_arrows, &aerr)) std::fprintf(stderr, "story arrows: %s\n", aerr.c_str());
+        ui_.story_arrow_drawer.make_resident(gpu_.renderer);
+    }
     ft_.gui_build += static_cast<float>(ms_since(gb0));
     ui::HudTarget ht;
     ht.color = slot.color.handle;
@@ -638,6 +644,11 @@ bool App::render_frame() {
                      render::DrawStats s3;
                      ui_.radar_drawer.draw(gpu_.renderer, *f, c, *canvas, radar_models, &s3);
                      shell_stats.pending_pipeline += s3.pending_pipeline;
+                 }
+                 if (step.kind == ui::HudStepKind::Models2 && !story_arrows.empty()) {
+                     render::DrawStats s4;
+                     ui_.story_arrow_drawer.draw(gpu_.renderer, *f, c, *canvas, story_arrows, &s4, ui::kHudCameraShells);
+                     shell_stats.pending_pipeline += s4.pending_pipeline;
                  }
                  if (step.kind == ui::HudStepKind::ShellModels && drawer && shells && layout) {
                      render::DrawStats s1;

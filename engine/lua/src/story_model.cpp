@@ -877,13 +877,14 @@ bool StoryModel::tick_timer(StoryEventState& st, double threshold) {
 }
 
 // FILTER "friendly" side (wave 2b, legacy docs/re/SCRIPT_GAPS.md §4.5): same faction as the plot player (faction_of), else same player.
-bool StoryModel::same_side(int32_t owner) const {
-    if (owner < 0 || player_ < 0) return false;
+bool StoryModel::same_side(uint32_t plot, int32_t owner) const {
+    const int32_t player = player_of(plot);
+    if (owner < 0 || player < 0) return false;
     if (faction_of) {
-        const int32_t a = faction_of(owner), b = faction_of(player_);
+        const int32_t a = faction_of(owner), b = faction_of(player);
         if (a >= 0 && b >= 0) return a == b;
     }
-    return owner == player_;
+    return owner == player;
 }
 
 // vf3 match rules (Â§5). True = fire.
@@ -902,7 +903,7 @@ bool StoryModel::evaluate(uint32_t p, uint32_t e, std::string_view type, const S
         if (!n.has_object) return true;
         const std::string_view f = text_at(ep, 2);
         const int32_t filter = f.empty() ? 1 : enum_value(f);  // default FILTER_FRIENDLY_ONLY
-        if (!filter_ok(filter, same_side(n.owner), n.owner_neutral)) return false;
+        if (!filter_ok(filter, same_side(p, n.owner), n.owner_neutral)) return false;
         if (st.countdowns.size() != names.size()) {
             const std::vector<std::string> counts = name_list(text_at(ep, 1));
             st.countdowns.assign(names.size(), 1);
@@ -935,7 +936,7 @@ bool StoryModel::evaluate(uint32_t p, uint32_t e, std::string_view type, const S
         if (!list_has(planets, n.planet)) return false;
         if (!n.no_fleet) {
             const std::string_view f = text_at(ep, 1);
-            if (!filter_ok(f.empty() ? 0 : enum_value(f), same_side(n.owner), n.owner_neutral)) return false;  // default NONE
+            if (!filter_ok(f.empty() ? 0 : enum_value(f), same_side(p, n.owner), n.owner_neutral)) return false;  // default NONE
             const std::vector<std::string> all = name_list(text_at(ep, 2));
             if (raid_only) {
                 if (!n.fleet_raid) return false;  // raid fleets only: P3, P5, P6 ignored
@@ -962,7 +963,7 @@ bool StoryModel::evaluate(uint32_t p, uint32_t e, std::string_view type, const S
     if (type == "STORY_WIN_BATTLES" || type == "STORY_LOSE_BATTLES") {
         // A battle that passes Param3 (space composition) and Param2 (location) counts even when the planet (Param4) does
         // not match.
-        if (!battle_counts(ep, n, player_)) return false;
+        if (!battle_counts(ep, n, player_of(p))) return false;
         ++st.count;
         const std::vector<std::string> planets = name_list(text_at(ep, 3));
         return st.count >= parse_int(text_at(ep, 0), 1) && (planets.empty() || list_has(planets, n.planet));
@@ -1068,7 +1069,7 @@ bool StoryModel::evaluate(uint32_t p, uint32_t e, std::string_view type, const S
         const std::string_view f = text_at(ep, 3);
         const int32_t filter = f.empty() ? 0 : enum_value(f);
         for (size_t j = 0; j < second.size(); ++j) {
-            if (!ascii_iequals(second[j], n.planet) || !filter_ok(filter, same_side(n.planet_owner), n.planet_owner_neutral)) continue;
+            if (!ascii_iequals(second[j], n.planet) || !filter_ok(filter, same_side(p, n.planet_owner), n.planet_owner_neutral)) continue;
             if (j >= st.countdowns.size()) return false;  // past the counters (undefined in the original)
             return --st.countdowns[j] <= 0;
         }
@@ -1358,6 +1359,17 @@ size_t StoryTable::fired_total() const {
     return n;
 }
 
+void StoryTable::dispatch(std::string_view type_in, const StoryNotification& n, const Served& served) {
+    const std::string type = dispatched_type(type_in);
+    if (type.empty()) return;
+    for_each_plot([&](const PlotRef& r) {
+        StoryModel& m = *models_[r.set];
+        const size_t before = m.fired().size();
+        m.dispatch_in(r.plot, type, n);
+        served(r, std::span<const StoryFired>(m.fired()).subspan(before));
+    });
+}
+
 uint32_t StoryTable::trigger_event_by_name(std::string_view name) {
     const size_t before = fired_total();
     for_each_plot([&](const PlotRef& r) {
@@ -1384,11 +1396,11 @@ void StoryTable::set_event_enabled(std::string_view name, bool enabled) {
     }
 }
 
-uint32_t StoryModel::poll(std::string_view type_in, const std::function<bool(const StoryEventDef&)>& match) {
+uint32_t StoryModel::poll(std::string_view type_in, const std::function<bool(const StoryEventDef&)>& match, int32_t player) {
     const std::string type = ascii_upper(ascii_trim(type_in));
     const size_t before = fired_.size();
     for_each_plot([&](uint32_t p) {
-        if (!plots_[p].active) return;
+        if (!plots_[p].active || (player >= 0 && player_of(p) != player)) return;
         const std::vector<uint32_t>& ref = walk_of(p, type);
         if (ref.empty()) return;
         const std::vector<uint32_t> walk = ref;

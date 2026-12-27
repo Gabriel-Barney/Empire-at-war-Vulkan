@@ -418,7 +418,8 @@ void test_presentation_lifetime() {
     CHECK(campaign.presenter.controls_locked());
     campaign.selected_planet = 9;
     battle.intro_movie_line = "INTRO";
-    battle.hud.hover(nullptr, 0, 7, -1, battle.observers);
+    ui::TacticalHudFrame frame;
+    battle.hud.hover(nullptr, 0, 7, -1, battle.observers, frame);
     battle.observers.flash(7, 0, 1.0);
     CHECK(!battle.camera.select_wing(3, 1.0));
     battle.interface_hidden = true;
@@ -894,13 +895,16 @@ bool battle_auto_resolve_run(const game::GameData& data, const game::SessionSpec
     if (!s.in_battle()) return false;
     // the b_retreat state - reason 2 and a partial dial while the retreat-allowed countdown runs.
     if (const sim::TacticalBattle* bt = s.battle()) {
-        CHECK(bt->retreat_block(s.local_player()) == 2 && bt->retreat_allowed_progress() < 1.0f && bt->retreat_countdown_progress() < 0.0f);
+        CHECK(bt->retreat_block(s.local_player()) == 2 && bt->retreat_allowed_progress(s.local_player()) < 1.0f && bt->retreat_countdown_progress() < 0.0f);
         CHECK(bt->retreat_block(-5) == 1);
+        s.battles()->battle()->set_retreat_off(s.local_player(), true);  // #2238: no dial once the story disabled the retreat
+        CHECK(bt->retreat_allowed_progress(s.local_player()) == 1.0f);
+        s.battles()->battle()->set_retreat_off(s.local_player(), false);
     }
     // Past the retreat countdown (Space_Retreat_Allowed_Countdown_Seconds 5 = 150 frames): the gate lets it through.
     for (int i = 0; i < 200 && s.in_battle(); ++i, ++t) s.tick();
     if (const sim::TacticalBattle* bt = s.battle())
-        CHECK(bt->retreat_allowed_progress() == 1.0f && (bt->retreat_block(s.local_player()) == 0 || bt->retreat_block(s.local_player()) == 6));
+        CHECK(bt->retreat_allowed_progress(s.local_player()) == 1.0f && (bt->retreat_block(s.local_player()) == 0 || bt->retreat_block(s.local_player()) == 6));
     CHECK(s.in_battle() && s.auto_resolve_battle());
     uint64_t waited = 0;
     while (waited < 10 && s.in_battle()) {
@@ -3148,7 +3152,7 @@ void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec&
     v.types = &data.types;
     v.consts = &consts;
     v.faction_icon = game::space_weapon_faction_icon("Rebel");
-    v.beacon_ready = true;
+    v.beacon_ready = v.standalone = true;
     game::TacticalHudFeed feed;
     std::vector<ui::HudUnit> units;
     std::optional<sim::LiveBattleReadView> view;  // #810: the feed reads the battle through its read view
@@ -3253,6 +3257,7 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
     CHECK(ui::command_button_of("PB_Switch") == CB::Bombard && ui::command_button_of("b_beacon_t") == CB::Beacon);
     CHECK(ui::command_button_of("b_option_t") == CB::OptionsMenu && ui::command_button_of("B_OPTION_T") == CB::Other);
     CHECK(ui::command_button_of("b_story_arc_g") == CB::StoryArc && ui::command_button_of("radar") == CB::Other);
+    CHECK(ui::command_button_of("b_story_arc_t") == CB::Objectives);
     {  // ButtonPress
         CHECK(only_request<hr::OpenPauseMenu>(button(CB::OptionsMenu)));
         auto t = only_request<hr::MoveToggle>(button(CB::AttackToggle));
@@ -3269,6 +3274,7 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
         CHECK(only_request<hr::ToggleReinforcementList>(button(CB::Reinforcement)));
         CHECK(only_request<hr::MovieModeButton>(button(CB::MovieMode)) && only_request<hr::BeaconButton>(button(CB::Beacon)));
         CHECK(only_request<hr::OpenDroidLog>(button(CB::DroidHelp)));
+        CHECK(only_request<hr::ToggleObjectives>(button(CB::Objectives)));  // #2180
         CHECK(only_request<hr::BombingToggle>(button(CB::SpecialWeapon)) && plans_nothing(button(CB::SpecialWeapon, ui::Button::Right)));
         CHECK(only_request<hr::BombardToggle>(button(CB::Bombard)) && plans_nothing(button(CB::DeathStar)));
         c.space = true;
