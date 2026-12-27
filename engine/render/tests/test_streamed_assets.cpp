@@ -575,7 +575,7 @@ void test_concurrent_reinforcement_consumers(const fs::path& base_dir) {
         sim::SpaceMode mode(types, ids, 2);
         mode.set_model_source([&cat](objects::TypeIndex t) {
             sim::TacticalMode::ModelRef r;
-            r.model = cat.avoid_model(t, true);
+            r.model = cat.shared_avoid_model(t, true);
             r.known = r.model != nullptr;
             return r;
         });
@@ -654,7 +654,7 @@ void test_concurrent_reinforcement_consumers(const fs::path& base_dir) {
             if (t == t_frigate) source_calls_frigate.fetch_add(1, std::memory_order_relaxed);
             if (t == t_escort) source_calls_escort.fetch_add(1, std::memory_order_relaxed);
             sim::TacticalMode::ModelRef r;
-            r.model = cat.avoid_model(t, true);
+            r.model = cat.shared_avoid_model(t, true);
             r.known = r.model != nullptr;
             return r;
         });

@@ -199,7 +199,7 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
                 break;
             // MovieMode (on key up) and CinematicView: the battle cam (battle_cam_input, #462).
             case hk_::kToggleInterface: session_ui_.battle.interface_hidden = !session_ui_.battle.interface_hidden; break;
-            case hk_::kHolocron: session_ui_.battle.hud.toggle_objectives(); break;  // [port] the battle's holocron = the objectives box
+            case hk_::kHolocron: session_ui_.battle.hud.toggle_objectives(); break;  // 0x63f00 [H]: the objectives box
             // Taunts, chat, give credits, player list: multiplayer / not traced - no action (legacy docs/PHASE4.md).
             default: break;
         }

@@ -89,7 +89,8 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
                  },
                  static_cast<uint32_t>(last_shot) + 1200u});
     s.push_back(step_wait("menu shown", [](AppProbe& a) { return a.ui().gui.top() != nullptr && a.frames() > 2; }, 600));
-    if (opt.smoke == "dedicated") {
+    const int builder_row = std::atoi(env_or_empty("ALAMO_SMOKE_BUILDER_ROW").c_str());  // the fewest options to accept
+    if (opt.smoke == "dedicated" && builder_row <= 0) {
         add_dedicated_steps(s);
         return s;
     }
@@ -640,6 +641,15 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
                 s.push_back(step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON"));
             }
             if (add_story_mission_shots(s)) return s;
+            if (builder_row > 0) {
+                s.push_back(step_wait("the campaign's battle loaded", [](AppProbe& a) {  // no load screen with the dedicated thread
+                    return a.screen() == Screen::Battle || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
+                }, 6000));
+                s.push_back(step_load_begin());
+                s.push_back(step_ticks("battle settles", 60));
+                add_builder_row_steps(s, static_cast<uint32_t>(builder_row));
+                return s;
+            }
         }
         s.push_back(step_wait("galactic map", [](AppProbe& a) { return a.screen() == Screen::Galactic; }, 600));
         close_auto_holocron(s);

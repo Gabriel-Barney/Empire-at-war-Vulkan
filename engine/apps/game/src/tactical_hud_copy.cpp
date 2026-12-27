@@ -82,10 +82,7 @@ struct FullData {
     std::vector<ui::HudReinforcement> reinforcements;
     std::vector<ui::HudObjective> objectives;
     std::vector<ui::HudWaypointLine> waypoints;
-    bool has_builder = false;
-    uint32_t builder_id = 0;
-    ui::Vec3 builder_pos{};
-    std::vector<ui::HudBuildOption> build_options;
+    TacticalBuildList build_list;
     std::vector<ui::HudQueueEntry> build_queue;
 };
 
@@ -193,7 +190,7 @@ size_t full_data_bytes(const FullData& f) {
     for (const ui::HudReinforcement& r : f.reinforcements) n += sizeof(ui::HudReinforcement) + r.icon.size();
     for (const ui::HudObjective& o : f.objectives) n += sizeof(ui::HudObjective) + o.text_key.size();
     for (const ui::HudWaypointLine& w : f.waypoints) n += sizeof(ui::HudWaypointLine) + w.points.size() * sizeof(ui::Vec3);
-    for (const ui::HudBuildOption& o : f.build_options) n += sizeof(ui::HudBuildOption) + o.icon.size() + o.tooltip_key.size();
+    for (const ui::HudBuildOption& o : f.build_list.options) n += sizeof(ui::HudBuildOption) + o.icon.size();
     for (const ui::HudQueueEntry& q : f.build_queue) n += sizeof(ui::HudQueueEntry) + q.icon.size();
     return n;
 }
@@ -499,13 +496,16 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
             }
         }
         x.group = group_for(view, x);
-        if (!x.selected && !x.hovered) continue;
+        const bool status_shown = x.selected || x.hovered;
+        // Another thread draws the full copy, and only that one knows the hovered object: its shield bar needs every value.
+        if (!status_shown && !extra) continue;
         x.shield = -1;
         if (b.has_combat_unit(id)) {
             const auto di = b.combat_desc_index(id);
             const auto& desc = b.combat_data().units;
             if (di < desc.size() && desc[di].shield_points > 0) x.shield = b.shield_fraction(id);
         }
+        if (!status_shown) continue;
         const auto status = b.unit_hud_status(id);
         x.bribed = status.bribed;
         x.bomb = status.bombs > 0;
@@ -617,10 +617,7 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     c = {};
     c.present = true;
     c.controls_locked = view.controls_locked;
-    c.retreat_enabled = b.retreat_block(d.me) == 0 || b.retreat_cancellable(d.me);
-    const float running = b.retreat_countdown_progress();
-    const float allowed = b.retreat_allowed_progress();
-    c.retreat_dial = running >= 0.0f ? running : allowed < 1.0f ? allowed : -1.0f;
+    fill_retreat_button(b, d.me, view.standalone, c);
     for (const sim::BattleReadView::Reserve& r : b.reserves(d.me)) {
         ++c.reinforce_count;
         if (!view.controls_locked && b.reinforce_block(d.me, r.galactic_id) == commands::RejectReason::None)
@@ -698,48 +695,9 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         if (l.points.size() > 2) f.waypoints.push_back(std::move(l));
     }
 
-    f.has_builder = false;
-    f.builder_id = 0;
-    f.build_options.clear();
-    f.build_queue.clear();
-    if (store && b.production_enabled()) {
-        for (const uint32_t id : view.selection) {
-            if (id > 0x7FFFFFFFu) continue;
-            const auto opts = b.station_build_options(*store, d.me, static_cast<objects::ObjectId>(id));
-            if (opts.empty()) continue;
-            const Vec3 p = store->position(store->find(static_cast<objects::ObjectId>(id)));
-            f.has_builder = true;
-            f.builder_id = id;
-            f.builder_pos = {p.x, p.y, p.z};
-            for (const sim::BattleReadView::BuildOptionInfo& o : opts) {
-                ui::HudBuildOption e;
-                e.type_index = static_cast<uint16_t>(o.type);
-                e.icon = static_cast<size_t>(o.type) < view.hud_types.size() ? view.hud_types[static_cast<size_t>(o.type)].icon_name : std::string();
-                e.cost = o.cost;
-                e.queued = o.queued;
-                e.block = static_cast<ui::HudBuildOption::Block>(o.block);
-                if (view.types && static_cast<size_t>(o.type) < view.types->size())
-                    e.tooltip_key = std::string(ascii_trim(view.types->get_string(static_cast<objects::TypeIndex>(o.type), "Text_ID")));
-                f.build_options.push_back(std::move(e));
-            }
-            break;
-        }
-        const auto orders = b.production_queue(d.me);
-        for (size_t i = 0; i < orders.size(); ++i) {
-            const tactical::hangar::BuildOrder& o = orders[i];
-            if (o.type < 0) continue;
-            uint8_t index = 0;
-            for (size_t k = 0; k < i; ++k)
-                if (orders[k].builder == o.builder) ++index;
-            ui::HudQueueEntry e;
-            e.type_index = static_cast<uint16_t>(o.type);
-            e.icon = static_cast<size_t>(o.type) < view.hud_types.size() ? view.hud_types[static_cast<size_t>(o.type)].icon_name : std::string();
-            e.progress = o.total_frames > 0 ? 1.0f - static_cast<float>(o.frames_left) / static_cast<float>(o.total_frames) : 0.0f;
-            e.location = static_cast<uint32_t>(o.builder);
-            e.index = index;
-            f.build_queue.push_back(std::move(e));
-        }
-    }
+    f.build_list = {};
+    if (store && b.production_enabled()) f.build_list = tactical_build_list(b, *store, view);
+    f.build_queue = tactical_build_queue(b, d.me, view.hud_types);
     return true;
 }
 
@@ -933,9 +891,10 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
     frame.tsw.pressed = info.tsw_pressed;
     frame.command_buttons = f.command_buttons;
     frame.command_buttons.reinforce_selected = info.reinforce_selected;
-    frame.command_buttons.beacon_enabled = info.beacon_ready;
+    frame.command_buttons.beacon_enabled = info.beacon_ready && info.standalone;  // #2180, as fill_command_buttons
     frame.command_buttons.beacon_selected = info.beacon_selected;
     frame.command_buttons.movie_mode = info.movie_mode;
+    frame.command_buttons.story_enabled = !f.objectives.empty();
 
     wings_ = f.wings;
     frame.wings = wings_;
@@ -945,20 +904,10 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
 
     frame.providers.reinforcements = [reinf = f.reinforcements](std::vector<ui::HudReinforcement>& out) { out = reinf; };
 
-    buy_bar_behind_camera_ = false;
-    build_opts_.clear();
-    if (f.has_builder && !f.build_options.empty()) {
-        float sx = 0.0f, sy = 0.0f;
-        if (!ui::project(frame.world.view, f.builder_pos, sx, sy)) {
-            buy_bar_behind_camera_ = true;
-        } else {
-            frame.has_build_anchor = true;
-            frame.build_anchor_px = {sx, sy};
-            frame.builder = f.builder_id;
-            build_opts_ = f.build_options;
-        }
-    }
-    frame.build_options = build_opts_;
+    build_list_ = f.build_list;
+    // The copy can be older than the selection on the screen: a paused battle publishes nothing (#1841).
+    if (std::ranges::any_of(live_units, [&](const ui::HudUnit& u) { return u.id == build_list_.builder && !u.selected; })) build_list_ = {};
+    buy_bar_behind_camera_ = !show_build_list(build_list_, frame);
     frame.providers.build_queue = [q = f.build_queue](std::vector<ui::HudQueueEntry>& out) { out = q; };
 
     if (!f.objectives.empty()) {

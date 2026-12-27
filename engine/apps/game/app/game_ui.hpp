@@ -73,6 +73,7 @@ public:
     bool galactic_shells_ok = false, tactical_shells_ok = false;
     ui::HudModelDrawer radar_drawer;  // tactical radar event .alo models (RadarMap.xml Event_Model_Name), Models2 step
     bool radar_models_ok = false;
+    ui::HudModelDrawer story_arrow_drawer;  // InfoState::story_arrows, Models2 step
     std::vector<ui::HudTypeInfo> hud_types;
     ui::HotkeyTable hotkeys;
     ui::Bindings bindings;

@@ -18,7 +18,8 @@ The galactic command bar's build queue: the domes `queue00`..`queue09` and how a
   - the first entry gets the build dial at its progress (`0x498fd0`: 1 - remaining / total, clamped) and that progress as
     "N%" text, truncated, in the pad's own font, colour and offset;
   - every other entry gets the dial at 1.0, which draws nothing over the icon, and no text (#1842). So the orange glow marks
-    the entry being built. The tactical queue `0x31a940` does the same.
+    the entry being built. The tactical queue `0x31a940` does the same, and
+    draws both its queues with `Right_Queue_Tint`.
 - **The dial** is additive: `0x34e280` queues it with list mode 1 (`0x30aca0`; `Lower_Effect_Additive` selects the same mode),
   while icons use mode 2, alpha. Its art (`i_button_build*.tga`) is a glow whose alpha stays under 26 %. The tint setter
   `0x351750` does not touch it. In the TR capture of 2026-12-25 the glow adds about (103, 38, 0) at the rim.

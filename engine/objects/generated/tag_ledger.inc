@@ -1744,7 +1744,7 @@
 {"HardPoint", "Damage_Decal", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 263, 1},
 {"HardPoint", "Damage_Particles", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 268, 1},
 {"HardPoint", "Engine_Particles", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 22, 1},
-{"HardPoint", "Tooltip_Text", 0x17, LedgerState::RetailUnused, "docs/re/xml_reference_index.md HardPoint.Tooltip_Text", 429, 1},
+{"HardPoint", "Tooltip_Text", 0x17, LedgerState::Consumed, "docs/re/OBJECT_TOOLTIP.md", 429, 1},
 {"HardPoint", "Fire_Bone_A", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 286, 1},
 {"HardPoint", "Fire_Bone_B", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 289, 1},
 {"HardPoint", "Randomize_Between_Fire_Bones", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 9, 1},

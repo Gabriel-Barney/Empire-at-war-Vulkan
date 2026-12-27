@@ -42,7 +42,8 @@ BattleEndFacts capture_battle_end_facts(const GameSession& session, int32_t me) 
     const sim::CampaignBattles* cb = session.battles();
     if (!cb) return f;
     const galactic::GalacticSim* g = session.galaxy();
-    const sim::CampaignBattles::LastBattleEnd& end = cb->last_battle_end();
+    const auto quit = session.spec().kind == SessionKind::Skirmish ? cb->quit_battle(me) : std::nullopt;
+    const sim::CampaignBattles::LastBattleEnd& end = quit ? quit->end : cb->last_battle_end();
     if (end.valid) {
         f.valid = true;
         f.winner = end.winner;
@@ -53,7 +54,7 @@ BattleEndFacts capture_battle_end_facts(const GameSession& session, int32_t me) 
         const int32_t other = end.winner == me ? (end.winner == end.attacker ? end.defender : end.attacker) : end.winner;
         f.music_faction = resolve_winner_faction(session, other);
     }
-    for (const sim::BattleHostState::RemovalRecord& r : cb->last_battle_losses()) f.losses.push_back({r.owner, r.object_type});
+    for (const sim::BattleHostState::RemovalRecord& r : quit ? quit->losses : cb->last_battle_losses()) f.losses.push_back({r.owner, r.object_type});
     f.local_benefits_from_corruption = g && benefits_from_corruption(*g, me);
     return f;
 }
@@ -1068,6 +1069,13 @@ std::optional<LiveCampaignEndSnapshot> LiveSessionHost::campaign_end() const {
 std::shared_ptr<const render::GalacticPanelSnapshot> LiveSessionHost::latest_galactic_panels() const {
     std::lock_guard<std::mutex> lk(state_->mu);
     return state_->latest_galactic_panels;
+}
+
+bool LiveSessionHost::quit_skirmish() {
+    if (!owner_) return false;
+    return owner_->enqueue_session_op([this, gen = session_generation()](GameSession& session) {
+        record_battle_end_on_owner(session, gen, 0, true);
+    });
 }
 
 bool LiveSessionHost::resume_galaxy_after_battle_end() {

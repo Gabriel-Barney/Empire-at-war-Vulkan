@@ -493,32 +493,7 @@ void App::build_tactical_hud() {
         hf.reticles = &ui_.tactical_config.reticles;
         hf.images = &hud_images_;
         hf.advisor = advisor_movie_frame();
-        hf.object_tooltip.clear();
-        if (hover_ship() != 0) {
-            const auto type_name = [this](uint32_t t) -> std::u32string {
-                if (t >= data_.types.size()) return {};
-                const auto ti = static_cast<objects::TypeIndex>(t);
-                if (const std::string_view id = data_.types.get_string(ti, "Text_ID"); !id.empty())
-                    if (const std::u16string* str = ui_.text.find(id)) return ui::utf16_to_utf32(*str);
-                return ui::utf8_to_utf32(t < ui_.hud_types.size() ? ui_.hud_types[t].name : std::string());
-            };
-            for (const ui::HudUnit& u : units) {
-                if (u.id != hover_ship() || u.fog_hidden || u.stealthed) continue;
-                ui::ObjectTooltipInfo info;
-                info.name = type_name(u.type);
-                info.health = u.health;
-                std::vector<std::u32string> inside;
-                for (const ui::HudUnit& k : units)
-                    if (k.contained && hc->contained_by(k.id) == u.id) inside.push_back(type_name(k.type));
-                info.contents = ui::group_tooltip_contents(inside);
-                ui::ObjectTooltipWords words;
-                if (const std::u16string* str = ui_.text.find("TEXT_CONTAINS")) words.contains = ui::utf16_to_utf32(*str);
-                if (const std::u16string* str = ui_.text.find("TEXT_FLAGSHIP")) words.flagship = ui::utf16_to_utf32(*str);
-                hf.object_tooltip = ui::object_tooltip_lines(info, words);
-                hf.object_tooltip_bar = info.hardpoint;
-                hf.object_tooltip_health = info.health;
-            }
-        }
+        hardpoint_tooltip(hf);
         ft_.hud_feed += static_cast<float>(ms_since(hf0));
         const auto hb0 = Clock::now();
         ui_.tactical_hud.build(hf, units, ui_.hud_types);
@@ -716,41 +691,32 @@ void App::build_tactical_hud() {
         }
     }
 #endif
-    {  // #1249 the simple object tooltip (0x2ee40 / 0x39d8f0 [H]): the hovered object, any owner, not fogged or stealthed;
-        // its garrison / transport contents by type. [port] the last frame's hover pick (hover_ship()); no flagship flag
-        // and no hard-point line (a hovered reticle shows its ship's).
-        hf.object_tooltip.clear();
-        const auto type_name = [this](uint32_t t) -> std::u32string {
-            if (t >= data_.types.size()) return {};
-            const auto ti = static_cast<objects::TypeIndex>(t);
-            if (const std::string_view id = data_.types.get_string(ti, "Text_ID"); !id.empty())
-                if (const std::u16string* s = ui_.text.find(id)) return ui::utf16_to_utf32(*s);
-            return ui::utf8_to_utf32(t < ui_.hud_types.size() ? ui_.hud_types[t].name : std::string());
-        };
-        for (const ui::HudUnit& u : units) {
-            if (hover_ship() == 0 || u.id != hover_ship() || u.fog_hidden || u.stealthed || !view) continue;
-            ui::ObjectTooltipInfo info;
-            info.name = type_name(u.type);
-            info.health = u.health;
-            std::vector<std::u32string> inside;
-            for (const ui::HudUnit& k : units)
-                if (k.contained && view->contained_by(static_cast<objects::ObjectId>(k.id)) == static_cast<objects::ObjectId>(u.id))
-                    inside.push_back(type_name(k.type));
-            info.contents = ui::group_tooltip_contents(inside);
-            ui::ObjectTooltipWords words;
-            if (const std::u16string* s = ui_.text.find("TEXT_CONTAINS")) words.contains = ui::utf16_to_utf32(*s);
-            if (const std::u16string* s = ui_.text.find("TEXT_FLAGSHIP")) words.flagship = ui::utf16_to_utf32(*s);
-            hf.object_tooltip = ui::object_tooltip_lines(info, words);
-            hf.object_tooltip_bar = info.hardpoint;
-            hf.object_tooltip_health = info.health;
-        }
-    }
+    hardpoint_tooltip(hf);
     ft_.hud_feed += static_cast<float>(ms_since(hf0));
     const auto hb0 = Clock::now();
     ui_.tactical_hud.build(hf, units, ui_.hud_types);
     ft_.hud_build += static_cast<float>(ms_since(hb0));
     if (ui_.tactical_hud.palette_closed()) observers.palette(0);
     if (ui_.tactical_hud.stats().reticles > 0) ++totals_.tactical.reticle_frames;
+}
+
+// #1249, 0x2ee40 and 0x3b1580 [H]: the simple tooltip shows only for a hard point whose reticle is under the cursor. An
+// object without one, or beside its reticles, has the encyclopedia pop-up alone.
+void App::hardpoint_tooltip(ui::TacticalHudFrame& hf) const {
+    hf.object_tooltip.clear();
+    const auto& hud = session_ui_.battle.hud;
+    const auto points = hud.hardpoints();
+    const auto tracked = std::ranges::find_if(points, &ui::HudHardPoint::tracked);
+    if (tracked == points.end()) return;
+    const HardPointRef ref = hud.hardpoint_ref(static_cast<size_t>(tracked - points.begin()));
+    const auto unit = std::ranges::find(hud.units, ref.ship, &ui::HudUnit::id);
+    if (unit == hud.units.end() || unit->type >= data_.types.size()) return;
+    const auto names = data_.types.get_list(static_cast<objects::TypeIndex>(unit->type), "HardPoints");
+    const objects::TypeIndex type = ref.index < names.size() ? data_.types.resolve_name(names[ref.index]) : objects::kNone;
+    if (type == objects::kNone) return;
+    // ledger: consumes HardPoint.Tooltip_Text
+    hf.object_tooltip = ui::hardpoint_tooltip_text(ency_text(ui_.text, data_.types.get_string(type, "Tooltip_Text")), tracked->health);
+    hf.object_tooltip_health = tracked->health;
 }
 
 bool App::over_tactical_ui() {
@@ -791,18 +757,16 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
             // backdrops (Forest_Backdrop_Large: a huge bounding sphere owned by the neutral player) are never hovered.
             // [port] The candidates are those HUD units (owned, with an icon) among the world pick's tree candidates.
             // `units` is already sorted in ascending id order, so binary-search it directly with zero heap allocation.
+            const auto pickable = [&units, &hud_types = ui_.hud_types](uint32_t id) {
+                const auto it = std::lower_bound(units.begin(), units.end(), id, [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
+                return it != units.end() && it->id == id && it->owner >= 0 && it->type < hud_types.size() && !hud_types[it->type].icon_name.empty();
+            };
             if (bench_live_battle() || !session_) {
                 if (published) {
                     const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-                    const auto hit = game::pick_displayed_world(*published, poses, hf.world.view, ui::pixel_ray(hf.world.view, mx, my));
-                    if (hit) {
-                        const auto it = std::lower_bound(units.begin(), units.end(), hit->id,
-                                                         [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
-                        if (it != units.end() && it->id == hit->id && it->owner >= 0 &&
-                            it->type < ui_.hud_types.size() && !ui_.hud_types[it->type].icon_name.empty()) {
-                            hover = hit->id;
-                        }
-                    }
+                    if (const auto hit = game::pick_displayed_world(*published, poses, hf.world.view, ui::pixel_ray(hf.world.view, mx, my),
+                                                                    [&](const game::PublishedPickObject& o) { return !pickable(o.id); }))
+                        hover = hit->id;
                 }
             } else {
                 const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
@@ -817,15 +781,8 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
                 if (same_ray) {
                     hover = hc.hover;
                 } else if (tm) if (const ui::WorldPickTests* base = world_pick_tests()) {
-                    const auto& hud_types = ui_.hud_types;
                     ui::WorldPickTests tests = *base;
-                    tests.skip = [&units, &hud_types, inner = base->skip](uint32_t id) {
-                        const auto it = std::lower_bound(units.begin(), units.end(), id,
-                                                         [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
-                        const bool pickable = it != units.end() && it->id == id && it->owner >= 0 &&
-                                              it->type < hud_types.size() && !hud_types[it->type].icon_name.empty();
-                        return !pickable || (inner && inner(id));
-                    };
+                    tests.skip = [&pickable, inner = base->skip](uint32_t id) { return !pickable(id) || (inner && inner(id)); };
                     tactical::QueryContext qc;
                     if (const auto hit = ui::pick_world(tm->trees().all(), hf.world.view, ui::pixel_ray(hf.world.view, mx, my),
                                                         tactical::kSkipDead, qc, &tests))
@@ -840,8 +797,8 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
             }
         }
     }
-    if (published) hud.hover(*published, hover, reticle, session_ui_.battle.observers);
-    else hud.hover(space_battle, local_player(), hover, reticle, session_ui_.battle.observers);
+    if (published) hud.hover(*published, hover, reticle, session_ui_.battle.observers, hf);
+    else hud.hover(space_battle, local_player(), hover, reticle, session_ui_.battle.observers, hf);
 }
 
 // HUD_GAPS §1.6: sample only on a world click with a selection.

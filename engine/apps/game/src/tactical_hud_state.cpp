@@ -38,25 +38,27 @@ ui::DragBoxColors TacticalHudState::drag_colors(ui::Rgba8 color) {
 }
 
 void TacticalHudState::hover(const sim::BattleReadView* space_battle, int32_t local_player, uint32_t ship, int32_t reticle,
-                             const BattleObservers& observers) {
+                             const BattleObservers& observers, ui::TacticalHudFrame& frame) {
     live_points_.clear();
-    if (!space_battle || ship == 0) return show_reticles({}, {}, {}, false, ship, reticle, observers);
+    if (!space_battle || ship == 0) return show_reticles({}, {}, {}, false, ship, reticle, observers, frame);
     read_reticle_hardpoints(*space_battle, ship, local_player, live_points_);
     const auto id = static_cast<sim::BattleReadView::ObjectId>(ship);
     const int32_t owner = space_battle->combat_owner(id);
     show_reticles(live_points_, space_battle->combat_position(id), space_battle->combat_facing(id),
-                  owner != local_player && space_battle->is_enemy(local_player, owner), ship, reticle, observers);
+                  owner != local_player && space_battle->is_enemy(local_player, owner), ship, reticle, observers, frame);
 }
 
-void TacticalHudState::hover(const PublishedPickView& published, uint32_t ship, int32_t reticle, const BattleObservers& observers) {
+void TacticalHudState::hover(const PublishedPickView& published, uint32_t ship, int32_t reticle, const BattleObservers& observers,
+                             ui::TacticalHudFrame& frame) {
     const PublishedPickObject* o = published.find(ship);
-    if (!o) return show_reticles({}, {}, {}, false, ship, reticle, observers);
+    if (!o) return show_reticles({}, {}, {}, false, ship, reticle, observers, frame);
     show_reticles(published.hardpoints_of(ship), {o->position.x, o->position.y, o->position.z}, {o->facing.x, o->facing.y, o->facing.z},
-                  o->enemy_to_local, ship, reticle, observers);
+                  o->enemy_to_local, ship, reticle, observers, frame);
 }
 
 void TacticalHudState::show_reticles(std::span<const ReticleHardpoint> points, ui::Vec3 position, ui::Vec3 facing, bool enemy,
-                                     uint32_t ship, int32_t reticle, const BattleObservers& observers) {
+                                     uint32_t ship, int32_t reticle, const BattleObservers& observers,
+                                     ui::TacticalHudFrame& frame) {
     const auto index = static_cast<size_t>(reticle);
     const HardPointRef hovered_ref = index < refs_.size() ? refs_[index] : HardPointRef{};
     hover_ship_ = ship;
@@ -80,6 +82,7 @@ void TacticalHudState::show_reticles(std::span<const ReticleHardpoint> points, u
         hardpoints_.push_back(std::move(p));
         refs_.push_back({ship, from.index, from.kind});
     }
+    frame.hardpoints = hardpoints_;
 }
 
 void TacticalHudState::step(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy,
@@ -87,13 +90,13 @@ void TacticalHudState::step(const sim::BattleReadView* battle, const galactic::G
                             std::vector<ui::HudObjective> objectives, const HudControlGroups& groups, HudCopySample* sample) {
     // ui3 t07 / #1214: SET_SANDBOX_OBJECTIVES (0x32bd10, 0x327e00) picks the primary land or space text.
     // [port] A skirmish without story objectives uses the attack text. The HUD numbers the lines.
+    frame.command_buttons.story_enabled = !objectives.empty();  // #2180: not the fallback text
     if (!objectives.empty()) objectives_ = std::move(objectives);
     else {
         objectives_.clear();
         if (view.standalone)
             objectives_.emplace_back().text_key = view.space ? "TEXT_TACTICAL_PRIMARY_SPACE_ATTACK" : "TEXT_TACTICAL_PRIMARY_LAND_ATTACK";
     }
-    frame.hardpoints = hardpoints_;
     frame.objectives = objectives_;
     view.objectives_hidden = objectives_hidden_;
     // #1058: first matching Ctrl+N in key order 1..9, 0. Skip empty groups in the per-unit lookup.

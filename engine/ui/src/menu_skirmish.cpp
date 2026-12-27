@@ -300,11 +300,11 @@ void FrontEnd::Skirmish::fill_skirmish_slots(FrontEnd& host, GuiDialog& d) {
         std::snprintf(id, sizeof id, "IDC_PLAYER_NAME_%d", p);
         const GuiControl* name = d.get(id);
         // skm1 t06 (SKIRMISH_SETUP §1, staging open path 0xf1230): an AI slot picks its difficulty (slot +0x158) from
-        // TEXT_EASY / MEDIUM / HARD_AI_PLAYER, Medium first; slots 2.. start TEXT_OPEN_PLAYER (no player) [port: slot 0 is the
-        // local player, slot 1 always an AI].
+        // TEXT_EASY / MEDIUM / HARD_AI_PLAYER, Easy first (the slot's 0 of 0x2c1f0 [H]); slots 2.. start
+        // TEXT_OPEN_PLAYER (no player) [port: slot 0 is the local player, slot 1 always an AI].
         const std::u32string easy = host.text("TEXT_EASY_AI_PLAYER"), medium = host.text("TEXT_MEDIUM_AI_PLAYER"), hard = host.text("TEXT_HARD_AI_PLAYER");
         if (p == 0) d.set_items(id, {host.gui_->port_text(U"Player")}, 0);
-        else if (p == 1) d.set_items(id, {easy, medium, hard}, name && name->items.size() == 3 ? std::clamp(name->selected, 0, 2) : 1);
+        else if (p == 1) d.set_items(id, {easy, medium, hard}, name && name->items.size() == 3 ? std::clamp(name->selected, 0, 2) : 0);
         else d.set_items(id, {host.text("TEXT_OPEN_PLAYER"), easy, medium, hard}, name && name->items.size() == 4 ? std::clamp(name->selected, 0, 3) : 0);
         std::snprintf(id, sizeof id, "IDC_PLAYER_FACTION_%d", p);
         const GuiControl* fc = d.get(id);

@@ -216,10 +216,11 @@ void TacticalMode::set_model_source(ModelSource src) {
     models_dirty_ = true;
 }
 
-TacticalMode::ModelRef TacticalMode::model_ref(objects::TypeIndex t, bool resolve) const {
-    if (!model_source_ || t >= model_count_) return {};
+const TacticalMode::ModelRef& TacticalMode::model_ref(objects::TypeIndex t, bool resolve) const {
+    static const ModelRef kUnknown;
+    if (!model_source_ || t >= model_count_) return kUnknown;
     if (model_done_[t].load(std::memory_order_acquire) != 0) return models_[t];
-    if (!resolve) return {};
+    if (!resolve) return kUnknown;
     std::lock_guard<std::mutex> lock(model_mutex_);
     if (model_done_[t].load(std::memory_order_acquire) == 0) {
         models_[t] = model_source_(t);
@@ -237,14 +238,14 @@ void TacticalMode::resolve_models() {
 
 bool TacticalMode::obstacle_of(ObjectHandle h, tactical::movement::AvoidObstacle& o, bool resolve) const {
     const objects::TypeIndex t = primary_.type(h);
-    const ModelRef m = model_ref(t, resolve);
+    const ModelRef& m = model_ref(t, resolve);
     if (!m.known) return false;
     const Vec3 p = primary_.position(h), f = primary_.facing(h);
     o.id = primary_.id(h);
     o.pos = {p.x, p.y, p.z};
     o.facing = {f.x, f.y};
     o.scale = scale_[t];
-    o.model = m.model;
+    o.model = m.model.get();
     o.skip_shield = shielded_[t] != 0;
     o.collide = true;
     tactical::movement::avoid_place(o);
