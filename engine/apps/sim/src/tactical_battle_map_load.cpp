@@ -696,14 +696,15 @@ std::string_view TacticalBattle::map_marker_name(objects::ObjectId id) const {
 }
 
 bool TacticalBattle::start_camera_focus(int32_t player, Vec3& out) const {
-    if (!map_state_.have_focus || player < 0 || player != map_state_.focus_player) return false;
-    out = map_state_.focus;
-    return true;
+    const BattleMapState::StartLook* s = player < 0 ? nullptr : map_state_.start_look(player);
+    if (s) out = s->at;
+    return s != nullptr;
 }
 
 Vec3 TacticalBattle::start_look_at(const TacticalMode& mode, int32_t player) const {
     Vec3 f{};
     if (start_camera_focus(player, f)) return {f.x, f.y, 0.0f};
+    if (const BattleMapState::StartLook* own = map_state_.start_look(-1)) return {own->at.x, own->at.y, 0.0f};
     const objects::ObjectStore& st = mode.primary();
     double sx = 0, sy = 0;
     uint32_t n = 0;

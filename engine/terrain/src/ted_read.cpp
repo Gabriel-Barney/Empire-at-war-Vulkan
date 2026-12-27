@@ -233,6 +233,10 @@ float CameraBlock::f32_or(uint8_t id, float fallback) const {
     return raw_f32(raw, id, v) ? v : fallback;
 }
 
+bool MapData::camera_look_at(float (&at)[3]) const {
+    return raw_f32x3((is_space() ? space_camera : tactical_camera).raw, 0x02, at) || raw_f32x3(playable.raw, 0x03, at);
+}
+
 uint32_t MapData::passability_at(uint32_t x, uint32_t y) const {
     const uint32_t w = terrain.width, h = terrain.height;
     if (x >= w || y >= h || passability.size() < static_cast<size_t>(w) * h) return 0xFFFFFFFFu;

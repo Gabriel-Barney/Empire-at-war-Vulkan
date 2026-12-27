@@ -179,6 +179,26 @@ void test_round_trip() {
         MapData sr;
         CHECK(parse_ted(sb, sr) && sr.is_space() && sr.playable.has_outer_box && sr.playable.outer_min[0] == -6000.0f &&
               sr.playable.box_min[0] == -5600.0f);
+        // #2182: the look-at of the saved camera, 0x103's without one; each kind of map reads its own camera chunk.
+        const auto look_x = [](const MapData& d) {
+            MapData back;
+            float at[3] = {-1, -1, -1};
+            CHECK(parse_ted(write_ted(d), back));
+            return back.camera_look_at(at) ? at[0] : -1.0f;
+        };
+        MapData land = make_map(1, 3);
+        for (MapData* d : {&s, &land}) {
+            CHECK(look_x(*d) == -1.0f);
+            d->playable.present = true;
+            d->playable.raw = {mk_f32x3(0x03, {300.0f, 0.0f, 0.0f})};
+            CHECK(look_x(*d) == 300.0f);
+            CameraBlock& own = d == &s ? d->space_camera : d->tactical_camera;
+            CameraBlock& other = d == &s ? d->tactical_camera : d->space_camera;
+            own.present = other.present = true;
+            own.raw = {mk_f32x3(0x02, {200.0f, 0.0f, 0.0f})};
+            other.raw = {mk_f32x3(0x02, {100.0f, 0.0f, 0.0f})};
+            CHECK(look_x(*d) == 200.0f);
+        }
     }
     // Clouds: environment overrides the header.
     const CloudParams cp = effective_clouds(r, &r.environments.environments[0]);
