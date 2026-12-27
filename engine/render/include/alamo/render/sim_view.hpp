@@ -163,9 +163,9 @@ public:
     // (Instance::no_shadow), as retail turns the model's stencil shadow off when it creates the blob. < 0 (default): off.
     void set_blob_shadow_detail(int32_t detail) { blob_detail_ = detail; }
     // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.Mouse_Over_Highlight_Scale", 0x3c26c0 from the colour callback
-    // 0x3a0c20): the object under the cursor draws with LIGHT_SCALE.rgb x hover_brighten(scale, amount) if it has the
-    // SELECTABLE behaviour (object +0x334 [H]; a landing transport has not, #2258). [port] the amount (behaviour +0x44, 0..1)
-    // is 1 while hovered; kNoObjectId = none.
+    // 0x3a0c20): the object under the cursor, with the other members of its squad (0x44f00, #2264), draws with
+    // LIGHT_SCALE.rgb x hover_brighten(scale, amount) if it has the SELECTABLE behaviour (object +0x334 [H]; a landing
+    // transport has not, #2258). [port] the amount (behaviour +0x44, 0..1) is 1 while hovered; kNoObjectId = none.
     void set_hover(objects::ObjectId id, float scale) {
         hover_ = id;
         hover_scale_ = scale;

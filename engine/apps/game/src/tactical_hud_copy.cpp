@@ -571,15 +571,19 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     }
     d.buttons = {};
     d.buttons.controls_locked = view.controls_locked;
-    d.orders.clear();
     for (const uint32_t id : d.selection) {
+        const auto* o = find_object(view.objects, id);
+        if (!o || view.controls_locked || d.me < 0 || o->owner != d.me) continue;
+        const auto oid = static_cast<objects::ObjectId>(id);
+        d.buttons.can_attack |= b.can_attack(oid);
+        d.buttons.can_move |= b.has_movement(oid);
+    }
+    d.orders.clear();
+    const std::vector<uint32_t> marked = queue_marker_units(b, view.selection);
+    for (const uint32_t id : marked) {
         const auto* o = find_object(view.objects, id);
         if (!o) continue;
         const auto oid = static_cast<objects::ObjectId>(id);
-        if (!view.controls_locked && d.me >= 0 && o->owner == d.me) {
-            d.buttons.can_attack |= b.can_attack(oid);
-            d.buttons.can_move |= b.has_movement(oid);
-        }
         for (const auto& order : b.queued_orders(oid)) {
             using Kind = sim::BattleReadView::QueuedOrder::Kind;
             using Step = ui::HudQueuedStep;
@@ -699,7 +703,7 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         for (const sim::BattleReadView::IconLink& k : links)
             if (k.unit == k.squad) line_units.push_back(static_cast<uint32_t>(k.unit));
     } else {
-        line_units.assign(view.selection.begin(), view.selection.end());
+        line_units = marked;
     }
     const terrain::MapData* ground = !view.space ? view.ground : nullptr;
     for (const uint32_t id : line_units) {

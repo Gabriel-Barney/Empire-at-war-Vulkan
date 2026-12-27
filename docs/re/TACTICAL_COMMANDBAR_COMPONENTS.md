@@ -366,6 +366,24 @@ Port: `TacticalBattle::tsw_planet_ok`, `SpecialWeaponSystem::first_tsw`, the Tac
 `ui::HudTswSwitch` (`TacticalHud::apply_tsw_switch`), `game::tsw_switch` and `App::tsw_press`, which acts at once instead
 of after the switch's animation and sends op 2 only (state 0 takes the refusal path, for the reason above).
 
+### Fogged objects (#2276, #2281) [H]
+
+- **Squadron and hero icon (`st_grab_bar` + `st_health_bar`), `0x311ab0`:** always shown for an ally of the local player. Any
+  other single object's is hidden when `FOW_Object_Hidden` `0x35f470` hides it. A TEAM's is hidden when every member is
+  fogged or stealthed (`0x39b140`), so one seen member keeps it.
+- **Status record of the selected or hovered object, `0x31de70`:** every part is hidden while `0x35f470` hides the object.
+- **Card `0x2e2910` and hard-point reticles `0x3ed90` / `0x3f330`:** none while `0x35f470` hides the object.
+- **The model (`0x53ddc0`):** the object's own render object is hidden (`0x264c80`, bit 0). A type with
+  `Last_State_Visible_Under_FOW` or `Initial_State_Visible_Under_FOW` leaves a grey copy in the scene (`0x4eb020`,
+  "FoggedModelManager"). The copy is not pickable (`0x264670(copy, 0)` clears bit 7, which the scene pick `0x12c9c0` needs).
+- **Cursor and right click (`0x2ad280`):** an attack (5) needs a target whose own render object is not hidden
+  (`0x264cb0`), that is not stealthed, and whose type is attackable (+0x41). Otherwise the click is a ground move (4). So a
+  station in the fog is drawn, is not hovered, and a right click on it is a move.
+
+**Map markers (#2281).** A campaign station stands on its `Is_Marker` object (`Orbital Special Structure Position`,
+`Space Station Position`), whose type names a station model for the editor. The port does not draw it and its picks refuse it.
+Retail attacks a Golan-I on such a spot (live, 2026-12-27). How retail hides the marker is not traced [M].
+
 ## 2. Port today and changes, ranked (smallest and most certain first)
 
 1. **garrison_respawn_counter** [H rule]. sim: TacticalBattle `std::optional<std::pair<float,bool>> garrison_respawn(player)`

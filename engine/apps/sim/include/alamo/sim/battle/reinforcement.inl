@@ -122,7 +122,8 @@
     // Serial code, synced RNG only: identical for any worker count. In the frame CRC ("battle") once any order
     // was queued, so battles without queued orders keep their CRC stream.
     using QueuedOrder = presentation::QueuedOrder;
-    // The pending orders of `unit` behind its current one, in run order (HUD queue markers). Empty when none. #489: a land
-    // unit's shift-queued waypoints in its formation's block stack come first (Move entries, the patrol loop listed once).
+    // The pending orders of `unit` behind its current one, in run order (HUD queue markers). Empty when none. #489, #2274: the
+    // shift-queued waypoints in the block stack of its formation (land units, space fighters) come first (Move entries, the
+    // patrol loop listed once).
     std::vector<QueuedOrder> queued_orders(objects::ObjectId unit) const;
     // --- end queueable unit actions ---

@@ -57,6 +57,7 @@ const char* kTypes = R"(<?xml version="1.0"?>
  <SpaceUnit Name="Pick_Fighter"><Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
   <Mouse_Collide_Override_Sphere_Radius>60.0</Mouse_Collide_Override_Sphere_Radius></SpaceUnit>
  <SpaceUnit Name="Pick_Box"><Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living><Custom_Hard_XExtent>30</Custom_Hard_XExtent></SpaceUnit>
+ <Marker Name="Pick_Marker"><Is_Marker>Yes</Is_Marker><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></Marker>
 </Pick>
 )";
 
@@ -64,7 +65,7 @@ struct World {
     std::unique_ptr<MemoryProvider> files;
     objects::ObjectTypeDatabase raw;
     objects::GameObjectTypes types;
-    objects::TypeIndex station = objects::kNone, fighter = objects::kNone, box = objects::kNone;
+    objects::TypeIndex station = objects::kNone, fighter = objects::kNone, box = objects::kNone, marker = objects::kNone;
     std::shared_ptr<const mv::AvoidModel> station_model, fighter_model;
     std::vector<game::MouseSphere> spheres;
 };
@@ -125,6 +126,7 @@ std::unique_ptr<World> make_world() {
     w->station = w->types.resolve_name("Pick_Station");
     w->fighter = w->types.resolve_name("Pick_Fighter");
     w->box = w->types.resolve_name("Pick_Box");
+    w->marker = w->types.resolve_name("Pick_Marker");
     CHECK(w->station != objects::kNone && w->fighter != objects::kNone && w->box != objects::kNone);
     w->station_model = std::make_shared<mv::AvoidModel>(make_station_model());
     w->fighter_model = std::make_shared<mv::AvoidModel>(make_cube_model());
@@ -143,7 +145,7 @@ std::unique_ptr<Battle> make_battle(const World& w) {
     const World* wp = &w;
     b->mode->set_model_source([wp](objects::TypeIndex t) {
         sim::TacticalMode::ModelRef r;
-        if (t == wp->station) r.model = wp->station_model;
+        if (t == wp->station || t == wp->marker) r.model = wp->station_model;
         if (t == wp->fighter) r.model = wp->fighter_model;
         r.known = r.model != nullptr;
         return r;
@@ -248,7 +250,7 @@ void test_nearest_hit_order() {
         // q6 t19 (OBJECT_SCRIPTS §10.3): a Lua-hidden object is skipped (no pick, no attack cursor): the next hit.
         const ui::WorldPickTests hid = game::tactical_pick_tests(
             *b->mode, nullptr, w->spheres, [near_id](objects::ObjectId id) { return static_cast<uint32_t>(id) == near_id; });
-        CHECK(hid.skip && hid.skip(near_id) && !hid.skip(far_id) && !tests.skip);
+        CHECK(hid.skip && hid.skip(near_id) && !hid.skip(far_id) && !tests.skip(near_id));
         hit = ui::pick_world(all, v, ray_y(0.0f, 175.0f), tactical::kSkipDead, qc, &hid);
         CHECK(hit && hit->id == far_id);
     }
@@ -344,6 +346,45 @@ const char* kRadarTypes = R"(<?xml version="1.0"?>
  <SpaceUnit Name="Radar_Iconed"><Radar_Icon_Name>i_radar_isd.tga</Radar_Icon_Name><Radar_Icon_Size>0.1 0.08</Radar_Icon_Size></SpaceUnit>
 </Radar>
 )";
+
+// #2281: a station stands on its map marker, whose editor model is not drawn; the cursor finds the station.
+void test_marker_is_never_picked() {
+    const auto w = make_world();
+    CHECK(w->marker != objects::kNone);
+    const auto b = make_battle(*w);
+    spawn(*b, w->marker, {0.0f, -100.0f, 0.0f});  // nearer to the camera
+    const uint32_t s = spawn(*b, w->station, {0.0f, 0.0f, 0.0f});
+    const ui::View v = make_test_view();
+    const auto pv = std::make_shared<const game::PublishedPickView>(game::capture_pick_view(*b->mode, nullptr, w->types, w->spheres, 0));
+    const auto published = game::pick_displayed_world(*pv, {}, v, ray_y(0.0f, 175.0f), {});
+    CHECK(published && published->id == s);
+    tactical::QueryContext qc;
+    for (const ui::WorldPickTests& tests : {game::tactical_pick_tests(*b->mode, nullptr, w->spheres), game::displayed_pick_tests(pv, {})}) {
+        const auto hit = ui::pick_world(b->mode->trees().all(), v, ray_y(0.0f, 175.0f), tactical::kSkipDead, qc, &tests);
+        CHECK(hit && hit->id == s);
+    }
+}
+
+// #2276: a click on a hidden enemy finds nothing, as on the dedicated thread's published view.
+void test_live_pick_skips_hidden_enemies() {
+    const auto w = make_world();
+    const auto b = make_battle(*w);
+    const auto s = static_cast<objects::ObjectId>(spawn(*b, w->station, {0.0f, 0.0f, 0.0f}));  // player 1's
+    const auto battle = std::make_shared<test::StubBattleView>();
+    battle->enemies = {{0, 1}};
+    battle->fog_on = true;
+    const auto found = [&](int32_t player) {
+        const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, battle, w->spheres, {}, player);
+        tactical::QueryContext qc;
+        return ui::pick_world(b->mode->trees().all(), make_test_view(), ray_y(0.0f, 175.0f), tactical::kSkipDead, qc, &tests).has_value();
+    };
+    CHECK(found(0));
+    battle->units[s].fog_hidden = true;
+    CHECK(!found(0) && found(1) && found(2));  // its enemy; its owner; a player it is no enemy of
+    battle->units[s].fog_hidden = false;
+    battle->units[s].stealthed = true;
+    CHECK(!found(0) && found(1));
+}
 
 void test_radar_blip_types() {
     MemoryProvider files;
@@ -751,6 +792,8 @@ int main() {
     test_nearest_hit_order();
     test_published_pick_matches_live();
     test_published_pick_skip();
+    test_marker_is_never_picked();
+    test_live_pick_skips_hidden_enemies();
     test_radar_blip_types();
     test_published_pick_view_and_displayed_pose_1916();  // #1916 (07)
     test_published_hardpoint_bars_1839();

@@ -230,6 +230,22 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
     return sorted;
 }
 
+std::vector<uint32_t> queue_marker_units(const sim::BattleReadView& battle, std::span<const uint32_t> selection) {
+    std::vector<uint32_t> out(selection.begin(), selection.end());
+    using Order = sim::BattleReadView::QueuedOrder;
+    const auto same = [](const Order& a, const Order& b) {
+        return a.kind == b.kind && a.target == b.target && a.hardpoint == b.hardpoint && a.x == b.x && a.y == b.y;
+    };
+    for (const sim::BattleReadView::IconLink& l : battle.icon_links()) {
+        if (l.unit == l.squad || std::find(selection.begin(), selection.end(), static_cast<uint32_t>(l.squad)) == selection.end()) continue;
+        const auto it = std::find(out.begin(), out.end(), static_cast<uint32_t>(l.unit));
+        if (it == out.end()) continue;
+        const std::vector<Order> own = battle.queued_orders(l.unit), lead = battle.queued_orders(l.squad);
+        if (std::equal(own.begin(), own.end(), lead.begin(), lead.end(), same)) out.erase(it);
+    }
+    return out;
+}
+
 TacticalBuildList tactical_build_list(const sim::BattleReadView& battle, const objects::ObjectStore& store, const TacticalHudView& v) {
     TacticalBuildList list;
     for (const uint32_t id : v.selection) {
@@ -457,8 +473,9 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
     }
     // Queue markers of the selected units (sim queued_orders, const reads).
     queues_.clear();
+    const std::vector<uint32_t> marked = b ? queue_marker_units(*b, v.selection) : std::vector<uint32_t>{};
     if (b)
-        for (const uint32_t id : v.selection) {
+        for (const uint32_t id : marked) {
             const auto q = b->queued_orders(static_cast<objects::ObjectId>(id));
             const HudObject* o = object_of(objs, id);
             if (q.empty() || !o) continue;
@@ -501,7 +518,7 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
         for (const sim::BattleReadView::IconLink& k : b->icon_links())
             if (k.unit == k.squad) line_units.push_back(static_cast<uint32_t>(k.unit));
     } else {
-        line_units.assign(v.selection.begin(), v.selection.end());
+        line_units = marked;
     }
     if (b)
         for (const uint32_t id : line_units) {

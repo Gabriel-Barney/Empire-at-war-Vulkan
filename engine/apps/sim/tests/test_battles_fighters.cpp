@@ -759,6 +759,7 @@ void test_escort_waypoint() {
     std::vector<objects::ObjectId> members;
     mv::V2 wp{};
     bool queued = false, guard_while_moving = false, still_guard = true, popped = false, follows_wp = false;
+    bool shown = false, shown_after = true;  // #2274: what the HUD marks (queued_orders)
     uint32_t pop_frame = 0, stop_frame = 0, guard_frames = 0;
     for (uint64_t t = 0; t < 6000; ++t) {
         fb.host->tick_once();
@@ -793,6 +794,10 @@ void test_escort_waypoint() {
             const mv::FighterFormation* ff = b->movement().fighter_formation(squad);
             queued = ff && ff->blocks.size() == 2 && ff->blocks[0].kind == mv::kFighterBlockPosition && ff->blocks[1].object == carrier &&
                      (ff->blocks[1].flags & mv::kMoveFlagGuardMove) != 0;
+            shown = std::all_of(members.begin(), members.end(), [&](objects::ObjectId m) {
+                const auto q = b->queued_orders(m);
+                return q.size() == 1 && q[0].kind == TacticalBattle::QueuedOrder::Kind::Move && q[0].x == wp.x && q[0].y == wp.y;
+            });
             continue;
         }
         if (members.empty() || !b->movement().has_unit(members.front())) break;
@@ -816,6 +821,7 @@ void test_escort_waypoint() {
         if (!popped && ff->blocks.size() == 1 && ff->blocks[0].kind == mv::kFighterBlockPosition) {
             popped = true;
             pop_frame = b->frame();
+            shown_after = !b->queued_orders(members.front()).empty();
         }
         if (popped && !follows_wp && b->frame() > pop_frame) {
             follows_wp = r->flags == 0 && r->goal_object == objects::kNoObjectId && r->goal.x == ff->blocks[0].point.x &&
@@ -830,6 +836,7 @@ void test_escort_waypoint() {
                 pop_frame, follows_wp ? 1 : 0);
     CHECK(squad != objects::kNoObjectId && queued && guard_while_moving && still_guard);
     CHECK(popped && stop_frame > 0 && pop_frame <= stop_frame + 2u * mv::kFighterGuardInterval + 1u && follows_wp);
+    CHECK(shown && !shown_after);
 }
 
 // s78f review (FIGHTER_FLYING §4.11 B 1 / B 3 "new group move"): an Attack on an enemy already in range (exec_attack moves

@@ -67,6 +67,7 @@ struct PublishedPickObject {
     // Visibility facts
     bool fog_hidden = false;
     bool script_hidden = false;
+    bool marker = false;  // Is_Marker: a map marker is not drawn, so the cursor never finds it (#2281)
     bool stealthed = false;
     bool contained = false;  // garrisoned inside another object -> skipped by world pick
 
@@ -224,10 +225,11 @@ std::vector<uint32_t> box_select_displayed(const PublishedPickView& view,
 // Builds ui::WorldPickTests backed by an immutable PublishedPickView + displayed poses (zero live BattleReadView reads).
 ui::WorldPickTests displayed_pick_tests(std::shared_ptr<const PublishedPickView> view, std::span<const DisplayedPose> displayed_poses);
 
-// Legacy pick tests over `mode` (and `battle` for the garrison skip; may be null).
-ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, const sim::TacticalBattle* battle,
+// Pick tests over the live `mode`: map markers are skipped, and with `battle` (may be null) garrisoned objects and the enemies
+// `local_player` cannot see (#2276), as in PublishedPickView::pickable_target.
+ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, std::shared_ptr<const sim::BattleReadView> battle,
                                        std::span<const MouseSphere> spheres,
-                                       std::function<bool(objects::ObjectId)> script_hidden = {});
+                                       std::function<bool(objects::ObjectId)> script_hidden = {}, int32_t local_player = -1);
 
 }  // namespace alamo::game
 #endif

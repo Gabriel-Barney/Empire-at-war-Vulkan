@@ -910,6 +910,7 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
         }
         o.weakness_marked = !marks.empty() && std::binary_search(marks.begin(), marks.end(), o.id);
         o.bribed = look.bribed;
+        o.squad = battle.container_of(o.id);
         o.ability_bits[0] = look.ability_bits[0];
         o.ability_bits[1] = look.ability_bits[1];
         if (look.stealth_applied) o.flags = static_cast<uint8_t>(o.flags | kSnapStealthMeshes);

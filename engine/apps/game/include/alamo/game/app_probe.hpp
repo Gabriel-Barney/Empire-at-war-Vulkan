@@ -92,6 +92,7 @@ struct DrawnPlanet {
     alamo::objects::TypeIndex type;
     alamo::Vec3 position;
     bool fogged;
+    bool own_fleet;  // one of the local player's fleets orbits it
 };
 
 struct ProbeDrawStats {
