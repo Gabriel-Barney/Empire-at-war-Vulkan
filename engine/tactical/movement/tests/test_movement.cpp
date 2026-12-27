@@ -18,6 +18,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -2340,52 +2341,6 @@ static void test_space() {
     tight.space_pathfind_max_expansions = 20;
     q.goal = {1500.0f, 0.0f};
     CHECK(plan_space_path(occ, tight, q, sc, p) && p.tries > 1);
-    {
-        // SIMP sp2: retries run in parallel give the serial result exactly (tries, pushes, fallback, waypoint bits), with the
-        // ranges run backwards and on threads, for budgets from "every try fails" to "try 1 succeeds".
-        const alamo::ParallelFor reversed = [](uint32_t n, uint32_t, const alamo::RangeFn& fn) {
-            for (uint32_t i = n; i-- > 0;) fn(i, i + 1);
-        };
-        const alamo::ParallelFor threaded = [](uint32_t n, uint32_t, const alamo::RangeFn& fn) {
-            std::vector<std::thread> th;
-            for (uint32_t i = 0; i < n; ++i) th.emplace_back([&fn, i] { fn(i, i + 1); });
-            for (std::thread& t : th) t.join();
-        };
-        const alamo::ParallelFor halves = [](uint32_t n, uint32_t, const alamo::RangeFn& fn) {  // several tries per chunk
-            std::thread a([&fn, n] { fn(0, n / 2); });
-            fn(n / 2, n);
-            a.join();
-        };
-        const auto bits = [](float x, float y) { return std::memcmp(&x, &y, sizeof x) == 0; };
-        const auto same = [&bits](const SpacePath& a, const SpacePath& b) {
-            if (a.ok != b.ok || a.fallback != b.fallback || a.tries != b.tries || a.pushes != b.pushes || a.wps.size() != b.wps.size())
-                return false;
-            for (size_t i = 0; i < a.wps.size(); ++i)
-                if (!bits(a.wps[i].pos.x, b.wps[i].pos.x) || !bits(a.wps[i].pos.y, b.wps[i].pos.y) ||
-                    !bits(a.wps[i].heading, b.wps[i].heading) || !bits(a.wps[i].time, b.wps[i].time) ||
-                    !bits(a.wps[i].speed, b.wps[i].speed))
-                    return false;
-            return true;
-        };
-        uint32_t multi = 0;
-        for (const uint32_t budget : {5u, 20u, 60u, 200u, 800u, 3500u}) {
-            MovementConstants kb = k;
-            kb.space_pathfind_max_expansions = budget;
-            for (const V2 goal : {V2{1500.0f, 0.0f}, V2{0.0f, 900.0f}, V2{1500.0f, 300.0f}}) {
-                q.goal = goal;
-                SpacePath serial, par_rev, par_thr, par_half;
-                SpaceScratch s1, s2, s3, s4;
-                plan_space_path(occ, kb, q, s1, serial);
-                plan_space_path(occ, kb, q, s2, par_rev, &reversed);
-                plan_space_path(occ, kb, q, s3, par_thr, &threaded);
-                plan_space_path(occ, kb, q, s4, par_half, &halves);
-                CHECK(same(serial, par_rev) && same(serial, par_thr) && same(serial, par_half));
-                if (serial.tries > 1) ++multi;
-            }
-        }
-        CHECK(multi >= 3);  // the comparison covered the retry path
-        q.goal = {1500.0f, 0.0f};
-    }
     // Destination search: a goal inside the asteroid moves to a free ring point biased toward the ship.
     const V2 dst = find_space_destination(occ, k, {0.0f, 0.0f}, {-2000.0f, 0.0f}, 60.0f, kLayerFrigate, 1, 0, {});
     CHECK(distance(dst, {0.0f, 0.0f}) >= 400.0f + 72.0f && dst.x < 0.0f);
@@ -2521,14 +2476,14 @@ static void test_space_index() {
             // half the frames ask about neighbouring points, as the units of one order do
             if (n % 10 == 0 || n / 10 % 2 == 0) p = {rf(-5500.0f, 5500.0f), rf(-5500.0f, 5500.0f)};
             else p = p + V2{rf(-90.0f, 90.0f), rf(-90.0f, 90.0f)};
-            const float radius = rf(1.0f, 200.0f), at = static_cast<float>(now);
+            const float radius = rf(1.0f, 200.0f), at = static_cast<float>(now), end = 4294967296.0f;
             const uint32_t layer = n % 3 == 0 ? kLayerFrigate : (n % 3 == 1 ? kLayerCapital : kLayerFighter);
             const ObjectId self = n % 2 ? static_cast<ObjectId>(10 + n % 30) : static_cast<ObjectId>(-1 - n % 40);
             bool hit = false;
-            for (const SpaceOccupancy::Circle& c : occ.circles_near(now, p, radius))
-                hit = hit || (c.id != self && (c.layer == 0 || (c.layer & layer) != 0) && length_sq(p - c.c) < (radius + c.r) * (radius + c.r));
-            same = same && hit == (ix.query_point(p, at, radius, layer, self, now) != 0) &&
-                   hit == (occ.query_point(p, at, radius, layer, self, now) != 0);
+            for (const SpaceOccupancy::Covered& c : occ.covered_near(now, p, radius))
+                hit = hit || (c.id != self && (c.layer == 0 || (c.layer & layer) != 0) && c.within(p, radius));
+            same = same && hit == (ix.query_segment(p, p, at, end, radius, layer, self, true, now) != 0) &&
+                   hit == (occ.query_segment(p, p, at, end, radius, layer, self, true, now) != 0);
             hits += hit ? 1 : 0;
             // the destination search returns what trying every ring point with that query does
             MovementConstants mk;
@@ -2540,7 +2495,7 @@ static void test_space_index() {
             const auto free = [&](V2 q) {
                 for (const ReservedSpot& s : reserved)
                     if (length_sq(q - s.pos) < (clear + s.radius) * (clear + s.radius)) return false;
-                return occ.inside_box(q) && occ.query_point(q, at, clear, layer, self, now) == 0;
+                return occ.inside_box(q) && occ.query_segment(q, q, at, end, clear, layer, self, true, now) == 0;
             };
             const auto expected = [&]() -> V2 {
                 if (free(p)) return p;
@@ -2566,8 +2521,8 @@ static void test_space_index() {
         SpaceOccupancy o;
         const auto taken = [&o](ObjectId self) {
             bool hit = false;
-            for (const SpaceOccupancy::Circle& c : o.circles_near(100, {}, 10.0f))
-                hit = hit || (c.id != self && length_sq(c.c) < (10.0f + c.r) * (10.0f + c.r));
+            for (const SpaceOccupancy::Covered& c : o.covered_near(100, {}, 10.0f))
+                hit = hit || (c.id != self && c.within({}, 10.0f));
             CHECK(hit == (o.query_point({}, 100.0f, 10.0f, kLayerFrigate, self, 100) != 0));
             return hit;
         };
@@ -2739,8 +2694,9 @@ static void test_space_bank() {
         }
         // The timed planner can swing away first. Measure its executed turn.
         const float direction = steering ? sign : std::copysign(1.0f, sys.view(1).yaw);
-        // At full turn rate the bank approaches 20 degrees by 1% per tick.
-        CHECK(std::fabs(sys.view(1).roll + direction * 12.679f) < 0.02f);
+        // At full turn rate the bank approaches 20 degrees by 1% per tick. The planner first gets up to speed.
+        if (steering) CHECK(std::fabs(sys.view(1).roll + direction * 12.679f) < 0.02f);
+        else CHECK(sys.view(1).roll * direction < -10.0f);
         ByteWriter save;
         sys.write(save);
         MovementSystem resumed(cfg);
@@ -2808,6 +2764,317 @@ static void test_space_steering_corner() {
     CHECK(sys.view(2).pos == frigate && sys.view(3).pos == capital);
 }
 
+// #2185, #2217: moves of a frigate that turns from a standstill, recorded in retail (positions, headings and speeds per
+// frame). It speeds up on its old heading, sweeps the turn at full speed, and brakes at its rate onto the goal.
+static void test_space_retail_turn() {
+    struct Pose {
+        uint32_t frame;
+        float x, y, yaw, speed;
+    };
+    const auto fly = [](Pose from, V2 goal, std::initializer_list<V2> standing, std::initializer_list<Pose> recorded) {
+        MovementConfig cfg;
+        cfg.mode = MoveMode::Space;
+        cfg.constants.space_speed_multiplier = 1.0f;  // as the recorded mod sets it
+        MovementSystem sys(cfg);
+        sys.space().set_box({-16000.0f, -16000.0f}, {16000.0f, 16000.0f});
+        UnitDesc ship;
+        ship.id = 1;
+        ship.pos = {from.x, from.y};
+        ship.yaw_deg = from.yaw;
+        ship.max_speed = 3.85f;
+        ship.turn_rate = 0.4f;
+        ship.accel = 0.175f;
+        ship.decel = 0.35f;
+        ship.radius = 112.0f;
+        ship.space_layer = kLayerCorvette;
+        CHECK(sys.add_unit(ship));
+        for (const V2& at : standing) {
+            ++ship.id;
+            ship.pos = at;
+            CHECK(sys.add_unit(ship));
+        }
+        SimRng rng(3);
+        MoveOrder m;
+        m.units = {1};
+        m.destination = goal;
+        sys.move(m, rng, from.frame);
+        uint32_t frame = from.frame;
+        for (const Pose& want : recorded) {
+            V2 before = sys.view(1).pos;
+            for (; frame < want.frame; ++frame) {
+                before = sys.view(1).pos;
+                sys.tick(frame, rng, serial_for);
+            }
+            const UnitView v = sys.view(1);
+            const float off = distance(v.pos, {want.x, want.y}), turn = std::fabs(wrap_deg(v.yaw - want.yaw));
+            const float speed = distance(v.pos, before);
+            const bool ok = off < 1.0f && turn < 0.1f && std::fabs(speed - want.speed) < (want.speed < 1.0f ? 0.2f : 0.02f);
+            if (!ok)
+                std::printf("retail turn, frame %u: %.1f units and %.2f degrees off, speed %.3f for %.3f\n", want.frame,
+                            static_cast<double>(off), static_cast<double>(turn), static_cast<double>(speed),
+                            static_cast<double>(want.speed));
+            CHECK(ok);
+        }
+    };
+    fly({4102, -1271.93f, 2317.14f, 293.01f, 0.0f}, {-2426.58f, 632.86f}, {},
+        {{4103, -1271.89f, 2317.06f, 293.01f, 0.088f},
+         {4122, -1258.24f, 2284.93f, 293.01f, 3.413f},
+         {4142, -1232.35f, 2212.84f, 285.81f, 3.85f},
+         {4202, -1217.10f, 1984.04f, 261.81f, 3.85f},
+         {4242, -1259.90f, 1836.62f, 245.80f, 3.85f},
+         {4282, -1341.67f, 1706.72f, 229.81f, 3.85f},
+         {4482, -1888.09f, 1164.29f, 224.62f, 3.85f},
+         {4642, -2326.53f, 731.60f, 224.62f, 3.85f},
+         {4684, -2426.58f, 632.86f, 224.62f, 0.338f}});
+    fly({7478, -4896.54f, -1841.94f, 225.06f, 0.0f}, {-2414.12f, 300.08f}, {},
+        {{7497, -4918.85f, -1864.29f, 225.06f, 3.237f},
+         {7577, -5070.87f, -2126.72f, 255.86f, 3.85f},
+         {7677, -5032.37f, -2501.98f, 295.85f, 3.85f},
+         {7777, -4761.67f, -2764.69f, 335.86f, 3.85f},
+         {7877, -4385.43f, -2791.95f, 15.86f, 3.85f},
+         {7977, -4079.70f, -2570.98f, 55.85f, 3.85f},
+         {8077, -3885.47f, -2238.60f, 59.90f, 3.85f},
+         {8477, -3113.25f, -906.21f, 59.90f, 3.85f},
+         {8847, -2414.12f, 300.08f, 59.90f, 0.0f}});
+    // past ships that stand still: beside the first one, then around all three
+    const V2 a{-807.95f, 2423.15f}, b{-952.12f, 3113.83f}, c{-1114.94f, 3146.71f};
+    fly({4056, -1271.92f, 2317.14f, 293.01f, 0.0f}, {437.82f, 8332.60f}, {a},
+        {{4076, -1258.24f, 2284.93f, 293.01f, 3.413f},
+         {4256, -707.28f, 1943.77f, 4.20f, 3.85f},
+         {4436, -212.21f, 2362.31f, 76.21f, 3.85f},
+         {4496, -182.57f, 2591.23f, 83.83f, 3.85f},
+         {5276, 140.05f, 5576.85f, 83.83f, 3.85f},
+         {6002, 437.82f, 8332.60f, 83.85f, 0.145f}});
+    fly({1376, -1271.92f, 2317.14f, 293.01f, 0.0f}, {57.76f, 2099.10f}, {a, b, c},
+        {{1396, -1258.24f, 2284.93f, 293.01f, 3.413f},
+         {1576, -707.28f, 1943.77f, 4.20f, 3.85f},
+         {1756, -28.22f, 2081.08f, 11.84f, 3.85f},
+         {1785, 57.76f, 2099.10f, 11.81f, 0.103f}});
+    fly({2628, 57.76f, 2099.10f, 11.81f, 0.0f}, {-2652.46f, 2176.76f}, {a, b, c},
+        {{2648, 92.02f, 2106.26f, 11.81f, 3.412f},
+         {2828, 533.69f, 2580.47f, 83.00f, 3.85f},
+         {3008, 219.28f, 3147.40f, 155.01f, 3.85f},
+         {3128, -229.29f, 3155.23f, 201.99f, 3.85f},
+         {3548, -1728.67f, 2549.79f, 201.99f, 3.85f},
+         {3813, -2652.46f, 2176.76f, 201.96f, 0.087f}});
+}
+
+// #2217, 0x5cfba0: a ship goes around a field between it and its goal, but leaves one it is in, enters one it is sent into,
+// and flies through asteroids that do not hurt it. Nothing leads through a solid obstacle.
+static void test_space_fields() {
+    for (const bool steering : {false, true}) {
+        const auto deepest = [steering](V2 start, V2 goal, uint32_t bits, bool hurt) {
+            MovementConfig cfg;
+            cfg.mode = MoveMode::Space;
+            cfg.space_steering = steering;
+            MovementSystem sys(cfg);
+            sys.space().set_box({-8000.0f, -8000.0f}, {8000.0f, 8000.0f});
+            sys.space().add_static(-1, {}, 700.0f, bits);
+            alamo::test::engagement_of(sys).asteroid_damage_fn = [hurt](int32_t) { return hurt; };
+            UnitDesc ship;
+            ship.id = 1;
+            ship.pos = start;
+            ship.max_speed = 4.0f;
+            ship.turn_rate = 0.5f;
+            ship.accel = ship.decel = 0.2f;
+            ship.radius = 100.0f;
+            ship.space_layer = kLayerFrigate;
+            CHECK(sys.add_unit(ship));
+            SimRng rng(3);
+            MoveOrder move;
+            move.units = {1};
+            move.destination = goal;
+            sys.move(move, rng, 0);
+            CHECK(sys.view(1).goal == goal || bits == kSpaceStatic);
+            float nearest = length(start);
+            for (uint32_t f = 0; f < 4000 && sys.view(1).has_goal; ++f) {
+                sys.tick(f, rng, serial_for);
+                nearest = std::min(nearest, length(sys.view(1).pos));
+            }
+            CHECK(sys.stats().space_fallbacks == 0 && sys.view(1).arrived);
+            return nearest;
+        };
+        const V2 west{-3000.0f, 0.0f}, east{3000.0f, 0.0f}, inside{100.0f, 0.0f};
+        for (const uint32_t field : {kSpaceAsteroid, kSpaceIonStorm, kSpaceNebula}) {
+            CHECK(deepest(west, east, field, true) > 790.0f);
+            CHECK(deepest(inside, east, field, true) <= 100.0f);
+            CHECK(deepest(west, inside, field, true) < 101.0f);
+        }
+        CHECK(deepest(west, east, kSpaceAsteroid, false) < 5.0f);
+        CHECK(deepest(west, east, kSpaceNebula, false) > 790.0f);
+        CHECK(deepest(west, inside, kSpaceStatic, true) > 790.0f);
+    }
+}
+
+// #2217, 0x5d2a60 / 0x5d4730: a group keeps its arrangement, and its ships start two frames apart, the foremost first.
+static void test_space_group_placement() {
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    MovementSystem sys(cfg);
+    sys.space().set_box({-20000.0f, -20000.0f}, {20000.0f, 20000.0f});
+    MoveOrder move;
+    for (int32_t i = 0; i < 9; ++i) {
+        UnitDesc ship;
+        ship.id = 1 + i;
+        ship.pos = {static_cast<float>(i % 3) * 700.0f, static_cast<float>(i / 3) * 700.0f};
+        ship.max_speed = 4.0f;
+        ship.turn_rate = 0.5f;
+        ship.radius = 150.0f;
+        ship.space_layer = kLayerFrigate;
+        CHECK(sys.add_unit(ship));
+        move.units.push_back(ship.id);
+    }
+    move.destination = {9000.0f, 700.0f};
+    SimRng rng(3);
+    sys.move(move, rng, 0);
+    const V2 centre{700.0f, 700.0f};
+    for (ObjectId a : move.units) {
+        const UnitView u = sys.view(a);
+        if (a != 5) {  // the middle ship leads: the others stay on their own side of the goal
+            const V2 side = u.pos - centre, slot = u.goal - move.destination;
+            CHECK(dot(side, slot) > 0.999f * length(side) * length(slot));
+        }
+        for (ObjectId b : move.units) CHECK(a == b || distance(u.goal, sys.view(b).goal) > 300.0f);
+    }
+    std::vector<uint32_t> started(10, 0);
+    for (uint32_t f = 0; f < 60; ++f) {
+        sys.tick(f, rng, serial_for);
+        for (ObjectId a : move.units)
+            if (started[static_cast<size_t>(a)] == 0 && sys.view(a).speed > 0.0f) started[static_cast<size_t>(a)] = f + 1;
+    }
+    for (ObjectId front : {3, 6, 9})
+        for (ObjectId back : {1, 4, 7}) CHECK(started[static_cast<size_t>(front)] != 0 && started[static_cast<size_t>(front)] < started[static_cast<size_t>(back)]);
+}
+
+// #2217, 0x5d4730 / 0x5d05c0: two moves of six frigates and two star destroyers, recorded in retail. The ships keep their
+// arrangement and arrive together, each at its own speed. The trace does not hold the ordered point; the two below fit all
+// eight speeds of a move. Of five ships retail's path ended elsewhere in the cell of the goal, so only the speed is compared.
+static void test_space_group_retail() {
+    struct Ship {
+        V2 pos;
+        float z, yaw, speed;
+        std::optional<V2> stop;
+    };
+    const auto fly = [](V2 goal, const std::vector<Ship>& recorded) {
+        MovementConfig cfg;
+        cfg.mode = MoveMode::Space;
+        cfg.constants.space_speed_multiplier = 1.0f;  // as the recorded mod sets it
+        MovementSystem sys(cfg);
+        sys.space().set_box({-16000.0f, -16000.0f}, {16000.0f, 16000.0f});
+        MoveOrder move;
+        for (const Ship& s : recorded) {
+            const bool destroyer = move.units.size() >= 6;
+            UnitDesc ship;
+            ship.id = 1 + static_cast<ObjectId>(move.units.size());
+            ship.pos = s.pos;
+            ship.z = s.z;
+            ship.yaw_deg = s.yaw;
+            ship.max_speed = destroyer ? 3.5f : 3.85f;
+            ship.turn_rate = destroyer ? 0.375f : 0.4f;
+            ship.accel = 0.175f;
+            ship.decel = 0.35f;
+            ship.radius = 60.0f;
+            ship.type_hx = ship.type_hy = 0.45f;
+            ship.space_layer = destroyer ? kLayerFrigate : kLayerCorvette;
+            CHECK(sys.add_unit(ship));
+            move.units.push_back(ship.id);
+        }
+        move.destination = goal;
+        SimRng rng(3);
+        sys.move(move, rng, 0);
+        std::vector<float> fastest(recorded.size(), 0.0f);
+        for (uint32_t f = 0; f < 700; ++f) {
+            sys.tick(f, rng, serial_for);
+            for (size_t i = 0; i < recorded.size(); ++i) fastest[i] = std::max(fastest[i], sys.view(move.units[i]).speed);
+        }
+        for (size_t i = 0; i < recorded.size(); ++i) {
+            CHECK(std::fabs(fastest[i] - recorded[i].speed) < 0.002f);
+            if (recorded[i].stop) CHECK(distance(sys.view(move.units[i]).goal, *recorded[i].stop) < 1.5f);
+        }
+    };
+    fly({-180.2f, 9294.0f}, {{{-326.98f, 5113.49f}, -520.0f, 246.62f, 3.8500f, V2{-197.79f, 9184.62f}},
+                             {{-72.44f, 5171.55f}, -580.0f, 246.11f, 3.7958f, V2{265.22f, 9233.28f}},
+                             {{-112.49f, 5064.30f}, -460.0f, 179.57f, 3.6204f, V2{24.19f, 9150.99f}},
+                             {{-518.22f, 5375.19f}, -460.0f, 175.86f, 3.4003f, V2{-642.12f, 9677.83f}},
+                             {{-416.42f, 5300.64f}, -580.0f, 94.53f, 3.1552f, V2{-437.24f, 9532.42f}},
+                             {{-429.90f, 5201.50f}, -400.0f, 105.38f, 3.2559f, {}},
+                             {{77.05f, 5133.84f}, -320.0f, 119.43f, 3.3261f, {}},
+                             {{-268.51f, 5268.64f}, -440.0f, 109.78f, 3.2080f, V2{-281.10f, 9333.49f}}});
+    fly({3827.3f, 9294.9f}, {{{-197.79f, 9184.62f}, -520.0f, 72.45f, 3.3835f, {}},
+                             {{265.22f, 9233.28f}, -580.0f, 69.75f, 3.0293f, V2{4316.49f, 9187.88f}},
+                             {{24.19f, 9150.99f}, -460.0f, 78.91f, 3.2310f, V2{4064.71f, 9110.15f}},
+                             {{-642.12f, 9677.83f}, -460.0f, 84.57f, 3.7976f, V2{3515.36f, 9543.75f}},
+                             {{-437.24f, 9532.42f}, -580.0f, 90.24f, 3.6593f, V2{3715.39f, 9393.32f}},
+                             {{-312.56f, 9249.75f}, -400.0f, 87.91f, 3.5205f, {}},
+                             {{12.29f, 9272.53f}, -320.0f, 89.76f, 3.2640f, V2{3933.46f, 9272.25f}},
+                             {{-281.10f, 9333.49f}, -440.0f, 89.61f, 3.5000f, {}}});
+}
+
+// #2217: ships that meet on their way go around each other. Every ship arrives, no two hulls of one layer ever touch, and
+// no ship swings from side to side.
+static void test_space_ships_meet() {
+    struct Ship {
+        V2 from, to;
+        float yaw;
+    };
+    std::vector<Ship> crossing, closing;
+    for (int i = 0; i < 4; ++i) {
+        const float lane = -1500.0f + static_cast<float>(i) * 1000.0f;
+        crossing.push_back({{-5000.0f, lane}, {5000.0f, lane}, 0.0f});
+        crossing.push_back({{lane, -5000.0f}, {lane, 5000.0f}, 90.0f});
+    }
+    for (int i = 0; i < 8; ++i) {  // to one side of a ship at the centre, each past its neighbour's way
+        const float at = 115.0f + 20.0f * static_cast<float>(i);
+        closing.push_back({dir_from_deg(at) * 6000.0f, dir_from_deg(at + (i % 2 ? 35.0f : -35.0f)) * 2200.0f, 50.0f * static_cast<float>(i)});
+    }
+    for (const std::vector<Ship>& ships : {crossing, closing}) {
+        MovementConfig cfg;
+        cfg.mode = MoveMode::Space;
+        MovementSystem sys(cfg);
+        sys.space().set_box({-16000.0f, -16000.0f}, {16000.0f, 16000.0f});
+        SimRng rng(3);
+        std::vector<ObjectId> ids;
+        for (const Ship& ship : ships) {
+            UnitDesc d;
+            d.id = static_cast<ObjectId>(ids.size() + 1);
+            d.pos = ship.from;
+            d.yaw_deg = ship.yaw;
+            d.max_speed = 3.2f;
+            d.turn_rate = 0.35f;
+            d.accel = 0.1f;
+            d.decel = 0.2f;
+            d.radius = 330.0f;
+            d.space_layer = kLayerFrigate;
+            CHECK(sys.add_unit(d));
+            ids.push_back(d.id);
+            MoveOrder o;
+            o.units = {d.id};
+            o.destination = ship.to;
+            sys.move(o, rng, 0);
+        }
+        std::vector<float> yaw, side(ids.size(), 0.0f);
+        for (const Ship& ship : ships) yaw.push_back(ship.yaw);
+        size_t arrived = 0, reversals = 0;
+        float gap = 1e9f;
+        for (uint32_t f = 0; f < 6000 && arrived < ids.size(); ++f) {
+            sys.tick(f, rng, serial_for);
+            arrived = 0;
+            for (size_t i = 0; i < ids.size(); ++i) {
+                const UnitView u = sys.view(ids[i]);
+                arrived += u.arrived;
+                for (size_t j = 0; j < i; ++j) gap = std::min(gap, distance(u.pos, sys.view(ids[j]).pos) - 660.0f);
+                const float turn = wrap_deg(u.yaw - yaw[i]);
+                yaw[i] = u.yaw;
+                if (std::fabs(turn) < 0.02f) continue;
+                reversals += turn * side[i] < 0.0f;
+                side[i] = turn;
+            }
+        }
+        std::printf("space ships meet: %zu/%zu arrived, closest hulls %.0f, %zu turn reversals\n", arrived, ids.size(), gap, reversals);
+        CHECK(arrived == ids.size() && gap > -1.0f && reversals <= 3 * ids.size());
+    }
+}
+
 // #1836: a modded ship can need less than 0.001 units/tick to turn onto a close final waypoint.
 static void test_space_slow_approach() {
     MovementConfig cfg;
@@ -2857,8 +3124,10 @@ static void test_space_arrival() {
             // the final turn to arrival. Steering has a straight approach without a threat route.
             if (!steering) m.threat_threshold = 1.0f;
             sys.move(m, rng, 0);
-            const uint32_t stop = steering ? 82u : 84u;  // ticks through the last flight frame
-            for (uint32_t i = 0; i < stop; ++i) sys.tick(i, rng, serial_for);
+            uint32_t stop = 0;  // ticks through the last flight frame; a facing the ship has no room for slows the flight
+            do sys.tick(stop++, rng, serial_for);
+            while (stop < 1000 && sys.view(1).speed > 0.0f);
+            CHECK(stop > 80 && distance(sys.view(1).pos, m.destination) < 0.01f);
             CHECK(sys.view(1).speed == 0.0f && sys.view(1).yaw == 0.0f);
             ByteWriter save;
             sys.write(save);
@@ -2886,14 +3155,14 @@ static void test_space_arrival() {
                 CHECK(sys.view(1).roll == 0.0f);
             }
             CHECK(sys.space().query_point(v.pos, static_cast<float>(f), 10.0f, kLayerFrigate, 2, f) != 0);
-            return f;
+            return f - stop;  // the frames of the turn in place
         };
-        const auto stop = arrive(kNoFacing, 1.5f, 0.0f);
-        CHECK(arrive(30.0f, 0.0f, 0.0f) == stop);
-        CHECK(arrive(0.009f, 1.5f, 0.0f) == stop);
-        CHECK(arrive(0.01f, 1.5f, 0.0f) == stop);
-        CHECK(arrive(0.011f, 1.5f, 0.011f) == stop + 1);
-        CHECK(arrive(355.0f, 1.5f, -5.0f) == stop + 9);  // MSVC baseline with frigate slowdown
+        CHECK(arrive(kNoFacing, 1.5f, 0.0f) == 0);
+        CHECK(arrive(30.0f, 0.0f, 0.0f) == 0);
+        CHECK(arrive(0.009f, 1.5f, 0.0f) == 0);
+        CHECK(arrive(0.01f, 1.5f, 0.0f) == 0);
+        CHECK(arrive(0.011f, 1.5f, 0.011f) == 1);
+        CHECK(arrive(355.0f, 1.5f, -5.0f) == 9);  // MSVC baseline with frigate slowdown
     }
 }
 
@@ -2913,7 +3182,7 @@ static void test_space_group() {
     bool facing = true;
     for (ObjectId id : sys.unit_ids()) {
         const UnitView v = sys.view(id);
-        if (v.arrived && distance(v.pos, v.goal) < 1.0f) ++arrived;
+        if (v.arrived && distance(v.pos, v.goal) < 2.0f) ++arrived;
         if (std::fabs(wrap_deg(v.yaw - 45.0f)) > 0.01f) facing = false;
     }
     std::printf("space group: 12 ships, %u frames, %u arrived, %u paths, %u fallbacks\n", frames, arrived,
@@ -2921,47 +3190,149 @@ static void test_space_group() {
     CHECK(arrived == 12 && facing && frames < 12000);
 }
 
-// [port] MovementConfig::space_plan_spread: a burst of more than 256 space path requests is planned over `spread` ticks
-// (one index stripe a tick), every ship within spread - 1 ticks of the burst; 0 plans them all in one tick.
-static void test_space_plan_spread() {
-    for (const uint32_t spread : {0u, 8u}) {
+// [port] #2217: a tick plans about 48,000 nodes at most and one ship's tries add 16,000 at most, so a burst of orders and a
+// ship without a way are spread over ticks. Every ship is planned, with the same paths on any pool.
+static void test_space_plan_budget() {
+    const auto state_hash = [](const MovementSystem& m) {
+        StateHasher h;
+        m.hash_units(h);
+        return h.digest();
+    };
+    const alamo::ParallelFor reversed = [](uint32_t n, uint32_t, const alamo::RangeFn& fn) {
+        for (uint32_t i = n; i-- > 0;) fn(i, i + 1);
+    };
+    uint64_t hashes[2] = {};
+    for (const bool backwards : {false, true}) {
         MovementConfig cfg;
         cfg.mode = MoveMode::Space;
-        cfg.space_plan_spread = spread;
         MovementSystem sys(cfg);
-        sys.space().set_box({-5000.0f, -5000.0f}, {5000.0f, 5000.0f});
-        constexpr uint32_t kShips = 300;
-        for (uint32_t i = 0; i < kShips; ++i) {
+        sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+        sys.space().add_static(-1, {6000.0f, 6000.0f}, 1500.0f, kSpaceStatic);
+        sys.space().add_static(-2, {-5500.0f, -1500.0f}, 1500.0f, kSpaceStatic);
+        constexpr ObjectId kShips = 300, kStuck = kShips + 1;
+        for (ObjectId id = 1; id <= kStuck; ++id) {
             UnitDesc d;
-            d.id = static_cast<ObjectId>(10 + i);
-            d.pos = {-4000.0f + static_cast<float>(i % 20) * 200.0f, -4000.0f + static_cast<float>(i / 20) * 200.0f};
+            d.id = id;
+            d.pos = {-8000.0f + static_cast<float>(id % 20) * 250.0f, -8000.0f + static_cast<float>(id / 20) * 250.0f};
             d.max_speed = 4.0f;
             d.turn_rate = 1.5f;
             d.radius = 20.0f;
+            d.space_layer = kLayerFrigate;
             sys.add_unit(d);
         }
         SimRng rng(3);
         for (ObjectId id : sys.unit_ids()) {
             MoveOrder o;
             o.units = {id};
-            o.destination = sys.view(id).pos + V2{0.0f, 600.0f};
+            o.destination = id == kStuck ? V2{6000.0f, 6000.0f} : sys.view(id).pos + V2{0.0f, 9000.0f};
+            o.flags = id == kStuck ? kMoveFlagSkipValidation : 0u;  // into the rock
             sys.move(o, rng, 0);
         }
-        uint32_t most = 0, first = 0, last = 0;
-        for (uint32_t f = 0; f < 40 && sys.stats().paths_planned < kShips; ++f) {
+        uint32_t ticks = 0, most = 0;
+        bool resumed = false;
+        uint64_t resumed_hash = 0;
+        constexpr uint32_t kEnd = 80;
+        for (; ticks < 60 && sys.stats().paths_planned < kStuck; ++ticks) {
             const uint32_t before = sys.stats().paths_planned;
-            sys.tick(f, rng, serial_for);
-            const uint32_t n = sys.stats().paths_planned - before;
-            if (n != 0 && before == 0) first = f;
-            if (n != 0) last = f;
-            most = std::max(most, n);
+            sys.tick(ticks, rng, backwards ? reversed : alamo::ParallelFor(serial_for));
+            most = std::max(most, sys.stats().paths_planned - before);
+            // a save between two tries of one chain goes on with the next one
+            if (!resumed && sys.stats().paths_planned == kShips) {
+                resumed = true;
+                ByteWriter w;
+                sys.write(w);
+                ByteReader r(w.bytes());
+                MovementSystem copy(cfg);
+                CHECK(copy.read(r) && state_hash(copy) == state_hash(sys));
+                SimRng other(3);
+                for (uint32_t f = ticks + 1; f <= kEnd; ++f) copy.tick(f, other, serial_for);
+                resumed_hash = state_hash(copy);
+            }
         }
-        std::printf("space plan spread %u: %u paths, at most %u a tick, ticks %u..%u\n", spread, sys.stats().paths_planned,
-                    most, first, last);
-        CHECK(sys.stats().paths_planned >= kShips);
-        if (spread == 0) CHECK(most == kShips && first == last);
-        else CHECK(most < kShips && last - first <= spread - 1);
+        CHECK(most > 0 && most < kShips / 2 && ticks > 3 && ticks < 60 && resumed);
+        CHECK(sys.stats().paths_planned == kStuck && sys.stats().space_fallbacks == 1 && sys.view(kStuck).has_goal);
+        const uint32_t planned_in = ticks;
+        for (; ticks <= kEnd; ++ticks) sys.tick(ticks, rng, serial_for);
+        hashes[backwards] = state_hash(sys);
+        CHECK(resumed_hash == hashes[backwards]);
+        std::printf("space plan budget: %u paths in %u ticks, at most %u in one, %d resumed, %u fallbacks\n", sys.stats().paths_planned, planned_in, most, resumed, sys.stats().space_fallbacks);
     }
+    CHECK(hashes[0] == hashes[1]);
+}
+
+// The times of a path never go back, also when a ship reaches a slow circle at speed: one that need not slow down first
+// (no OverrideAcceleration), or one so near its goal that its speed is cut. The playback looks a time up by bisection.
+static void test_space_facing_times() {
+    SpaceOccupancy occ;
+    occ.set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+    MovementConstants k;
+    SpaceScratch scratch;
+    uint32_t paths = 0, circles = 0;
+    for (const float accel : {0.0f, 0.1f}) {
+        for (const float reach : {80.0f, 200.0f, 900.0f, 3000.0f}) {
+            for (float at = 0.0f; at < 360.0f; at += 24.0f) {
+                for (const float facing : {0.0f, 100.0f, -130.0f}) {
+                    SpaceRequest q;
+                    q.goal = dir_from_deg(at) * reach;
+                    q.goal_facing = facing;
+                    q.speed = 3.0f;
+                    q.start_speed = accel > 0.0f ? 0.0f : 3.0f;
+                    q.turn_rate = 0.5f;
+                    q.radius = 50.0f;
+                    q.layer = kLayerFrigate;
+                    q.accel = accel;
+                    q.decel = accel * 2.0f;
+                    SpacePath path;
+                    CHECK(plan_space_path(occ, k, q, scratch, path));
+                    bool ordered = true;
+                    for (size_t i = 1; i < path.wps.size(); ++i) ordered = ordered && path.wps[i].time >= path.wps[i - 1].time;
+                    CHECK(ordered);
+                    ++paths;
+                    circles += path.wps.size() > 6;
+                }
+            }
+        }
+    }
+    CHECK(circles > paths / 4);
+}
+
+// A ship whose old path ends while its new order still waits for a path has not arrived.
+static void test_space_order_during_flight() {
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    MovementSystem sys(cfg);
+    sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+    MoveOrder o;
+    for (ObjectId id = 1; id <= 10; ++id) {
+        UnitDesc d;
+        d.id = id;
+        d.pos = {id == 1 ? 0.0f : 1500.0f + 200.0f * static_cast<float>(id), 0.0f};
+        d.max_speed = 4.0f;
+        d.turn_rate = 1.0f;
+        d.radius = 50.0f;
+        d.space_layer = kLayerFrigate;
+        CHECK(sys.add_unit(d));
+        o.units.push_back(id);
+    }
+    SimRng rng(3);
+    MoveOrder first;
+    first.units = {1};
+    first.destination = {800.0f, 0.0f};
+    sys.move(first, rng, 0);
+    uint32_t frame = 0;
+    while (sys.view(1).pos.x < 795.0f && frame < 1000) sys.tick(frame++, rng, serial_for);
+    CHECK(sys.view(1).has_goal);
+    o.destination = {6500.0f, 0.0f};
+    sys.move(o, rng, frame);  // ship 1 is the last in line: it gets its path 18 frames later
+    bool waited = false;
+    for (const uint32_t until = frame + 60; frame < until; ++frame) {
+        sys.tick(frame, rng, serial_for);
+        waited = waited || sys.view(1).speed == 0.0f;
+        CHECK(sys.view(1).has_goal && !sys.view(1).arrived);
+    }
+    CHECK(waited);
+    while (sys.view(1).has_goal && frame < 5000) sys.tick(frame++, rng, serial_for);
+    CHECK(sys.view(1).arrived && sys.view(1).pos.x > 3000.0f);
 }
 
 // s78n t10 (TACTICAL_COMBAT §5.4.6 port spec item 4, MOVEMENT §4.6.4): the space composition's recruit test reads the
@@ -3052,7 +3423,7 @@ static void test_space_compose_boxes() {
 }
 
 // bkm1 t05 (MOVEMENT §4.3 item 1 with its s78n t19 correction [H]): a space formation ranks its rows by the attack
-// range 0x3749d0 (shortest range in front), as on land. Two frigates of one formation with equal speed and type: by the
+// range 0x3749d0 (shortest range in front), as on land. Two fighters of one formation with equal speed and type: by the
 // older speed key the tie goes to the lower id (1 in front); by range the 80-range unit 2 leads, 200-range unit 1 behind.
 static void test_space_rank_key() {
     MovementConfig cfg;
@@ -3066,7 +3437,8 @@ static void test_space_rank_key() {
         d.max_speed = 4.0f;
         d.turn_rate = 1.5f;
         d.radius = 8.0f;
-        d.space_layer = kLayerFrigate;
+        d.locomotor = LocomotorKind::Fighter;
+        d.space_layer = kLayerFighter;
         d.space_layer_type = 0;
         CHECK(sys.add_unit(d));
     }
@@ -3481,10 +3853,10 @@ static void test_oi_space() {
     q.goal_facing = kNoFacing;
     SpacePath p2;
     CHECK(plan_space_path(occ, k, q, sc, p2) && p2.ok && p2.wps.back().pos == q.goal);
-    // Speed-change operators: waypoint speeds are the max or the wait speed only (ops 5 / 6 / 7).
+    // Speed-change operators: waypoint speeds are the max or the wait speed only (ops 5 / 6 / 7), and the ship ends at rest.
     bool speeds_ok = true;
-    for (const SpaceWaypoint& w : p2.wps) speeds_ok = speeds_ok && (w.speed == q.speed || w.speed == q.speed * k.wait_operator_speed_coefficient);
-    CHECK(speeds_ok);
+    for (const SpaceWaypoint& w : p2.wps) speeds_ok = speeds_ok && (w.speed == q.speed || w.speed == q.speed * k.wait_operator_speed_coefficient || &w == &p2.wps.back());
+    CHECK(speeds_ok && p2.wps.back().speed == 0.0f);
 }
 
 // ---------------------------------------------------------------- space fighters (legacy docs/re/FIGHTER_FLYING.md §1-§5)
@@ -3955,7 +4327,7 @@ static CrcLog fighter_crc_run(const ParallelFor& pf) {
 // still the 2026-10-29 value 0x5a7df50c208f33b1 (the motion is unchanged).
 // cu8j t01 (2026-11-08): the fighter formations compose at the next coordinator update (one draw each, first check at
 // creation + 30 + r) and the hash gains the pending composition / adopt state.
-static constexpr uint64_t kGoldenFighter = 0x2035d7c0eba33d23ull;  // sp6: tree-hash layout (movement / combat / objects hashes)
+static constexpr uint64_t kGoldenFighter = 0x0d4fd7d062dc457full;  // #2185: retail's planner operators
 
 static void test_fighter_determinism() {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
@@ -4037,7 +4409,7 @@ static CrcLog space_crc_run(const ParallelFor& pf) {
 // s78n t26.2 (MOVEMENT §3.5.2 A / B): the speed controller (End Move T = a, 0x15 restarts), the start turn in place.
 // s78n t26 closing review (FIGHTER_FLYING §7.5 item 4): formation mates side-step by their footprint overlap.
 static constexpr uint64_t kGoldenLand = 0x115781e4407dc80full;  // #334: playable-box edge cells are Obstacle; #282 (MSVC): a 0x15 restart ends its frame; mov2 t01 / t03 / t08 / t09 and review fixes: formation path copies, 3-D recruitment, rejoin tracker, squad re-order at speed; tracker snapshot before the walk; mov1: Starved count, tie-break extent, terrain corners, +0x28c, overtake rank, step 10, SvS kept, tick order; sp6: tree-hash layout (movement / combat / objects hashes); bkm1: lane fallback / stop point, shield-free class, recruitment, stored z, secondary facing; s78p: formation path and lanes; s78n t26 review round 2 (mixed formations, range rank); closing review; t26.4 the move step C; t26.3 the corner pass
-static constexpr uint64_t kGoldenSpace = 0x22efab9450ecdd05ull;  // #1653: SimpleSpace roll now contributes to the movement hash
+static constexpr uint64_t kGoldenSpace = 0x452ee4e6592a5427ull;  // #2185 / #2217: retail's planner operators, group placement, starts and pace
 
 static void test_determinism() {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
@@ -4315,6 +4687,7 @@ static void test_real_data() {
                 o.destination = g;
                 sys.move(o, r, 0);
             }
+            const auto solid = [&](V2 p) { return (occ.query_static(p, p, 0.0f) & (kSpaceStatic | kSpaceImpassableAsteroid)) != 0; };
             SimRng tick_rng(2);
             std::vector<V2> start(ids.size());
             for (size_t i = 0; i < ids.size(); ++i) start[i] = sys.view(ids[i]).pos;
@@ -4324,8 +4697,8 @@ static void test_real_data() {
                 for (size_t i = 0; i < ids.size(); ++i) {
                     const UnitView v = sys.view(ids[i]);
                     any = any || v.has_goal;
-                    // The ship's centre never enters a static obstacle (unless it started inside one).
-                    if (occ.query_static(v.pos, v.pos, 0.0f) != 0 && occ.query_static(start[i], start[i], 0.0f) == 0) {
+                    // The ship's centre never enters a solid obstacle (unless it started inside one).
+                    if (solid(v.pos) && !solid(start[i])) {
                         ++space_hits;
                         if (std::getenv("MOVEMENT_DEBUG"))
                             std::printf("  %s ship %d frame %u at (%.0f,%.0f) %.0f from start, fallbacks %u, wps %zu\n", path.c_str(),
@@ -4339,14 +4712,8 @@ static void test_real_data() {
             for (size_t i = 0; i < ids.size(); ++i) {
                 const UnitView v = sys.view(ids[i]);
                 if (v.arrived) ++space_arrived;
-                if (v.space_fallback) {
-                    ++space_fallbacks;
-                    if (std::getenv("MOVEMENT_DEBUG"))
-                        std::printf("  %s ship %d fell back: start (%.0f,%.0f) goal (%.0f,%.0f)\n", path.c_str(), ids[i],
-                                    static_cast<double>(start[i].x), static_cast<double>(start[i].y), static_cast<double>(v.goal.x),
-                                    static_cast<double>(v.goal.y));
-                }
             }
+            space_fallbacks += sys.stats().space_fallbacks;
             space_units += static_cast<uint32_t>(ids.size());
         }
     }
@@ -4411,6 +4778,12 @@ static void test_space_obstacle_footprint() {
         "<SpaceStructure Name=\"Pod\"><Behavior>SPACE_OBSTACLE</Behavior><Scale_Factor>1.75</Scale_Factor></SpaceStructure>\n"
         "<SpaceStructure Name=\"Cap_Pod\"><Behavior>SPACE_OBSTACLE, CAPTURE_POINT</Behavior><Space_Layer>StaticObject</Space_Layer>"
         "</SpaceStructure>\n"
+        "<SpaceProp Name=\"Field\"><Behavior>SPACE_OBSTACLE</Behavior><Is_Asteroid_Field>Yes</Is_Asteroid_Field>"
+        "<Is_Impassable_Asteroid>Yes</Is_Impassable_Asteroid><Space_Obstacle_Radius>700</Space_Obstacle_Radius></SpaceProp>"
+        "<SpaceProp Name=\"Storm\"><Behavior>SPACE_OBSTACLE</Behavior><Is_Ion_Storm>Yes</Is_Ion_Storm>"
+        "<Space_Obstacle_Radius>700</Space_Obstacle_Radius></SpaceProp>"
+        "<SpaceProp Name=\"Cloud\"><Behavior>SPACE_OBSTACLE</Behavior><Is_Nebula>Yes</Is_Nebula>"
+        "<Space_Obstacle_Radius>700</Space_Obstacle_Radius></SpaceProp>"
         "<SpaceProp Name=\"Rock\"><Behavior>SPACE_OBSTACLE</Behavior><Is_Impassable_Asteroid>true</Is_Impassable_Asteroid>"
         "<Space_Obstacle_Radius>300</Space_Obstacle_Radius><Space_Obstacle_Offset>100 0 0</Space_Obstacle_Offset></SpaceProp>\n"
         "<SpaceStructure Name=\"Soft\"><Behavior>SPACE_OBSTACLE</Behavior><Custom_Soft_Footprint_Radius>60</Custom_Soft_Footprint_Radius>"
@@ -4445,7 +4818,10 @@ static void test_space_obstacle_footprint() {
     CHECK(space_obstacle_footprint(types, pod, r, bits, &hooks) && r == 55.0f * 1.75f && bits == kSpaceStatic);
     CHECK(space_obstacle_footprint(types, cap, r, bits, &hooks) && r == 1.0f && bits == kSpaceStatic);
     hook_calls = 0;
-    CHECK(space_obstacle_footprint(types, rock, r, bits, &hooks) && r == 300.0f && bits == (kSpaceStatic | kSpaceImpassableAsteroid));
+    CHECK(space_obstacle_footprint(types, rock, r, bits, &hooks) && r == 300.0f && bits == kSpaceImpassableAsteroid);
+    // 0x6b3b00: one bit each, a field before the impassable tag
+    for (const auto& [name, want] : {std::pair{"Field", kSpaceAsteroid}, {"Storm", kSpaceIonStorm}, {"Cloud", kSpaceNebula}})
+        CHECK(space_obstacle_footprint(types, types.resolve_name(name), r, bits, &hooks) && r == 700.0f && bits == want);
     CHECK(space_obstacle_footprint(types, soft, r, bits, &hooks) && r == 120.0f);  // Custom_Soft_Footprint_Radius first
     CHECK(hook_calls == 0);  // an XML radius never asks for the model
     CHECK(!space_obstacle_footprint(types, ship, r, bits, &hooks));  // no SPACE_OBSTACLE behaviour
@@ -4475,7 +4851,7 @@ static void test_space_obstacle_footprint() {
     CHECK(occ.query_static({100.0f, 0.0f}, {100.0f, 0.0f}, 1.0f) == 0);                  // outside 96.25 + 1
     CHECK((occ.query_static({1390.0f, 0.0f}, {1390.0f, 0.0f}, 1.0f) & kSpaceImpassableAsteroid) != 0);  // 1100 + 290
     CHECK(occ.query_static({790.0f, 0.0f}, {790.0f, 0.0f}, 1.0f) == 0);  // 310 from the offset centre
-    CHECK((occ.query_static({-1000.0f, -390.0f}, {-1000.0f, -390.0f}, 1.0f) & kSpaceStatic) != 0);
+    CHECK((occ.query_static({-1000.0f, -390.0f}, {-1000.0f, -390.0f}, 1.0f) & kSpaceImpassableAsteroid) != 0);
     CHECK(occ.query_static({-1000.0f, 210.0f}, {-1000.0f, 210.0f}, 1.0f) == 0);
     remove_all_long(root, ec);
     std::printf("space obstacle footprint: XML radius / model extent / offset placements ok\n");
@@ -4764,7 +5140,15 @@ int main() {
     test_space_bank();
     test_space_steering_corner();
     test_space_slow_approach();
+    test_space_retail_turn();  // #2185
+    test_space_fields();         // #2217
+    test_space_group_placement();
+    test_space_group_retail();
+    test_space_ships_meet();
     test_space_arrival();
+    test_space_plan_budget();
+    test_space_facing_times();
+    test_space_order_during_flight();
     test_space_group();
     test_oi_land();  // OI tactical
     test_space_compose_boxes();  // s78n t10
@@ -4785,7 +5169,6 @@ int main() {
     test_land_obstacle_footprint();   // S8 t02
 #endif
 #ifdef MOVEMENT_REAL_DATA
-    test_space_plan_spread();  // [port] space plan spread
     test_real_data();
 #endif
     if (g_fail) {

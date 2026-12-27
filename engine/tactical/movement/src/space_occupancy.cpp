@@ -682,39 +682,43 @@ uint32_t SpaceOccupancy::query_segment(V2 a, V2 b, float t0, float t1, float rad
     return bits;
 }
 
-std::span<const SpaceOccupancy::Circle> SpaceOccupancy::circles_near(uint32_t now, V2 p, float reach) {
-    if (!circles_valid_ || circles_now_ != now) build_circles(now);
+bool SpaceOccupancy::Covered::within(V2 p, float reach) const {
+    const float rr = reach + r;
+    return rr > 0.0f && seg_point_dist_sq(a, b, p) < rr * rr;
+}
+
+std::span<const SpaceOccupancy::Covered> SpaceOccupancy::covered_near(uint32_t now, V2 p, float reach) {
+    if (!covered_valid_ || covered_now_ != now) build_covered(now);
     if (std::sqrt(length_sq(p - near_at_)) + reach <= near_reach_) return near_;
     near_at_ = p;
     near_reach_ = 2.0f * reach + kMinIndexCell;
     near_.clear();
-    for (const Circle& c : circles_) {
-        const float limit = near_reach_ + c.r + kCullMargin;
-        if (!(length_sq(c.c - p) > limit * limit)) near_.push_back(c);
-    }
+    for (const Covered& c : covered_)
+        if (c.within(p, near_reach_ + kCullMargin)) near_.push_back(c);
     return near_;
 }
 
-void SpaceOccupancy::build_circles(uint32_t now) {
-    circles_.clear();
+void SpaceOccupancy::build_covered(uint32_t now) {
+    covered_.clear();
     near_reach_ = -1.0f;
     for (const auto& [id, s] : statics_)
-        if (s.bits != 0) circles_.push_back({s.c, s.r, id, 0});
-    const float t = static_cast<float>(now);
+        if (s.bits != 0) covered_.push_back({s.c, s.c, s.r, id, 0, s.bits});
+    const float t = static_cast<float>(now), horizon = t + static_cast<float>(window_);
     for (const auto& [id, tr] : tracks_) {
         if (tr.layer == 0) continue;
-        for (size_t i = first_live(tr, t); i < tr.pieces.size(); ++i) {  // query_tracks_only's walk with t0 = t1 = t
+        for (size_t i = first_live(tr, t); i < tr.pieces.size(); ++i) {  // query_tracks_only's walk from t to the horizon
             const Piece& p = tr.pieces[i];
-            if (p.ps > t) break;
+            if (p.ps > horizon) break;
             if (p.pe < t) continue;
-            const V2 at = p.seg ? p.p0 + p.pv * (t - p.ps) : p.p0;
-            // two pieces meet at `t` (a unit parked this frame): one circle
-            if (!circles_.empty() && circles_.back().id == id && circles_.back().layer != 0 && circles_.back().c == at) continue;
-            circles_.push_back({at, tr.r, id, tr.layer});
+            const V2 a = p.seg ? p.p0 + p.pv * (std::max(t, p.ps) - p.ps) : p.p0;
+            const V2 b = p.seg ? p.p0 + p.pv * (p.pe - p.ps) : p.p0;
+            // a point the leg before it already ends on
+            if (a == b && !covered_.empty() && covered_.back().id == id && covered_.back().layer != 0 && covered_.back().b == a) continue;
+            covered_.push_back({a, b, tr.r, id, tr.layer});
         }
     }
-    circles_valid_ = true;
-    circles_now_ = now;
+    covered_valid_ = true;
+    covered_now_ = now;
 }
 
 void SpaceOccupancy::hash(StateHasher& h) const {

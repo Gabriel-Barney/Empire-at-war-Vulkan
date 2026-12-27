@@ -31,10 +31,6 @@ struct BattleSettings {
     // --svc-streams). 0 = every service on the synced RNG (retail order; the goldens). A default is switched only after
     // the Q4 harness A/B (DECISIONS "Parallel sim redesign").
     uint32_t streams = 0;
-    // MovementConfig::space_plan_spread (DECISIONS "Space re-plan bursts spread over 8 ticks"): 8; 0 = off (retail: every
-    // request in its tick). Only a tick with more than 256 space path requests is affected, which no golden or parity
-    // scenario reaches. Changes per-seed outcomes of such battles.
-    uint32_t space_plan_spread = 8;
     bool space_steering = false;  // MovementConfig::space_steering (--space-steering): 2D navgrid + ORCA/RVO
     bool parallel_combat = false; // CombatConfig::parallel_units (--parallel-combat): parallel weapons + per-unit RNG
 };

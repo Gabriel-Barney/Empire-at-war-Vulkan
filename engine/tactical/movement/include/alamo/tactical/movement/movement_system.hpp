@@ -663,6 +663,7 @@ private:
     };
     StackPoly stack_poly(const Unit& u, std::vector<V2>& scratch) const;
     void stack_points(const Unit& u, std::vector<V2>& out) const;  // the unit's position, then the remaining points
+    uint32_t space_avoid_mask(const Unit& u, V2 goal) const;  // the SpaceCollisionType bits its path avoids
     V2 type_half(const Unit& u) const;         // 0x371be0: the type's half extents (UnitDesc::type_hx / type_hy)
     float half_width(const Unit& u) const;     // 0x396b70: the half width across (the deployed Y switch)
     float walk_max_speed(const Unit& u) const;

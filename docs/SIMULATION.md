@@ -135,7 +135,7 @@ The refresh counts are exact with V-sync and approximate without it.
 
 - **Pool:** one worker per logical processor (SMT siblings included) of the performance cores (highest
   `EfficiencyClass`) of the largest last-level cache domain (then the larger L3), minus the sim thread and a reserved
-  AI-thread slot. The space planner's re-plan waves keep every worker busy, so the second hardware thread per core pays
+  AI-thread slot. A burst of space path plans keeps every worker busy, so the second hardware thread per core pays
   (fleet bench 2026-12-10: worst tick -35%, mean -5%). Workers are kept on the pool's
   cores only when they fit; `ALAMO_JOBS_CPUSETS=0` turns that off.
 - **Background-only workers (#127):** on a hybrid CPU, the automatic pool adds one worker per E-core that takes
