@@ -298,6 +298,7 @@ public:
         int32_t local_player = 0;
         bool space = true;
         bool standalone = false;
+        bool skirmish_rules = false;  // a campaign battle that starts under the story reward SKIRMISH_RULES (owner colours only)
         bool fleet_groups_option = false;
         uint32_t terrain_env_count = 0;
         uint32_t terrain_type = 0;

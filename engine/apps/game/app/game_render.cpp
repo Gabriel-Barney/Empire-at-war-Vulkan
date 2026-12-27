@@ -562,6 +562,8 @@ bool BattleView::capture_start_info(const GameSession& session, StartInfo& out, 
     out.local_player = session.local_player();
     out.space = tm->kind() == objects::ModeKind::Space;
     out.standalone = session.spec().kind == SessionKind::Skirmish;
+    const sim::StorySession* story = session.host().story();
+    out.skirmish_rules = !out.standalone && story && story->tutorial().skirmish_rules;
     out.fleet_groups_option = session.spec().fleet_groups;
     out.terrain_env_count = view.map().info.counts[4];
     out.terrain_type = view.terrain_type();
@@ -666,7 +668,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
         mutable_table->build(data.types, start_info_.space ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get(), env);
     }
     mutable_table->set_owner_colours(info.skirmish_colors);  // p4uia t02
-    mutable_table->set_faction_hulls(!info.standalone);      // #2189
+    mutable_table->set_faction_hulls(!info.standalone && !info.skirmish_rules);  // #2189
     const std::vector<uint32_t>& factions = info.owner_factions;
     if (!factions.empty()) mutable_table->set_owner_factions(factions);
     const std::string& map = info.map;

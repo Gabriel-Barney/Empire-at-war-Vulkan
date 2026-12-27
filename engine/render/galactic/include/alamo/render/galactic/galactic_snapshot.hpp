@@ -147,6 +147,10 @@ std::vector<std::optional<materials::float4>> battle_owner_display_colors(const 
                                                                           std::span<const uint32_t> player_factions,
                                                                           std::span<const FactionColor> factions,
                                                                           int32_t local_player, const SimplifiedColors& simplified);
+// The same for a battle that starts under the story reward SKIRMISH_RULES (#2189): retail gives a campaign's player the colour
+// index of its faction + 10 (0x293390 [H]), past the MP_Color_* entries, so 0x294dc0 reads a fixed colour (0xa16e30, 0x1fdda0).
+std::vector<std::optional<materials::float4>> skirmish_rules_owner_colors(const galactic::GalacticRules& rules,
+                                                                          std::span<const uint32_t> player_factions);
 // `local_player` (< 0: none) and `simplified` apply simplified_owner_colors to every non-neutral owner (#468).
 GalacticPalette make_galactic_palette(const galactic::GalacticSim& sim, std::span<const FactionColor> factions,
                                       int32_t local_player = -1, const SimplifiedColors& simplified = {});

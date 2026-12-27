@@ -193,8 +193,8 @@ public:
     // colour in a skirmish; with set_faction_hulls every owner's hulls take the neutral rule above, except a capture point's
     // (0x5013b0 colours those by owner).
     materials::float4 hull_color(int32_t owner, objects::TypeIndex type, uint8_t& index) const;
-    // A campaign battle (#2189): retail turns its object manager's owner colouring (+0x63c, 0x2a74f0) on only for skirmish
-    // and multiplayer battles.
+    // A campaign battle (#2189): retail turns its object manager's owner colouring (+0x63c, 0x2a74f0) on only for a battle of
+    // type 3: skirmish, multiplayer, and a campaign battle that starts under the story reward SKIRMISH_RULES (0x28fda0).
     void set_faction_hulls(bool on) { faction_hulls_ = on; }
     // the palette index (0..8) a non-neutral owner uses instead of owner % 9: owner k takes colours[k]; owners past
     // the list keep owner % 9. Presentation only (the sim never reads a colour). Empty = every owner % 9.

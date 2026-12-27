@@ -691,6 +691,7 @@ static void test_mcx6_tactical_edits() {
     tac += ev("Tac_Random", "RANDOM_STORY", {});
     tac += ev("Tac_Pick", "PICK_PLANET", {"FILTER_ENEMY_ONLY", "tac_place"});
     tac += ev("Tac_Use", "STATISTIC_CHANGE", {"CREDIT_VALUE", "5", "TAC_PLACE"});
+    tac += ev("Tac_Skirmish", "SKIRMISH_RULES", {"1"});
     write_file(root / "Data/XML/Story_Mcx6_Tac.xml", tac + "</Story>\n");
     files = std::make_unique<DirectoryProvider>(path_to_utf8(root));  // the provider lists the folder when made
     jobs::JobSystem js(jobs::JobSystemConfig{0});
@@ -730,7 +731,7 @@ static void test_mcx6_tactical_edits() {
     if (!ss->tactical_model()) return;
     lua::StoryModel& tm = *ss->tactical_model();
     const size_t tac_plots = tm.plot_count(), gal_plots = ss->model(0).plot_count();
-    CHECK(tm.trigger_event_by_name("Tac_Random") == 1 && tm.trigger_event_by_name("Tac_Pick") == 1);
+    CHECK(tm.trigger_event_by_name("Tac_Random") == 1 && tm.trigger_event_by_name("Tac_Pick") == 1 && tm.trigger_event_by_name("Tac_Skirmish") == 1);
     CHECK(tm.plot_count() == tac_plots + 1 && ss->model(0).plot_count() == gal_plots && ss->random_story_count() == 1);
     CHECK(ss->definition_edits().size() == 2);
     for (const StorySession::DefinitionEdit& e : ss->definition_edits()) CHECK(e.tactical);
@@ -755,6 +756,7 @@ static void test_mcx6_tactical_edits() {
         CHECK(s2->read(pass2));
         const lua::StoryModel* t2 = s2->tactical_model();
         CHECK(t2 && t2->plot_count() == tac_plots + 1 && s2->model(0).plot_count() == gal_plots);
+        CHECK(s2->tutorial().skirmish_rules);
         bool substituted = false;
         if (t2)
             for (uint32_t p = 0; p < t2->plot_count(); ++p)
@@ -762,8 +764,10 @@ static void test_mcx6_tactical_edits() {
                     if (e.name == "Tac_Use") substituted = e.reward_params.size() > 2 && e.reward_params[2].text == "PlanetD";
         CHECK(substituted);
     }
-    // The battle ends: its tactical edits go with its plot set (the counter stays).
+    // The battle ends: its tactical edits go with its plot set (the counter stays), and SKIRMISH_RULES is off (#2189).
+    CHECK(ss->tutorial().skirmish_rules);
     ss->end_battle(pEmpire, host.frame());
+    CHECK(!ss->tutorial().skirmish_rules);
     CHECK(ss->definition_edits().empty() && ss->random_story_count() == 1);
     CHECK(host.end_game_mode());
     std::error_code ec;

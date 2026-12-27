@@ -429,6 +429,7 @@ void StorySession::end_battle(int32_t winner, uint64_t frame) {
     // The tactical plots go: holocron records of their events keep a copy of their dialog lines [port].
     if (tactical_->set) tactical_->set->model.holocron().detach(&tactical_->set->model);
     drop_tactical_edits();  // the battle's PICK_PLANET / RANDOM_STORY edits go with its plot set
+    tutorial_.skirmish_rules = false;  // retail clears it with the mode (0x28f320 [H])
     tactical_.reset();
 }
 

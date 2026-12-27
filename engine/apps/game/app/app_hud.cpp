@@ -85,8 +85,10 @@ void App::sync_simplified_colors() {
     if (!bview_.active()) applied.reset();
     if (!bview_.active() || bview_.start_info().standalone || applied == sc.on) return;  // rebuilt only when the flag changes
     applied = sc.on;
-    bview_.set_owner_display_colors(render::battle_owner_display_colors(data_.rules, bview_.start_info().owner_factions, faction_colors_,
-                                                                        bview_.start_info().local_player, sc));  // #1537
+    const auto& info = bview_.start_info();
+    bview_.set_owner_display_colors(info.skirmish_rules ? render::skirmish_rules_owner_colors(data_.rules, info.owner_factions)
+                                                        : render::battle_owner_display_colors(data_.rules, info.owner_factions, faction_colors_,
+                                                                                              info.local_player, sc));  // #1537, #2189
 }
 
 bool App::local_benefits_from_corruption(const galactic::GalacticSim& g) const {

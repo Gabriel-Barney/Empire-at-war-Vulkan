@@ -680,6 +680,10 @@ static void test_simplified_colors(const render::GalacticWorld& w) {
     const auto bat_on = render::battle_owner_display_colors(s.sim()->rules(), player_factions, w.faction_colors, 1, on);
     CHECK(bat_on.size() == 4 && bat_on[0] && same(*bat_on[0], on.enemy) && bat_on[1] && same(*bat_on[1], on.player) && bat_on[2] &&
           same(*bat_on[2], on.enemy) && !bat_on[3]);
+    // #2189: under SKIRMISH_RULES a campaign's players take retail's fixed colours, by faction (0x293390, 0x294dc0)
+    const auto rules_on = render::skirmish_rules_owner_colors(s.sim()->rules(), player_factions);
+    CHECK(rules_on.size() == 4 && rules_on[0] && same(*rules_on[0], {1, 1, 0, 1}) && rules_on[1] && same(*rules_on[1], {0, 1, 0, 1}) &&
+          rules_on[2] && same(*rules_on[2], {0, 1, 1, 1}) && !rules_on[3]);
     // routes: an allied owner's same-owner route is Ally, an enemy's Enemy
     const auto friendly = render::route_friendly_players(*s.sim(), 0);
     CHECK(friendly.size() == 4 && friendly[0] == 1 && friendly[1] == 0);

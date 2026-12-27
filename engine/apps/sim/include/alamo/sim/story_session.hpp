@@ -379,7 +379,7 @@ struct StoryTutorialState {
     std::vector<int32_t> marked_players;    // TUTORIAL_PLAYER: players whose "tutorial" byte is set (player +0x3c0), mark order
     std::vector<std::string> finished;      // FINISHED_TUTORIAL names (upper-case text as written), first-seen order; the host
                                             // persists them with the profile (retail: options key TutorialsPlayed)
-    bool skirmish_rules = false;            // SKIRMISH_RULES 1 (retail only lifts the credit cap in non-skirmish modes [L])
+    bool skirmish_rules = false;            // SKIRMISH_RULES 1, until a battle ends (battle colours, #2189; retail's credit cap [L])
     uint32_t filter_resets = 0;             // RESET_GALACTIC_FILTERS count (the galaxy GUI resets its four filters)
     uint32_t sandbox_requests = 0;          // SET_SANDBOX_OBJECTIVES count (retail body not decoded [L])
     bool is_default() const {

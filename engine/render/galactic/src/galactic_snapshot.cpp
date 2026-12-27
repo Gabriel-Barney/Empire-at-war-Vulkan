@@ -176,6 +176,23 @@ std::vector<std::optional<materials::float4>> battle_owner_display_colors(const 
     return out;
 }
 
+std::vector<std::optional<materials::float4>> skirmish_rules_owner_colors(const galactic::GalacticRules& rules,
+                                                                          std::span<const uint32_t> player_factions) {
+    // Factions 0..5 take the bright yellow, green, cyan, blue, purple and gray; the next ones the MP order, then the bright ones.
+    static constexpr std::array<uint32_t, 22> kRgb{0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0x808080, 0xdf0000, 0x0000df,
+                                                   0x00df00, 0xdf6f00, 0x00dfdf, 0xdf00df, 0xdfdf00, 0x606060, 0xff0000, 0xff7f00,
+                                                   0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0x808080};
+    std::vector<std::optional<materials::float4>> out(player_factions.size());
+    for (size_t p = 0; p < out.size(); ++p) {
+        const uint32_t fi = player_factions[p];
+        if (fi >= rules.factions.size() || fi >= kRgb.size() || rules.factions[fi].is_neutral) continue;
+        const uint32_t c = kRgb[fi];
+        out[p] = materials::float4{static_cast<float>(c >> 16) / 255.0f, static_cast<float>(c >> 8 & 0xff) / 255.0f,
+                                   static_cast<float>(c & 0xff) / 255.0f, 1.0f};
+    }
+    return out;
+}
+
 GalacticPalette make_galactic_palette(const galactic::GalacticSim& sim, std::span<const FactionColor> factions, int32_t local_player,
                                       const SimplifiedColors& simplified) {
     GalacticPalette pal;

@@ -62,6 +62,12 @@ Readers of 0x140a7c475: fill `0x9f855`, OK `0xa166c`, and three game readers:
    radar blip builder `0x35b4d0` and the capture point hulls `0x5013b0` / `0x53d600`. A unit's hull is coloured by `0x3935b0`,
    which reads it only while the object manager's owner colouring (+0x63c) is on: skirmish and multiplayer. In a campaign
    battle the hull takes the type's No_Colorization_Color (+0x2f0), else the owner faction's (+0xd8) (#2189).
+   One exception: the story reward SKIRMISH_RULES 1 (`0x456970` case 0x68) sets the byte `0xb155c5`, which `0x28afb0` also
+   reads. A battle that starts with it on (`0x28fda0` passes type 3) colours hulls by owner, in the MP-colour mode. A
+   campaign's player has the colour index of its faction + 10 (`0x293390`), past the nine MP_Color_* entries, so `0x294dc0`
+   reads a fixed colour (index table `0xa16e30`, colours `0x1fdda0`): the first faction is bright yellow, the second bright
+   green [H; the faction list is taken to be in FactionFiles order, M]. The end of a mode clears the byte (`0x28d940`,
+   `0x28f320`).
 2. **`0x3ec380` planet hero medals**: option on -> `g_hero` "you" (slot +0xf0, hero allied to the local player,
    `0x39a230`) and `g_enemy_hero` (slot +0xf8, other hero passing `0x2e6810`) shown, the three faction medals
    (rebel/empire/underworld, slots +0x100..+0x110) hidden; option off -> the reverse (`0x3ec971..`).
