@@ -5629,13 +5629,11 @@ void command_admission_1915_test(const game::GameData& data, const game::Session
         game::AdmissionAck stale_refusal;
         stale_refusal.id = 10;
         stale_refusal.stage = game::AckStage::Refused;
-        stale_refusal.is_select = true;
         CHECK(!sel.on_ack(stale_refusal, synced_before));
         CHECK(sel.selection() == std::vector<uint32_t>({88}));
         game::AdmissionAck req11_sched;
         req11_sched.id = 11;
         req11_sched.stage = game::AckStage::Scheduled;
-        req11_sched.is_select = true;
         req11_sched.effect_tick = 20;
         CHECK(!sel.on_ack(req11_sched, synced_before));
         CHECK(!sel.on_published_tick(19, synced_before));  // before effect_tick: keep predicted

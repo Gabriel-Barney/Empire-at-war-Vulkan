@@ -279,7 +279,6 @@ AdmissionAck CommandAdmissionQueue::enqueue(AdmissionRequest req) {
     ack.mode_instance = req.mode_instance;
     ack.is_control = req.is_control;
     ack.control_kind = req.control.kind;
-    ack.is_select = !req.is_control && req.event.type() == commands::EventType::Select;
     ack.rename_object = req.rename_object;
     ack.rename_name = req.rename_name;
     ack.is_gameplay_feedback = req.is_gameplay_feedback;
@@ -449,7 +448,6 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
         a.mode_instance = req.mode_instance;
         a.is_control = req.is_control;
         a.control_kind = req.control.kind;
-        a.is_select = !req.is_control && req.event.type() == commands::EventType::Select;
         a.rename_object = req.rename_object;
         a.rename_name = req.rename_name;
         a.is_gameplay_feedback = req.is_gameplay_feedback;

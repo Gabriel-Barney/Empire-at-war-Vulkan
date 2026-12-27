@@ -146,7 +146,6 @@ struct AdmissionAck {
     uint64_t effect_tick = 0;
     bool is_control = false;
     ControlOpKind control_kind = ControlOpKind::None;
-    bool is_select = false;
     bool resume_hold_cleared = false;
     uint32_t rename_object = 0;
     std::string rename_name{};
