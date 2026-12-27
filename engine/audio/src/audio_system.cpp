@@ -741,14 +741,17 @@ bool AudioSystem::start_stage(Instance& in, int stage) {
         return true;
     }
     if (!get_voice(in)) {
-        log_event(LogOp::SfxNoVoice, [&](LogEntry& le) {
-            le.event = ev(in).name;
-            le.sample = sample;
-            le.handle = in.handle;
-            le.owner = in.owner;
-        });
+        if (!in.voiceless)
+            log_event(LogOp::SfxNoVoice, [&](LogEntry& le) {
+                le.event = ev(in).name;
+                le.sample = sample;
+                le.handle = in.handle;
+                le.owner = in.owner;
+            });
+        in.voiceless = true;
         return false;
     }
+    in.voiceless = false;
     in.voice_loop = stage == 5 && ev(in).play_count == -1;
     in.fade_in_level = in.fade_in_seconds > 0.0f ? 0.0f : 1.0f;
     const VoiceParams vp = voice_params(in);
@@ -784,16 +787,17 @@ void AudioSystem::run_instance(Instance& in, std::vector<std::pair<uint32_t, Sfx
                 in.pitch = rng_->range_int(e.min_pitch, e.max_pitch);
                 in.predelay_ms = rng_->range_int(e.min_predelay, e.max_predelay);
                 in.postdelay_ms = rng_->range_int(e.min_postdelay, e.max_postdelay);
-                log_event(LogOp::SfxCycle, [&](LogEntry& le) {
-                    le.event = e.name;
-                    le.handle = in.handle;
-                    le.owner = in.owner;
-                    le.volume = in.volume;
-                    le.pan = in.pan;
-                    le.pitch = in.pitch;
-                    le.predelay_ms = in.predelay_ms;
-                    le.postdelay_ms = in.postdelay_ms;
-                });
+                if (!in.voiceless)
+                    log_event(LogOp::SfxCycle, [&](LogEntry& le) {
+                        le.event = e.name;
+                        le.handle = in.handle;
+                        le.owner = in.owner;
+                        le.volume = in.volume;
+                        le.pan = in.pan;
+                        le.pitch = in.pitch;
+                        le.predelay_ms = in.predelay_ms;
+                        le.postdelay_ms = in.postdelay_ms;
+                    });
                 if (in.predelay_ms > 0) {
                     in.delay_us = static_cast<int64_t>(in.predelay_ms) * 1000;
                     in.state = 2;
@@ -867,6 +871,9 @@ void AudioSystem::run_instance(Instance& in, std::vector<std::pair<uint32_t, Sfx
                 ++in.cycle;
                 if (e.play_count == -1 || in.cycle < e.play_count) {
                     in.state = 1;
+                    // #2260: no voice was free, so the next try is the next update's. Retail runs one state a frame
+                    // (0x5ea35 -> 0x2d72c0 with one pass), so its tries (states 1, 5, 11) are three frames apart.
+                    if (in.voiceless) return;
                     continue;
                 }
                 log_event(LogOp::SfxEnd, [&](LogEntry& le) {

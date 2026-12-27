@@ -244,8 +244,7 @@ ScriptStep step_start_campaign() {
 // ALAMO_SMOKE_SOAK=<seconds>[,fast]: #2260 a campaign that only runs, for the memory over time. ALAMO_SMOKE_SOAK_SAVE=<name>
 // loads that save (a battle's too); without it ALAMO_SMOKE_CAMPAIGN_SET starts and, on the inline session, invades a
 // planet. The run ends in the battle, as closing its window does.
-void add_soak_steps(std::vector<ScriptStep>& s, int seconds, bool fast) {
-    const std::string save = env_or_empty("ALAMO_SMOKE_SOAK_SAVE");
+void add_soak_steps(std::vector<ScriptStep>& s, int seconds, bool fast, const std::string& save) {
     auto no_battle = std::make_shared<bool>(false);
     if (!save.empty()) {
         s.push_back(step_wait("load the soak save", [save](AppProbe& a) {
@@ -276,6 +275,8 @@ void add_soak_steps(std::vector<ScriptStep>& s, int seconds, bool fast) {
     s.push_back(step_load_begin());
     auto from = std::make_shared<std::optional<std::chrono::steady_clock::time_point>>();
     auto at = std::make_shared<int>(-1);
+    auto battle = std::make_shared<bool>(false);
+    auto back = std::make_shared<std::optional<int>>();
     s.push_back(step_wait_owner("soak", [=](AppProbe& a) {
         if (a.screen() != Screen::Battle && a.screen() != Screen::Galactic) return false;
         const auto now = std::chrono::steady_clock::now();
@@ -290,7 +291,9 @@ void add_soak_steps(std::vector<ScriptStep>& s, int seconds, bool fast) {
                         a.game_clock(), a.battle_units().size(), a.memory_report().c_str());
             std::fflush(stdout);
         }
-        return t >= seconds;
+        if (a.screen() == Screen::Galactic && *battle && !*back) *back = t;  // the battle is over: 5 s of the map
+        if (a.screen() == Screen::Battle) *battle = true;
+        return t >= seconds || (*back && t >= **back + 5);
     }, seconds + 600));
 }
 
@@ -299,7 +302,12 @@ void add_soak_steps(std::vector<ScriptStep>& s, int seconds, bool fast) {
 void add_dedicated_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_shot("game_smoke_dedicated_menu.png"));
     if (const std::string soak = env_or_empty("ALAMO_SMOKE_SOAK"); !soak.empty()) {
-        add_soak_steps(s, std::atoi(soak.c_str()), soak.find("fast") != std::string::npos);
+        // ALAMO_SMOKE_SOAK_SAVE=a,b,a: those saves one after the other in the same run
+        const std::string saves = env_or_empty("ALAMO_SMOKE_SOAK_SAVE");
+        for (size_t at = 0, end = 0; end != std::string::npos; at = end + 1) {
+            end = saves.find(',', at);
+            add_soak_steps(s, std::atoi(soak.c_str()), soak.find("fast") != std::string::npos, saves.substr(at, end - at));
+        }
         return;
     }
     // 1. the campaign, started as the custom staging dialog's Play does.
