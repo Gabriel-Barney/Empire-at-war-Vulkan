@@ -186,11 +186,41 @@ void test_corvette_fire_ranges() {
     CHECK(fired(2050, 300, 0) == 3);
     CHECK(fired(2050, 10, 0) == 0);
     CHECK(fired(2050, 10, 0.25f) == 3);
-    // With no target hardpoint, the preceding 0x383f70 aim-point search also checks
-    // the 3D centre distance without radius for a shooter with no unit weapon.
-    CHECK(fired(2001, 300, 0, false) == 0);
-    CHECK(fired(2000, 300, 0, false) == 1);
-    CHECK(fired(1750, 300, 0, false) == 3);
+    // #1837: without a target hardpoint the 0x383f70 search ends with the target's position, whose 3D distance has the
+    // radius too, for a shooter with no unit weapon as well.
+    CHECK(fired(2301, 300, 0, false) == 0);
+    CHECK(fired(2300, 300, 0, false) == 1);
+    CHECK(fired(2050, 300, 0, false) == 3);
+}
+
+// #1837, measured in retail TR: a Nebulon B ordered at a target dummy without hard points stops 0.9 x (2450 + 651) = 2791
+// from it and fires on the way, its guns' 2550 widened by the dummy's radius of 814.
+void test_approach_to_target_without_hardpoints() {
+    World w;
+    w.data.projectiles.emplace_back();
+    w.data.projectiles[0].max_speed = 10.0f;
+    HardpointDesc gun;
+    gun.kind = HardpointKind::WeaponLaser;
+    gun.health = 100.0f;
+    gun.projectile = 0;
+    gun.fire_range = 2550.0f;
+    gun.bone_a = {42.0f, 0, 0};
+    w.data.hardpoints = {gun};
+    UnitDesc ship, dummy;
+    ship.tactical_health = dummy.tactical_health = 10000.0f;
+    ship.max_attack_distance = 2450.0f;
+    ship.hardpoints = {0};
+    dummy.radius = 814.0f;
+    dummy.model_x_extent = 814.0f;
+    dummy.model_y_extent = 651.0f;
+    const auto source = push_unit(w.data, ship), dest = push_unit(w.data, dummy);
+    w.make(CombatConfig{});
+    w.add(1, source, 0, Vec3{});
+    w.add(2, dest, 1, Vec3{6070.0f, 0, 280.0f});
+    const float stop = w.sys->space_attack_offset(1, 2, w.sys->attack_range(1));
+    CHECK(std::fabs(stop - 2790.9f) < 0.1f);
+    CHECK(w.sys->space_attack_hit_from(1, {6070.0f - stop, 0, 0}, 2) == CanHit::Yes);
+    CHECK(w.sys->space_attack_hit_from(1, {6070.0f - 3450.0f, 0, 0}, 2) != CanHit::Yes);
 }
 
 // #1658: TR Dreadnaught versus the forward hardpoint on a much larger ship.
