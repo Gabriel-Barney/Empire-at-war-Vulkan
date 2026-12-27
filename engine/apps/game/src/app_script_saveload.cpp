@@ -13,8 +13,9 @@
 //      before the first tick after the load) equals the one captured right after the save.
 //   5. a human battle (galactic attack order, Fight, Begin); the tactical HUD's options button (b_option_t); Save
 //      "smoke_battle" during the battle; Load it from the in-game menu: same tick / state CRC, the session is in the
-//      battle, its load screen is up at once (no tick before Begin), Begin resumes the battle, the first tick after the
-//      load is a battle tick and it runs on.
+//      battle and shows it at once (#2286: no load screen, no Begin), the first tick after the load is a battle tick and it
+//      runs on. Then [AutoSave], the battle at its start: the load screen of a new battle, and Begin. The story's text
+//      column: the galaxy's line ends with the map, a line of the battle stays with the battle's save.
 // PNGs (--png-dir): game_smoke_saveload_*.png. Saves: --saves-dir (default <png-dir>/saves); the run deletes its own three
 // save names there before it starts (a re-run would otherwise meet the overwrite question on the first save).
 // The run ends with the usual presentation-on/off check of the last loaded session (its save + the stream recorded after
@@ -23,6 +24,7 @@
 #include <memory>
 #include <optional>
 
+#include "alamo/data/values.hpp"
 #include "script_steps.hpp"
 
 namespace alamo_game_app::script {
@@ -39,6 +41,8 @@ constexpr const char* kEdit = "IDC_SAVE_GAME_NAME_EDIT";
 constexpr const char* kMainSave = "smoke_main";
 constexpr const char* kExtraSave = "smoke_extra";
 constexpr const char* kBattleSave = "smoke_battle";
+constexpr const char* kGalaxyLine = "TEXT_PREPARE_FOR_LAND_BATTLE";  // persistent story lines: any two texts of the game
+constexpr const char* kBattleLine = "TEXT_PREPARE_FOR_SPACE_BATTLE";
 
 // What a save looked like when it was written (the loads compare against it).
 struct Mark {
@@ -362,8 +366,7 @@ ScriptStep step_loaded(std::string where, uint64_t loads, const Mark* m) {
                 if (crc.combined != m->crc.combined || crc.parity != m->crc.parity) fail(a, step, "state CRC differs from the save's: " + crc_diff(a, m->crc, crc));
                 if (battle != m->battle) fail(a, step, battle ? "in a battle the save was not in" : "not in the saved battle");
                 if (!m->battle && a.screen() != Screen::Galactic) fail(a, step, std::string("screen ") + screen_name(a.screen()) + ", not the galactic map");
-                // A battle save opens its battle at once (the load screen, no tick on the galactic map first).
-                if (m->battle && a.screen() != Screen::BattleLoad) fail(a, step, std::string("screen ") + screen_name(a.screen()) + ", not the battle's load screen");
+                if (m->battle && a.ui().load.is_open()) fail(a, step, "a load screen came up");
                 if (a.session()->ticks() != 0) fail(a, step, "the session ticked before the check");
                 if (a.menu_dialog_open() || a.menu_paused()) fail(a, step, "the menus are still open / the session is paused");
                 return true;
@@ -397,7 +400,85 @@ ScriptStep step_begin_battle() {
             600};
 }
 
+ScriptStep step_story_line(const char* id) {
+    return step_wait(std::string("persistent story line ") + id, [id](AppProbe& a) {
+        a.story_presenter().on_reward("SCREEN_TEXT", {id, "-1"}, a.now_s(), 0);
+        return true;
+    }, 10);
+}
+
+ScriptStep step_story_lines(std::string where, bool battle_line) {
+    return step_wait("story lines " + where, [where, battle_line, n = 0](AppProbe& a) mutable {
+        if (++n < 10) return false;
+        const auto shown = [&a](std::string_view id) {
+            const auto& lines = a.story_presenter().lines();
+            return std::any_of(lines.begin(), lines.end(), [id](const StoryTextLine& l) { return l.id == id; });
+        };
+        if (shown(kGalaxyLine)) fail(a, where, "a story line of the galactic map stays over the battle");
+        if (shown(kBattleLine) != battle_line) fail(a, where, battle_line ? "the battle's story line is lost" : "a story line of the later battle is shown");
+        return true;
+    }, 60);
+}
+
+ScriptStep step_load(const char* name) {
+    return step_wait(std::string("load ") + name, [name](AppProbe& a) {
+        ui::MenuAction act;
+        act.kind = ui::MenuAction::Kind::LoadGame;
+        act.save = name;
+        a.menu_action(act);
+        return true;
+    }, 10);
+}
+
+// #2286: [AutoSave] is the battle at its start: the load screen of a new battle with its texts, and Begin.
+void add_autosave_load_steps(std::vector<ScriptStep>& s, const std::string& png) {
+    s.push_back(step_load(kAutoSaveName));
+    s.push_back(step_wait_owner("[AutoSave]'s load screen", [](AppProbe& a) {
+        if (a.loaded_save() != save_path(a.saves_dir(), kAutoSaveName)) return false;
+        if (a.screen() == Screen::Battle) return stop(a, "[AutoSave]", "the battle came without its load screen");
+        return a.screen() == Screen::BattleLoad && a.ui().load.ready();
+    }, 120));
+    s.push_back(step_wait("[AutoSave]'s load screen is a new battle's", [](AppProbe& a) {
+        const std::string dialog = a.ui().load.dialog();
+        const ui::GuiControl* title = control(a, dialog, "IDC_STATIC_PLANET_NAME");
+        std::printf("saveload: [AutoSave] opened %s, title \"%s\"\n", dialog.c_str(), title ? ui::utf32_to_utf8(title->text).c_str() : "-");
+        if (dialog != ui::load_screen_dialog(ui::LoadScreenKind::SpaceBattle)) fail(a, "[AutoSave]", dialog + " is not the space battle's load screen");
+        if (!title || title->text.empty()) fail(a, "[AutoSave]", "the load screen has no title");
+        const ui::GuiDialog* d = a.ui().gui.find(dialog);
+        size_t texts = 0;
+        for (size_t i = 0; d && i < d->size(); ++i) texts += (*d)[i].items.size();
+        if (texts == 0) fail(a, "[AutoSave]", "the load screen has no planet texts");
+        return true;
+    }, 10));
+    s.push_back(step_shot(png + "autosave_load_screen.png"));
+    s.push_back(step_begin_battle());
+    s.push_back(step_wait("in [AutoSave]'s battle", [](AppProbe& a) { return a.screen() == Screen::Battle && a.battle_active(); }, 600));
+    s.push_back(step_story_lines("in [AutoSave]'s battle", false));
+    s.push_back(step_shot(png + "autosave_battle.png"));
+}
+
 }  // namespace
+
+void add_battle_save_steps(std::vector<ScriptStep>& s) {
+    const std::string png = "game_smoke_battle_saves_";
+    s.push_back(step_load(kBattleSave));
+    s.push_back(step_wait_owner("the battle save's battle", [](AppProbe& a) {
+        if (a.loaded_save() != save_path(a.saves_dir(), kBattleSave)) return false;
+        if (a.ui().load.is_open()) return stop(a, "battle save", "a load screen came up");
+        return a.screen() == Screen::Battle && a.battle_active() && a.battle_stats() && a.battle_stats()->frames > 0;
+    }, 120));
+    s.push_back(step_wait("the battle runs on by itself", [from = std::optional<uint64_t>()](AppProbe& a) mutable {
+        if (!from) from = a.game_clock();
+        return a.game_clock() >= *from + 30;
+    }, 6000));
+    s.push_back(step_story_lines("in the battle save's battle", true));
+    s.push_back(step_shot(png + "named.png"));
+    add_autosave_load_steps(s, png);
+    s.push_back(step_wait("[AutoSave]'s battle runs", [from = std::optional<uint64_t>()](AppProbe& a) mutable {
+        if (!from) from = a.game_clock();
+        return a.game_clock() >= *from + 30;
+    }, 6000));
+}
 
 void add_saveload_steps(std::vector<ScriptStep>& s) {
     auto run = std::make_shared<Run>();
@@ -417,10 +498,10 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     // ---- 1. a custom campaign, the in-game menu, Save "smoke_main" ----
     s.push_back(step_click_control(kMainMenu, "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES"));
     s.push_back(step_click_control("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_CUSTOM_CAMPAIGN_BUTTON"));
-    // ALAMO_SMOKE_CAMPAIGN_SET=<campaign> (one campaign of any custom, New Campaign or tutorial set, e.g. Thrawn's
+    // ALAMO_SMOKE_CAMPAIGN_SET=<campaign> (any campaign of the data by its name, e.g. Thrawn's
     // Revenge's KnownLarge_Era_1_Empire): the staging dialog's StartCampaign action for that campaign in place of the
     // Play button (a mod's story campaign saved and loaded with its Lua plots). Unset or no such campaign: Play.
-    s.push_back(step_staging_faction());
+    if (env_or_empty("ALAMO_SMOKE_CAMPAIGN_SET").empty()) s.push_back(step_staging_faction());
     {
         ScriptStep play = step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON");
         auto chosen = std::make_shared<int>(-1);  // -1 not decided, 0 Play, 1 the chosen campaign started
@@ -429,19 +510,16 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
                              const std::string want = env_or_empty("ALAMO_SMOKE_CAMPAIGN_SET");
                              *chosen = 0;
                              if (!want.empty() && top_is(a, "IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG")) {
-                                 const ui::CampaignMenu menu = ui::build_campaign_menu(a.data().db);
-                                 for (const auto* list : {&menu.custom, &menu.story, &menu.tutorials})
-                                     for (const auto& set : *list)
-                                         for (const ui::CampaignChoice& c : set.factions)
-                                             if (*chosen == 0 && ascii_iequals(c.campaign, want)) {
-                                                 std::printf("script: saveload smoke plays %s (%s)\n", c.campaign.c_str(), c.faction.c_str());
-                                                 ui::MenuAction act;
-                                                 act.kind = ui::MenuAction::Kind::StartCampaign;
-                                                 act.campaign = c.campaign;
-                                                 act.faction = c.faction;
-                                                 a.menu_action(act);
-                                                 *chosen = 1;
-                                             }
+                                 for (const data::CampaignDef* c : a.data().db.campaigns_by_sort_order())  // also those no menu lists
+                                     if (*chosen == 0 && ascii_iequals(c->name, want)) {
+                                         ui::MenuAction act;
+                                         act.kind = ui::MenuAction::Kind::StartCampaign;
+                                         act.campaign = c->name;
+                                         act.faction = data::trim(c->starting_active_player);
+                                         std::printf("script: saveload smoke plays %s (%s)\n", act.campaign.c_str(), act.faction.c_str());
+                                         a.menu_action(act);
+                                         *chosen = 1;
+                                     }
                                  if (*chosen == 0) a.control().notes.push_back("ALAMO_SMOKE_CAMPAIGN_SET " + want + ": no such campaign, Play kept");
                              } else if (!want.empty()) {
                                  *chosen = -1;  // the staging dialog is not up yet
@@ -528,6 +606,7 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_shot(png + "loaded_main_menu.png"));
     // ---- 5. a battle: Save during it, Load it, the battle resumes ----
     s.push_back(step_ticks("the loaded galaxy runs", 30));
+    s.push_back(step_story_line(kGalaxyLine));
     s.push_back(step_galactic_attack());
     s.push_back(step_wait("battle prompt shown", [](AppProbe& a) { return a.choice_open(); }, 6000));
     s.push_back(step_wait("Fight", [](AppProbe& a) {
@@ -543,6 +622,7 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
         if (run->autosave_tick == 0) fail(a, "autosave", "no [AutoSave] after the battle began");
         return true;
     }, 10));
+    s.push_back(step_story_line(kBattleLine));
     s.push_back(step_ticks("battle runs", 60));
     open_game_menu(s, "b_option_t", true);
     save_typed(s, kBattleSave, 4, &run->battle, png + "battle_save.png");
@@ -554,15 +634,6 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_dialog_open(kLoad));
     select_save(s, kLoad, kBattleSave);
     load_selected(s, kLoad, "in-game menu (battle save)", 3, &run->battle);
-    s.push_back(step_wait("the battle's load screen, no tick yet", [run](AppProbe& a) {
-        if (a.screen() != Screen::BattleLoad) return stop(a, "battle load", std::string("screen ") + screen_name(a.screen()) + " before the load screen was ready");
-        if (!a.ui().load.ready()) return false;
-        if (a.session()->ticks() != 0 || a.session()->host().frame() != run->battle.tick)
-            fail(a, "battle load", "ticked before Begin (" + std::to_string(a.session()->ticks()) + " ticks, frame " + std::to_string(a.session()->host().frame()) + ")");
-        return true;
-    }, 600));
-    s.push_back(step_shot(png + "battle_load_screen.png"));
-    s.push_back(step_begin_battle());
     s.push_back(step_wait("back in the battle", [](AppProbe& a) { return a.screen() == Screen::Battle && a.battle_active(); }, 600));
     s.push_back(step_wait("the battle save's load kept [AutoSave]", [run](AppProbe& a) {  // #913
         const uint64_t t = autosave_tick(a);
@@ -585,7 +656,10 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
         if (!in) fail(a, "battle load", "the loaded battle did not run on");
         return true;
     }, 10));
+    s.push_back(step_story_lines("in the loaded battle", true));
     s.push_back(step_shot(png + "battle_resumed.png"));
+    add_autosave_load_steps(s, png);
+    s.push_back(step_ticks("[AutoSave]'s battle runs", 30));
 }
 
 }  // namespace alamo_game_app::script

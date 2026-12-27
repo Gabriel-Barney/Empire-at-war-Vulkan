@@ -418,7 +418,7 @@ void App::story_reward_step() {
             story_present_setup();
             session_ui_.story_present_story = story;
             const bool loading = !menu_.saves.loaded_path.empty();
-            start = StoryPlayback::start(loading, loading && story_present_restore());
+            start = StoryPlayback::start(loading, loading && story_present_restore(), session_->battle_at_start());
         }
         std::vector<StoryPlayback::Plot> plots;
         plots.reserve(story->plot_set_count());
@@ -992,8 +992,7 @@ void App::session_started(const std::vector<std::string>& diag) {
         audio_.music(MusicScene::Galactic, local_faction());
     } else {
         flow_.on(ScreenEvent::SkirmishStarted);  // the hidden skirmish galaxy runs until the battle is pushed
-        // on screen before the push's blocking load; not for a save taken in the battle, which comes back
-        // through begin_battle(true) with the Mission dialog (legacy docs/re/UI.md §5.1, retail 0x8dc40 clears the skirmish flag).
+        // on screen before the push's blocking load; not for a battle's save, which comes back through begin_battle(true)
         if (!(session_->loaded() && session_->in_battle())) open_battle_load(kInvalidPlanet, !spec.skirmish.land);
     }
     std::printf("session: %s %s, local player %d (%s), galactic AI %s, story %s\n", spec.kind == SessionKind::Campaign ? "campaign" : "skirmish",
@@ -1003,8 +1002,8 @@ void App::session_started(const std::vector<std::string>& diag) {
         std::printf("  session: loaded from %s at tick %" PRIu64 "%s\n", menu_.saves.loaded_path.c_str(), session_->host().frame(),
                     session_->pause_requested() ? " (paused)" : "");
     for (const std::string& d : diag) std::printf("  session: %s\n", d.c_str());
-    // N1: a save taken during a battle comes back in it: the battle opens now (its load screen, then Begin), before any
-    // tick - post_tick would only notice the pushed battle after a first tick on the galactic map / hidden skirmish galaxy.
+    // N1: a battle's save comes back in it: the battle opens now, before any tick - post_tick would only notice the pushed
+    // battle after a first tick on the galactic map / hidden skirmish galaxy.
     if (session_->in_battle()) begin_battle(session_->loaded());
 }
 
@@ -1087,7 +1086,7 @@ void App::begin_battle(bool from_save) {
     session_ui_.transition.place = battle_place(planet).name;
     BattleTransition::Start entry;
     entry.from_save = from_save;
-    entry.autosave = from_save && !menu_.saves.directory.empty() && menu_.saves.loaded_path == save_path(menu_.saves.directory, kAutoSaveName);
+    entry.autosave = from_save && session_->battle_at_start();
     if (request) {
         entry.story_map = request->story_map;
         entry.map = request->map;
@@ -1117,6 +1116,9 @@ void App::begin_battle(bool from_save) {
     // skirmish start opened it even earlier, before the tactical push's own load).
     if (session_ui_.transition.begin(*this, planet, space, entry, ui_.load.is_open())) {
         flow_.on(ScreenEvent::BattleLoading);
+    } else if (entry.running()) {
+        flow_.on(ScreenEvent::BattleLoading);  // until its first frame is complete (App::frame)
+        if (!bench_active()) bview_.block_first_frame();  // a benchmark's models load on its workers
     } else {
         control().notes.push_back("load screen dialog missing");
         flow_.on(ScreenEvent::BattleShown);
@@ -1124,6 +1126,13 @@ void App::begin_battle(bool from_save) {
     }
     std::printf("battle %" PRIu64 ": %s map %s at tick %" PRIu64 "\n", totals_.battles, space ? "space" : "land",
                 request ? request->map.c_str() : "-", session_->host().frame());
+}
+
+bool App::reveal_battle() {
+    if (!flow_.on(ScreenEvent::LoadScreenDone)) return false;
+    reveal_dedicated_battle();  // #2062
+    if (!opt_.bench_reduced) audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
+    return true;
 }
 
 void App::start_battle_view() {
@@ -1142,9 +1151,7 @@ void App::start_battle_view() {
             return;
         }
         if (ui_.load.is_open()) ui_.load.close();  // its progress would never fill
-        if (flow_.on(ScreenEvent::LoadScreenDone)) {
-            audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
-        }
+        (void)reveal_battle();
     } else if (!demo_session()) {
         preload_battle_assets();
     }

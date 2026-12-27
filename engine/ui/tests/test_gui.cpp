@@ -1870,10 +1870,9 @@ void test_load_screen() {
     CHECK(load_screen_weather_icon("i_pa_weather_rain.tga") == "load_weather_rain.tga" &&
           load_screen_weather_icon("i_pr_supports_bank.tga") == "i_pr_supports_bank.tga" && load_screen_weather_icon("").empty());  // #2176
     // #138, legacy docs/re/UI.md §5.1 "Which dialog": a SET_TACTICAL_MAP override, a LINK_TACTICAL battle (0x28f590 ->
-    // 0x8dc40) and a save taken in the battle take the Mission pair; without a map name, and any other battle, the Battle pair.
-    CHECK(mission_load_screen(true, false, false, "_Land_Planet_Kessel_01.ted") && mission_load_screen(false, true, false, "Kessel.ted"));
-    CHECK(mission_load_screen(false, false, true, "_Land_Planet_Kessel_01.ted") && !mission_load_screen(false, false, true, ""));
-    CHECK(!mission_load_screen(false, false, false, "_Land_Planet_Kessel_01.ted"));
+    // 0x8dc40) take the Mission pair; without a map name, and any other battle, the Battle pair.
+    CHECK(mission_load_screen(true, false, "_Land_Planet_Kessel_01.ted") && mission_load_screen(false, true, "Kessel.ted"));
+    CHECK(!mission_load_screen(true, true, "") && !mission_load_screen(false, false, "_Land_Planet_Kessel_01.ted"));
     CHECK(mission_text_id("MT", "_Story_Space.ted") == "MT_STORY_SPACE" && mission_text_id("MB", "Data\\Art\\Maps\\A.TED") == "MBA");
     {  // 0x8f6c0: the Mission pair shows the planet's name, the mission's title and briefing, and the map
         LoadScreenInfo mission;
@@ -1890,7 +1889,7 @@ void test_load_screen() {
     }
     CHECK(battle_load_screen(true, false, false) == LoadScreenKind::LandMission);
     CHECK(battle_load_screen(true, false, true) == LoadScreenKind::SpaceMission);
-    CHECK(battle_load_screen(true, true, true) == LoadScreenKind::SpaceMission);  // a skirmish save: retail clears the flag
+    CHECK(battle_load_screen(true, true, true) == LoadScreenKind::SpaceMission);
     CHECK(battle_load_screen(false, true, false) == LoadScreenKind::Skirmish && battle_load_screen(false, true, true) == LoadScreenKind::Skirmish);
     CHECK(battle_load_screen(false, false, false) == LoadScreenKind::LandBattle);
     CHECK(battle_load_screen(false, false, true) == LoadScreenKind::SpaceBattle);

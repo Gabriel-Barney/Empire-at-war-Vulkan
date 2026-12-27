@@ -25,10 +25,12 @@ public:
     };
     ModeChange mode(Screen screen, uint64_t battle, const void* session);
 
-    enum class Start { Fresh, LegacySave, Restored };
-    static Start start(bool loading, bool restored) {
+    // RestoredBattleStart (#2286): the presentation of a save with a battle at its start, whose own rewards it never showed.
+    enum class Start { Fresh, LegacySave, Restored, RestoredBattleStart };
+    static Start start(bool loading, bool restored, bool battle_at_start) {
         if (!loading) return Start::Fresh;
-        return restored ? Start::Restored : Start::LegacySave;
+        if (!restored) return Start::LegacySave;
+        return battle_at_start ? Start::RestoredBattleStart : Start::Restored;
     }
     struct Plot {
         std::span<const lua::StoryFired> fired;

@@ -389,7 +389,7 @@ void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, c
     }
     StoryPlayback::Plot tactical{};
     if (tac) tactical = {tac->fired(), story_plot_presented(story->tactical_player())};
-    const auto start = StoryPlayback::start(session.loaded(), session.loaded() && loaded_presentation_present);
+    const auto start = StoryPlayback::start(session.loaded(), loaded_presentation_present, session.battle_at_start());
     const auto pending = cursors.playback.consume(plots, tactical, tac, cursors.battle_seq, start);
     out_batch.stop_advisor = pending.stop_advisor;
     for (const lua::StoryFired* f : pending.lasting) {

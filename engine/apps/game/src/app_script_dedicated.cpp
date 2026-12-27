@@ -510,6 +510,10 @@ void add_soak_steps(std::vector<ScriptStep>& s, int seconds, const std::string& 
 }  // namespace
 
 void add_dedicated_steps(std::vector<ScriptStep>& s) {
+    if (env_or_empty("ALAMO_SMOKE_BATTLE_SAVES") == "1") {
+        add_battle_save_steps(s);
+        return;
+    }
     s.push_back(step_shot("game_smoke_dedicated_menu.png"));
     // ALAMO_SMOKE_SKIRMISH_MAP=<map file>, space or land: only that skirmish's load screen and start view, by eye.
     if (const std::string map = env_or_empty("ALAMO_SMOKE_SKIRMISH_MAP"); !map.empty()) {

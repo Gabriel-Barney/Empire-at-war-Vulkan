@@ -1114,7 +1114,8 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
         if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, tbl));
 #endif
         models_->request(composer_.frame);
-        if (blocking_models_) gpu.streamer->finish_pending();
+        if (blocking_models_ != Blocking::Off) gpu.streamer->finish_pending();
+        if (blocking_models_ == Blocking::FirstFrame) blocking_models_ = Blocking::Off;
         const auto lasers = composer_.instances({start_info_.space, shadow_detail_, hover_, overlays_->now, overlays_->pulses, waypoint_flags_, overlays_->drop_models},
                             *builder_, *models_, tbl, beam_bone_, main, bg_, istats_);
         stats_.drawn = istats_.drawn;
@@ -1307,7 +1308,7 @@ void BattleView::pre_frame(const BattleOverlayFrame& overlays) {
     } else if (fog_.active()) {
         fog_.update(scene_->world(), render::FogFrameInput{}, start_info_.space);
     }
-    if (blocking_models_) scene_->world().finish_fow_upload();  // scripted runs: this snapshot's fog draws this frame
+    if (blocking_models_ == Blocking::Always) scene_->world().finish_fow_upload();  // scripted runs: this snapshot's fog draws this frame
     stats_.fog_drawn = fog_.active();
 }
 

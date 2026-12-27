@@ -969,8 +969,6 @@ void App::frame() {
         for (const ui::LoadScreenEvent& e : lev)
             if (e.kind == ui::LoadScreenEvent::Kind::Begin && session_ui_.transition.load_begin(*this)) {
                 const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
-                if (live) reveal_dedicated_battle();  // #2062
-                audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
                 // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
                 // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
                 const auto b = sim::live_battle_view(battle());
@@ -991,6 +989,8 @@ void App::frame() {
                     cine().begin_entry(bview_.camera(), ship);
                 }
             }
+    } else if (screen() == Screen::BattleLoad && !session_ui_.transition.pending() && (!bview_.active() || bview_.load_progress() >= 1.0f)) {
+        (void)session_ui_.transition.load_begin(*this);  // #2286: a running battle's save has no load screen and no Begin
     }
     controls_.update_world(session_ui_.presenter.controls_locked() &&
                            (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.gui.has_focus());

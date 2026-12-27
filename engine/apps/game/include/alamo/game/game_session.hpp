@@ -214,6 +214,8 @@ public:
     const sim::CampaignBattles* battles() const { check_live_read(); return battles_.get(); }
     const sim::TacticalBattle* battle() const { check_live_read(); return battles_ ? battles_->battle() : nullptr; }
     bool in_battle() const { return battle() != nullptr && host_->modes().top_tactical() != nullptr; }
+    // The battle has not ticked yet. A loaded save's: [AutoSave], written as its battle begins.
+    bool battle_at_start() const;
     // q6 t19 (OBJECT_SCRIPTS §10.3): Lua Hide(true) on an object of the running battle (CampaignBattles::script_hidden).
     // Presentation only: the model, its particles, surface FX and fog ghost, the object's sounds, its radar blip and the
     // mouse pick skip it; nothing here feeds the sim. Also the script cinematics' hides (script_cinematics()).

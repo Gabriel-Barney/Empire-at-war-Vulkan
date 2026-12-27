@@ -547,6 +547,7 @@ struct SharedCampaignCapture {
     Vec3 default_start{};
     std::vector<int32_t> route_owners;
     GalacticView::StartInfo galactic_start;
+    std::shared_ptr<const render::GalacticSnapshot> battle_galaxy;  // DedicatedCampaignRuntime::battle_galaxy
     std::function<float(objects::TypeIndex)> shot_z_adjust;
     OrderedBattleAudioStream* audio_stream = nullptr;
     OrderedBattleNoticeStream* notice_stream = nullptr;
@@ -690,12 +691,24 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
     lcfg.admission_queue = cfg.admission_queue;
     lcfg.media_gate = cfg.media_gate;
 
-    lcfg.on_battle_ready = [st](GameSession& session, std::string& ready_err) -> bool {
+    const auto capture_galaxy = [st](const GameSession& s, jobs::JobSystem& js) {
+        GalacticSessionCaptureInputs in;
+        in.data = st->data;
+        in.preview_kind = st->preview_kind;
+        in.preview_planet_id = st->preview_planet;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+        in.hud_types = st->hud_types;
+#endif
+        return capture_galactic_detached(s, js, *st->galactic_types, st->galactic_start.palette, st->faction_colors,
+                                         st->simplified_colors, st->galactic_start.local_player, st->route_owners, in);
+    };
+    lcfg.on_battle_ready = [st, capture_galaxy, js = cfg.sim_js](GameSession& session, std::string& ready_err) -> bool {
         if (!capture_galactic_start_info(session, st->faction_colors, st->simplified_colors, st->corruption_path,
                                               st->default_start, st->galactic_start)) {
             ready_err = "DedicatedCampaign: failed to capture GalacticView::StartInfo";
             return false;
         }
+        if (session.in_battle() && js && st->galactic_types) st->battle_galaxy = capture_galaxy(session, *js);
         return true;
     };
     lcfg.on_battle_enter = [st](GameSession& session, std::shared_ptr<const void>& out_start_info,
@@ -720,23 +733,14 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
         std::lock_guard<std::mutex> lk(st->battle_mu);
         st->battle_capture.reset();
     };
-    lcfg.galactic_capture_fn = [st](const GameSession& s, jobs::JobSystem& js, uint64_t /*seq*/,
-                                    std::shared_ptr<const void>& out_payload, size_t& out_bytes,
-                                    std::string& cap_err) -> bool {
+    lcfg.galactic_capture_fn = [st, capture_galaxy](const GameSession& s, jobs::JobSystem& js, uint64_t /*seq*/,
+                                                    std::shared_ptr<const void>& out_payload, size_t& out_bytes,
+                                                    std::string& cap_err) -> bool {
         if (!st->galactic_types) {
             cap_err = "DedicatedCampaign: GalacticTypeTable missing";
             return false;
         }
-        GalacticSessionCaptureInputs in;
-        in.data = st->data;
-        in.preview_kind = st->preview_kind;
-        in.preview_planet_id = st->preview_planet;
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-        in.hud_types = st->hud_types;
-#endif
-        auto snap = capture_galactic_detached(s, js, *st->galactic_types, st->galactic_start.palette,
-                                                   st->faction_colors, st->simplified_colors,
-                                                   st->galactic_start.local_player, st->route_owners, in);
+        auto snap = capture_galaxy(s, js);
         if (!snap) {
             cap_err = "DedicatedCampaign: galactic snapshot capture returned null";
             return false;
@@ -786,6 +790,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
 
     out.host = live;
     out.galactic_start = st->galactic_start;
+    out.battle_galaxy = std::move(st->battle_galaxy);
     return true;
 }
 
