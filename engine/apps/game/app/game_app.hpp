@@ -246,8 +246,8 @@ private:
     CameraPlayback camera_;
     CinematicView& cine() { return session_ui_.battle.camera.view; }
     const CinematicView& cine() const { return session_ui_.battle.camera.view; }
-    void tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const objects::ObjectStore& st);
-    void tsw_shake(const TswCue& c, const sim::BattleReadView& b);
+    void tsw_shot_begin(const TswCue& c, uint32_t tick);  // the published tick the cue came with, as cinematic_step counts
+    void tsw_shake(const TswCue& c, uint32_t tick);
     void tsw_shot_end();      // End_Cinematic_Mode + letterbox out
     void cinematic_reset();   // a battle view starts / stops: everything off at once
     void cinematic_step();    // per frame after the sim: shot clock, timer end, letterbox slide
@@ -661,7 +661,7 @@ private:
     // the one camera that skips the audio fog test (#327 t01).
     bool presentation_cinematic() const;
     void special_feedback(const game::GalacticFeedbackBatch& b);
-    void pump_battle_post_tick(const sim::TacticalBattle& b, const objects::ObjectStore& st);
+    void pump_battle_post_tick(const sim::TacticalBattle& b);
     void handle_screen_actions(const std::vector<ui::ScreenAction>& acts);
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
     // #803: the host state game::plan_hud_action reads, and the host requests it returns.
@@ -904,6 +904,8 @@ private:
     void post_tick();
     uint64_t published_battle_tick() const;
     void consume_published_battle_streams();
+    void present_battle_notices(uint64_t up_to);  // both thread modes: the stream's notices through that cursor, once each
+    void say_battle_intro();
     void sync_audio_positions();
     void bench_probe_local_click();
     bool bench_write_event_log() const;

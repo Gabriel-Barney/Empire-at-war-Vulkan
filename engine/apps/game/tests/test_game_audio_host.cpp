@@ -667,7 +667,7 @@ void test_control_point_lines() {
     CHECK(lines == 3);
 }
 
-// aud1 t07 (legacy docs/re/AUDIO.md §9.7): the tactical intro speech pick, its gate, and (with engine/audio) one queued line.
+// aud1 t07 (legacy docs/re/AUDIO.md §9.7): the tactical intro speech pick (when it is said: test_battle_audio.cpp).
 // ledger: verifies Faction.SpeechEvent_Tactical_Intro_Land_Attacker
 // ledger: verifies Faction.SpeechEvent_Tactical_Intro_Land_Defender
 // ledger: verifies Faction.SpeechEvent_Tactical_Intro_Space_Attacker
@@ -745,62 +745,7 @@ void test_intro_speech_t07() {
     f.attacker = false;
     CHECK(H::intro_speech_pick(rebel, f, present) == "LAND_DEF");
     CHECK(H::intro_speech_pick({}, f, present).empty());  // a faction without the fields says nothing
-
-    // Gate: 10 s x 30 fps of battle frames, no cinematic, no speech; never outside a campaign / in a linked battle.
-    CHECK(H::intro_speech_gate(false, 1000, false, false) == H::IntroGate::Stop);
-    CHECK(H::intro_speech_gate(true, 299, false, false) == H::IntroGate::Wait);
-    CHECK(H::intro_speech_gate(true, 300, false, false) == H::IntroGate::Speak);
-    CHECK(H::intro_speech_gate(true, 300, true, false) == H::IntroGate::Wait);
-    CHECK(H::intro_speech_gate(true, 300, false, true) == H::IntroGate::Wait);
-
-    // The tick: decided once per battle; a lower frame starts a new battle. Inactive host: nothing queued.
-    {
-        GameAudioHost idle;
-        int asked = 0;
-        const auto facts = [&asked](H::IntroSpeechFacts& x) {
-            ++asked;
-            x.land = false;
-            return true;
-        };
-        CHECK(idle.intro_speech_tick(10, true, false, facts, present).empty() && asked == 0);
-        CHECK(idle.intro_speech_tick(300, true, false, facts, present).empty() && asked == 1);
-        CHECK(idle.intro_speech_tick(301, true, false, facts, present).empty() && asked == 1);
-        CHECK(idle.intro_speech_tick(0, true, false, facts, present).empty() && asked == 1);
-        CHECK(idle.intro_speech_tick(300, true, false, facts, present).empty() && asked == 2);
-    }
-#ifdef ALAMO_GAME_HAVE_AUDIO
-    {
-        GameData data;
-        auto tree = make_tree(true);
-        tree->add("Data\\XML\\SpeechEvents.xml",
-                  "<SpeechEvents><SpeechEvent Name=\"GRS_INTRO_SPACE_DEFEND_R_00\"><Files> I_ENG.MP3 </Files></SpeechEvent>"
-                  "</SpeechEvents>");
-        tree->add("Data\\XML\\Factions.xml",
-                  "<Factions><Faction Name=\"Rebel\"><Strategic_Map_Music_Event> Gal_Rebel </Strategic_Map_Music_Event>"
-                  "<SpeechEvent_Tactical_Intro_Space_Defender> GRS_INTRO_SPACE_DEFEND_R_00 </SpeechEvent_Tactical_Intro_Space_Defender>"
-                  "</Faction></Factions>");
-        data.files = std::move(tree);
-        GameAudioHost h;
-        std::string err;
-        CHECK(h.init(data, AudioBackendKind::Null, 7, &err));
-        if (!h.active()) return;
-        h.music(MusicScene::Galactic, "Rebel");
-        const auto defender = [](H::IntroSpeechFacts& x) {
-            x.land = false;
-            x.attacker = false;
-            return true;
-        };
-        const uint64_t before = h.stats().speech;
-        CHECK(h.intro_speech_tick(299, true, false, defender, present).empty());
-        CHECK(h.intro_speech_tick(300, true, false, defender, present) == "GRS_INTRO_SPACE_DEFEND_R_00");
-        CHECK(h.stats().speech == before + 1);
-        CHECK(h.intro_speech_tick(400, true, false, defender, present).empty() && h.stats().speech == before + 1);
-        // Not the local player's battle side: decided, silent.
-        CHECK(h.intro_speech_tick(0, true, false, [](H::IntroSpeechFacts&) { return false; }, present).empty());
-    }
-#endif
 }
-
 
 // #62 t05 (legacy docs/re/AUDIO.md §9.7; MCX4_T13_RE_ANSWERS "GameObjectType.Corruption_1_Success_Speech_Event family"): the
 // slot whose Corruption_N_Type is the corruption's type gives the line; Commencing stops all speech first and falls back

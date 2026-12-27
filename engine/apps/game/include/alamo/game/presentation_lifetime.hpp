@@ -93,6 +93,7 @@ struct BattlePresentation {
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)
     uint64_t autofire_stamp = 0;          // ObjectStore::stamp() when autofire_seen was last checked
     uint64_t observers_change_frame = ~uint64_t{0};  // TacticalMode::frame() when capture_changes last ran
+    std::optional<uint64_t> bombard_tick;            // the last tick the bombardment lights stepped
     uint64_t overlay_radar_tick = ~uint64_t{0};      // #1934: last published overlay/radar batch tick consumed
     std::shared_ptr<PreviewQueryChannel> preview_channel = std::make_shared<PreviewQueryChannel>();  // #1934
     struct SpaceWeaponCache {
@@ -117,6 +118,7 @@ struct BattlePresentation {
     bool tsw_pressed = false;
     BattleCamera camera;
     Encyclopedia encyclopedia;
+    BattleObservers::Intro intro;  // picked, not said yet
     std::string intro_movie_line;
     bool interface_hidden = false;    // ToggleInterface key (byte 0x140b3069b)
 };

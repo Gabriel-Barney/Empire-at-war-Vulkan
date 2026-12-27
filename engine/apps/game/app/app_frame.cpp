@@ -218,7 +218,7 @@ bool App::render_frame() {
         if (bview_.active()) {
             bview_.drain_minimized();
             if (session_ui_.battle.audio_stream) session_ui_.battle.audio_cursor.drain_without_draw(*session_ui_.battle.audio_stream, audio_, data_.types);
-            if (session_ui_.battle.notice_stream) session_ui_.battle.notice_cursor.pump_while_minimized(*session_ui_.battle.notice_stream, {});
+            if (session_ui_.battle.notice_stream) present_battle_notices(session_ui_.battle.notice_stream->committed_cursor());
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return true;

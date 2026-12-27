@@ -9,9 +9,12 @@
 #include "alamo/ui/hud_radar.hpp"
 #include "alamo/ui/orders.hpp"
 
+namespace alamo::audio {
+struct FactionAudio;
+}
+
 namespace alamo::game {
 
-class GameAudioHost;
 struct PublishedPickView;
 struct PublishedRadarTickBatch;
 
@@ -19,10 +22,15 @@ struct PublishedRadarTickBatch;
 class BattleObservers {
 public:
     void seed_reserves(const sim::BattleReadView& view, int32_t player);
+    bool new_frame(const sim::BattleReadView& view);  // false for the frame it was last asked about
     bool reserves_grew(const sim::BattleReadView& view, int32_t player);
     std::optional<bool> victory(const sim::BattleReadView& view, int32_t player);
-    std::string intro(const sim::BattleReadView& view, GameAudioHost& audio, const galactic::GalacticSim* galaxy,
-                      const objects::GameObjectTypes& types, int32_t player, bool campaign, bool cinematic) const;
+    struct Intro {
+        std::string speech, movie;  // "": none
+    };
+    // legacy docs/re/AUDIO.md §9.7 (0x364b20): the intro line of a campaign battle that no story links, for the local player's
+    // `faction`, once and 10 s in, and its Tactical_Intro_Command_Bar_Movie_Name. GameAudioHost::say_intro has the other waits.
+    Intro intro(const sim::BattleReadView& view, const galactic::GalacticSim& galaxy, const audio::FactionAudio* faction, int32_t player);
     std::vector<TswCue> tick_events(const sim::BattleReadView& view, const objects::ObjectStore& store, int32_t player,
                                     const std::function<float(objects::TypeIndex)>& height);
     struct FlyText {
@@ -86,7 +94,9 @@ public:
 
 private:
     size_t reserve_seen_ = 0;
+    uint32_t frame_ = ~0u;
     bool victory_seen_ = false;
+    bool intro_decided_ = false;
     std::map<int64_t, int32_t> capture_owner_;
     std::vector<FlyText> texts_;
     std::vector<ui::HudFlyText> projected_;

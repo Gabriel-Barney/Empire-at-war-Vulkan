@@ -56,6 +56,9 @@ struct TswCue {
     objects::ObjectId target = objects::kNoObjectId;  // Firing / AttackAnim: the target dummy (kNoObjectId when none)
     int32_t pick = 0;                                 // PlanetDestroyed: index of the Death_Explosions entry the sim spawned
     uint32_t frame = 0;                               // LobChargeup / LobCharged: the battle frame of the event
+    // Firing, for the shot (0x4a5ef0): the target dummy's position while it is there, and the first `Space Station Position`
+    // marker's [M: the marker list of 0x2a9ff0(store, 0x11); here the store's objects of that type, creation order].
+    std::optional<tactical::Vec3> target_position, station_position;
 };
 
 // In event order. Events whose object is not in `store` (flushed / unknown) give no cue.
@@ -246,6 +249,9 @@ struct TswShotInputs {
     bool have_station = false;                    // a `Space Station Position` marker exists
     tactical::Vec3 station_position;
 };
+
+// The battle's part of the inputs (the model's stay at their defaults); nullopt without a dummy: 0x4a5ef0 fails, no shot.
+std::optional<TswShotInputs> tsw_shot_inputs(const TswCue& firing);
 
 class TswFiringShot {
 public:
