@@ -4,7 +4,7 @@
 use super::{Actions, Ctx};
 use crate::launch;
 use crate::theme::{self, icon};
-use crate::video::{self, Starter, VideoOptions};
+use crate::video::{self, Kind, Row, Starter, VideoOptions};
 use egui::{vec2, Align, Layout, RichText, Sense, Ui};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -64,9 +64,6 @@ pub struct State {
 const RESOLUTIONS: [(i32, i32); 6] =
     [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)];
 
-const AA_LEVELS: [(i32, &str); 4] = [(0, "Off"), (30, "Low"), (63, "Medium"), (100, "High")];
-const ANISO_LEVELS: [(i32, &str); 5] = [(0, "Off"), (2, "2×"), (4, "4×"), (8, "8×"), (16, "16×")];
-
 /// Title and description on the left, a control laid out from the right edge.
 pub(super) fn setting_row(ui: &mut Ui, title: &str, desc: &str, add: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
@@ -82,39 +79,80 @@ pub(super) fn setting_row(ui: &mut Ui, title: &str, desc: &str, add: impl FnOnce
     });
 }
 
-fn combo_i32(ui: &mut Ui, id: &str, current: i32, options: &[(i32, &str)], unit: &str) -> Option<i32> {
-    let label = options
-        .iter()
-        .find(|(v, _)| *v == current)
-        .map(|(_, l)| (*l).to_owned())
-        .unwrap_or_else(|| format!("{current}{unit}"));
-    let mut out = None;
-    egui::ComboBox::from_id_salt(id).width(210.0).selected_text(label).show_ui(ui, |ui| {
-        for (v, l) in options {
-            if ui.selectable_label(*v == current, *l).clicked() && *v != current {
-                out = Some(*v);
+fn option_row(ui: &mut Ui, opts: &mut VideoOptions, row: &Row) {
+    let key = row.key.as_str();
+    // Resolution is a pair. The mean is read-only and displayed under the quality choices.
+    if matches!(key, "width" | "height") || row.kind == Kind::Mean {
+        return;
+    }
+    let mut title = key.replace('_', " ");
+    title[..1].make_ascii_uppercase();
+    let (title, desc) = match key {
+        "refresh_hz" => ("Refresh rate", "0 leaves the display's refresh rate as it is."),
+        "vsync" => ("V-sync", "Synchronise frames with the display to avoid tearing."),
+        "vsync_mode" => ("V-sync mode", "Used only while v-sync is on."),
+        "frame_cap" => ("Frame cap", "A profile's own frame cap overrides this."),
+        "ui_scale" => ("UI scale", ""),
+        "aa_mode" => ("Anti-aliasing", "An active upscaler replaces anti-aliasing and render scale."),
+        "anisotropy" => ("Anisotropic filtering", "Keeps textures sharp at shallow angles."),
+        "soft_shadows" => ("Soft shadows", "Smooths the edges of shadows."),
+        "heat_distortion" => ("Heat distortion", "Shimmer from engines and explosions."),
+        "bloom" => ("Bloom", "Glow around bright lights."),
+        "ambient_occlusion" => ("Ambient occlusion", "Darkens creases and contact points."),
+        _ => (title.as_str(), ""),
+    };
+    let enabled = match key {
+        "vsync_mode" => opts.flag("vsync"),
+        "upscale_quality" => opts.get("upscaler") != "off",
+        "aa_mode" | "render_scale" => opts.get("upscaler") == "off",
+        _ => true,
+    };
+    ui.add_enabled_ui(enabled, |ui| match row.kind {
+        Kind::Bool => {
+            let mut on = opts.flag(key);
+            if theme::toggle_row(ui, &mut on, title, desc) {
+                opts.set_flag(key, on);
             }
         }
+        Kind::Integer if key == "gamma" => {
+            let mut gamma = opts.int(key).clamp(0, 100);
+            let effective = 2f32.powf((gamma - 50) as f32 / 50.0);
+            setting_row(ui, title, &format!("Effective gamma {effective:.2}"), |ui| {
+                if ui.add_enabled_ui(opts.get(key) != row.default, |ui| theme::button(ui, "Reset")).inner.clicked() {
+                    opts.set(key, &row.default);
+                }
+                if ui.add(egui::Slider::new(&mut gamma, 0..=100)).changed() {
+                    opts.set(key, gamma);
+                }
+            });
+        }
+        Kind::Integer => setting_row(ui, title, desc, |ui| {
+            let mut value = opts.int(key);
+            let mut drag = egui::DragValue::new(&mut value);
+            if key == "refresh_hz" {
+                drag = drag.range(0..=500).suffix(" Hz");
+            }
+            if ui.add(drag).changed() {
+                opts.set(key, value);
+            }
+        }),
+        Kind::Choice | Kind::Detail => setting_row(ui, title, desc, |ui| {
+            let selected = row.selected(opts);
+            let label = match selected {
+                Some(c) => c.label.replace('_', " "),
+                None if key == "frame_cap" => format!("{} fps", opts.int(key)),
+                None => opts.get(key).to_owned(),
+            };
+            egui::ComboBox::from_id_salt(key).width(210.0).selected_text(label).show_ui(ui, |ui| {
+                for c in &row.levels {
+                    if ui.selectable_label(selected == Some(c), c.label.replace('_', " ")).clicked() && selected != Some(c) {
+                        opts.choose(row, c);
+                    }
+                }
+            });
+        }),
+        Kind::Mean => {}
     });
-    out
-}
-
-fn flag_row(ui: &mut Ui, opts: &mut VideoOptions, key: &str, title: &str, desc: &str) {
-    let mut on = opts.flag(key);
-    if theme::toggle_row(ui, &mut on, title, desc) {
-        opts.set_flag(key, on);
-    }
-}
-
-fn nearest(options: &[(i32, &str)], v: i32) -> i32 {
-    options.iter().map(|(l, _)| *l).min_by_key(|l| (*l - v).abs()).unwrap_or(v)
-}
-
-fn level_name(levels: &[i32], v: i32) -> &'static str {
-    let names: &[&str] = if levels.len() >= 4 { &["Low", "Medium", "High", "Ultra"] } else { &["Low", "Medium", "High"] };
-    let snapped = video::snap(levels, v);
-    let idx = levels.iter().position(|l| *l == snapped).unwrap_or(0);
-    names.get(idx).copied().unwrap_or("")
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -358,6 +396,10 @@ fn body(cx: &Ctx, st: &mut State, out: &mut Actions, ui: &mut egui::Ui) {
         load(st);
     } else {
         watch_disk(st);
+    }
+    let table = video::video_table(cx.cfg.settings.game_exe.as_deref());
+    for opts in st.opts.iter_mut().chain(st.pristine.iter_mut()) {
+        opts.table = table.clone();
     }
     let mut todo = target_card(cx, st, ui);
     ui.add_space(6.0);
@@ -747,6 +789,7 @@ fn settings(cx: &Ctx, st: &mut State, ui: &mut egui::Ui, todo: &mut Option<Do>) 
     ui.add_space(6.0);
 
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let table = opts.table.clone();
         // ---- Display
         theme::card(ui, |ui| {
             ui.label(theme::title("Display"));
@@ -793,127 +836,44 @@ fn settings(cx: &Ctx, st: &mut State, ui: &mut egui::Ui, todo: &mut Option<Do>) 
                     }
                 });
             }
-            setting_row(ui, "Refresh rate", "0 leaves the display's refresh rate as it is.", |ui| {
-                let mut hz = opts.int("refresh_hz");
-                if ui.add(egui::DragValue::new(&mut hz).range(0..=500).suffix(" Hz")).changed() {
-                    opts.set("refresh_hz", hz);
-                }
-            });
-            ui.label(theme::faint(
-                "Full screen, borderless or windowed is chosen in the game's own Video options. In windowed mode, a size larger than the desktop work area becomes a borderless window covering the monitor.",
-            ));
-            ui.add_space(4.0);
-            theme::separator(ui);
-            ui.add_space(4.0);
-
-            flag_row(ui, opts, "vsync", "V-sync", "Synchronise frames with the display to avoid tearing.");
-            let vsync = opts.flag("vsync");
-            ui.add_enabled_ui(vsync, |ui| {
-                setting_row(ui, "V-sync mode", "Used only while v-sync is on.", |ui| {
-                    let current = if opts.get("vsync_mode") == "mailbox" { "mailbox" } else { "fifo" };
-                    let name = |m: &str| if m == "mailbox" { "Low latency (mailbox)" } else { "Standard (FIFO)" };
-                    egui::ComboBox::from_id_salt("gfx_vsync_mode").width(210.0).selected_text(name(current)).show_ui(ui, |ui| {
-                        for m in ["fifo", "mailbox"] {
-                            if ui.selectable_label(current == m, name(m)).clicked() && current != m {
-                                opts.set("vsync_mode", m);
-                            }
-                        }
-                    });
-                });
-            });
-            setting_row(ui, "Frame cap", "A profile's own frame cap overrides this.", |ui| {
-                if let Some(v) = combo_i32(ui, "gfx_frame_cap", opts.int("frame_cap"), &video::FRAME_CAPS, " fps") {
-                    opts.set("frame_cap", v);
-                }
-            });
+            for row in table.options.iter().filter(|row| row.group == "display") {
+                option_row(ui, opts, row);
+            }
         });
-        ui.add_space(6.0);
 
-        // ---- Quality
+        ui.add_space(6.0);
         theme::card(ui, |ui| {
             ui.label(theme::title("Quality"));
-            let preset = opts.current_preset();
+            let current = opts.current_preset().map(str::to_owned);
             ui.horizontal(|ui| {
-                // Not "Preset": that word now means a named options file.
                 ui.label(theme::muted("Detail level"));
-                for (name, level) in video::PRESETS {
-                    if super::mods::filter_chip(ui, name, preset == Some(name)).clicked() {
-                        opts.apply_preset(level);
+                for preset in &table.presets {
+                    if super::mods::filter_chip(ui, &preset.label, current.as_ref() == Some(&preset.label)).clicked() {
+                        opts.apply_preset(preset.value);
                     }
                 }
-                if preset.is_none() {
+                if current.is_none() {
                     theme::chip(ui, "Custom", theme::MUTED);
                 }
             });
             ui.add_space(4.0);
-            for (key, label, levels) in video::DETAIL_KEYS {
-                if levels.len() <= 2 {
-                    let mut on = opts.int(key) > 0;
-                    if theme::toggle_row(ui, &mut on, label, "") {
-                        opts.set(key, if on { 100 } else { 0 });
-                        opts.sync_detail();
-                    }
-                    continue;
-                }
-                setting_row(ui, label, "", |ui| {
-                    let current = opts.int(key);
-                    ui.add_sized([62.0, 20.0], egui::Label::new(theme::muted(level_name(levels, current))));
-                    let mut v = current.clamp(0, 100);
-                    if ui.add(egui::Slider::new(&mut v, 0..=100).show_value(false)).changed() {
-                        // The game only tells a few levels apart, so land on a real one.
-                        let snapped = video::snap(levels, v);
-                        if snapped != current {
-                            opts.set(key, snapped);
-                            opts.sync_detail();
-                        }
-                    }
-                });
+            for row in table.options.iter().filter(|row| row.group == "quality") {
+                option_row(ui, opts, row);
             }
             ui.add_space(2.0);
             theme::separator(ui);
-            let sum: i32 = video::DETAIL_KEYS.iter().map(|(k, _, _)| opts.int(k)).sum();
-            let mean = (sum as f32 / video::DETAIL_KEYS.len() as f32).round() as i32;
-            theme::kv(ui, "Overall detail", theme::text(format!("{mean} / 100")));
+            theme::kv(ui, "Overall detail", theme::text(format!("{} / 100", opts.mean_detail())));
         });
-        ui.add_space(6.0);
 
-        // ---- Image
-        theme::card(ui, |ui| {
-            ui.label(theme::title("Image"));
-            setting_row(ui, "Anti-aliasing (TAA)", "Smooths jagged edges over several frames.", |ui| {
-                let shown = nearest(&AA_LEVELS, opts.int("anti_alias"));
-                if let Some(v) = combo_i32(ui, "gfx_aa", shown, &AA_LEVELS, "") {
-                    opts.set("anti_alias", v);
+        for (group, title) in [("image", "Image"), ("effects", "Effects")] {
+            ui.add_space(6.0);
+            theme::card(ui, |ui| {
+                ui.label(theme::title(title));
+                for row in table.options.iter().filter(|row| row.group == group) {
+                    option_row(ui, opts, row);
                 }
             });
-            setting_row(ui, "Anisotropic filtering", "Keeps textures sharp at shallow angles.", |ui| {
-                let shown = nearest(&ANISO_LEVELS, opts.int("anisotropy"));
-                if let Some(v) = combo_i32(ui, "gfx_aniso", shown, &ANISO_LEVELS, "") {
-                    opts.set("anisotropy", v);
-                }
-            });
-            let gamma = opts.int("gamma");
-            let effective = 2f32.powf((gamma - 50) as f32 / 50.0);
-            setting_row(ui, "Gamma", &format!("Effective gamma {effective:.2}"), |ui| {
-                if ui.add_enabled_ui(gamma != 50, |ui| theme::button(ui, "Reset")).inner.clicked() {
-                    opts.set("gamma", 50);
-                }
-                let mut g = gamma.clamp(0, 100);
-                if ui.add(egui::Slider::new(&mut g, 0..=100)).changed() {
-                    opts.set("gamma", g);
-                }
-            });
-        });
-        ui.add_space(6.0);
-
-        // ---- Effects
-        theme::card(ui, |ui| {
-            ui.label(theme::title("Effects"));
-            flag_row(ui, opts, "soft_shadows", "Soft shadows", "Smooths the edges of shadows.");
-            flag_row(ui, opts, "heat_distortion", "Heat distortion", "Shimmer from engines and explosions.");
-            flag_row(ui, opts, "bloom", "Bloom", "Glow around bright lights.");
-            flag_row(ui, opts, "ambient_occlusion", "Ambient occlusion", "Darkens creases and contact points.");
-        });
+        }
 
         // ---- Unknown
         let unknown = opts.unknown_keys();
@@ -953,4 +913,23 @@ fn graphics_displays_the_concrete_cap() {
         assert!(text.iter().any(|s| s == expected), "missing {expected}");
         assert_eq!(st.opts, Some(opts));
     }
+}
+
+#[test]
+fn graphics_draws_the_saved_anti_alias_mode_and_detail_thresholds() {
+    let mut opts = VideoOptions::default();
+    opts.set("anti_alias", 63);
+    opts.set("aa_mode", "msaa8");
+    opts.set("shadow_detail", 17);
+    let table = opts.table.clone();
+    let text = crate::pages::testing::frame(|ui| {
+        for row in &table.options {
+            if matches!(row.key.as_str(), "aa_mode" | "shadow_detail") {
+                option_row(ui, &mut opts, row);
+            }
+        }
+    });
+    assert!(text.iter().any(|s| s == "MSAA 8x"));
+    assert!(text.iter().any(|s| s == "Low"));
+    assert_eq!(opts.int("shadow_detail"), 17);
 }

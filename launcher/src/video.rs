@@ -1,22 +1,125 @@
 //! `video_options.txt`: one `key=value` per line, `#` comments. Lines the launcher
 //! doesn't understand are kept exactly as they were.
 
+use crate::launch::{game_document, DocumentCache};
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
-pub const FRAME_CAPS: [(i32, &str); 9] = [
-    (0, "No cap"),
-    (-1, "Display refresh rate"),
-    (30, "30 fps"),
-    (60, "60 fps"),
-    (90, "90 fps"),
-    (120, "120 fps"),
-    (144, "144 fps"),
-    (165, "165 fps"),
-    (240, "240 fps"),
-];
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Level {
+    pub value: String,
+    pub label: String,
+    from: Option<i32>,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Bool,
+    Choice,
+    Integer,
+    Detail,
+    Mean,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Row {
+    pub key: String,
+    pub group: String,
+    pub kind: Kind,
+    pub default: String,
+    pub levels: Vec<Level>,
+}
+
+impl Row {
+    // The game's level_index uses lower bounds, including for a slider-era value between two levels.
+    fn level_at(&self, value: i32) -> Option<&Level> {
+        self.levels.iter().rev().find(|c| c.from.is_some_and(|from| value >= from)).or(self.levels.first())
+    }
+
+    pub fn selected(&self, opts: &VideoOptions) -> Option<&Level> {
+        if self.kind == Kind::Detail {
+            self.level_at(opts.int(&self.key))
+        } else {
+            let value = opts.get(&self.key);
+            self.levels.iter().find(|c| c.value == value)
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Preset {
+    #[serde(deserialize_with = "preset_value")]
+    pub value: i32,
+    pub label: String,
+}
+
+fn preset_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
+    String::deserialize(d)?.parse().map_err(serde::de::Error::custom)
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct VideoTable {
+    schema: String,
+    version: u32,
+    pub options: Vec<Row>,
+    pub presets: Vec<Preset>,
+}
+
+impl VideoTable {
+    fn row(&self, key: &str) -> Option<&Row> {
+        self.options.iter().find(|r| r.key == key)
+    }
+
+    fn details(&self) -> impl Iterator<Item = &Row> {
+        self.options.iter().filter(|r| r.kind == Kind::Detail)
+    }
+}
+
+fn parse_table(text: &str) -> Result<VideoTable, String> {
+    let table: VideoTable = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if table.schema != "alamo.video_options" || table.version != 1
+        || table.details().next().is_none() || table.presets.is_empty()
+        || !table.options.iter().any(|r| r.kind == Kind::Mean) {
+        return Err("Unsupported video options document".into());
+    }
+    let mut keys = std::collections::HashSet::new();
+    for row in &table.options {
+        let valid = match row.kind {
+            Kind::Bool => matches!(row.default.as_str(), "0" | "1"),
+            Kind::Integer | Kind::Mean => row.default.parse::<i32>().is_ok(),
+            Kind::Choice => row.levels.iter().any(|c| c.value == row.default),
+            Kind::Detail => row.default.parse::<i32>().is_ok()
+                && row.levels.first().is_some_and(|c| c.from == Some(0))
+                && row.levels.iter().all(|c| c.value.parse::<i32>().is_ok())
+                && row.levels.windows(2).all(|pair| pair[0].from < pair[1].from),
+        };
+        if !valid || !keys.insert(&row.key) || row.key.is_empty()
+            || !matches!(row.group.as_str(), "display" | "image" | "quality" | "effects")
+            || !row.key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || row.levels.iter().any(|c| c.value.contains(['\r', '\n'])) {
+            return Err(format!("Invalid video option {}", row.key));
+        }
+    }
+    Ok(table)
+}
+
+fn recorded_table() -> &'static Arc<VideoTable> {
+    static TABLE: OnceLock<Arc<VideoTable>> = OnceLock::new();
+    TABLE.get_or_init(|| Arc::new(parse_table(include_str!("testdata/video_options.json")).expect("video_options.json")))
+}
+
+/// Games from before --list-video-options still use the same profile format.
+pub fn video_table(game_exe: Option<&Path>) -> Arc<VideoTable> {
+    static CACHE: DocumentCache<VideoTable> = Mutex::new(None);
+    game_document(game_exe, &CACHE, "--list-video-options", parse_table).unwrap_or_else(|_| recorded_table().clone())
+}
 
 pub fn frame_cap_overrides() -> impl Iterator<Item = (Option<i32>, &'static str)> {
-    std::iter::once((None, "Use graphics setting")).chain(FRAME_CAPS.into_iter().map(|(v, label)| (Some(v), label)))
+    let caps = recorded_table().row("frame_cap").into_iter().flat_map(|row| &row.levels);
+    std::iter::once((None, "Use graphics setting"))
+        .chain(caps.filter_map(|c| Some((Some(c.value.parse().ok()?), c.label.as_str()))))
 }
 
 pub fn frame_cap_label(cap: Option<i32>) -> String {
@@ -26,39 +129,18 @@ pub fn frame_cap_label(cap: Option<i32>) -> String {
         .unwrap_or_else(|| format!("{} fps", cap.unwrap_or_default()))
 }
 
-pub const DETAIL_KEYS: [(&str, &str, &[i32]); 7] = [
-    ("particle_detail", "Particles", &[0, 40, 75, 100]),
-    ("mesh_detail", "Mesh detail", &[0, 40, 75, 100]),
-    ("texture_detail", "Textures", &[0, 40, 100]),
-    ("water_detail", "Water", &[0, 40, 100]),
-    ("shader_detail", "Shaders", &[0, 40, 75, 100]),
-    ("shadow_detail", "Shadows", &[0, 100]),
-    ("environment_detail", "Environment", &[0, 40, 75, 100]),
-];
-
-pub const PRESETS: [(&str, i32); 4] = [("Low", 0), ("Medium", 40), ("High", 75), ("Ultra", 100)];
-
-/// Nearest value the game actually distinguishes for this slider.
-pub fn snap(levels: &[i32], v: i32) -> i32 {
-    *levels.iter().min_by_key(|l| (**l - v).abs()).unwrap_or(&v)
-}
-
-pub fn default_for(key: &str) -> &'static str {
-    match key {
-        "vsync" | "soft_shadows" | "heat_distortion" | "bloom" => "1",
-        "vsync_mode" => "fifo",
-        "gamma" => "50",
-        "detail" | "particle_detail" | "mesh_detail" | "texture_detail" | "water_detail"
-        | "shader_detail" | "shadow_detail" | "environment_detail" => "100",
-        _ => "0",
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VideoOptions {
     pub path: PathBuf,
     lines: Vec<String>,
     pub existed: bool,
+    pub table: Arc<VideoTable>,
+}
+
+impl Default for VideoOptions {
+    fn default() -> Self {
+        Self { path: PathBuf::new(), lines: Vec::new(), existed: false, table: recorded_table().clone() }
+    }
 }
 
 fn split(line: &str) -> Option<(&str, &str)> {
@@ -74,6 +156,7 @@ impl VideoOptions {
     pub fn load(path: &Path) -> Self {
         let text = std::fs::read_to_string(path);
         Self {
+            table: recorded_table().clone(),
             path: path.to_path_buf(),
             existed: text.is_ok(),
             lines: text.unwrap_or_default().lines().map(str::to_owned).collect(),
@@ -86,11 +169,20 @@ impl VideoOptions {
     }
 
     pub fn get(&self, key: &str) -> &str {
-        self.raw(key).unwrap_or_else(|| default_for(key))
+        if let Some(value) = self.raw(key) {
+            return value;
+        }
+        if key == "window_mode" && self.raw("windowed").is_some() {
+            return if self.flag("windowed") { "windowed" } else { "fullscreen" };
+        }
+        if key == "aa_mode" && (self.raw("anti_aliasing") == Some("taa") || self.int("anti_alias") > 0) {
+            return "taa";
+        }
+        self.table.row(key).map_or("0", |row| row.default.as_str())
     }
 
     pub fn int(&self, key: &str) -> i32 {
-        self.get(key).parse().unwrap_or_else(|_| default_for(key).parse().unwrap_or(0))
+        self.get(key).parse().unwrap_or_else(|_| self.table.row(key).and_then(|r| r.default.parse().ok()).unwrap_or(0))
     }
 
     pub fn flag(&self, key: &str) -> bool {
@@ -115,40 +207,44 @@ impl VideoOptions {
         self.set(key, if on { 1 } else { 0 });
     }
 
-    /// `detail` is the rounded mean of the seven sliders; the game recomputes it on load.
-    pub fn sync_detail(&mut self) {
-        let sum: i32 = DETAIL_KEYS.iter().map(|(k, _, _)| self.int(k)).sum();
-        self.set("detail", (sum as f32 / 7.0).round() as i32);
+    pub fn mean_detail(&self) -> i32 {
+        let levels = self.table.details().map(|r| i64::from(self.int(&r.key)));
+        let count = self.table.details().count() as i64;  // parse_table requires at least one detail row.
+        ((levels.sum::<i64>() + count / 2) / count) as i32
     }
 
+    pub fn sync_detail(&mut self) {
+        if let Some(row) = self.table.clone().options.iter().find(|r| r.kind == Kind::Mean) {
+            self.set(&row.key, self.mean_detail());
+        }
+    }
+
+    pub fn choose(&mut self, row: &Row, level: &Level) {
+        self.set(&row.key, &level.value);
+        if row.kind == Kind::Detail {
+            self.sync_detail();
+        }
+    }
+
+    /// The game stores the same percentage on every detail row, even where that row has fewer levels.
     pub fn apply_preset(&mut self, level: i32) {
-        for (key, _, levels) in DETAIL_KEYS {
-            self.set(key, snap(levels, level));
+        for row in self.table.clone().details() {
+            self.set(&row.key, level);
         }
         self.sync_detail();
     }
 
-    /// The preset all seven sliders currently match, if any.
-    pub fn current_preset(&self) -> Option<&'static str> {
-        PRESETS
-            .iter()
-            .find(|(_, level)| DETAIL_KEYS.iter().all(|(k, _, levels)| self.int(k) == snap(levels, *level)))
-            .map(|(name, _)| *name)
+    pub fn current_preset(&self) -> Option<&str> {
+        self.table.presets.iter().find_map(|p| {
+            self.table.details().all(|row| row.selected(self) == row.level_at(p.value)).then_some(p.label.as_str())
+        })
     }
 
-    /// Lines that aren't comments, blanks, or keys the launcher edits.
     pub fn unknown_keys(&self) -> Vec<String> {
-        // Every key alamo_game writes (game_display.cpp, save_video_profile), plus "anti_alias", which older files carry.
-        const KNOWN: [&str; 28] = [
-            "width", "height", "refresh_hz", "vsync", "vsync_mode", "window_mode", "ui_scale", "frame_cap",
-            "detail", "anti_alias", "aa_mode", "upscaler", "upscale_quality", "render_scale", "gamma", "particle_detail", "mesh_detail", "texture_detail",
-            "water_detail", "shader_detail", "shadow_detail", "environment_detail", "anisotropy",
-            "soft_shadows", "heat_distortion", "bloom", "ambient_occlusion", "overlay_anchor",
-        ];
         self.lines
             .iter()
             .filter_map(|l| split(l))
-            .filter(|(k, _)| !KNOWN.contains(k))
+            .filter(|(k, _)| self.table.row(k).is_none() && !matches!(*k, "anti_alias" | "anti_aliasing" | "windowed"))
             .map(|(k, v)| format!("{k}={v}"))
             .collect()
     }
@@ -393,9 +489,9 @@ impl Starter {
     pub fn options(self, base: &VideoOptions) -> VideoOptions {
         let mut opts = base.clone();
         match self {
-            Starter::HighQuality => opts.apply_preset(100),
+            Starter::HighQuality => opts.apply_preset(base.table.presets.last().expect("validated presets").value),
             Starter::LowPower => {
-                opts.apply_preset(0);
+                opts.apply_preset(base.table.presets[0].value);
                 opts.set_flag("vsync", true);
                 opts.set("frame_cap", 60);
             }
@@ -414,8 +510,8 @@ mod tests {
 
     #[test]
     fn graphics_frame_caps() {
-        assert_eq!(default_for("frame_cap"), "0");
-        assert_eq!(FRAME_CAPS.map(|(v, _)| v), [0, -1, 30, 60, 90, 120, 144, 165, 240]);
+        assert_eq!(VideoOptions::default().get("frame_cap"), "0");
+        assert_eq!(frame_cap_overrides().filter_map(|(v, _)| v).collect::<Vec<_>>(), [0, -1, 30, 60, 90, 120, 144, 165, 240]);
     }
 
     fn sample(dir: &Path) -> VideoOptions {
@@ -458,6 +554,7 @@ vsync=1
 vsync_mode=fifo
              window_mode=borderless
 ui_scale=100
+widescreen=1
 detail=3
 frame_cap=0
 gamma=50
@@ -473,6 +570,54 @@ hardware_mouse=1
         .unwrap();
         // hardware_mouse is a removed option: the game ignores it, so it shows as unknown.
         assert_eq!(VideoOptions::load(&path).unknown_keys(), ["hardware_mouse=1"]);
+    }
+
+    #[test]
+    fn presets_match_the_game_even_for_old_slider_values() {
+        let mut opts = VideoOptions::default();
+        for (name, level) in [("Low", 0), ("Medium", 40), ("High", 75), ("Ultra", 100)] {
+            opts.apply_preset(level);
+            assert_eq!(opts.int("shadow_detail"), level);
+            assert_eq!(opts.int("texture_detail"), level);
+            assert_eq!(opts.int("detail"), level);
+            assert_eq!(opts.current_preset(), Some(name));
+        }
+        opts.apply_preset(40);
+        opts.set("shadow_detail", 17);
+        assert_eq!(opts.current_preset(), Some("Medium"));
+        opts.set("shadow_detail", 16);
+        assert_eq!(opts.current_preset(), None);
+    }
+
+    #[test]
+    fn choice_edits_the_saved_mode_without_removing_legacy_values() {
+        let s = Scratch::new("video-aa");
+        let file = s.0.join("video.txt");
+        std::fs::write(&file, "anti_alias=63\naa_mode=taa\nwidescreen=1\n").unwrap();
+        let mut opts = VideoOptions::load(&file);
+        let table = opts.table.clone();
+        let aa = table.row("aa_mode").unwrap();
+        assert_eq!(aa.levels.iter().map(|c| c.value.as_str()).collect::<Vec<_>>(),
+                   ["off", "smaa", "taa", "msaa2", "msaa4", "msaa8"]);
+        opts.choose(aa, &aa.levels[4]);
+        opts.save().unwrap();
+        let saved = VideoOptions::load(&file);
+        assert_eq!(saved.raw("aa_mode"), Some("msaa4"));
+        assert_eq!(saved.raw("anti_alias"), Some("63"));
+        assert!(saved.unknown_keys().is_empty());
+    }
+
+    #[test]
+    fn unsupported_or_missing_documents_use_the_recorded_table() {
+        let fallback = video_table(None);
+        assert!(fallback.row("widescreen").is_some());
+        assert_eq!(fallback.row("render_scale").unwrap().default, "100");
+        assert!(parse_table("usage: alamo_game").is_err());
+        let text = include_str!("testdata/video_options.json");
+        assert!(parse_table(&text.replace("\"version\": 1", "\"version\": 2")).is_err());
+        assert!(parse_table(&text.replace("\"from\": 17", "\"from\": 99")).is_err());
+        let changed = parse_table(&text.replace("MSAA 4x", "Example AA")).unwrap();
+        assert_eq!(changed.row("aa_mode").unwrap().levels[4].label, "Example AA");
     }
 
     #[test]
