@@ -34,7 +34,7 @@
 //   transports (4.4.4) space only, loser only: k = ground units carried in the loser's fleets (the port has no
 //                     transport objects: each carried ground unit counts as one transport [port]); m =
 //                     round((1 - AutoResolveTransportLosses) k), 0 when k = 1 or the loser is not playable;
-//                     heroes always survive, then the first m others; any survivor -> loser retreats.
+//                     the first m heroes survive, then others while places are left (#2164); any survivor -> loser retreats.
 //   budget (4.4.5)    budget = rem + (orig - rem)(1 - X) on the battle total, X = loser / winner attrition
 //                     (retreat variants when a retreat is flagged); a non-playable loser gets 0; x the
 //                     tactical multiplier when started from a tactical battle.
@@ -48,7 +48,8 @@
 //                     whether it survives or not, 0x60a140 [H]);
 //                     loser always-die units die; other units survive iff budget - cost x allowance > 0 and
 //                     then pay budget -= cost (floored at 0) [M: charged only on survival]. A winner with no
-//                     survivor and no transport (#2151) keeps its weakest combatant. Any loser survivor -> the loser retreats.
+//                     survivor and no transport (#2151) keeps its weakest combatant, but from the map not a base it
+//                     cannot afford (#2164). Any loser survivor -> the loser retreats.
 #pragma once
 #include <cstdint>
 #include <functional>
