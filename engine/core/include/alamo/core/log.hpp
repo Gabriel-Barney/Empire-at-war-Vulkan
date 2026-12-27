@@ -1,5 +1,6 @@
-// Tiny thread-safe logger. Default sink writes to stderr; tools/tests may replace it.
+// Thread-safe logger. Tools and tests can replace the default console sink.
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -14,7 +15,10 @@ void set_sink(Sink sink);          // nullptr restores the stderr sink
 void set_min_level(Level level);   // default Info
 Level min_level();
 void write(Level level, std::string_view channel, std::string_view message);
-// The last kRecentLines lines written (whatever the sink), oldest first, as the stderr sink prints them.
+// Host publishes completed ticks. Diagnostics never feed back into simulation state.
+void publish_tick(uint64_t tick) noexcept;
+uint64_t current_tick() noexcept;
+// Oldest first. During a file session this follows file filtering, independently of the console.
 inline constexpr size_t kRecentLines = 200;
 std::vector<std::string> recent();
 

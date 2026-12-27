@@ -4,6 +4,8 @@
 // `--symbols <alamo_headless.exe>` (CTest alamo_crash_symbols, builds with PDBs): that program crashes, and its minidump and
 // PDB give the name of the function it crashed in.
 #include "alamo/crash/crash_handler.hpp"
+#include "alamo/core/log.hpp"
+#include "alamo/core/log_file.hpp"
 #include "alamo/test/support.hpp"
 
 #include <cstdio>
@@ -82,6 +84,9 @@ void check_kind(const std::string& kind, const char* reason) {
     const long code = run_child(dir, kind);
     CHECK(code != 0 && code != -1);
     const auto dumps = files_with(dir, ".dmp");
+    const auto logs = files_with(dir, ".log");
+    CHECK(logs.size() == 1);
+    if (logs.size() == 1) CHECK(alamo::test::read_file(logs.front()).find("session: before crash") != std::string::npos);
     const auto notes = files_with(dir, ".txt");
     CHECK(dumps.size() == 1);
     CHECK(notes.size() == 1);
@@ -161,6 +166,8 @@ int main(int argc, char** argv) {
             std::printf("report child\n");
             alamo::crash::end_process(alamo::crash::write_report("_gpu.txt", "reason: test\n").empty() ? 1u : 0xE0475055u);
         }
+        alamo::log::FileSession log_file(o.dump_dir);
+        alamo::log::infof("session", "before crash");
         alamo::crash::crash_now(kind);
         return 0;  // a kind that did not crash
     }

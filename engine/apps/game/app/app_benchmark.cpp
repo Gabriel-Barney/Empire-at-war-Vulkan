@@ -224,7 +224,7 @@ void App::bench_fail(std::string why) {
     if (auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay))
         tb->owner().request_stop();
     if (bench_done()) return;
-    std::fprintf(stderr, "benchmark: %s\n", why.c_str());
+    log::errorf("benchmark", "%s", why.c_str());
     driver_.bench.failed = true;
     driver_.bench.error = std::move(why);
     if (driver_.bench.t_start != Clock::time_point{}) driver_.bench.wall = ms_since(driver_.bench.t_start) / 1000.0;
@@ -597,7 +597,7 @@ int App::bench_finish() {
         if (!opt_.bench.crc_out.empty()) {
             std::string e;
             if (!tb->owner().crc_log().save(opt_.bench.crc_out, &e)) {
-                std::fprintf(stderr, "benchmark: CRC log: %s\n", e.c_str());
+                log::errorf("benchmark", "CRC log: %s", e.c_str());
                 if (bench_live_battle() && !b.failed) {
                     b.failed = true;
                     b.error = std::string("cannot write ") + bench_live_label() + " CRC log: " + e;
@@ -623,7 +623,7 @@ int App::bench_finish() {
         if (!opt_.bench.crc_out.empty()) {
             std::string e;
             if (!session_->host().crc_log().save(opt_.bench.crc_out, &e)) {
-                std::fprintf(stderr, "benchmark: CRC log: %s\n", e.c_str());
+                log::errorf("benchmark", "CRC log: %s", e.c_str());
                 if (bench_live_battle() && !b.failed) {
                     b.failed = true;
                     b.error = std::string("cannot write ") + bench_live_label() + " CRC log: " + e;
@@ -672,7 +672,7 @@ int App::bench_finish() {
         plt->stop_and_join();
         std::printf("%s\n", plt->format_summary().c_str());
         if (!opt_.present_latency_out.empty() && !plt->write_csv(opt_.present_latency_out)) {
-            std::fprintf(stderr, "present_latency: cannot write %s\n", opt_.present_latency_out.c_str());
+            log::errorf("present_latency", "cannot write %s", opt_.present_latency_out.c_str());
             if (!b.failed) {
                 b.failed = true;
                 b.error = "cannot write present latency CSV " + opt_.present_latency_out;
@@ -681,7 +681,7 @@ int App::bench_finish() {
         ui_.bench_rt.present_latency.reset();
     }
     if (!opt_.bench_ctrl.event_log.empty() && !bench_write_event_log()) {
-        std::fprintf(stderr, "benchmark: cannot write event log %s\n", opt_.bench_ctrl.event_log.c_str());
+        log::errorf("benchmark", "cannot write event log %s", opt_.bench_ctrl.event_log.c_str());
         if (!b.failed) {
             b.failed = true;
             b.error = "cannot write event log " + opt_.bench_ctrl.event_log;
@@ -707,7 +707,7 @@ int App::bench_finish() {
     std::printf("benchmark %s: %s, %" PRIu64 " ticks, %" PRIu64 " frames, frame ms median %.3f p99 %.3f worst %.3f, final CRC %016" PRIx64 "\n",
                 r.mode.c_str(), r.result.c_str(), r.ticks, r.frames, r.frame_ms.median, r.frame_ms.p99, r.frame_ms.worst, r.final_crc);
     if (!opt_.bench.report.empty() && !write_text_file(opt_.bench.report, json)) {  // #137: a UTF-8 path
-        std::fprintf(stderr, "benchmark: cannot write %s\n", opt_.bench.report.c_str());
+        log::errorf("benchmark", "cannot write %s", opt_.bench.report.c_str());
         return 1;
     }
     if (b.cancelled) return game::kBenchExitCancelled;  // #160: 4, the menu shows "cancelled"

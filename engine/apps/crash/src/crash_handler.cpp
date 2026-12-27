@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/log_file.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -144,6 +145,7 @@ void write_dump() {
 DWORD WINAPI dump_thread(LPVOID) {
     WaitForSingleObject(g_request, INFINITE);
     write_dump();
+    log::drain_on_crash();
     SetEvent(g_done);
     return 0;
 }
@@ -292,6 +294,7 @@ std::string write_report(std::string_view suffix, std::string_view bytes) {
 }
 
 void end_process(uint32_t code) {
+    log::drain_on_crash();
     std::fflush(nullptr);
 #ifdef _WIN32
     kill_process(code);

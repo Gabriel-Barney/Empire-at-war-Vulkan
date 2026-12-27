@@ -82,7 +82,7 @@ void App::audio_flags() {
 void App::story_lua_log() {
 #ifdef ALAMO_SIM_HAVE_STORY
     auto& messages = session_ui_.live_story.batch.lua_messages;
-    for (const auto& m : messages) std::fprintf(stderr, "[story lua] %s\n", m.c_str());
+    for (const auto& m : messages) log::warnf("session", "[story lua] %s", m.c_str());
     messages.clear();
 #endif
 }
@@ -112,7 +112,7 @@ bool App::presentation_cinematic() const {
 bool App::next_movie() {
     std::string err;
     if (!movies_available(&err)) {
-        std::fprintf(stderr, "movies skipped: %s\n", err.c_str());
+        log::warnf("video", "movies skipped: %s", err.c_str());
         return false;
     }
     while (menu_.movie_index < opt_.movies.size()) {
@@ -121,7 +121,7 @@ bool App::next_movie() {
             std::printf("movie: %s (%s)\n", name.c_str(), full_movie_.audio_clock() ? "audio clock" : "wall clock");
             return true;
         }
-        std::fprintf(stderr, "movie %s: %s\n", name.c_str(), err.c_str());
+        log::warnf("session", "movie %s: %s", name.c_str(), err.c_str());
     }
     return false;
 }
@@ -197,7 +197,7 @@ void App::lua_presentation() {
             std::string err;
             const bool loop = up.find("_LOOP") != std::string::npos;
             const bool opened = loop ? open_advisor_movie(name, true, &err) : full_movie_.open(data_, audio_, name, false, &err);
-            if (!opened) std::fprintf(stderr, "Lua movie %s: %s\n", name.c_str(), err.c_str());
+            if (!opened) log::warnf("session", "Lua movie %s: %s", name.c_str(), err.c_str());
         };
         events.stop_movies = [this] { stop_movies(); };
         events.message = [this](const auto& e) { story_present_lua(e); };
@@ -214,7 +214,7 @@ void App::lua_presentation() {
         std::vector<std::string> errs;
         totals_.gui_calls_applied +=
             ui::apply_gui_scripts(std::span<const ui::GuiScriptCall>(calls), ui_.components, buttons, &ui_.text, now_s_, &errs);
-        for (const std::string& er : errs) std::fprintf(stderr, "Lua GUI: %s\n", er.c_str());
+        for (const std::string& er : errs) log::warnf("lua", "Lua GUI: %s", er.c_str());
 #else
         (void)evs;
 #endif
@@ -387,7 +387,7 @@ void App::story_reward_step() {
             if (c.kind == StoryMediaCue::Kind::AdvisorMovie) session_ui_.presenter.clear_shown_hint(c.name);  // 6.2: the hint text goes first
             advisor_.light_loop = false;  // the cue owns the advisor slot now (a COMMANDBAR_MOVIE "Light_Loop" included)
             if (c.kind == StoryMediaCue::Kind::AdvisorStop) advisor_movie_.stop(audio_);
-            else if (!open_advisor_movie(c.name, c.loop, &err)) std::fprintf(stderr, "advisor movie %s: %s\n", c.name.c_str(), err.c_str());
+            else if (!open_advisor_movie(c.name, c.loop, &err)) log::warnf("session", "advisor movie %s: %s", c.name.c_str(), err.c_str());
             if (!advisor_movie_.playing()) gpu_.hud.clear_image_page(kAdvisorPage);
             continue;
         }
@@ -405,7 +405,7 @@ void App::story_reward_step() {
             full_movie_.stop(audio_);
         }
         if (!full_movie_.open(data_, audio_, c.name, false, &err)) {
-            std::fprintf(stderr, "story movie %s: %s\n", c.name.c_str(), err.c_str());
+            log::warnf("session", "story movie %s: %s", c.name.c_str(), err.c_str());
             session_ui_.story_ui.movie_done(c.name);
         }
     }
@@ -520,7 +520,7 @@ void App::shutdown() {
         plt->stop_and_join();
         std::printf("%s\n", plt->format_summary().c_str());
         if (!opt_.present_latency_out.empty() && !plt->write_csv(opt_.present_latency_out))
-            std::fprintf(stderr, "present_latency: cannot write %s\n", opt_.present_latency_out.c_str());
+            log::warnf("present_latency", "cannot write %s", opt_.present_latency_out.c_str());
         ui_.bench_rt.present_latency.reset();
     }
     gpu_.shutdown();
@@ -612,14 +612,14 @@ bool App::start_session(const SessionSpec& spec) {
                                        kInvalidPlanet, {});
                 return true;
             }
-            std::fprintf(stderr, "sim_thread: dedicated skirmish start failed (%s), falling back to inline\n",
+            log::warnf("sim_thread", "dedicated skirmish start failed (%s), falling back to inline",
                          err.c_str());
         } else if (spec.kind == SessionKind::Campaign && !spec.attract && gpu_.render_pool != nullptr) {
             driver_.stop();
             end_session();
             std::string err;
             if (start_dedicated_campaign({.spec = spec}, &err)) return true;
-            std::fprintf(stderr, "sim_thread: dedicated campaign start failed (%s), falling back to inline\n",
+            log::warnf("sim_thread", "dedicated campaign start failed (%s), falling back to inline",
                          err.c_str());
         } else {
             const char* reason = spec.attract ? "attract_demo" : "insufficient_cores";
@@ -634,7 +634,7 @@ bool App::start_session(const SessionSpec& spec) {
 void App::report_stopped_owner(game::LiveSessionHost& live) {
     std::string why;
     if (!live.take_owner_stop(&why)) return;
-    std::fprintf(stderr, "sim_thread: the dedicated simulation stopped: %s\n", why.c_str());
+    log::errorf("sim_thread", "the dedicated simulation stopped: %s", why.c_str());
     // [port-text: a failure of the port's own sim thread, shown with its English error]
     screen_line(ui::utf8_to_utf32("The simulation stopped: " + why), ui::Rgba8{255, 80, 80, 255});
     if (!script_.empty()) script_.control.smoke_ok = false;
@@ -772,7 +772,7 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
     // shows as itself (0x140a7bc58).
     std::vector<std::string> diag;
     if (!enter_game_session(*session_, recording_, replay, ui_.story_text_lookup(), diag)) {
-        for (const std::string& d : diag) std::fprintf(stderr, "session: %s\n", d.c_str());
+        for (const std::string& d : diag) log::errorf("session", "%s", d.c_str());
         session_.reset();
         return false;
     }
@@ -1038,7 +1038,7 @@ void App::begin_battle(bool from_save) {
     if (session_ && autosave_at_battle_begin(from_save, demo_session(), !menu_.saves.directory.empty()) && session_->check_save().empty()) {
         std::string err;
         if (!save_game(*session_, menu_.saves.directory, kAutoSaveName, session_title(), unix_now(), nullptr, &err))
-            std::fprintf(stderr, "autosave: %s\n", err.c_str());
+            log::errorf("autosave", "%s", err.c_str());
         else ui_.front.refresh_saves();
     }
     // the dialog first, the blocking BattleView::start only after it has been presented (a Fight answer or a
@@ -1077,7 +1077,7 @@ void App::start_battle_view() {
             bview_.capture(*session_, bench_live_battle() && !opt_.bench_reduced);
             return true;
         }, err)) {
-        std::fprintf(stderr, "battle view: %s\n", err.c_str());
+        log::errorf("render", "battle view: %s", err.c_str());
         control().notes.push_back("battle view failed: " + err);
         if (demo_session()) {
             driver_.clear_fades();  // the failed view cannot reach the reveal frame
@@ -1262,7 +1262,7 @@ void App::end_on_device_loss() {
     // [port-text-end]
     const std::string text = rhi::format_loss_report(r);
     const std::string report = crash::write_report("_gpu.txt", text);
-    std::fprintf(stderr, "GPU device lost\n%sreport: %s\n", text.c_str(), report.empty() ? "not written" : report.c_str());
+    log::write(log::Level::Error, "gpu", "GPU device lost\n" + text + "report: " + (report.empty() ? "not written" : report));
 
     if (live_input()) {
         std::u32string say = port_text(U"The graphics driver stopped responding, so the game has to close.");

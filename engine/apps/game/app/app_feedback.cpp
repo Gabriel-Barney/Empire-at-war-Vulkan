@@ -76,7 +76,7 @@ void App::hologram_step() {
             advisor_.light_loop = false;  // the hologram owns the advisor slot now
             advisor_.hologram_movie = a.bink;
         } else {
-            std::fprintf(stderr, "corruption hologram %s: %s\n", a.bink.c_str(), err.c_str());
+            log::warnf("video", "corruption hologram %s: %s", a.bink.c_str(), err.c_str());
         }
     } else if (a.kind == A::Stop) {
         advisor_.hologram_ticket = 0;
@@ -414,7 +414,7 @@ void App::say_battle_intro() {
         advisor_.light_loop = false;
         session_ui_.battle.intro_movie_line = speech;
     } else {
-        std::fprintf(stderr, "intro movie %s: %s\n", movie.c_str(), err.c_str());
+        log::warnf("video", "intro movie %s: %s", movie.c_str(), err.c_str());
     }
 }
 

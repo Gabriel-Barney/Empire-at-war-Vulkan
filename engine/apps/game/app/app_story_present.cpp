@@ -203,7 +203,7 @@ void App::light_loop_step(bool popup) {
             advisor_.light_loop = true;
         } else {
             advisor_.light_loop_failed = true;  // once per run: no retry every frame
-            std::fprintf(stderr, "advisor movie Light_Loop: %s\n", err.c_str());
+            log::warnf("video", "advisor movie Light_Loop: %s", err.c_str());
         }
     } else if (!want && advisor_.light_loop) {
         advisor_movie_.stop(audio_);

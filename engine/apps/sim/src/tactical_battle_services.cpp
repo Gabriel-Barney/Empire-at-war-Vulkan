@@ -9,6 +9,7 @@
 // Checks (rule 3): the debug write check (--svc-check, BattleSettings::check) digests every checkable component
 // after each service and reports one changed outside the service's write set; RunMode::Reverse runs each phase in
 // reverse order, so an undeclared read shows as a CRC difference against the Serial run (tests: test_battles_services).
+#include "alamo/core/log.hpp"
 #include <atomic>
 #include <cassert>
 #include <cinttypes>
@@ -69,7 +70,7 @@ void TacticalBattle::set_service_check(uint32_t every) {
     services_.checker->digest = [this](uint32_t c) { return service_digest(c); };
     services_.checker->on_violation = [this](const std::string& s, uint32_t c) {
         g_violations_total.fetch_add(1);
-        std::fprintf(stderr, "svc-check: frame %u service %s changed '%s' outside its declared writes\n", frame_, s.c_str(),
+        log::errorf("svc-check", "frame %u service %s changed '%s' outside its declared writes", frame_, s.c_str(),
                      comp_names()[c].c_str());
         assert(false && "services graph: a service changed a component outside its declared writes");
     };

@@ -874,7 +874,7 @@ void App::galactic_screens() {
             // Marked loaded at once (the movie's size) so the page loader never looks for a texture of that name.
             if (page >= 0) ui_.pages.set_loaded(static_cast<uint16_t>(page), advisor_movie_.width(), advisor_movie_.height());
         } else {
-            std::fprintf(stderr, "story movie %s: %s\n", m.name.c_str(), err.c_str());
+            log::warnf("video", "story movie %s: %s", m.name.c_str(), err.c_str());
         }
     }
     // The open story dialog's script clock (wall time, presentation only): lines appear at their WAITs, SFX / DIALOG cues

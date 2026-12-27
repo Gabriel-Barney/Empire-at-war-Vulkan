@@ -312,7 +312,7 @@ void App::dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter) {
     story_.linked().begin(start.input_block, enter.battle_frame);
     if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && enter.autosave) {
         if (live->write_battle_autosave(*enter.autosave, presentation_save_data())) ui_.front.refresh_saves();
-        else std::fprintf(stderr, "autosave: %s\n", live->autosave_error().c_str());
+        else log::errorf("autosave", "%s", live->autosave_error().c_str());
     }
     session_ui_.battle_plots = enter.battle_plots;
     const auto info = std::static_pointer_cast<const BattleView::StartInfo>(enter.start_info);
@@ -344,13 +344,13 @@ void App::start_dedicated_battle_view() {
     std::string err;
     if (enter_battle_view(game::BattlePresentation::Start::Dedicated, info, [&] { return start.attach(live, &err); }, err)) return;
     if (live.campaign_poll()) {
-        std::fprintf(stderr, "sim_thread: campaign battle view start failed: %s\n", err.c_str());
+        log::errorf("sim_thread", "campaign battle view start failed: %s", err.c_str());
         if (ui_.load.is_open()) ui_.load.close();  // its progress would never fill
         if (screen() == Screen::BattleLoad) flow_.on(ScreenEvent::BattleOver);
         reveal_dedicated_battle();
         return;
     }
-    std::fprintf(stderr, "sim_thread: dedicated skirmish start failed (%s), falling back to inline\n", err.c_str());
+    log::warnf("sim_thread", "dedicated skirmish start failed (%s), falling back to inline", err.c_str());
     const SessionSpec spec = live.spec();
     if (!enter_session(std::make_unique<GameSession>(data_, *js_, spec, ui_.story_text_lookup()), {}, nullptr)) open_main_menu();
 }

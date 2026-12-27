@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/galactic/economy.hpp"  // #314 kFramesPerSecond
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/values.hpp"
@@ -105,9 +106,9 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
         size_t ok = 0;
         for (const FxPrebuildSource& f : fx.sources) {
             if (f.ok) ++ok;
-            else std::fprintf(stderr, "fx prebuild: %s not compiled: %s\n", f.path.c_str(), f.error.c_str());
+            else log::warnf("render", "fx prebuild: %s not compiled: %s", f.path.c_str(), f.error.c_str());
         }
-        std::fprintf(stderr, "fx prebuild: %zu of %zu .fx sources compiled (fxc %s, %.0f ms)\n", ok, fx.sources.size(),
+        log::warnf("render", "fx prebuild: %zu of %zu .fx sources compiled (fxc %s, %.0f ms)", ok, fx.sources.size(),
                      fx.fxc.empty() ? "not found" : fx.fxc.c_str(), fx.ms);
     }
     effects = std::make_unique<render::EffectCache>(d.files.get());
@@ -137,7 +138,7 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
     cache = std::make_unique<assets::AssetCache>(*d.files, effects->model_load_options());
     streamer = std::make_unique<render::ModelStreamer>(renderer, *cache, *js);
     resolver = std::make_unique<render::GameTypeResolver>(d.db);
-    if (!resolver->load_render_xml(*d.files)) std::fprintf(stderr, "hardpoint XML not found: damage decals use the name rule\n");
+    if (!resolver->load_render_xml(*d.files)) log::warnf("render", "hardpoint XML not found: damage decals use the name rule");
     return true;
 }
 
@@ -197,7 +198,7 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
         prender_.set_sort_range(render::MapScene::kFar);
         pattach_ = std::make_unique<render::particles::ProxyAttachments>(*pworld_, *plib_);
     } else {
-        std::fprintf(stderr, "galactic: particle renderer init failed - no corruption smoke\n");
+        log::warnf("galactic", "particle renderer init failed - no corruption smoke");
     }
 #endif
 }
@@ -747,7 +748,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
         for (uint32_t y = 0; y < t.height; ++y)
             for (uint32_t x = 0; x < t.width; ++x) h[static_cast<size_t>(y) * t.width + x] = t.height_at(x, y);
         if (!prender_.set_terrain(h, t.width, t.height, terrain::kVertexSpacing))
-            std::fprintf(stderr, "battle: particle ground test off (terrain upload failed)\n");
+            log::warnf("battle", "particle ground test off (terrain upload failed)");
     }
     pattach_ = std::make_unique<render::particles::ProxyAttachments>(*pworld_, *plib_);
 #endif
@@ -782,7 +783,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     {
         render::parse_laser_constants(game_constants(data), laser_k_);
         if (!gpu.renderer.init_lasers([&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); }))
-            std::fprintf(stderr, "battle: laser projectiles not drawn (PrimAdditive / textures unavailable)\n");
+            log::warnf("battle", "laser projectiles not drawn (PrimAdditive / textures unavailable)");
     }
     // Lens flares (LensFlares.xml; the star domes' LENSFLARE0 proxies, docs/re/LENS_FLARES_AND_LIGHT_SOURCES.md 1).
     {
@@ -791,7 +792,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
         if (data.files->read("Data\\XML\\LensFlares.xml", xml)) flares.load(xml);
         if (flares.size() > 0 &&
             !gpu.renderer.init_lens_flares([&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); }, flares))
-            std::fprintf(stderr, "battle: lens flares not drawn (PrimAdditive / texture unavailable)\n");
+            log::warnf("battle", "lens flares not drawn (PrimAdditive / texture unavailable)");
     }
     // --- R3/R5 render: T6 scene models (hardpoint Model_To_Attach idle clips) ---
     scene_anim_ = std::make_unique<render::SceneModelAnimator>(data.files.get());

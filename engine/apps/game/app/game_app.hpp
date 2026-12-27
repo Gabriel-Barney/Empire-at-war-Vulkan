@@ -201,6 +201,7 @@ struct Options {
 inline int usage() {
     std::fprintf(stderr,
                  "usage: alamo_game [--game DIR] [--width W] [--height H] [--hidden] [--audio device|null|off] [--seed S]\n"
+                 "                  [--log ai=debug,vk=warn] [--log-flush]\n"
                  "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--vsync|--mailbox|--immediate]\n"
                  "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
                  "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
@@ -647,7 +648,7 @@ private:
     // A submit the session took: inline play answers synchronously (Scheduled), dedicated play later (Accepted).
     bool admitted(const game::AdmissionAck& ack) const { return session_ ? ack.scheduled() : !ack.refused(); }
     void audio_flags();
-    // [port] The story scripts' Lua errors and notes (StorySession::lua_messages) to stderr as they appear: retail
+    // [port] The story scripts' Lua errors and notes (StorySession::lua_messages) to the log as they appear: retail
     // writes its script errors to the log, and a mod's broken script is otherwise silent here.
     void story_lua_log();
     // The Lua cinematic camera is up: retail's cinematic controller active in state 4 (Start_Cinematic_Camera 0x2ccd80),
