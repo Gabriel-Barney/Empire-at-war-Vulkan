@@ -1184,6 +1184,12 @@ is left goes on in the next tick, the ship that has waited longest first, and a 
 ready. The budget counts nodes, never time, so the result is the same on any machine and worker count. A battle save holds
 each ship's place in its retries and in the queue (movement save version 44).
 
+The tries themselves follow retail, also where it looks like a slip. 0x417520 lowers the divisor of the remaining distance
+(CurrentPathCostCoefficientSpace) for the fourth and each later try, which makes a search greedy. But the search 0x59a900
+reads the divisor (0x14059a979) before it takes over the new value (0x14059aa13), so the fourth try is not greedy yet and
+the fifth is the first that is. With a greedy fourth try ships flew into a pocket of an asteroid belt and out again, up to
+half as far again as the straight line.
+
 A new order does not send a waiting ship back to the end of the queue. In retail it throws the unfinished path away, so
 ships that get orders faster than paths never start; that is not copied.
 

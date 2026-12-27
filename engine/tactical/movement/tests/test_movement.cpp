@@ -3538,6 +3538,31 @@ static void test_space_attack_retail() {
     for (size_t i = 0; i < after.size(); ++i) CHECK(std::fabs(after[i] - (i >= 5 && i < 9 ? 5.1205f : recorded[i].speed)) < 0.01f);
 }
 
+// A long flight past a field with a pocket that opens toward the ship: three tries run out of nodes. The fourth is not greedy
+// yet (0x59a900 takes the divisor of the try before), so the way does not lead into the pocket and out again.
+static void test_space_fourth_try() {
+    SpaceOccupancy occ;
+    occ.set_box({-12000.0f, -12000.0f}, {22000.0f, 12000.0f});
+    ObjectId id = 100;
+    for (float y = -3500.0f; y <= 3500.0f; y += 400.0f) occ.add_static(++id, {8000.0f, y}, 300.0f);
+    for (const float x : {6000.0f, 6400.0f, 6800.0f, 7200.0f, 7600.0f})
+        for (const float y : {-3500.0f, 3500.0f}) occ.add_static(++id, {x, y}, 300.0f);
+    SpaceRequest q;
+    q.self = 1;
+    q.goal = {18000.0f, 0.0f};
+    q.speed = 5.4f;
+    q.turn_rate = 0.4f;
+    q.accel = q.decel = 0.1f;
+    q.radius = 86.0f;
+    q.layer = kLayerFrigate;
+    SpaceScratch sc;
+    SpacePath p;
+    CHECK(plan_space_path(occ, MovementConstants{}, q, sc, p) && p.tries == 4);
+    float way = 0.0f;
+    for (size_t i = 1; i < p.wps.size(); ++i) way += distance(p.wps[i - 1].pos, p.wps[i].pos);
+    CHECK(way < 1.2f * distance(q.start, q.goal));  // 1.39 with the fourth try's own divisor
+}
+
 // The times of a path never go back, also when a ship reaches a slow circle at speed: one that need not slow down first
 // (no OverrideAcceleration), or one so near its goal that its speed is cut. The playback looks a time up by bisection.
 static void test_space_facing_times() {
@@ -4761,7 +4786,7 @@ static void test_real_data() {
     }
     const auto maps = fs->list("Data\\Art\\Maps\\*.ted");
     uint32_t land_maps = 0, space_maps = 0, land_units = 0, land_arrived = 0, off_ground = 0, stamped_total = 0, land_stopped = 0;
-    uint32_t space_units = 0, space_arrived = 0, space_hits = 0, space_obstacles = 0, plan_fail = 0, plan_invalid = 0, plans = 0;
+    uint32_t space_units = 0, space_arrived = 0, space_hits = 0, space_crossings = 0, space_obstacles = 0, plan_fail = 0, plan_invalid = 0, plans = 0;
     uint32_t group_units = 0, group_arrived = 0, space_fallbacks = 0;
     struct NotArrived {
         std::string map;
@@ -4965,7 +4990,7 @@ static void test_real_data() {
                 o.destination = g;
                 sys.move(o, r, 0);
             }
-            const auto solid = [&](V2 p) { return (occ.query_static(p, p, 0.0f) & (kSpaceStatic | kSpaceImpassableAsteroid)) != 0; };
+            const auto solid = [&](V2 p) { return occ.query_static(p, p, 0.0f) & (kSpaceStatic | kSpaceImpassableAsteroid); };
             SimRng tick_rng(2);
             std::vector<V2> start(ids.size());
             for (size_t i = 0; i < ids.size(); ++i) start[i] = sys.view(ids[i]).pos;
@@ -4976,8 +5001,8 @@ static void test_real_data() {
                     const UnitView v = sys.view(ids[i]);
                     any = any || v.has_goal;
                     // The ship's centre never enters a solid obstacle (unless it started inside one).
-                    if (solid(v.pos) && !solid(start[i])) {
-                        ++space_hits;
+                    if (const uint32_t bits = solid(v.pos); bits != 0 && !solid(start[i])) {
+                        ++(bits & kSpaceStatic ? space_hits : space_crossings);
                         if (std::getenv("MOVEMENT_DEBUG"))
                             std::printf("  %s ship %d frame %u at (%.0f,%.0f) %.0f from start, fallbacks %u, wps %zu\n", path.c_str(),
                                         ids[i], f, static_cast<double>(v.pos.x), static_cast<double>(v.pos.y),
@@ -4998,9 +5023,9 @@ static void test_real_data() {
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::printf("real maps: %u land maps (%u obstacle stamps), %u plans (%u failed, %u invalid), %u / %u units arrived, "
                 "group %u / %u, %u maps left passable ground; %u space maps (%u static obstacles), %u / %u ships arrived, "
-                "%u obstacle-centre frames, %u planner fallbacks; %.1f s\n",
+                "%u obstacle-centre frames, %u in impassable asteroids, %u planner fallbacks; %.1f s\n",
                 land_maps, stamped_total, plans, plan_fail, plan_invalid, land_arrived, land_units, group_arrived, group_units,
-                off_ground, space_maps, space_obstacles, space_arrived, space_units, space_hits, space_fallbacks, secs);
+                off_ground, space_maps, space_obstacles, space_arrived, space_units, space_hits, space_crossings, space_fallbacks, secs);
     CHECK(land_maps >= 40 && space_maps >= 20);
     CHECK(plan_fail == 0 && plan_invalid == 0 && off_ground == 0);
     // s78n t26.4 (MOVEMENT 5.4.7 item 3): a unit whose blocked step gets no TerrainCollision detour is stopped where it
@@ -5034,6 +5059,9 @@ static void test_real_data() {
         CHECK(not_arrived[2].map == "_LAND_PLANET_SALEUCAMI_INTIMIDATION.TED" && not_arrived[2].id == 17 && not_arrived[2].kind == "f");
     }
     CHECK(space_arrived == space_units && space_hits == 0);
+    // Exact, as measured (#2185): one ship on _SPACE_PLANET_VERGESSOASTEROIDS_01 stands enclosed by impassable asteroids. Its
+    // first four tries end without a way out; from the fifth on no asteroid is an obstacle (0x417520), and it cuts a corner.
+    CHECK(space_crossings == 23);
 }
 #endif
 
@@ -5427,6 +5455,7 @@ int main() {
     test_space_plan_budget();
     test_space_plan_queue();
     test_space_facing_times();
+    test_space_fourth_try();
     test_space_attack_arc();
     test_space_attack_retail();
     test_space_order_during_flight();
