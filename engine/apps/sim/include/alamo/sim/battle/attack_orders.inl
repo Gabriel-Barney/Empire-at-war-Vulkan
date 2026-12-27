@@ -103,7 +103,7 @@ private:
 public:  // #817 BattleAi host interface
     objects::ObjectId attack_lead(objects::ObjectId mover);
 private:
-    // A ship of a space attack and what it attacks: `tp` = what the arc lies around: the target, or a station's hard point.
+    // A ship of a space attack and what it attacks: `tp` = the target, or the hard point it goes for.
     struct SpaceAttacker {
         const Unit* u = nullptr;
         const Unit* t = nullptr;
