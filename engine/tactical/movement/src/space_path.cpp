@@ -877,7 +877,9 @@ TryParams next_try(const MovementConstants& k, const SpaceRequest& req, const Sp
     for (uint32_t i = 3; i <= t; ++i) {
         tp.rot_div += k.space_failure_rotation_increment;
         tp.step_scale += k.space_failure_forward_increment;
-        if (i >= 4) tp.heuristic_div *= k.current_path_cost_coefficient_space;
+        // Retail divides by it from try 4 on, but 0x59a900 reads it (0x14059a979) before it takes over the try's own value
+        // (0x14059aa13): every try searches with the divisor of the one before.
+        if (i >= 5) tp.heuristic_div *= k.current_path_cost_coefficient_space;
     }
     tp.budget = space_try_budget(k, chain);
     if (t >= 4) {

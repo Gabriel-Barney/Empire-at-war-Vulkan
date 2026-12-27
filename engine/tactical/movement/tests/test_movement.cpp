@@ -3522,6 +3522,31 @@ static void test_space_attack_retail() {
     for (size_t i = 0; i < fastest.size(); ++i) CHECK(std::fabs(fastest[i] - recorded[i].speed) < 0.01f);
 }
 
+// A long flight past a field with a pocket that opens toward the ship: three tries run out of nodes. The fourth is not greedy
+// yet (0x59a900 takes the divisor of the try before), so the way does not lead into the pocket and out again.
+static void test_space_fourth_try() {
+    SpaceOccupancy occ;
+    occ.set_box({-12000.0f, -12000.0f}, {22000.0f, 12000.0f});
+    ObjectId id = 100;
+    for (float y = -3500.0f; y <= 3500.0f; y += 400.0f) occ.add_static(++id, {8000.0f, y}, 300.0f);
+    for (const float x : {6000.0f, 6400.0f, 6800.0f, 7200.0f, 7600.0f})
+        for (const float y : {-3500.0f, 3500.0f}) occ.add_static(++id, {x, y}, 300.0f);
+    SpaceRequest q;
+    q.self = 1;
+    q.goal = {18000.0f, 0.0f};
+    q.speed = 5.4f;
+    q.turn_rate = 0.4f;
+    q.accel = q.decel = 0.1f;
+    q.radius = 86.0f;
+    q.layer = kLayerFrigate;
+    SpaceScratch sc;
+    SpacePath p;
+    CHECK(plan_space_path(occ, MovementConstants{}, q, sc, p) && p.tries == 4);
+    float way = 0.0f;
+    for (size_t i = 1; i < p.wps.size(); ++i) way += distance(p.wps[i - 1].pos, p.wps[i].pos);
+    CHECK(way < 1.2f * distance(q.start, q.goal));  // 1.39 with the fourth try's own divisor
+}
+
 // The times of a path never go back, also when a ship reaches a slow circle at speed: one that need not slow down first
 // (no OverrideAcceleration), or one so near its goal that its speed is cut. The playback looks a time up by bisection.
 static void test_space_facing_times() {
@@ -5411,6 +5436,7 @@ int main() {
     test_space_plan_budget();
     test_space_plan_queue();
     test_space_facing_times();
+    test_space_fourth_try();
     test_space_attack_arc();
     test_space_attack_retail();
     test_space_order_during_flight();
