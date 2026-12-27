@@ -165,14 +165,18 @@ void published_hud_hover() {
         published.objects.push_back(o);
         for (uint32_t i = 0; i < 2; ++i) published.hardpoints.push_back({.ship = id, .index = i});
     }
-    game::TacticalHudCopy copy;
-    const game::TacticalHudExtra extra;
-    CHECK(copy.capture(1, s.view, nullptr, s.v, s.units, &extra));
+    s.view.combat_tables.units.resize(1);
+    s.view.combat_tables.units[0].shield_points = 300.0f;
+    s.view.unit(20).combat = true;
+    s.view.unit(20).shield = 0.4f;
     game::TacticalHudState hud;
     hud.units.resize(2);
     hud.units[0].id = 10;
     hud.units[0].selected = true;
     hud.units[1].id = 20;
+    game::TacticalHudCopy copy;
+    const game::TacticalHudExtra extra;
+    CHECK(copy.capture(1, s.view, nullptr, s.v, hud.units, &extra));  // the owner does not know what the cursor is on
     const game::BattleObservers observers;
     game::TacticalHudReader reader;
     const auto drawn = [&](uint32_t hovered) {
@@ -182,7 +186,7 @@ void published_hud_hover() {
         return ui::filter_hardpoints(frame.hardpoints, hud.units);
     };
     const auto points = drawn(20);
-    CHECK(points.size() == 2 && points.front().parent == 20);
+    CHECK(points.size() == 2 && points.front().parent == 20 && hud.units[1].shield == 0.4f);
     CHECK(drawn(10).size() == 2);
     CHECK(drawn(0).empty());  // retail: a selected ship away from the cursor shows none
 }

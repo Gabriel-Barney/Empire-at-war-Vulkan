@@ -1348,10 +1348,6 @@ std::string BattleCatalog::info_path(uint32_t type, bool space, bool fallback) c
 }
 #endif
 
-const tactical::movement::AvoidModel* BattleCatalog::avoid_model(uint32_t type, bool space) const {
-    return shared_avoid_model(type, space).get();  // the cache keeps it
-}
-
 std::shared_ptr<const tactical::movement::AvoidModel> BattleCatalog::shared_avoid_model(uint32_t type, bool space) const {
 #ifdef ALAMO_SIM_HAVE_ASSETS
     if (!files_ || type >= types_->size()) return nullptr;
