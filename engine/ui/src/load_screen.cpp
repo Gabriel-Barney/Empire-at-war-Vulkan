@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/ui/gui_screens.hpp"
 
 namespace alamo::ui {
 
@@ -27,7 +28,15 @@ bool is_load_screen_dialog(std::string_view dialog) {
     return false;
 }
 
-bool mission_load_screen(bool story_map, bool from_save, std::string_view map) { return story_map || (from_save && !map.empty()); }
+bool mission_load_screen(bool story_map, bool linked, bool from_save, std::string_view map) {
+    return (story_map || linked || from_save) && !map.empty();
+}
+
+std::string mission_text_id(std::string_view prefix, std::string_view map) {
+    map.remove_prefix(map.find_last_of("/\\") + 1);  // npos + 1 = 0
+    if (ascii_iends_with(map, ".ted")) map.remove_suffix(4);
+    return std::string(prefix) + ascii_upper(map);
+}
 
 LoadScreenKind battle_load_screen(bool mission, bool skirmish, bool space) {
     if (mission) return space ? LoadScreenKind::SpaceMission : LoadScreenKind::LandMission;
@@ -38,6 +47,10 @@ LoadScreenKind battle_load_screen(bool mission, bool skirmish, bool space) {
 namespace {
 int32_t pct(float f) { return static_cast<int32_t>(std::lround(std::clamp(f, 0.0f, 1.0f) * 100.0f)); }
 }  // namespace
+
+std::string load_screen_weather_icon(std::string_view icon) {
+    return icon.find("i_pa") == std::string_view::npos ? std::string(icon) : planet_info_weather_icon(icon);
+}
 
 bool LoadScreen::open(GuiManager& gui, LoadScreenKind kind, const LoadScreenInfo& info) {
     close();
@@ -97,6 +110,10 @@ void LoadScreen::fill(GuiDialog& dlg) {
     gui.set_paragraphs(*d, "IDC_LIST_TACTICAL", info.tactical, Rgba8{50, 200, 255, 255}, kPlanetListWidth);  // as IDD_PLANET_INFO
     gui.set_paragraphs(*d, "IDC_LIST_ADVANTAGE", info.advantages, kSkinColor, kPlanetListWidth);
     gui.set_paragraphs(*d, "IDC_LIST_REFERENCE", info.history, kSkinColor, kPlanetListWidth);
+    constexpr Rgba8 kWhite{255, 255, 255, 255};  // 0x8f6c0 [H]: colour table row 1 for both
+    d->set_text("IDC_MISSION_STATIC", info.mission_title);
+    if (GuiControl* c = d->get("IDC_MISSION_STATIC")) c->tint = kWhite, c->tint_text = true;
+    gui.set_paragraphs(*d, "IDC_MISSION_LIST", info.mission_brief, kWhite);
     }
     d->set_value("IDC_PROGRESS_SOLO", 0);
     d->show("IDC_PROGRESS_SOLO", true);

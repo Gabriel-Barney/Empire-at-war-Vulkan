@@ -326,6 +326,15 @@ void test_list_box_long_row() {
     CHECK(b.x1 <= lr.max.x && b.x0 >= lr.min.x);
     for (const HudQuad& q : text) CHECK(std::fabs((q.max.x - q.min.x) - glyph_w) < 0.01f);
     CHECK(l->items[0] == long_row);
+    // #2188: a wrapped row is never cut, wherever the list's edge falls inside a glyph.
+    std::u32string words;
+    for (int k = 0; k < 40; ++k) words += U"A ";
+    for (float scale = 0.8f; scale < 1.0f; scale += 0.01f) {
+        l->scale.x = scale;
+        l->items = {words};
+        CHECK(f.gui.wrap_list_items(*d, "IDC_PLAYER_LIST") && l->items.size() > 1);
+        CHECK(list_quads(f.draw(), HudList::Text).size() == 40);
+    }
 }
 
 void test_combo_field_text() {

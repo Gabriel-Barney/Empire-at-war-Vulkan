@@ -889,8 +889,8 @@ private:
     };
     BattlePlace battle_place(PlanetIndex planet) const;
     void planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const;
-    // `mission` (a story-linked LINK_TACTICAL battle) opens IDD_LAND / SPACE_MISSION_LOAD_DIALOG (legacy docs/re/UI.md §5.1).
-    bool open_battle_load(PlanetIndex planet, bool space, bool mission = false) override;
+    // `mission_map` (a story battle's own map) opens IDD_LAND / SPACE_MISSION_LOAD_DIALOG (legacy docs/re/UI.md §5.1).
+    bool open_battle_load(PlanetIndex planet, bool space, std::string_view mission_map = {}) override;
     void end_load_intro_frame();
     bool start_battle_dolly(PlanetIndex planet) override;  // #1250: false = no planet to dolly to (the load screen opens)
     bool dolly_done() override;                                 // #1250: the dolly ended -> the load screen

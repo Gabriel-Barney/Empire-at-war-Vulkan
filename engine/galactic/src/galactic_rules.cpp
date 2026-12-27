@@ -339,6 +339,7 @@ std::vector<FactionRules> load_factions(const FileProvider& provider, std::vecto
             r.debug_switchable = xv::bool_or(n, "Is_Debug_Switchable_To", false);  // mcx6 SWITCH_SIDES
             r.basic_ai = std::string(text("Basic_AI"));
             r.text_id = std::string(text("Text_ID"));
+            r.map_preview_icon = std::string(text("Multiplayer_Map_Preview_Icon"));
             r.tech_tree_dialog = std::string(text("Tech_Tree_Dialog_Name"));
             r.tech_level_icon = std::string(text("Tech_Level_Icon_Name"));
             r.icon = std::string(text("Icon_Name"));

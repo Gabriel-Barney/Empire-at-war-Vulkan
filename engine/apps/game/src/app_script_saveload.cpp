@@ -420,6 +420,7 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     // ALAMO_SMOKE_CAMPAIGN_SET=<campaign> (one campaign of any custom, New Campaign or tutorial set, e.g. Thrawn's
     // Revenge's KnownLarge_Era_1_Empire): the staging dialog's StartCampaign action for that campaign in place of the
     // Play button (a mod's story campaign saved and loaded with its Lua plots). Unset or no such campaign: Play.
+    s.push_back(step_staging_faction());
     {
         ScriptStep play = step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON");
         auto chosen = std::make_shared<int>(-1);  // -1 not decided, 0 Play, 1 the chosen campaign started

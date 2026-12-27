@@ -139,8 +139,34 @@ void FrontEnd::Skirmish::fill_skirmish_preview(FrontEnd& host, GuiDialog& d) {
         for (size_t i = 0; i < pv.starts.size(); ++i)  // start i shows the number i + 1, opaque white
             c->markers.push_back({pv.starts[i], ascii32(std::to_string(i + 1)), Rgba8{255, 255, 255, 255}});
     }
+    mark_skirmish_starts(host, d);
     d.set_text("IDC_SCENARIO_DESCRIPTION_TEXT_BOX", std::u32string());
     d.show("IDC_SCENARIO_DESCRIPTION_TEXT_BOX", false);
+}
+
+// #2176 (0x103a40, 0x102320 [H]): under the number of start i stands the preview icon of team i's faction; a team without
+// players, or whose players have different factions, shows none.
+void FrontEnd::Skirmish::mark_skirmish_starts(const FrontEnd& host, GuiDialog& d) const {
+    GuiControl* image = d.get("IDC_IMAGE");
+    if (!image) return;
+    const auto selected = [&](const char* row, int32_t slot) {
+        char id[32];
+        std::snprintf(id, sizeof id, row, slot);
+        const GuiControl* c = d.get(id);
+        return c ? c->selected : -1;
+    };
+    for (size_t i = 0; i < image->markers.size(); ++i) {
+        int32_t faction = -1;
+        bool mixed = false;
+        for (int32_t p = 0; p < skirmish_slots_; ++p) {
+            if (skirmish_slot_open(d, p) || selected("IDC_PLAYER_TEAM_%d", p) != static_cast<int32_t>(i)) continue;
+            const int32_t f = selected("IDC_PLAYER_FACTION_%d", p);
+            mixed = mixed || (faction != -1 && f != faction);
+            faction = f;
+        }
+        const bool known = !mixed && faction >= 0 && static_cast<size_t>(faction) < host.p_.skirmish_factions.size();
+        image->markers[i].icon = known ? host.p_.skirmish_factions[static_cast<size_t>(faction)].map_preview_icon : std::string();
+    }
 }
 
 // legacy docs/re/UI.md 9.7: the picks are stored as they are, then in slot order slot 0 keeps its colour and each later slot whose colour
@@ -301,6 +327,7 @@ void FrontEnd::Skirmish::fill_skirmish_slots(FrontEnd& host, GuiDialog& d) {
         }
     }
     fill_skirmish_colours(d);
+    mark_skirmish_starts(host, d);
 }
 
 // Slots 2.. on their first row (TEXT_OPEN_PLAYER): no player.
@@ -431,6 +458,8 @@ void FrontEnd::Skirmish::event(FrontEnd& host, const GuiEvent& e, std::vector<Me
         } else if (ascii_istarts_with(e.control, "IDC_PLAYER_NAME_")) {
             fill_skirmish_slots(host, *d);  // an Open slot clears its row, an opened one fills it (0xfe7c0 [H])
             resolve_skirmish_colours(*d);
+        } else if (ascii_istarts_with(e.control, "IDC_PLAYER_FACTION_") || ascii_istarts_with(e.control, "IDC_PLAYER_TEAM_")) {
+            mark_skirmish_starts(host, *d);
         } else if (ascii_istarts_with(e.control, "IDC_PLAYER_COLOR_") && e.control.size() == 18 && e.value >= 0 &&
                    static_cast<size_t>(e.value) < colour_palette_.size()) {
             // legacy docs/re/UI.md 9.7: the pick is stored as it is, then the clash rule runs in slot order.

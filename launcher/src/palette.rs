@@ -269,7 +269,7 @@ fn collect(app: &App) -> Vec<Entry> {
 
     // ---- commands, the most useful first (this is the order an empty search shows)
     if app.runner.is_running() {
-        out.push(command(icon::STOP, "Stop game", "End the running game now", Action::Stop).keywords("quit kill exit close"));
+        out.push(command(icon::STOP, "Stop game", "Ask to end the game without saving", Action::Stop).keywords("quit kill exit close"));
     } else {
         let detail = format!("Start Empire at War with \"{}\"", profile.name);
         out.push(command(icon::PLAY, "Launch game", &detail, Action::Launch).keywords("play start run").shortcut("Ctrl+Enter"));
@@ -376,7 +376,7 @@ fn collect(app: &App) -> Vec<Entry> {
 fn run(app: &mut App, ctx: &egui::Context, action: Action) {
     match action {
         Action::Launch => app.launch_or_explain(ctx),
-        Action::Stop => app.runner.stop(),
+        Action::Stop => app.request_stop(ctx),
         Action::Go(page) => app.navigate(page),
         Action::ToggleSplit => app.toggle_split(),
         Action::OwnWindow => app.open_in_window(app.layout.focused_page()),
