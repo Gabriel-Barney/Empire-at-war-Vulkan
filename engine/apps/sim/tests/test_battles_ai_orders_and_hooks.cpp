@@ -74,6 +74,19 @@ CrcLog run_campaign_defender(const Data& d, int32_t workers, bool lane) {
     CHECK(battles.tactical_ai());
     CHECK(ordered);
     CHECK(moved);
+    // #1841: a script's Make_Ally / Make_Enemy during the battle reaches the AI's perception and its scripts' world.
+    BattleAi* ai = battles.tactical_ai();
+    if (!ai) return {};
+    for (const bool ally : {true, false}) {
+        gs->set_relation(0, 1, ally ? galactic::Relation::Ally : galactic::Relation::Enemy);
+        for (int i = 0; i < 3; ++i) host.tick_once();
+        CHECK(battles.tactical_ai() == ai);
+        if (battles.tactical_ai() != ai) return {};
+        ai->lane_sync();
+        CHECK(ai->world().world().rel(0, 1) == (ally ? 0 : 1));
+        CHECK(ai->world().player_world().relation(0, 1) == (ally ? lua::PlayerRelation::Ally : lua::PlayerRelation::Enemy));
+        CHECK(ai->world().world().rel(1, 0) == 1);  // the other direction is the other player's
+    }
     return host.crc_log();
 }
 }  // namespace
