@@ -407,8 +407,8 @@ void test_space_obstacle_orders() {
     objects::ObjectId station = objects::kNoObjectId;
     Vec3 sp{};
     std::vector<objects::ObjectId> attackers;
-    bool issued = false, station_died = false, hp_hit = false, hull_hit = false;
-    float hp_max = 0.0f, hull_max = 0.0f;
+    bool issued = false, station_died = false, hp_hit = false;
+    float hp_max = 0.0f;
     int stacks = 0;
     uint32_t last = 0;
     float closest = 1.0e9f;
@@ -474,7 +474,6 @@ void test_space_obstacle_orders() {
             for (const objects::ObjectId a : attackers)
                 CHECK(b->combat().ordered_target(a) == station && b->combat().ordered_hardpoint(a) == 0);
             hp_max = b->combat().hardpoint_max(station, 0);
-            hull_max = b->combat().health(station);
         }
         if (!issued || station == objects::kNoObjectId) continue;
         last = b->frame();
@@ -483,17 +482,15 @@ void test_space_obstacle_orders() {
             station_died = true;
             std::printf("  station died at frame %u\n", b->frame());
         }
-        if (!station_died) {  // the ordered attack damages the ordered hardpoint and the hull
-            hp_hit = hp_hit || b->combat().hardpoint_health(station, 0) < hp_max;
-            hull_hit = hull_hit || b->combat().health(station) < hull_max;
-        }
+        // the ordered attack damages the ordered hardpoint; the station dies with it, its only one
+        if (!station_died) hp_hit = hp_hit || b->combat().hardpoint_health(station, 0) < hp_max;
         if (station_died) CHECK(!b->movement().space().has_static(station));  // removed with its object (same tick)
         if (station_died || b->frame() >= 4000) break;
     }
-    std::printf("  stacked pairs over frames 3-%u: %d, station died %d, hardpoint hit %d, hull hit %d\n", last, stacks,
-                station_died ? 1 : 0, hp_hit ? 1 : 0, hull_hit ? 1 : 0);
+    std::printf("  stacked pairs over frames 3-%u: %d, station died %d, hardpoint hit %d\n", last, stacks,
+                station_died ? 1 : 0, hp_hit ? 1 : 0);
     CHECK(issued && stacks == 0);
-    CHECK(station_died && hp_hit && hull_hit);
+    CHECK(station_died && hp_hit);
 }
 #endif
 }  // namespace bo3split

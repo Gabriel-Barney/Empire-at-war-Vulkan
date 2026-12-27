@@ -311,17 +311,22 @@ uint32_t TacticalBattle::exec_attack(TacticalMode& mode, std::span<const objects
         if (!movement_locked(u->id))  // an object block (flags 0); a locked unit keeps its formation (as Move_To)
             fighter_order(std::span<const objects::ObjectId>(&u->id, 1), 0, tp, block);
         ++n;
-        if (space_) {
+        if (space_ && movement_->has_unit(u->id) && movement_->locomotor_of(u->id) == mv::LocomotorKind::Fighter) {
             attack_approach(mode, *u, tp, rng, block, tu->id);
             continue;
         }
         auto g = std::find_if(groups.begin(), groups.end(), [&](const auto& x) { return x.first == tu->id; });
         if (g == groups.end()) g = groups.insert(groups.end(), {tu->id, {}});
         g->second.push_back(u->id);
-        attack_block_set(u->id, ct ? ct->id : tu->id, 0, tp);  // s78n t20 stage A
+        if (!space_) attack_block_set(u->id, ct ? ct->id : tu->id, 0, tp);  // s78n t20 stage A
     }
-    for (const auto& [tid, us] : groups)
+    for (const auto& [tid, us] : groups) {
+        if (space_) {
+            plan_space_attack(mode, us, tid, rng, SpaceAttackPlan::Order);  // #2217: they share the arc around the target
+            continue;
+        }
         (void)land_attack_order(mode, us, tid, st.position(unit_by_id(tid)->h), 0, false, rng);
+    }
     return n;
 }
 
@@ -405,31 +410,28 @@ void TacticalBattle::plan_space_attack(TacticalMode& mode, std::span<const objec
             covered = planned == tc::CanHit::Yes || planned == tc::CanHit::LineBlocked;
         }
         if (covered) {
-            if (moving && ships.size() > 1) order.retained_goals.push_back(id);
+            order.holding.push_back(id);
             if (!follow && view.has_goal) movement_->stop(std::span{&id, 1});
             continue;
         }
         if (follow && hit != tc::CanHit::OutOfMaxRange && hit != tc::CanHit::InsideMinRange) continue;
-        const auto point = space_attack_point(mode, *u, target, tp, reach, hardpoint);
+        const float stand_off = reach > 0.0f ? combat_->space_attack_offset(id, target, reach, hardpoint) : 0.0f;
+        const auto point = space_attack_point(mode, *u, tp, stand_off);
         if (!attack_move && order.units.empty()) order.destination = point;
         order.units.push_back(id);
-        if (attack_move || ships.size() > 1) order.attack_points.emplace(id, point);
+        if (order.attackers.empty()) order.attack_target = {tp.x, tp.y};
+        order.attackers.emplace(id, mv::MoveOrder::SpaceAttacker{point, stand_off, combat_->min_attack_distance(id)});
     }
     if (!order.units.empty()) movement_->move(order, rng, frame_);
 }
 
-mv::V2 TacticalBattle::space_attack_point(TacticalMode& mode, const Unit& u, objects::ObjectId target, Vec3 tp, float reach,
-                                          int32_t hardpoint) {
+mv::V2 TacticalBattle::space_attack_point(TacticalMode& mode, const Unit& u, Vec3 tp, float stand_off) {
     const auto& bb = mode.bounds();
     const Vec3 up = mode.primary().position(u.h);
     const float dx = tp.x - up.x, dy = tp.y - up.y, d = dmath::sqrt(dx * dx + dy * dy);
-    // #1776: 0x5d31e0 offsets the attack point before the zero-radius free-spot
-    // search (0x59caa0). Approximate the predicted target with its current position.
-    if (reach > 0.0f) {
-        const float offset = combat_->space_attack_offset(u.id, target, reach, hardpoint);
-        tp.x -= d > 0.0f ? dx * (offset / d) : offset;
-        if (d > 0.0f) tp.y -= dy * (offset / d);
-    }
+    // [port] Retail aims at where the target will be (0x5835c0); here it is where it is now.
+    tp.x -= d > 0.0f ? dx * (stand_off / d) : stand_off;
+    if (d > 0.0f) tp.y -= dy * (stand_off / d);
     return {std::clamp(tp.x, bb.min.x, bb.max.x), std::clamp(tp.y, bb.min.y, bb.max.y)};
 }
 
