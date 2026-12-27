@@ -1385,7 +1385,9 @@ Revenge fleet battle and two land battles (Ryzen 7 7800X3D, RX 9070 XT). The tab
   130 were longer than 33.3 ms, the worst 68 ms; now 4 to 6 are, the worst 37 to 40 ms. In the package configuration it is
   none to two, the worst 33.3 to 34.3 ms, so the target of none is reached only on some runs.
 - **The live game keeps no audio event log** unless `ALAMO_AUDIO_LOG` names a file. Nothing else read it, and it cost
-  1.2 ms of a 4.9 ms audio update in that battle.
+  1.2 ms of a 4.9 ms audio update in that battle. With the file, it keeps the newest 1,048,576 entries. A sound that waits
+  for a free voice asks once per update and is logged once: it asked about ten times and logged each, which filled 30 GB
+  in half an hour of play (#2260).
 - **No change to land movement.** With 1,080 units its tick is 1.6 ms at the median and 10.2 ms at worst; all of movement
   takes 0.1 ms, 1.0 ms at worst. Its path scratch, collision contacts and containers have nothing left to give.
 - **No other allocator.** Every heap call on the simulation thread together takes at most 1.2 ms of a 22 ms tick, and a
