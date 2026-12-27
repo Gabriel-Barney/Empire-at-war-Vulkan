@@ -762,7 +762,6 @@ void playback_test() {
     const auto back = p.mode(Screen::Galactic, 1, &session);
     CHECK(back.clear_text && back.unlock);
     CHECK(p.next_event(3) && !p.next_event(3) && p.next_effect(3));
-    CHECK(p.first_gui_call(3) == 0 && p.first_gui_call(4) == 3 && p.first_gui_call(1) == 0);
     p.reset_session();
     CHECK(!p.mode(Screen::Battle, 1, &session).clear_text);  // restored text survives address reuse
     CHECK(p.next_event(0) && p.next_effect(0));

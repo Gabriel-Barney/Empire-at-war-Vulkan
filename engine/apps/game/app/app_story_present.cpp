@@ -38,8 +38,6 @@ void App::story_present_setup() {
     session_ui_.presenter.set_hooks(std::move(h));
 }
 
-// the presenter the loaded save carried (GameSession "game" chunk v2), read at this frame's clock. False (presenter
-// reset) when the save has none (v1) or it does not read.
 void App::sync_live_story_scripts() {
 #ifdef ALAMO_SIM_HAVE_STORY
     auto& loads = session_ui_.live_story.batch.dialog_loads;
@@ -66,6 +64,7 @@ std::vector<ui::StoryDialogInfo> App::take_live_story_dialogs(std::vector<StoryM
 #endif
 }
 
+// Read the v2 presenter at this frame's clock. A v1 save has none.
 bool App::story_present_restore() {
     std::optional<std::vector<uint8_t>> saved;
     if (session_) saved = session_->take_loaded_presentation();
@@ -82,14 +81,6 @@ bool App::story_present_restore() {
     std::printf("saves: the story presentation state did not read; the lasting rewards are fed again\n");
     session_ui_.presenter.reset();
     return false;
-}
-
-// Feed one reward and the clocks; called by story_reward_step for every reward of a local plot set.
-void App::story_present_reward(const lua::StoryFired& f, uint8_t mode) {
-    std::vector<std::string> params;
-    params.reserve(f.reward_params.size());
-    for (const lua::StoryParam& p : f.reward_params) params.push_back(p.text);
-    session_ui_.presenter.on_reward(f.reward_type, params, now_s_, mode);
 }
 
 // Lua calls that reach the presenter (lua_presentation).
@@ -584,9 +575,7 @@ void App::build_win_banner(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
 // build with Build_Countdown_Timer (no owner filter), ground queue first, Spacing apart.
 void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     if (!ui_.fonts || (screen() != Screen::Battle && screen() != Screen::Galactic)) return;
-    const galactic::GalacticSim* g = galaxy();
-    const game::LiveStoryState* live = dedicated_live() ? &session_ui_.live_story.state : nullptr;  // #2068 the owner's
-    if (!g && !live) return;
+    const auto& sample = session_ui_.live_story.state;
     const std::string_view fname = hud_consts_.countdown_font.empty() ? std::string_view("Arial") : std::string_view(hud_consts_.countdown_font);
     int32_t font = ui_.fonts->font(fname, hud_consts_.countdown_font_size, canvas.font_height());
     if (font < 0) font = ui_.fonts->font("Arial", hud_consts_.countdown_font_size, canvas.font_height());
@@ -600,33 +589,12 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
                            canvas.width, st);
     };
     const auto ascii32 = [](const std::string& s) { return std::u32string(s.begin(), s.end()); };
-    if (screen() == Screen::Battle && live) {
-        if (cine().shot.active() || live->retreat_player < 0) return;
-        ui::Rgba8 col{255, 255, 255, 255};
-        ui::parse_rgba8(live->retreat_faction_rgba, col);
-        line(txt(ascii_trim(live->retreat_faction_label), U"") + ascii32(game::retreat_countdown_number(live->retreat_seconds)), col,
-             hud_consts_.tactical_countdown_x, hud_consts_.tactical_countdown_y);
-        return;
-    }
     if (screen() == Screen::Battle) {
-        const auto b = sim::live_battle_view(battle());
-        if (!b || cine().shot.active()) return;
-        const int32_t rp = b->retreating_player();
-        const float left = b->retreat_seconds_left();
-        if (rp < 0 || left < 0.0f || static_cast<size_t>(rp) >= g->players().size()) return;
-        const uint32_t fi = g->players()[static_cast<size_t>(rp)].faction;
-        if (fi >= g->rules().factions.size()) return;
-        const galactic::FactionRules& fr = g->rules().factions[fi];
-        const bool land = !b->is_space();
-        // ledger: consumes Faction.Land_Retreat_Countdown_Text_ID
-        // ledger: consumes Faction.Space_Retreat_Countdown_Text_ID
-        const std::string_view label = ascii_trim(fr.xml_text(land ? "Land_Retreat_Countdown_Text_ID" : "Space_Retreat_Countdown_Text_ID"));
+        if (cine().shot.active() || sample.retreat_player < 0) return;
         ui::Rgba8 col{255, 255, 255, 255};
-        // ledger: consumes Faction.Land_Retreat_Countdown_Color_RGBA
-        // ledger: consumes Faction.Space_Retreat_Countdown_Color_RGBA
-        ui::parse_rgba8(fr.xml_text(land ? "Land_Retreat_Countdown_Color_RGBA" : "Space_Retreat_Countdown_Color_RGBA"), col);
-        line(txt(label, U"") + ascii32(game::retreat_countdown_number(left)), col, hud_consts_.tactical_countdown_x,
-             hud_consts_.tactical_countdown_y);
+        ui::parse_rgba8(sample.retreat_faction_rgba, col);
+        line(txt(ascii_trim(sample.retreat_faction_label), U"") + ascii32(game::retreat_countdown_number(sample.retreat_seconds)), col,
+             hud_consts_.tactical_countdown_x, hud_consts_.tactical_countdown_y);
         return;
     }
     float y = hud_consts_.strategic_countdown_y;
@@ -638,20 +606,8 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
         line(txt(label, U"") + ascii32(game::build_countdown_clock(rem)), col, hud_consts_.strategic_countdown_x, y);
         y += hud_consts_.strategic_countdown_spacing;
     };
-    if (live) {
-        for (const game::LiveStoryState::BuildTimer& bt : live->build_timers)
-            if (bt.type >= 0 && static_cast<size_t>(bt.type) < data_.types.size()) timer(static_cast<objects::TypeIndex>(bt.type), bt.remaining);
-        return;
-    }
-    for (const galactic::PlanetState& p : g->planets())
-        for (const auto& q : p.queue) {
-            if (q.empty()) continue;
-            const galactic::BuildEntry& e = q.front();
-            if (e.type >= data_.types.size()) continue;
-            const auto t = static_cast<objects::TypeIndex>(e.type);
-            if (!data_.types.get_bool(t, "Build_Countdown_Timer")) continue;  // ledger: consumes GameObjectType.Build_Countdown_Timer
-            timer(t, galactic::econ::timer_remaining_seconds(e.start, e.duration, g->frame()));
-        }
+    for (const auto& bt : sample.build_timers)
+        if (bt.type >= 0 && static_cast<size_t>(bt.type) < data_.types.size()) timer(static_cast<objects::TypeIndex>(bt.type), bt.remaining);
 }
 
 void App::build_story_overlay(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {

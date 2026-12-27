@@ -60,6 +60,8 @@
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/galactic_feedback.hpp"
 #include "alamo/game/game_session.hpp"
+#include "alamo/game/story_capture.hpp"
+#include "alamo/game/story_present.hpp"
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/game/save_export.hpp"
@@ -411,6 +413,36 @@ void presentation_merge_test(const game::GameData& data, const game::SessionSpec
 }
 
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+void test_battle_view_lifetime() {
+    using Battle = game::BattlePresentation;
+    for (const auto kind : {Battle::Start::Inline, Battle::Start::Dedicated, Battle::Start::Benchmark}) {
+        std::vector<std::string> steps;
+        Battle::View view{
+            .open = [&] { steps.emplace_back("open"); return true; },
+            .reset_history = [&] { steps.emplace_back("history"); },
+            .camera = [&] { steps.emplace_back("camera"); },
+            .colors = [&] { steps.emplace_back("colors"); },
+            .preload = [&] { steps.emplace_back("preload"); },
+            .radar = [&] { steps.emplace_back("radar"); },
+            .audio = [&] { steps.emplace_back("audio"); },
+            .capture = [&] { steps.emplace_back("capture"); return true; },
+            .stop = [&] { steps.emplace_back("stop"); },
+        };
+        const std::vector<std::string> expected{"open", "history", "camera", "colors", "preload", "radar", "audio", "capture", "stop"};
+        Battle battle;
+        for (int entry = 0; entry < 2; ++entry) {
+            steps.clear();
+            CHECK(battle.enter_view(kind, view));
+            battle.leave_view(view.stop);
+            CHECK(steps == expected);
+        }
+        steps.clear();
+        view.capture = [&] { steps.emplace_back("capture"); return false; };
+        CHECK(!battle.enter_view(kind, view));
+        CHECK(steps == expected);
+    }
+}
+
 void test_presentation_lifetime() {
     game::SessionPresentation campaign;
     auto& battle = campaign.battle;
@@ -4167,8 +4199,10 @@ static void story_text_immutable_test(const std::string& base_dir) {
     write_file(work / "Data/XML/Story_09e.xml",
                "<Story>\n"
                " <Event Name=\"Boot\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1>"
+               "<Reward_Type>SCREEN_TEXT</Reward_Type><Reward_Param1>TEXT_1</Reward_Param1><Reward_Param2>10</Reward_Param2>"
                "<Story_Chapter>1</Story_Chapter><Story_Dialog_Popup>False</Story_Dialog_Popup><Story_Tag>Boot_09e</Story_Tag></Event>\n"
                " <Event Name=\"Later\"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>LATER_09E</Event_Param2>"
+               "<Reward_Type>SCREEN_TEXT</Reward_Type><Reward_Param1>TEXT_2</Reward_Param1>"
                "<Story_Chapter>2</Story_Chapter><Story_Dialog_Popup>False</Story_Dialog_Popup><Story_Tag>Later_09e</Story_Tag></Event>\n"
                "</Story>\n");
     write_file(work / "Data/Scripts/Story/Story_09e.lua",
@@ -4304,8 +4338,21 @@ static void story_text_immutable_test(const std::string& base_dir) {
         CHECK(fresh.start(&diag, nullptr, nullptr));
         CHECK(fresh.host().story() != nullptr);
         // Prereq-less STORY_ELAPSED(0) fires on its second T9 (tick 2), committing Boot_09e's Base_Definitions dialog.
-        fresh.tick();
-        fresh.tick();
+        game::StoryCapture capture;
+        game::LiveStoryState state;
+        auto batch = capture.capture(fresh, pinned, state);
+        for (int i = 0; i < 2; ++i) {
+            fresh.tick();
+            batch.append(capture.capture(fresh, pinned, state));
+        }
+        CHECK(state.story_running && state.host_frame == fresh.host().frame());
+        CHECK(batch.dialog_entries.size() == 1 && batch.dialog_entries.front().tag == "Boot_09e");
+        CHECK(batch.rewards.size() == 1 && batch.rewards.front().event_name == "Boot");
+        CHECK(capture.capture(fresh, pinned, state).empty());
+        // Save three seconds into the ten-second Boot cue. A restore must not restart its timer.
+        game::StoryPresenter presenter;
+        for (const auto& r : batch.rewards) CHECK(presenter.on_reward(r.reward_type, r.params, 1.0, r.mode));
+        fresh.set_presentation_writer([&](ByteWriter& w) { presenter.write(w, 4.0); });
         new_game_boot = holocron_lines(fresh, "Boot_09e");
         CHECK(new_game_boot == want_boot);
         CHECK(game::save_game(fresh, path_to_utf8(saves), "text09e", "text09e", 1, &saved_path, &err));
@@ -4321,7 +4368,25 @@ static void story_text_immutable_test(const std::string& base_dir) {
         CHECK(restored != nullptr);
         if (restored) {
             CHECK(holocron_lines(*restored, "Boot_09e") == new_game_boot);
-            for (int t = 0; t < 20; ++t) restored->tick();
+            game::StoryCapture capture;
+            game::LiveStoryState state;
+            const auto saved = restored->take_loaded_presentation();
+            CHECK(saved.has_value());
+            if (!saved) return;
+            game::StoryPresenter presenter;
+            ByteReader reader(*saved);
+            const bool loaded = presenter.read(reader, 50.0);
+            CHECK(loaded);
+            auto batch = capture.capture(*restored, pinned, state, loaded);
+            CHECK(presenter.lines(56.9).size() == 1 && presenter.lines(57.0).empty());
+            CHECK(batch.dialog_entries.empty() && batch.rewards.empty());
+            for (int t = 0; t < 20; ++t) {
+                restored->tick();
+                batch.append(capture.capture(*restored, pinned, state));
+            }
+            CHECK(batch.dialog_entries.size() == 1 && batch.dialog_entries.front().tag == "Later_09e");
+            CHECK(batch.rewards.size() == 1 && batch.rewards.front().event_name == "Later");
+            CHECK(capture.capture(*restored, pinned, state).empty());
             CHECK(holocron_lines(*restored, "Later_09e") == want_later);
 
             // Tactical story setup (load_tactical via begin_battle) must also bind the pinned immutable text lookup
@@ -5507,6 +5572,7 @@ static void galactic_feedback_batch_append_test() {
 static void presentation_tests() {
     galactic_feedback_batch_append_test();  // #2041
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+    test_battle_view_lifetime();
     test_presentation_lifetime();
     test_presentation_lifetime_live_sim();  // #2042
 #endif

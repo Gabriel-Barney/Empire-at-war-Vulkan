@@ -589,33 +589,6 @@ void sync_story_script_names(std::span<const std::string> names, const GameData&
     for (const std::string& name : names) cache.load(*d.files, name);
 }
 
-void sync_story_scripts(const GameSession& s, const GameData& d, StoryDialogCache& cache, StoryScriptLoads& loads) {
-#ifdef ALAMO_SIM_HAVE_STORY
-    const sim::StorySession* story = s.host().story();
-    if (!story || !d.files) return;
-    auto drain = [&](const lua::StoryModel& m, size_t& cursor) {
-        const std::vector<std::string>& names = m.dialog_loads();
-        if (cursor < names.size()) {
-            sync_story_script_names(std::span<const std::string>(names).subspan(cursor), d, cache);
-            cursor = names.size();
-        }
-    };
-    loads.cursor.resize(story->plot_set_count(), 0);
-    for (size_t set = 0; set < story->plot_set_count(); ++set) drain(story->model(set), loads.cursor[set]);
-    const lua::StoryModel* tac = story->tactical_model();
-    if (tac != loads.tactical) {
-        loads.tactical = tac;
-        loads.tactical_cursor = 0;
-    }
-    if (tac) drain(*tac, loads.tactical_cursor);
-#else
-    (void)s;
-    (void)d;
-    (void)cache;
-    (void)loads;
-#endif
-}
-
 std::vector<ui::StoryDialogInfo> build_story_dialogs(std::span<const CopiedStoryDialogEntry> entries, const StoryDialogCache& cache,
                                                      const ui::TextDatabase& text, std::vector<StoryMovie>* movies,
                                                      std::vector<StoryDialogMeta>* meta) {
@@ -685,29 +658,6 @@ std::vector<HolocronRecord> copy_holocron_records(const lua::StoryHolocron& holo
     return records;
 }
 #endif
-
-std::vector<ui::StoryDialogInfo> new_story_dialogs(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, size_t& cursor,
-                                                   std::vector<StoryMovie>* movies, std::vector<StoryDialogMeta>* meta) {
-#ifdef ALAMO_SIM_HAVE_STORY
-    const sim::StorySession* story = s.host().story();
-    const lua::StoryHolocron* holo = story ? story->holocron() : nullptr;
-    if (!holo) return {};
-    // Fire step 6 records of EVERY plot set in firing order (the holocron list is global, GALACTIC_DIALOGS §2.8).
-    const std::vector<lua::StoryDialogEntry>& log = holo->log();
-    std::vector<CopiedStoryDialogEntry> entries;
-    if (cursor < log.size()) entries.reserve(log.size() - cursor);
-    for (; cursor < log.size(); ++cursor) entries.push_back(copy_story_dialog_entry(*holo, log[cursor]));
-    return build_story_dialogs(entries, cache, text, movies, meta);
-#else
-    (void)s;
-    (void)cache;
-    (void)text;
-    (void)cursor;
-    (void)movies;
-    (void)meta;
-    return {};
-#endif
-}
 
 HolocronSummaryView holocron_summary_from_records(const std::vector<HolocronRecord>& records, const StoryDialogCache& cache,
                                                   const ui::TextDatabase& text, bool completed, uint64_t selected_id) {

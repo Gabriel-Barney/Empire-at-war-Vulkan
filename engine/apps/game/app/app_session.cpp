@@ -81,20 +81,9 @@ void App::audio_flags() {
 
 void App::story_lua_log() {
 #ifdef ALAMO_SIM_HAVE_STORY
-    if (!session_ && game::live_session_host_ptr(session_ui_.live_sim)) {  // #2036: the owner's copies (LiveStoryBatch)
-        std::vector<std::string>& owner_msgs = session_ui_.live_story.batch.lua_messages;
-        for (const std::string& m : owner_msgs) std::fprintf(stderr, "[story lua] %s\n", m.c_str());
-        owner_msgs.clear();
-        return;
-    }
-    const sim::StorySession* story = session_ ? session_->host().story() : nullptr;
-    if (!story) {
-        (void)session_ui_.playback.first_message(0);
-        return;
-    }
-    const std::vector<std::string>& msgs = story->lua_messages();
-    for (size_t i = session_ui_.playback.first_message(msgs.size()); i < msgs.size(); ++i)
-        std::fprintf(stderr, "[story lua] %s\n", msgs[i].c_str());
+    auto& messages = session_ui_.live_story.batch.lua_messages;
+    for (const auto& m : messages) std::fprintf(stderr, "[story lua] %s\n", m.c_str());
+    messages.clear();
 #endif
 }
 
@@ -165,8 +154,6 @@ void App::movie_step() {
 // first frames) wait for it. A loaded save brings back every request since the campaign began; those whose life is over are
 // not drawn (#2266). Tactical requests are the battle's (GameRender, snapshot_lua_effects).
 void App::galactic_lua_particles(std::span<const lua::ParticleEffectRequest> fx, bool galactic) {
-    if (fx.empty()) return;
-    if (galactic && gview_.frame().planets.empty()) return;  // the map is not built yet: keep the requests
     for (const lua::ParticleEffectRequest& r : fx) {
         if (!session_ui_.playback.next_effect(r.seq)) continue;
         if (!galactic || r.object <= 0 || r.type_name.empty()) continue;
@@ -187,11 +174,6 @@ void App::galactic_lua_particles(std::span<const lua::ParticleEffectRequest> fx,
     }
 }
 
-void App::galactic_lua_particles(const lua::PresentationLog& log) {
-    const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;
-    const bool galactic = g && !session_->battle() && screen() == Screen::Galactic;
-    galactic_lua_particles(std::span<const lua::ParticleEffectRequest>(log.particle_effects()), galactic);
-}
 #endif
 
 void App::drain_live_story(game::LiveSessionHost& live) {
@@ -238,42 +220,29 @@ void App::lua_presentation() {
 #endif
     };
 
-    if (!session_) {
-        auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-        if (!live) return;
-        auto& batch = session_ui_.live_story.batch;
-        if (!batch.lua_events.empty()) {
-            const game::StoryOverlay::Events events = make_events(nullptr);
-            const auto scene = story_scene();
-            for (const auto& e : batch.lua_events) story_.dispatch(session_ui_.playback, e, scene, events);
-            audio_.apply_presentation(batch.lua_events, &session_ui_.playback.audio_cursor());
-            apply_gui_events(batch.lua_events);
-            batch.lua_events.clear();
-        }
-        for (const game::CinematicSoundFact& c : std::exchange(batch.cinematic_sounds, {})) {  // #2067 the owner's
-            if (c.flyby) audio_.cinematic_engine_flyby(data_.types, static_cast<objects::TypeIndex>(c.type), c.object, c.position);
-            else audio_.cinematic_arrival(c.object, c.owner, c.position);
-        }
-        if (!batch.particle_effects.empty()) {
-            const bool galactic = !live->in_battle() && screen() == Screen::Galactic;
-            if (!galactic || !gview_.frame().planets.empty()) {
-                galactic_lua_particles(std::span<const lua::ParticleEffectRequest>(batch.particle_effects), galactic);
-                batch.particle_effects.clear();
-            }
-        }
-        return;
-    }
-
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if (!session_ && !live) return;
+    auto& batch = session_ui_.live_story.batch;
     sim::StorySession* story = session_ ? session_->host().story() : nullptr;
-    lua::PresentationLog* log = story ? story->presentation() : nullptr;
-    if (!log) return;
-    script_cinematic_frame();  // a new battle forgets the last one's cinematic state
-    const game::StoryOverlay::Events events = make_events(log);
-    const auto scene = story_scene();
-    for (const auto& e : log->events()) story_.dispatch(session_ui_.playback, e, scene, events);
-    audio_.apply_presentation(log->events(), &session_ui_.playback.audio_cursor());
-    galactic_lua_particles(*log);
-    {  // Cinematic_Hyperspace_In arrival sounds due this frame (0x5c9a80 timer 45: delay + 20 frames after the call)
+    const auto* log = story ? story->presentation() : nullptr;
+    if (log) script_cinematic_frame();
+    if (!batch.lua_events.empty()) {
+        const auto events = make_events(log);
+        const auto scene = story_scene();
+        for (const auto& e : batch.lua_events) story_.dispatch(session_ui_.playback, e, scene, events);
+        audio_.apply_presentation(batch.lua_events, &session_ui_.playback.audio_cursor());
+    }
+    for (const auto& c : batch.cinematic_sounds) {
+        if (c.flyby) audio_.cinematic_engine_flyby(data_.types, static_cast<objects::TypeIndex>(c.type), c.object, c.position);
+        else audio_.cinematic_arrival(c.object, c.owner, c.position);
+    }
+    batch.cinematic_sounds.clear();
+    const bool galactic = screen() == Screen::Galactic && !session_ui_.live_story.state.in_battle;
+    if (!galactic || !gview_.frame().planets.empty()) {
+        galactic_lua_particles(batch.particle_effects, galactic);
+        batch.particle_effects.clear();
+    }
+    if (log) {  // Cinematic_Hyperspace_In arrival sounds due this frame (0x5c9a80 timer 45: delay + 20 frames after the call)
         const auto b = sim::live_battle_view(battle());
         const sim::TacticalMode* tm = session_->host().modes().top_tactical();
         if (b && tm) {
@@ -286,21 +255,10 @@ void App::lua_presentation() {
             }
         }
     }
-#ifdef ALAMO_UI_HAVE_LUA
-    // HUD_GAPS §5.2: Lua GUI_Component_* (mods only; vanilla ships no GUI scripts) override the HUD's own state. The log
-    // only grows within a story: the calls past the ones already applied go to the current screen's HUD.
-    if (session_ui_.playback.gui_changed(log->events().size())) {
-        std::vector<ui::GuiScriptCall> calls;
-        ui::gui_script_calls(*log, calls);
-        if (const size_t first = session_ui_.playback.first_gui_call(calls.size()); calls.size() > first) {
-            ui::HudButtons& buttons = screen() == Screen::Battle ? ui_.tactical_hud.buttons() : ui_.galactic_hud.buttons();
-            std::vector<std::string> errs;
-            totals_.gui_calls_applied += ui::apply_gui_scripts(std::span<const ui::GuiScriptCall>(calls).subspan(first), ui_.components,
-                                                        buttons, &ui_.text, now_s_, &errs);
-            for (const std::string& er : errs) std::fprintf(stderr, "Lua GUI: %s\n", er.c_str());
-        }
+    if (!batch.lua_events.empty()) {
+        apply_gui_events(batch.lua_events);
+        batch.lua_events.clear();
     }
-#endif
 #endif
 }
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -362,89 +320,46 @@ void App::script_cinematic_event(const lua::PresentationEvent& e) {
 // STORY_SPEECH_DONE (a speech that cannot play has no end: its 60 s Timeout fires nothing, legacy docs/re/STORY.md §8 item 4); MULTIMEDIA Reward_Param9 *_Loop -> the advisor slot
 // (Movie_galactic / Movie_tactical) until STOP_COMMANDBAR_MOVIE (FIXPASS_GALACTIC §4.2). Presentation only: the sim sees the
 // ends through the recorded story UI commands. ui2: the presentation rewards (text, pointers, locks, camera, hints) go through
-// story_present_reward; any MULTIMEDIA / SPEECH / COMMANDBAR_MOVIE movie or speech is a cue here.
+// StoryPresenter; any MULTIMEDIA / SPEECH / COMMANDBAR_MOVIE movie or speech is a cue here.
 void App::story_reward_step() {
 #ifdef ALAMO_SIM_HAVE_STORY
-    std::vector<StoryMediaCue> cues;
-    if (!session_) {
-        auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-        if (!live || demo_session() || !session_ui_.live_story.state.story_running) {
-            if (session_ui_.story_present_story) {
-                session_ui_.presenter.reset();
-                session_ui_.story_present_story = nullptr;
-            }
-            return;
-        }
-        if (session_ui_.story_present_story != live) {
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    const void* source = session_ ? static_cast<const void*>(session_.get()) : live;
+    if (!source || demo_session() || !session_ui_.live_story.state.story_running) {
+        if (session_ui_.story_present_story) {
             session_ui_.presenter.reset();
-            story_present_setup();
-            session_ui_.story_present_story = live;
-            if (!menu_.saves.loaded_path.empty()) (void)story_present_restore();
+            session_ui_.story_present_story = nullptr;
         }
-        auto& batch = session_ui_.live_story.batch;
-        for (const CopiedStoryReward& r : batch.rewards) {
-            session_ui_.presenter.on_reward(r.reward_type, r.params, now_s_, r.mode);
-            if (!r.lasting && !r.media_cues.empty()) {
-                cues.insert(cues.end(), r.media_cues.begin(), r.media_cues.end());
-            }
-        }
-        batch.rewards.clear();
-        if (batch.stop_advisor && !advisor_.story_playing()) {
-            advisor_movie_.stop(audio_);
-            gpu_.hud.clear_image_page(kAdvisorPage);
-        }
-        batch.stop_advisor = false;
-        story_present_frame();
-    } else {
-        sim::StorySession* story = session_ && !demo_session() ? session_->host().story() : nullptr;
-        if (!story) {
-            session_ui_.playback.reset_rewards();
-            if (session_ui_.story_present_story) {  // the story ended with its session: the presenter's text, locks and pointers go
-                session_ui_.presenter.reset();
-                session_ui_.story_present_story = nullptr;
-            }
-            return;
-        }
+        return;
+    }
+    sim::StorySession* story = session_ && !demo_session() ? session_->host().story() : nullptr;
+    if (story) {
         // modc t45 (STORY_REWARDS_GALACTIC §2.1, retail 0x44a3f0): a LOAD_CAMPAIGN request ends the running game (no end
         // screen) and starts the campaign it names, on the next frame.
         if (std::optional<sim::StoryLoadCampaign> lc = story->take_load_campaign()) {
             load_story_campaign(*lc);
             return;
         }
-        auto start = StoryPlayback::Start::Fresh;
-        if (session_ui_.story_present_story != story) {
-            session_ui_.playback.reset_rewards();
-            session_ui_.presenter.reset();
-            story_present_setup();
-            session_ui_.story_present_story = story;
-            const bool loading = !menu_.saves.loaded_path.empty();
-            start = StoryPlayback::start(loading, loading && story_present_restore(), session_->battle_at_start());
-        }
-        std::vector<StoryPlayback::Plot> plots;
-        plots.reserve(story->plot_set_count());
-        for (size_t set = 0; set < story->plot_set_count(); ++set)
-            plots.push_back({story->model(set).fired(), story_plot_presented(story->plot_set_player(set))});
-        const lua::StoryModel* tac = story->tactical_model();
-        StoryPlayback::Plot tactical{};
-        if (tac) tactical = {tac->fired(), story_plot_presented(story->tactical_player())};
-        const auto pending = session_ui_.playback.consume(plots, tactical, tac, totals_.battles, start);
-        for (const auto* f : pending.lasting) story_present_reward(*f, 0);
-
-        auto present = [&](const lua::StoryFired& f, uint8_t mode) {
-            story_present_reward(f, mode);
-            if (!story_reward_media_handles(f.reward_type)) return;
-            std::vector<std::string> params;
-            for (const auto& p : f.reward_params) params.push_back(p.text);
-            story_reward_media(f.reward_type, params, cues);
-        };
-        for (const auto* f : pending.galactic) present(*f, 0);
-        if (pending.stop_advisor && !advisor_.story_playing()) {
-            advisor_movie_.stop(audio_);
-            gpu_.hud.clear_image_page(kAdvisorPage);
-        }
-        for (const auto& f : pending.tactical) present(f, bview_.space() ? 1 : 2);
-        story_present_frame();
     }
+    if (session_ui_.story_present_story != source) {
+        session_ui_.presenter.reset();
+        story_present_setup();
+        session_ui_.story_present_story = source;
+        if (!menu_.saves.loaded_path.empty()) (void)story_present_restore();
+    }
+    std::vector<StoryMediaCue> cues;
+    auto& batch = session_ui_.live_story.batch;
+    for (const auto& r : batch.rewards) {
+        session_ui_.presenter.on_reward(r.reward_type, r.params, now_s_, r.mode);
+        if (!r.lasting) cues.insert(cues.end(), r.media_cues.begin(), r.media_cues.end());
+    }
+    batch.rewards.clear();
+    if (batch.stop_advisor && !advisor_.story_playing()) {
+        advisor_movie_.stop(audio_);
+        gpu_.hud.clear_image_page(kAdvisorPage);
+    }
+    batch.stop_advisor = false;
+    story_present_frame();
     for (const StoryMediaCue& c : cues) {
         if (c.kind == StoryMediaCue::Kind::Speech) {
             // #1479: only flush running speech when the new event actually resolves (avoids killing intro speech on an
@@ -595,7 +510,7 @@ void App::shutdown() {
         live->stop_and_join();
         session_ui_.live_sim.reset();
     }
-    if (bview_.active()) bview_.stop(gpu_);
+    if (bview_.active()) session_ui_.battle.leave_view([this] { bview_.stop(gpu_); });
     driver_.bench.threaded_replay.reset();
     session_.reset();
     gview_.destroy();
@@ -654,10 +569,7 @@ bool App::start_session(const SessionSpec& spec) {
             driver_.stop();
             end_session();
             session_ui_.admission.begin_session();
-            session_ui_.battle.audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
-            session_ui_.battle.audio_cursor.reset();
-            session_ui_.battle.notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
-            session_ui_.battle.notice_cursor.reset();
+            session_ui_.battle.reset_streams();
             battle_overlays_.reset(data_);
             const int64_t now = unix_now();
             DedicatedSkirmishConfig dcfg;
@@ -925,16 +837,7 @@ void App::load_story_campaign(const sim::StoryLoadCampaign& lc) {
 }
 #endif
 
-// The presentation side of a session that just started or was loaded (session_ is set).
-void App::session_started(const std::vector<std::string>& diag) {
-    const SessionSpec& spec = session_->spec();
-    session_->set_presentation_events(true);  // GameAudioHost::on_events in post_tick
-    // [port: Gabriel] a new game (or a save from before playthroughs) starts a playthrough its saves are grouped under.
-    if (session_->playthrough().empty()) {
-        const int64_t now = unix_now();
-        session_->set_playthrough(new_playthrough_id(now), now);
-    }
-    apply_gameplay_options();  // the session start reset the game speed indices (legacy docs/re/MAIN_LOOP.md §1.5)
+void App::init_session_panels() {
     session_ui_.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
     session_ui_.encyclopedia.panel.set_config(info_ui_.config);
     auto& panels = session_ui_.panels;
@@ -945,9 +848,38 @@ void App::session_started(const std::vector<std::string>& diag) {
         p->set_tooltip_config(info_ui_.config);
     }
     resize_panels();
+}
+
+// #727 (HUD update 0x30c3b0 [H]): Alternate_Icon_Prefix picks the local faction's icon variants.
+void App::set_session_faction(std::string_view faction) {
+    ui_.set_faction(faction, data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
+    std::string_view prefix;
+    if (const uint32_t fi = data_.rules.find_faction(faction); fi < data_.rules.factions.size())
+        prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");  // ledger: consumes Faction.Alternate_Icon_Prefix
+    ui_.atlas.set_alternate_prefix(prefix);
+}
+
+void App::enter_game_ui(std::string_view faction) {
+    ui_.galactic_hud.buttons().reset_script_state();
+    ui_.tactical_hud.buttons().reset_script_state();
+    set_session_faction(faction);
+    ui_.gui.close_all();
+    ui_.gui.set_backdrop({});
+    ui_.front.set_in_game(true);
+}
+
+// The presentation side of a session that just started or was loaded (session_ is set).
+void App::session_started(const std::vector<std::string>& diag) {
+    const SessionSpec& spec = session_->spec();
+    session_->set_presentation_events(true);  // GameAudioHost::on_events in post_tick
+    // [port: Gabriel] a new game (or a save from before playthroughs) starts a playthrough its saves are grouped under.
+    if (session_->playthrough().empty()) {
+        const int64_t now = unix_now();
+        session_->set_playthrough(new_playthrough_id(now), now);
+    }
+    apply_gameplay_options();  // the session start reset the game speed indices (legacy docs/re/MAIN_LOOP.md §1.5)
+    init_session_panels();
     hologram_reset();  // #331
-    // every save carries the presenter (game chunk v2); a story session reads it back in story_reward_step, a
-    // loaded game without a story here.
     ui_.galactic_hud.clear_fleet_order();
     session_->set_presentation_writer([this](ByteWriter& w) {
         session_ui_.presenter.write(w, now_s_);
@@ -961,10 +893,16 @@ void App::session_started(const std::vector<std::string>& diag) {
     session_->set_overlay_writer([this](ByteWriter& w) { story_.write(w, now_s_); });
     story_.load(session_->loaded() ? session_->take_loaded_overlay() : std::nullopt,
                 session_->in_battle() ? StoryPlayback::Screen::Battle : StoryPlayback::Screen::Galactic);
-    if (session_->loaded() && !session_->story_running()) {
+    // Establish the saved reward cursors before a tick can add a new reward (#2312).
+    if (session_->story_running() && !spec.attract) {
         session_ui_.presenter.reset();
-        story_present_restore();
+        story_present_setup();
+        session_ui_.story_present_story = session_.get();
     }
+    if (session_->loaded() && !session_->story_running()) session_ui_.presenter.reset();
+    const bool restored = session_->loaded() && story_present_restore();
+    if (!bench_live_battle())
+        session_ui_.live_story.batch = session_ui_.story_capture.capture(*session_, ui_.story_text_lookup(), session_ui_.live_story.state, restored);
     session_ui_.transition.cancel(*this);
     controls_.hotkeys.set_paused(false);  // OI host: a new session starts unpaused (the Pause hotkey's first press pauses)
     if (spec.attract) {  // OI host: the demo runs behind the main menu - the menu, its faction and backdrop stay
@@ -973,18 +911,7 @@ void App::session_started(const std::vector<std::string>& diag) {
         for (const std::string& d : diag) std::printf("  session: %s\n", d.c_str());
         return;
     }
-    ui_.galactic_hud.buttons().reset_script_state();  // and no Lua GUI overrides from the last game
-    ui_.tactical_hud.buttons().reset_script_state();
-    ui_.set_faction(local_faction(), data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
-    {  // #727 (HUD update 0x30c3b0 [H]): the local faction's Alternate_Icon_Prefix picks the faction's icon variants.
-        std::string_view prefix;
-        if (const uint32_t fi = data_.rules.find_faction(local_faction()); fi < data_.rules.factions.size())
-            prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");  // ledger: consumes Faction.Alternate_Icon_Prefix
-        ui_.atlas.set_alternate_prefix(prefix);
-    }
-    ui_.gui.close_all();
-    ui_.gui.set_backdrop({});  // the front end's backdrop (FrontEnd::show_main_menu) is not drawn in game
-    ui_.front.set_in_game(true);
+    enter_game_ui(local_faction());
     if (const galactic::GalacticSim* g = session_->galaxy()) gview_.attach(*g, local_player());
     sync_simplified_colors();  // #468: before the first capture
     capture_galactic_view();
@@ -1028,7 +955,7 @@ void App::end_session() {
     }
     session_ui_.live_story.pending.reset();  // #2061: requests of the session that ended
     stop_intro_movie();
-    if (bview_.active()) bview_.stop(gpu_);
+    if (bview_.active()) session_ui_.battle.leave_view([this] { bview_.stop(gpu_); });
     cinematic_reset();  // #564: the battle cam, its engine loop and the TSW shot end with the session
     if (ui_.load.is_open()) ui_.load.close();
     session_ui_.transition.cancel(*this);
@@ -1141,11 +1068,15 @@ void App::start_battle_view() {
     if (session_ui_.battle.dedicated_start) return start_dedicated_battle_view();
     std::string err;
     bview_.set_blocking_models(!script_.empty() || bench_fixed());  // BM2a: fixed frames draw every model on its first frame  // scripted runs: a new model draws on its first frame (screenshots)
-    session_ui_.battle.audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
-    session_ui_.battle.audio_cursor.reset();
-    session_ui_.battle.notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
-    session_ui_.battle.notice_cursor.reset();
-    if (!bview_.start(gpu_, data_, *session_, targets_.width, targets_.height, &err, ui_.hud_types, &hud_consts_)) {
+    session_ui_.battle.reset_streams();
+    BattleView::StartInfo info;
+    using Start = game::BattlePresentation::Start;
+    const auto kind = demo_session() ? Start::Attract : Start::Inline;
+    if (!BattleView::capture_start_info(*session_, info, &err) ||
+        !enter_battle_view(kind, info, [this] {
+            bview_.capture(*session_, bench_live_battle() && !opt_.bench_reduced);
+            return true;
+        }, err)) {
         std::fprintf(stderr, "battle view: %s\n", err.c_str());
         control().notes.push_back("battle view failed: " + err);
         if (demo_session()) {
@@ -1154,24 +1085,34 @@ void App::start_battle_view() {
         }
         if (ui_.load.is_open()) ui_.load.close();  // its progress would never fill
         (void)reveal_battle();
-    } else if (!demo_session()) {
-        preload_battle_assets();
-    }
-    gpu_.renderer.reset_taa_history();  // a new map: nothing to reproject from
-    bview_.camera().set_fov_override(menu_.options.tactical_fov_set ? menu_.options.camera.tactical_fov_deg : 0.0f);  // options: tactical FOV (0 = the data's)
-    bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));  // legacy docs/re/P1_CAMERA_INPUT.md §3.1 options
-    sync_simplified_colors();
-    bview_.capture(*session_, bench_live_battle() && !opt_.bench_reduced);
-    {  // the battle players' faction names (their hyperspace, base and result lines)
-        std::vector<std::string> factions;
-        if (const galactic::GalacticSim* g = galaxy())
-            for (const auto& pl : g->players())
-                factions.push_back(pl.faction < g->rules().factions.size() ? g->rules().factions[pl.faction].name : std::string());
-        session_ui_.battle.audio_capture.begin(audio_.battle_rules(), factions);
-        audio_.begin_battle(std::move(factions));
+        return;
     }
     cinematic_reset();  // refixf t05
-    if (!demo_session()) build_radar_terrain();  // #69 t04: snapshot passability before the first simulation tick
+}
+
+bool App::enter_battle_view(game::BattlePresentation::Start kind, const BattleView::StartInfo& info,
+                            std::function<bool()> capture, std::string& err) {
+    using Start = game::BattlePresentation::Start;
+    return session_ui_.battle.enter_view(kind, {
+        .open = [&] {
+            return bview_.start_from_info(gpu_, data_, info, targets_.width, targets_.height, &err, ui_.hud_types, &hud_consts_);
+        },
+        .reset_history = [this] { gpu_.renderer.reset_taa_history(); },
+        .camera = [this] {
+            bview_.camera().set_fov_override(menu_.options.tactical_fov_set ? menu_.options.camera.tactical_fov_deg : 0.0f);
+            bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));  // legacy docs/re/P1_CAMERA_INPUT.md §3.1
+        },
+        .colors = [this] { sync_simplified_colors(); },
+        .preload = [this] { preload_battle_assets(); },
+        .radar = [this] { build_radar_terrain(); },
+        .audio = [&] {
+            if (kind == Start::Inline || kind == Start::Attract)
+                session_ui_.battle.audio_capture.begin(audio_.battle_rules(), info.player_factions);
+            audio_.begin_battle(info.player_factions);
+        },
+        .capture = std::move(capture),
+        .stop = [this] { bview_.stop(gpu_); },
+    });
 }
 
 void App::preload_battle_assets() {
@@ -1195,7 +1136,7 @@ void App::preload_battle_assets() {
 }
 
 void App::stop_battle_view() {
-    bview_.stop(gpu_);
+    session_ui_.battle.leave_view([this] { bview_.stop(gpu_); });
     if (ui_.load.is_open()) ui_.load.close();
 }
 

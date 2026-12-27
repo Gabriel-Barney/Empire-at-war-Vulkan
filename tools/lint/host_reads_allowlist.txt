@@ -81,8 +81,6 @@ engine/apps/game/app/app_session.cpp	App::end_battle	indirect_helper	for (const 
 engine/apps/game/app/app_session.cpp	App::end_battle	indirect_helper	if (session_ && session_->battles() && !session_->battles()->ai_log().empty())	1
 engine/apps/game/app/app_session.cpp	App::end_battle	indirect_helper	if (session_ && session_->battles())	1
 engine/apps/game/app/app_session.cpp	App::end_battle	indirect_helper	std::printf( , session_->battles()->ai_log().back().c_str());	1
-engine/apps/game/app/app_session.cpp	App::galactic_lua_particles	indirect_helper	const bool galactic = g && !session_->battle() && screen() == Screen::Galactic;	1
-engine/apps/game/app/app_session.cpp	App::galactic_lua_particles	indirect_helper	const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;	1
 engine/apps/game/app/app_session.cpp	App::lua_presentation	direct_host	const sim::TacticalMode* tm = session_->host().modes().top_tactical();	1
 engine/apps/game/app/app_session.cpp	App::lua_presentation	direct_host	sim::StorySession* story = session_ ? session_->host().story() : nullptr;	1
 engine/apps/game/app/app_session.cpp	App::lua_presentation	indirect_helper	const sim::TacticalMode* tm = session_->host().modes().top_tactical();	1
@@ -90,7 +88,6 @@ engine/apps/game/app/app_session.cpp	App::presentation_cinematic	direct_host	sim
 engine/apps/game/app/app_session.cpp	App::script_cinematic_event	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_session.cpp	App::script_cinematic_event	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_session.cpp	App::session_started	indirect_helper	if (const galactic::GalacticSim* g = session_->galaxy()) gview_.attach(*g, local_player());	1
-engine/apps/game/app/app_session.cpp	App::story_lua_log	direct_host	const sim::StorySession* story = session_ ? session_->host().story() : nullptr;	1
 engine/apps/game/app/app_session.cpp	App::story_reward_step	direct_host	sim::StorySession* story = session_ && !demo_session() ? session_->host().story() : nullptr;	1
 engine/apps/game/app/app_session.cpp	App::story_ui_step	indirect_helper	const galactic::GalacticSim* g = session_->galaxy();	1
 engine/apps/game/app/app_session.cpp	App::tactical_story	direct_host	const sim::StorySession* story = session_->host().story();	1

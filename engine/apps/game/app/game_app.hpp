@@ -540,24 +540,16 @@ private:
     bool open_advisor_movie(std::string_view name, bool loop, std::string* err, MovieSlot::Lookup lookup = MovieSlot::Lookup::NameOrFile);
     void stop_intro_movie();
     void intro_movie_speech_done(const std::string& event);
-    // L1/S4 wave 1 (story_ui.hpp): the local player's UI notifications for the story (StorySession::notify_ui through the
-    // command stream); session_ui_.zoom_planet = the planet of the last zoom_to_planet; session_ui_.battle_plots = the running battle's tactical
-    // plots file (the STORY_MISSION_LOST name).
+    // L1/S4: send the local player's story notifications through the command stream.
     void story_ui_step();
     bool tactical_story() const;  // a battle runs with a tactical plot set (battle-screen notifications go there)
-    // Story reward media (story_reward_media): fired-log cursors of the galactic plot sets (by set index) and of the
-    // tactical plot set (reset when the tactical model or the battle count changes); movies / speeches started.
     void story_reward_step();
 #ifdef ALAMO_SIM_HAVE_STORY
     void load_story_campaign(const sim::StoryLoadCampaign& lc);  // LOAD_CAMPAIGN replaces the running game
 #endif
-    // the story presentation rewards (app_story_present.cpp): the presenter, its hooks, what lua_presentation passes on,
-    // the per-frame step and the text / hint drawing (the rest of the group's overlay builders are added there).
     void story_present_setup();
     bool story_present_restore();  // the loaded save's presenter state
-    void story_present_reward(const lua::StoryFired& f, uint8_t mode);
     void story_present_lua(const lua::PresentationEvent& e);
-    void galactic_lua_particles(const lua::PresentationLog& log);  // app_session.cpp
     void galactic_lua_particles(std::span<const lua::ParticleEffectRequest> fx, bool galactic);
     void drain_live_story(game::LiveSessionHost& live);
     void sync_live_story_scripts();
@@ -840,6 +832,9 @@ private:
     void note_owner_tick_time(const game::LiveSessionHost& live, uint32_t drained);
     // the run options every new session takes (--seed, --battle-max-frames, --fleet-groups, kBattleEndHoldFrames).
     SessionOptions session_options() const;
+    void init_session_panels();
+    void set_session_faction(std::string_view faction);
+    void enter_game_ui(std::string_view faction);
     void session_started(const std::vector<std::string>& diag);  // the UI / presentation reset for a new session_
     void end_session();
     // N1 / t09: the Save / Load / Delete requests of the menus.
@@ -875,6 +870,8 @@ private:
     void start_battle_view() override;
     void preload_battle_assets();
     void stop_battle_view() override;
+    bool enter_battle_view(game::BattlePresentation::Start kind, const BattleView::StartInfo& info,
+                           std::function<bool()> capture, std::string& err);
     bool reveal_battle() override;
     void end_battle();
     void leave_skirmish();

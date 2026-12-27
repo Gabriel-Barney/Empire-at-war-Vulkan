@@ -47,12 +47,6 @@ struct RunTotals {
     uint64_t reward_movies = 0, reward_speeches = 0;
 };
 
-struct StoryScriptLoads {
-    std::vector<size_t> cursor;    // per galactic plot set
-    const void* tactical = nullptr;  // the tactical plot set the cursor below belongs to
-    size_t tactical_cursor = 0;
-};
-
 struct BattleTally {
     uint32_t kills = 0, losses = 0;  // units destroyed by / of the local player (battle deaths)
 };
@@ -70,6 +64,42 @@ struct ScreenLine {
 };
 
 struct BattlePresentation {
+    enum class Start { Inline, Dedicated, Benchmark, ReducedBenchmark, Attract };
+    struct View {
+        std::function<bool()> open;
+        std::function<void()> reset_history, camera, colors, preload, radar, audio;
+        std::function<bool()> capture;
+        std::function<void()> stop;
+    };
+
+    void reset_streams() {
+        audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
+        audio_cursor.reset();
+        notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
+        notice_cursor.reset();
+    }
+
+    // The first capture borrows the view's type table. Apply the palette before
+    // publishing it, including on re-entry with the same simplified-colour setting.
+    bool enter_view(Start kind, const View& view) {
+        if (!view.open()) return false;
+        view.reset_history();
+        view.camera();
+        battle_simplified.reset();
+        view.colors();
+        if (kind != Start::Attract && kind != Start::ReducedBenchmark) view.preload();
+        if (kind != Start::Attract) view.radar();
+        if (kind != Start::ReducedBenchmark) view.audio();
+        if (view.capture()) return true;
+        leave_view(view.stop);
+        return false;
+    }
+
+    void leave_view(const std::function<void()>& stop) {
+        stop();
+        battle_simplified.reset();
+    }
+
     TacticalHudState hud;
     TacticalTargeting targeting;
     ui::WorldPickTests pick_tests;  // callbacks over the current battle (#804)
@@ -178,7 +208,7 @@ struct SessionPresentation {
     std::vector<ScreenLine> screen_lines;
     std::vector<ui::GalacticScreenText> screen_text;  // this frame's notices below the transmission column
     StoryDialogCache story_scripts;
-    StoryScriptLoads story_loads;
+    StoryCapture story_capture;
     StoryUiFeed story_ui;
     uint32_t zoom_planet = 0;
     // #1022 (0x3d5050): the zoomed planet whose slot-0 fleets were last consolidated (0 = none, reset by a zoom out).

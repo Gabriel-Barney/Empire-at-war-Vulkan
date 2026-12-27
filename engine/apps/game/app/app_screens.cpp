@@ -841,13 +841,7 @@ void App::galactic_screens() {
     session_ui_.holocron.sample(*panels);
     std::vector<StoryMovie> movies;
     std::vector<StoryDialogMeta> meta;
-    std::vector<ui::StoryDialogInfo> dialogs;
-    if (session_) {
-        sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);  // GALACTIC_DIALOGS §2.8: scripts load with their plots
-        dialogs = new_story_dialogs(*session_, session_ui_.story_scripts, ui_.text, session_ui_.playback.dialog_cursor(), &movies, &meta);
-    } else if (game::live_session_host_ptr(session_ui_.live_sim)) {
-        dialogs = take_live_story_dialogs(&movies, &meta);
-    }
+    auto dialogs = take_live_story_dialogs(&movies, &meta);
     bool offer = false;  // a random-plot offer opened (its talking head plays in the dialog's portrait)
     for (size_t k = 0; k < dialogs.size(); ++k) {
         ui::StoryDialogInfo& i = dialogs[k];
@@ -1047,12 +1041,11 @@ void App::open_story_summary() {
     if (!session_ && !live) return;
     HolocronSummaryView v;
     std::string campaign_name;
+    sync_live_story_scripts();
     if (session_) {
-        sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);
         v = holocron_summary(*session_, session_ui_.story_scripts, ui_.text, session_ui_.summary_completed, session_ui_.summary_entry);
         campaign_name = session_->spec().campaign;
     } else {
-        sync_live_story_scripts();
         v = holocron_summary_from_records(live->holocron_records(), session_ui_.story_scripts, ui_.text,
                                           session_ui_.summary_completed, session_ui_.summary_entry);
         campaign_name = live->snapshot().spec.campaign;
