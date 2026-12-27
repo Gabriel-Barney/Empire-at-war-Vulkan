@@ -52,6 +52,10 @@ Open PowerShell in the project root.
 
 A failed step prints the first meaningful diagnostic, the toolchain and commit, a command that reproduces it, the elapsed time and the log path. Every run's log is in `build\logs\`, and `build\logs\dev-last.json` holds the last result.
 
+On Windows each development command owns a job containing its workers. Cancelling the command or stopping a
+shell it watches ends that job and frees its test slot. Other runs keep going. A successful `play`, `port-tr` or
+`retail-tr` leaves the interactive session running. The standalone suite runner also owns its workers.
+
 Project code compiles with `/WX`. Configure with `-DALAMO_WARNINGS_AS_ERRORS=OFF` to see a warning backlog without stopping.
 
 To play and test mods directly from the build tree without making a test package, run `.\dev.cmd play` or double-click `build\bin\command-center.exe` (staged by `.\dev.cmd launcher` and `.\dev.cmd sync`). When `command-center.exe` sits next to `alamo_game.exe`, it automatically targets that build instead of an older remembered path. To keep your local `main` checkout and `build\bin\` inline with GitHub after pull requests merge, run `.\dev.cmd sync`.

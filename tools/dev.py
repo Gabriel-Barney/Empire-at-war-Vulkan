@@ -64,6 +64,7 @@ import datetime
 import difflib
 import glob
 import filecmp
+from functools import partial
 import hashlib
 import json
 import os
@@ -76,6 +77,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I leaves the script's folder off sys.path
+import dev_job  # noqa: E402
 import test_slots  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -86,6 +88,7 @@ CMAKE_TOOLCHAIN = os.path.join(ROOT, "cmake", "clang-cl.cmake")
 PRESETS_FILE = os.path.join(ROOT, "CMakePresets.json")
 DEFAULT_PRESET = "fast"
 LOG_DIR = os.path.join(ROOT, "build", "logs")
+run_captured = partial(subprocess.run, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 # First meaningful diagnostic, most specific first.
 _DIAG = [
@@ -171,7 +174,7 @@ def msvc_env() -> dict[str, str]:
     bat = os.path.join(TOOLCHAIN, "msvc", "setup_x64.bat")
     if not os.path.isfile(bat):
         raise SystemExit(f"dev.cmd: {bat} not found. Run toolchain\\2_setup.cmd (dev.cmd doctor lists what is missing).")
-    p = subprocess.run(f'"{bat}" >nul && set', shell=True, capture_output=True)
+    p = run_captured(f'"{bat}" >nul && set', shell=True)
     if p.returncode != 0:
         raise SystemExit(f"dev.cmd: {bat} failed:\n{p.stdout.decode('oem', 'replace')}{p.stderr.decode('oem', 'replace')}")
     env: dict[str, str] = {}
@@ -207,13 +210,13 @@ def test_env(env: dict[str, str], run_id: str) -> dict[str, str]:
 def tool_identity(env: dict[str, str]) -> dict[str, str]:
     def first_line(cmd: list[str]) -> str:
         try:
-            p = subprocess.run(resolve(cmd, env), capture_output=True, text=True, env=env, cwd=ROOT)
+            p = run_captured(resolve(cmd, env), text=True, env=env, cwd=ROOT)
             return (p.stdout or p.stderr).strip().splitlines()[0]
         except (OSError, IndexError):
             return "unavailable"
 
     sha = first_line(["git", "rev-parse", "--short=12", "HEAD"])
-    dirty = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
+    dirty = run_captured(["git", "status", "--porcelain"], text=True, cwd=ROOT).stdout.strip()
     clang = re.search(r"clang version (\S+)", first_line([os.path.join(LLVM, "bin", "clang-cl.exe"), "--version"]))
     return {
         "llvm": clang.group(1) if clang else "unavailable",
@@ -244,7 +247,9 @@ class Runner:
         lines: list[str] = []
         cmd = resolve(cmd, env)
         try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd)
+            # Workers must not attach to a terminal that can disappear during cancellation.
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
         except OSError as e:
             raise StepFailed(step, 127, [f"cannot run {cmd[0]}: {e}"]) from None
         assert p.stdout is not None
@@ -313,8 +318,8 @@ def configure(r: Runner, preset: str, fresh: bool = False) -> str:
 
 
 def ninja_targets(r: Runner, bdir: str) -> set[str]:
-    p = subprocess.run(resolve(["cmake", "--build", bdir, "--", "-t", "targets", "all"], r.env), capture_output=True,
-                       text=True, env=r.env, cwd=ROOT)
+    p = run_captured(resolve(["cmake", "--build", bdir, "--", "-t", "targets", "all"], r.env),
+                     text=True, env=r.env, cwd=ROOT)
     return {line.split(":", 1)[0].strip() for line in p.stdout.splitlines() if ":" in line}
 
 
@@ -452,8 +457,7 @@ def cmd_build_objects(r: Runner, args: list[str]) -> None:
     bdir = configure(r, "fast")
     # Only objects reachable from all. A compilation database also includes excluded targets.
     ninja = resolve(["ninja", "-C", bdir], r.env)
-    result = subprocess.run([*ninja, "-t", "inputs", "-E", "all"], env=r.env, cwd=ROOT,
-                            capture_output=True, text=True)
+    result = run_captured([*ninja, "-t", "inputs", "-E", "all"], env=r.env, cwd=ROOT, text=True)
     group = object_group(result.stdout.splitlines(), args[0])
     if result.returncode or not group:
         raise StepFailed("list objects", result.returncode or 1, result.stderr.splitlines() or ["no objects found"])
@@ -696,7 +700,7 @@ def cargo_metadata(r: Runner) -> dict:
            "--filter-platform", "x86_64-pc-windows-msvc"]
     print(f"dev.cmd: {step}", flush=True)
     r.log.write(f"\n=== {step}: {subprocess.list2cmdline(cmd)}\n")
-    p = subprocess.run(cmd, capture_output=True, cwd=os.path.join(ROOT, "launcher"))
+    p = run_captured(cmd, cwd=os.path.join(ROOT, "launcher"))
     err = p.stderr.decode("utf-8", "replace")
     r.log.write(err)
     if p.returncode:
@@ -980,7 +984,7 @@ def cmd_train_profile(r: Runner, args: list[str]) -> None:
 
 def profile_functions(path: str) -> set[tuple[str, int]]:
     """(name, hash of its control flow) of every function in a profile."""
-    p = subprocess.run([LLVM_PROFDATA, "show", "--all-functions", path], capture_output=True, text=True, encoding="utf-8")
+    p = run_captured([LLVM_PROFDATA, "show", "--all-functions", path], text=True, encoding="utf-8")
     if p.returncode:
         raise StepFailed("read profile", p.returncode, p.stderr.splitlines())
     return parse_profile_functions(p.stdout)
@@ -1005,7 +1009,7 @@ def matched_functions(profile: set[tuple[str, int]], lists: list[str]) -> int:
 
 def report_profile_match(r: Runner, bdir: str) -> None:
     ninja = resolve(["ninja", "-C", bdir, "-t", "inputs", "-E", *PACKAGE_TARGETS], r.env)
-    p = subprocess.run(ninja, env=r.env, capture_output=True, text=True, cwd=ROOT)
+    p = run_captured(ninja, env=r.env, text=True, cwd=ROOT)
     lists = [os.path.join(bdir, line + ".functions") for line in p.stdout.splitlines() if line.endswith(".obj")]
     profile = profile_functions(PACKAGE_PROFILE)
     matched = matched_functions(profile, [path for path in lists if os.path.isfile(path)])
@@ -1029,7 +1033,7 @@ def package_refusal(commit: str, head: str, status: str, out_dir: str, root: str
 
 
 def git_out(args: list[str], caller: str = "package") -> str:
-    p = subprocess.run(["git", *args], capture_output=True, text=True, cwd=ROOT)
+    p = run_captured(["git", *args], text=True, cwd=ROOT)
     if p.returncode:
         raise SystemExit(f"dev.cmd {caller}: git {' '.join(args)} failed: {p.stderr.strip()}")
     return p.stdout.strip()
@@ -1105,9 +1109,14 @@ def cmd_package(r: Runner, args: list[str]) -> None:
     report_profile_match(r, bdir)
 
 
-COMMANDS = {
+SESSION_COMMANDS = {
     "retail-tr": cmd_tr,
     "port-tr": cmd_tr,
+    "play": cmd_play,
+}
+
+COMMANDS = {
+    **SESSION_COMMANDS,
     "doctor": cmd_doctor,
     "configure": cmd_configure,
     "build": cmd_build,
@@ -1120,7 +1129,6 @@ COMMANDS = {
     "build-report": cmd_build_report,
     "launcher": lambda r, a: cmd_launcher(r, a, "build"),
     "launcher-test": lambda r, a: cmd_launcher(r, a, "test"),
-    "play": cmd_play,
     "sync": cmd_sync,
 }
 
@@ -1146,6 +1154,72 @@ def main(argv: list[str]) -> int:
 # ------------------------------------------------------------------------------------------------- self-test
 
 class _Tests(unittest.TestCase):
+    def test_command_exit_codes(self):
+        for command, expected in (("help", 0), ("unknown-command", 2)):
+            result = run_captured([os.environ["COMSPEC"], "/d", "/c", "dev.cmd", command], cwd=ROOT)
+            self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_cancelling_cmd_before_python_dispatch(self):
+        # Pause the venv interpreter at the script boundary until its launching cmd has exited.
+        code = ("import runpy, sys; print('ready', flush=True); input(); "
+                "sys.argv = ['tools/dev.py', 'help']; runpy.run_path(sys.argv[0], run_name='__main__')")
+        cmd = [os.environ["COMSPEC"], "/d", "/c", r"toolchain\venv\Scripts\python.exe", "-I", "-c", code]
+        outer = [sys._base_executable, "-I", "-c", "import subprocess, sys; subprocess.call(sys.argv[1:])"]
+        for launch in (cmd, outer + cmd):
+            with self.subTest(outer=launch != cmd), subprocess.Popen(
+                    launch, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NO_WINDOW) as shell:
+                self.assertEqual(shell.stdout.readline().strip(), b"ready")
+                shell.kill()
+                shell.wait(timeout=5)
+                output, _ = shell.communicate(b"\n", timeout=10)
+                self.assertIn(b"launcher exited during startup", output)
+
+    def test_cancelling_cmd_stops_ctest_and_its_test(self):
+        import _winapi
+        import tempfile
+        from pathlib import Path
+
+        preset = next((p for p, d in load_presets().items() if (Path(d) / "CTestTestfile.cmake").exists()), None)
+        if not preset:
+            self.skipTest("dev.cmd test needs a configured build")
+        with tempfile.TemporaryDirectory(dir=build_dir(preset)) as tmp:
+            work = Path(tmp)
+            # Use the base interpreter so the fixture's parent is CTest, not the venv redirector.
+            python = Path(sys._base_executable).as_posix()
+            (work / "CTestTestfile.cmake").write_text(
+                f'add_test(cancel_dev_fixture "{python}" "-I" "hold.py")\n', encoding="utf-8")
+            (work / "hold.py").write_text(
+                "import os, time, pathlib\n"
+                "pathlib.Path('pids.tmp').write_text(f'{os.getppid()} {os.getpid()}')\n"
+                "os.replace('pids.tmp', 'pids')\n"
+                "time.sleep(30)\n", encoding="utf-8")
+            env = dict(os.environ, ALAMO_TEST_SLOT_DIR=tmp, ALAMO_TEST_SLOTS="1")
+            cmd = [os.environ["COMSPEC"], "/d", "/c", "dev.cmd", "test", "--preset", preset,
+                   "--test-dir", tmp, "-R", "cancel_dev_fixture"]
+            with subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  creationflags=subprocess.CREATE_NO_WINDOW) as shell, contextlib.ExitStack() as stack:
+                stack.callback(shell.kill)
+                deadline = time.monotonic() + 30
+                while not (work / "pids").exists():
+                    if shell.poll() is not None:
+                        self.fail(shell.communicate(timeout=5)[0].decode(errors="replace"))
+                    if time.monotonic() >= deadline:
+                        self.fail("CTest never started the cancellation fixture")
+                    time.sleep(0.05)
+                handles = []
+                runner = test_slots.holder(tmp, 0)["pid"]
+                for pid in [runner, *map(int, (work / "pids").read_text().split())]:
+                    handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+                    stack.callback(_winapi.CloseHandle, handle)
+                    handles.append(handle)
+                shell.kill()
+                if _winapi.WaitForMultipleObjects(handles, True, 5000):
+                    _winapi.WaitForMultipleObjects(handles, True, 40000)  # let the fixture finish before cleanup
+                    self.fail("dev.cmd, CTest or fixture survived cancellation")
+                self.assertTrue(test_slots.is_free(tmp, 0))
+                shell.communicate(timeout=5)  # the venv redirector has also released stdout
+
     def test_object_groups_cover_default_graph_once(self):
         objects = [f"engine/{i}/CMakeFiles/test.dir/common.cpp.obj" for i in range(21)]
         inputs = [*objects, objects[1], "bin/test.exe", "lib/core.lib", "common.cpp"]
@@ -1522,8 +1596,8 @@ class _Tests(unittest.TestCase):
             with open(compiler, "w", encoding="utf-8") as f:
                 f.write("import sys\nprint('Funcname=?a@@YAXXZ, Hash=10 in building ' + sys.argv[-1], file=sys.stderr)\n"
                         "print('../x.cpp: warning: w', file=sys.stderr)\nsys.exit(3)\n")
-            p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "profile_compile.py"), sys.executable,
-                                compiler, "/Fox.obj", os.path.join(d, "x.cpp")], cwd=tree, capture_output=True, text=True)
+            p = run_captured([sys.executable, "-I", os.path.join(ROOT, "tools", "profile_compile.py"), sys.executable,
+                              compiler, "/Fox.obj", os.path.join(d, "x.cpp")], cwd=tree, text=True)
             self.assertEqual((p.returncode, p.stderr.strip()), (3, "../x.cpp: warning: w"))
             with open(os.path.join(tree, "x.obj.functions"), encoding="utf-8") as f:
                 self.assertEqual(f.read(), "../x.cpp\n?a@@YAXXZ 10\n")
@@ -1551,4 +1625,8 @@ def selftest() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    job = dev_job.start()
+    code = main(sys.argv[1:])
+    if code == 0 and len(sys.argv) > 1 and sys.argv[1] in SESSION_COMMANDS:
+        dev_job.keep_launched_session(job)
+    sys.exit(code)
