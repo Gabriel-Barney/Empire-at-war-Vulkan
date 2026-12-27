@@ -466,7 +466,7 @@ void test_menu_flybys(const game::GameData& data) {
                     if (tick == 60) {
                         const auto type = data.types.name(store.type(h));
                         if (type == "Skirmish_Assertor_Star_Dreadnought") CHECK(f.x > 0.95f);  // Hapan station to the east
-                        if (ship.orinda_destroyer) CHECK(f.x > 0.95f);  // their marker's yaw 0
+                        if (ship.orinda_destroyer) CHECK(f.x > 0.7f);  // their marker's yaw 0; two turn towards the enemy
                         if (type == "Home_One_Type") CHECK(f.y > 0.95f);
                         if (type == "Secutor_Star_Destroyer") CHECK(f.x < -0.5f);
                     }
