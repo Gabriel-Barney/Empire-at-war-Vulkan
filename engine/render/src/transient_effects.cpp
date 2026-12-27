@@ -1,6 +1,7 @@
 #include "alamo/render/transient_effects.hpp"
 
-#include <algorithm>
+#include <iterator>
+#include <utility>
 
 #include "alamo/render/beams.hpp"
 
@@ -94,15 +95,19 @@ uint32_t TransientEffectCursor::take_particle_steps() {
     return steps;
 }
 
-void apply_transient_effects_to_frame(InterpolatedFrame& frame, const ConsumedTransientEffects& consumed) {
-    frame.hardpoint_events = consumed.hardpoint_events;
-    frame.muzzles = consumed.muzzles;
-    frame.foot_plants = consumed.foot_plants;
-    frame.ability_events = consumed.ability_events;
-    frame.world_effects = consumed.world_effects;
+void apply_transient_effects_to_frame(InterpolatedFrame& frame, ConsumedTransientEffects consumed) {
+    auto& events = frame.consumed.emplace();
+    events.hardpoint_events = std::move(consumed.hardpoint_events);
+    events.muzzles = std::move(consumed.muzzles);
+    events.foot_plants = std::move(consumed.foot_plants);
+    events.ability_events = std::move(consumed.ability_events);
+    events.world_effects = std::move(consumed.world_effects);
     // Keep continuous beams from the sampled snapshot; replace one-tick kBeamLaserZap records with cursor-consumed zaps.
-    std::erase_if(frame.beams, [](const SnapshotBeam& b) { return b.kind == kBeamLaserZap; });
-    frame.beams.insert(frame.beams.end(), consumed.zaps.begin(), consumed.zaps.end());
+    events.beams.reserve(frame.current().beams.size() + consumed.zaps.size());
+    for (const auto& b : frame.current().beams)
+        if (b.kind != kBeamLaserZap) events.beams.push_back(b);
+    events.beams.insert(events.beams.end(), std::make_move_iterator(consumed.zaps.begin()),
+                        std::make_move_iterator(consumed.zaps.end()));
 }
 
 }  // namespace alamo::render

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 
 #include "alamo/core/hash.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -450,171 +451,77 @@ std::vector<WindDisturbance> wind_disturbances(const SimSnapshot* prev, const Si
     return out;
 }
 
-uint64_t SimSnapshot::digest() const {
+namespace {
+// Hash values, never padding, pointers or unused capacity. This is the render determinism check,
+// independent of the simulation CRC and the exchange's cheap retained-view stamp.
+struct SnapshotDigest {
     StateHasher h;
-    h.u64(tick);
-    h.u64(mode_frame);
-    h.u8(static_cast<uint8_t>(mode));
-    h.u32(store_objects);
-    h.u32(static_cast<uint32_t>(objects.size()));
-    for (const SnapshotObject& o : objects) {
-        h.i32(o.id);
-        h.u32(o.type);
-        h.i32(o.owner);
-        for (float f : {o.position.x, o.position.y, o.position.z, o.facing.x, o.facing.y, o.facing.z, o.health, o.health_fraction,
-                        o.lod_bias, o.fade, o.team_color.x, o.team_color.y, o.team_color.z, o.team_color.w})
-            h.f32(f);
-        h.u8(o.team_index);
-        h.u8(o.flags);
-        h.u8(static_cast<uint8_t>(o.alt));
-        h.u32(o.hardpoint_first);
-        h.u32(o.hardpoint_count);
-    }
-    h.u32(static_cast<uint32_t>(hardpoint_destroyed.size()));
-    if (!hardpoint_destroyed.empty()) h.bytes(hardpoint_destroyed.data(), hardpoint_destroyed.size());
-    if (!hardpoint_turret.empty()) h.bytes(hardpoint_turret.data(), hardpoint_turret.size() * sizeof(float));
-    h.u32(static_cast<uint32_t>(effects.size()));
-    for (const SnapshotEffect& e : effects) {
-        h.i32(e.id);
-        h.u32(static_cast<uint32_t>(e.asset.size()));
-        if (!e.asset.empty()) h.bytes(e.asset.data(), e.asset.size());
-        h.u8(e.percent);
-        h.u32(e.frame);
-    }
-    h.u32(static_cast<uint32_t>(hardpoint_events.size()));
-    for (const SnapshotHardpointEvent& e : hardpoint_events) {
-        h.i32(e.id);
-        h.u32(e.index);
-    }
-    for (const SnapshotObject& o : objects) {
-        h.f32(o.roll);
-        h.f32(o.pitch);  // S7 t05
-    }
-    h.u32(static_cast<uint32_t>(muzzles.size()));
-    for (const SnapshotMuzzle& m : muzzles) {
-        h.i32(m.id);
-        h.i32(m.hardpoint);
-        h.i32(m.bone_index);
-        h.u32(static_cast<uint32_t>(m.bone.size()));
-        if (!m.bone.empty()) h.bytes(m.bone.data(), m.bone.size());
-    }
-    h.u32(static_cast<uint32_t>(foot_plants.size()));
-    for (const SnapshotFootPlant& f : foot_plants) {
-        h.i32(f.id);
-        h.u8(f.foot);
-        for (float v : {f.position.x, f.position.y, f.position.z}) h.f32(v);
-        h.u32(static_cast<uint32_t>(f.trigger.size()));
-        if (!f.trigger.empty()) h.bytes(f.trigger.data(), f.trigger.size());
-    }
-    // R5: shields, ability state / events, Lua effect fields.
-    for (const SnapshotObject& o : objects) {
-        h.f32(o.shield_fraction);
-        h.u64(o.ability_bits[0]);
-        h.u64(o.ability_bits[1]);
-    }
-    for (const SnapshotEffect& e : effects) {
-        h.u32(e.lua_seq);
-        h.u32(e.fx_seq);  // vis1 t06
-        h.u32(static_cast<uint32_t>(e.bone.size()));
-        if (!e.bone.empty()) h.bytes(e.bone.data(), e.bone.size());
-    }
-    h.u32(static_cast<uint32_t>(ability_events.size()));
-    for (const SnapshotAbilityEvent& e : ability_events) {
-        h.i32(e.id);
-        h.u8(e.type);
-        h.u8(static_cast<uint8_t>(e.kind));
-    }
-    h.u32(static_cast<uint32_t>(projectiles.size()));
-    for (const SnapshotProjectile& p : projectiles) {
-        h.u32(p.serial);
-        h.u32(p.desc);
-        h.u32(static_cast<uint32_t>(p.type));
-        h.i32(p.owner);
-        h.i32(p.shooter);
-        for (float v : {p.position.x, p.position.y, p.position.z, p.direction.x, p.direction.y, p.direction.z, p.speed}) h.f32(v);
-    }
-    if (!jamming.jammers.empty() || !jamming.jammed.empty() || !jamming.stealthed.empty()) {  // R5 jamming (hashed only when present: older digests stay)
-        h.u32(static_cast<uint32_t>(jamming.jammers.size()));
-        for (const SnapshotJammer& j : jamming.jammers) {
-            h.i32(j.id);
-            h.i32(j.owner);
-            h.f32(j.radius);
-            h.u8(static_cast<uint8_t>((j.allied ? 1 : 0) | (j.show_to_enemies ? 2 : 0)));
-            h.u32(static_cast<uint32_t>(j.blob_material.size()));
-            if (!j.blob_material.empty()) h.bytes(j.blob_material.data(), j.blob_material.size());
-            for (float v : j.blob_color) h.f32(v);
-        }
-        h.u32(static_cast<uint32_t>(jamming.jammed.size()));
-        for (const objects::ObjectId id : jamming.jammed) h.i32(id);
-        h.u32(static_cast<uint32_t>(jamming.stealthed.size()));
-        for (const objects::ObjectId id : jamming.stealthed) h.i32(id);
-    }
-    if (!jamming.heal_blobs.empty()) {  // vis1 t08 (hashed only when present)
-        h.u32(static_cast<uint32_t>(jamming.heal_blobs.size()));
-        for (const SnapshotJammer& j : jamming.heal_blobs) {
-            h.i32(j.id);
-            h.i32(j.owner);
-            h.f32(j.radius);
-            h.u32(static_cast<uint32_t>(j.blob_material.size()));
-            if (!j.blob_material.empty()) h.bytes(j.blob_material.data(), j.blob_material.size());
-            for (float v : j.blob_color) h.f32(v);
+
+    template <class... T>
+    void values(const T&... v) { (add(v), ...); }
+
+    template <class T>
+    void add(T v) requires (std::is_arithmetic_v<T> || std::is_enum_v<T>) { h.value(v); }
+
+    void add(const std::string& v) { h.str(v); }
+    void add(const Vec3& v) { values(v.x, v.y, v.z); }
+
+    template <class T>
+    void add(const std::vector<T>& v) {
+        h.u32(static_cast<uint32_t>(v.size()));
+        if constexpr (std::is_same_v<T, uint8_t> || std::is_same_v<T, float>) {
+            if (!v.empty()) h.bytes(v.data(), v.size() * sizeof(T));
+        } else {
+            for (const T& item : v) add(item);
         }
     }
-    h.u32(static_cast<uint32_t>(beams.size()));  // R5 ability beams
-    for (const SnapshotBeam& b : beams) {
-        h.u8(b.kind);
-        h.i32(b.owner);
-        h.i32(b.target);
-        h.u8(b.fixed_end ? 1 : 0);
-        for (float v : {b.end.x, b.end.y, b.end.z, b.end_z_adjust, b.style.width}) h.f32(v);
-        h.i32(b.hardpoint);
-        h.u32(b.frame);
-        h.u32(static_cast<uint32_t>(b.style.texture.size()));
-        if (!b.style.texture.empty()) h.bytes(b.style.texture.data(), b.style.texture.size());
-        h.bytes(b.style.color, 4);
-        h.i32(b.style.frames);
-        h.u8(b.style.mode);
-        if (b.kind == kBeamCable) {  // #1294
-            h.u8(b.phase);
-            h.i32(b.counter);
-            h.f32(b.speed);
-        }
+
+    void add(const SnapshotObject& o) {
+        values(o.id, o.type, o.owner, o.position, o.facing, o.health, o.health_fraction, o.lod_bias, o.fade,
+               o.team_color.x, o.team_color.y, o.team_color.z, o.team_color.w, o.team_index, o.flags, o.alt,
+               o.shield_fraction, o.hardpoint_first, o.hardpoint_count, o.roll, o.pitch, o.turret_pitch, o.turret_yaw,
+               o.holster, o.tilt_x, o.tilt_y, o.ability_bits[0], o.ability_bits[1], o.stealth_time, o.script_hidden,
+               o.bribed, o.squad, o.weakness_marked, o.in_nebula, o.shield_look, o.engine_flags, o.engine_timer_frames,
+               o.engine_speed_ratio);
     }
-    if (!world_effects.empty()) {  // vis1 t08 (hashed only when present)
-        h.u32(static_cast<uint32_t>(world_effects.size()));
-        for (const SimWorldEffect& w : world_effects) {
-            h.u64(w.key);
-            h.u32(static_cast<uint32_t>(w.asset.size()));
-            if (!w.asset.empty()) h.bytes(w.asset.data(), w.asset.size());
-            h.i32(w.owner);
-            for (float v : {w.position.x, w.position.y, w.position.z, w.facing.x, w.facing.y, w.facing.z, w.intensity}) h.f32(v);
-            if (w.use_rotation || w.anchor != objects::kNoObjectId) {  // #76 t08 (hashed only when set)
-                h.u8(w.use_rotation ? 1 : 0);
-                for (float v : w.rotation_deg) h.f32(v);
-                h.i32(w.anchor);
-            }
-        }
+    void add(const SnapshotEffect& e) { values(e.id, e.asset, e.percent, e.frame, e.lua_seq, e.bone, e.fx_seq); }
+    void add(const SnapshotHardpointEvent& e) { values(e.id, e.index); }
+    void add(const SnapshotMuzzle& m) { values(m.id, m.bone, m.hardpoint, m.bone_index); }
+    void add(const SnapshotFootPlant& p) { values(p.id, p.foot, p.position, p.trigger); }
+    void add(const SnapshotAbilityEvent& e) { values(e.id, e.type, e.kind); }
+    void add(const SnapshotProjectile& p) { values(p.serial, p.desc, p.type, p.owner, p.shooter, p.position, p.direction, p.speed); }
+    void add(const SnapshotJamming& j) { values(j.jammers, j.jammed, j.stealthed, j.heal_blobs); }
+    void add(const SnapshotJammer& j) {
+        values(j.id, j.owner, j.radius, j.allied, j.show_to_enemies, j.blob_material);
+        for (float v : j.blob_color) h.f32(v);
     }
-    h.u8(fog ? 1 : 0);
-    if (fog) {
-        const FogFrameInput& f = *fog;
-        h.u8(f.valid ? 1 : 0);
-        h.i32(f.player);
-        h.u32(f.width);
-        h.u32(f.height);
-        for (float v : {f.x0, f.y0, f.x1, f.y1, f.cell_w, f.cell_h}) h.f32(v);
-        h.u32(f.frame);
-        h.u32(f.last_decay);
-        h.i32(f.regrow_step);
-        h.u8(static_cast<uint8_t>((f.fow_active ? 1 : 0) | (f.render_option ? 2 : 0) | (f.setup_phase ? 4 : 0) | (f.reveal_all ? 8 : 0)));
-        h.u32(static_cast<uint32_t>(f.state.size()));
-        if (!f.state.empty()) h.bytes(f.state.data(), f.state.size());
-        h.u32(static_cast<uint32_t>(f.fade.size()));
-        if (!f.fade.empty()) h.bytes(f.fade.data(), f.fade.size());
-        h.u32(static_cast<uint32_t>(f.reinforce.size()));
-        if (!f.reinforce.empty()) h.bytes(f.reinforce.data(), f.reinforce.size());
+    void add(const SnapshotBeam& b) {
+        values(b.kind, b.owner, b.target, b.fixed_end, b.end, b.hardpoint, b.end_z_adjust, b.frame, b.phase, b.counter, b.speed);
+        const BeamStyle& s = b.style;
+        h.bytes(s.color, sizeof(s.color));
+        values(s.texture, s.width, s.frames, s.mode, s.dots, s.dot_dir, s.lightning, s.start_bone, s.end_bone, s.bones,
+               s.lifetime, s.continuation, s.radius, s.blend, s.cable_length_fraction, s.cable_end_speed_fraction,
+               s.cable_drop, s.cable_pull);
     }
-    return h.digest();
+    void add(const SimWorldEffect& w) {
+        values(w.key, w.asset, w.owner, w.position, w.facing, w.intensity, w.use_rotation, w.anchor);
+        for (float v : w.rotation_deg) h.f32(v);
+    }
+    void add(const std::shared_ptr<const FogFrameInput>& fog) {
+        h.boolean(fog != nullptr);
+        if (!fog) return;
+        const auto& f = *fog;
+        values(f.valid, f.player, f.width, f.height, f.x0, f.y0, f.x1, f.y1, f.cell_w, f.cell_h, f.state, f.fade,
+               f.frame, f.last_decay, f.regrow_step, f.fow_active, f.render_option, f.setup_phase, f.reveal_all, f.reinforce);
+    }
+};
+}  // namespace
+
+uint64_t SimSnapshot::digest() const {
+    SnapshotDigest digest;
+    digest.values(tick, mode_frame, mode, store_objects);
+    visit_collections(*this, [&](const auto& field) { digest.add(field); });
+    return digest.h.digest();
 }
 
 void build_snapshot(const objects::ObjectStore& store, uint64_t tick, uint64_t mode_frame, const SnapshotTypeTable& table,
@@ -622,18 +529,10 @@ void build_snapshot(const objects::ObjectStore& store, uint64_t tick, uint64_t m
     out.tick = tick;
     out.mode_frame = mode_frame;
     out.mode = store.mode();
-    out.objects.clear();
-    out.hardpoint_destroyed.clear();
-    out.hardpoint_turret.clear();
-    out.effects.clear();
-    out.hardpoint_events.clear();
-    out.fog.reset();
-    out.muzzles.clear();
-    out.foot_plants.clear();
-    out.ability_events.clear();
-    out.projectiles.clear();
-    out.beams.clear();
-    out.world_effects.clear();
+    SimSnapshot::visit_collections(out, [](auto& field) {
+        if constexpr (requires { field.clear(); }) field.clear();
+        else field = {};
+    });
     const std::span<const ObjectHandle> all = store.all_objects();
     out.store_objects = static_cast<uint32_t>(all.size());
     const auto n = static_cast<uint32_t>(all.size());
@@ -684,7 +583,7 @@ void build_snapshot(const objects::ObjectStore& store, uint64_t tick, uint64_t m
         o.hardpoint_first = hp;
         hp += o.hardpoint_count;
     }
-    out.hardpoint_destroyed.assign(hp, 0);  // filled by apply_hardpoint_source (the battle's combat states)
+    out.hardpoint_destroyed.assign(hp, 0);  // filled by apply_battle_state (the battle's combat states)
 }
 
 bool capture_snapshot(const sim::SimHost& host, const SnapshotTypeTable& table, SimSnapshot& out, const ParallelFor& pf,
@@ -708,19 +607,6 @@ void append_snapshot_effects(SimSnapshot& snap, std::span<const SnapshotEffect> 
     for (const SnapshotEffect& e : effects)
         if (!e.asset.empty() && snap.find(e.id)) snap.effects.push_back(e);
     std::stable_sort(snap.effects.begin(), snap.effects.end(), [](const SnapshotEffect& a, const SnapshotEffect& b) { return a.id < b.id; });
-}
-
-// R1: the combat source is authoritative for the objects it tracks (same hardpoint count as the type's list): their
-// bits are its destroyed states; objects it does not track keep none (the provisional attach-child rule is
-// gone - battle hardpoints are combat records, not objects). (The instance builder keeps destroyed hardpoints sticky:
-// B.10, no repair visuals.)
-void apply_hardpoint_source(SimSnapshot& snap, const std::function<uint32_t(ObjectId)>& count,
-                            const std::function<bool(ObjectId, uint32_t)>& destroyed) {
-    if (!count || !destroyed) return;
-    for (const SnapshotObject& o : snap.objects) {
-        if (o.hardpoint_count == 0 || count(o.id) != o.hardpoint_count) continue;
-        for (uint32_t k = 0; k < o.hardpoint_count; ++k) snap.hardpoint_destroyed[o.hardpoint_first + k] = destroyed(o.id, k) ? 1 : 0;
-    }
 }
 
 void sort_snapshot_projectiles(SimSnapshot& snap) {
@@ -830,17 +716,6 @@ void add_snapshot_corpses(SimSnapshot& snap, const SnapshotTypeTable& table, std
         std::sort(snap.objects.begin(), snap.objects.end(), [](const SnapshotObject& a, const SnapshotObject& b) { return a.id < b.id; });
 }
 
-void apply_snapshot_attitude(SimSnapshot& snap, const std::function<bool(ObjectId, float& roll, float& pitch)>& source) {
-    if (!source) return;
-    for (SnapshotObject& o : snap.objects) {
-        if ((o.flags & kSnapCorpse) != 0) continue;  // detached corpses keep their record's roll
-        float r = 0.0f, p = 0.0f;
-        if (!source(o.id, r, p)) continue;
-        o.roll = std::isfinite(r) ? r : 0.0f;
-        o.pitch = std::isfinite(p) ? p : 0.0f;
-    }
-}
-
 #ifdef ALAMO_SIM_HAVE_BATTLES
 void apply_battle_projectiles(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable& table) {
     const std::vector<tactical::combat::ProjectileDesc>& descs = battle.combat_data().projectiles;
@@ -910,7 +785,8 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
         if (look.stealth_applied) o.flags = static_cast<uint8_t>(o.flags | kSnapStealthMeshes);
         else if (look.stealth_broken) o.stealth_time = kStealthBreakFade;
 
-        // Hardpoint destroyed flags and turret poses (disjoint [o.hardpoint_first, +o.hardpoint_count) per object).
+        // R1: the combat list is authoritative only when its count matches the type's. Each object
+        // writes its own disjoint range. The instance builder keeps the bits sticky (B.10, no repair visuals).
         if (o.hardpoint_count > 0 && battle.hardpoint_count(o.id) == o.hardpoint_count) {
             bool local_turret = false;
             for (uint32_t k = 0; k < o.hardpoint_count; ++k) {
@@ -945,6 +821,7 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
             }
             const float h = battle.holster_draw(o.id);
             o.holster = std::isfinite(h) ? h : -1.0f;
+            // #335: the map's mini 0x2B ALT is not drawn. Retail recomputes the drawn ALT from health.
             sim::MapPlacementPose mp;
             if (battle.map_placement_pose(o.id, mp)) {
                 o.tilt_x = finite(mp.tilt_x) ? mp.tilt_x : 0.0f;
@@ -1001,24 +878,13 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
     set_snapshot_effects(snap, fx);
     std::vector<SnapshotHardpointEvent> hp;
     for (const tactical::combat::HardpointEvent& e : battle.hardpoint_events()) hp.push_back({e.owner, e.index});
-    // Only objects whose hardpoint list matches the combat one (apply_hardpoint_source's rule).
+    // Only objects whose hardpoint list matches the combat one.
     std::erase_if(hp, [&](const SnapshotHardpointEvent& e) {
         const SnapshotObject* o = snap.find(e.id);
         return !o || battle.hardpoint_count(e.id) != o->hardpoint_count;
     });
     set_snapshot_hardpoint_events(snap, hp);
     apply_battle_beams(battle, snap, beam_styles);  // R5 ability beams
-}
-
-void apply_battle_placements(const sim::BattleReadView& battle, SimSnapshot& snap) {
-    // The mini 0x2B ALT is not drawn (sim::MapPlacementPose): retail's map-load finish recomputes the drawn ALT from
-    // health, which SnapshotObject::alt already is.
-    for (SnapshotObject& o : snap.objects) {
-        sim::MapPlacementPose p;
-        if ((o.flags & kSnapCorpse) != 0 || !battle.map_placement_pose(o.id, p)) continue;
-        o.tilt_x = finite(p.tilt_x) ? p.tilt_x : 0.0f;
-        o.tilt_y = finite(p.tilt_y) ? p.tilt_y : 0.0f;
-    }
 }
 
 void apply_battle_beams(const sim::BattleReadView& battle, SimSnapshot& snap, const BeamStyleTable* styles) {
@@ -1256,26 +1122,19 @@ float interp_angle(float a, float b, float t) {
     return a + d * t;
 }
 
-void interpolate(const SimSnapshot* prev, const SimSnapshot& curr, float alpha, InterpMode mode, InterpolatedFrame& out) {
+void interpolate(const SimSnapshot* prev, std::shared_ptr<const SimSnapshot> held, float alpha, InterpMode mode, InterpolatedFrame& out) {
+    const SimSnapshot& curr = *held;
+    out.consumed.reset();
     if (!finite(alpha)) alpha = 1.0f;
     alpha = std::clamp(alpha, 0.0f, 1.0f);
     out.tick = curr.tick;
     out.alpha = alpha;
     out.mode = mode;
     out.sim_mode = curr.mode;
-    out.objects.assign(curr.objects.begin(), curr.objects.end());
-    out.hardpoint_destroyed.assign(curr.hardpoint_destroyed.begin(), curr.hardpoint_destroyed.end());
-    out.hardpoint_turret.assign(curr.hardpoint_turret.begin(), curr.hardpoint_turret.end());
-    out.effects.assign(curr.effects.begin(), curr.effects.end());
-    out.hardpoint_events.assign(curr.hardpoint_events.begin(), curr.hardpoint_events.end());
-    out.fog = curr.fog;
-    out.muzzles.assign(curr.muzzles.begin(), curr.muzzles.end());
-    out.foot_plants.assign(curr.foot_plants.begin(), curr.foot_plants.end());
-    out.ability_events.assign(curr.ability_events.begin(), curr.ability_events.end());
-    out.projectiles.assign(curr.projectiles.begin(), curr.projectiles.end());
-    out.beams.assign(curr.beams.begin(), curr.beams.end());
-    out.jamming = curr.jamming;
-    out.world_effects.assign(curr.world_effects.begin(), curr.world_effects.end());
+    out.objects = curr.objects;
+    out.projectiles = curr.projectiles;
+    // Hold the old tick until blending finishes: prev may be the frame's previous held snapshot.
+    out.held.swap(held);
     if (mode == InterpMode::Original || !prev || alpha >= 1.0f) return;
     {  // projectiles: both ascend by serial
         size_t k = 0;

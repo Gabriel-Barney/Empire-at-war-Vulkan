@@ -19,7 +19,7 @@
 //     = speed (units / s, from the last tick's movement) / the type's Max_Speed [port: the original's energy measure is
 //     untraced; Max_Speed unknown -> 1 when moving, 0 when still]. The name is resolved as a GameObjectType (its model)
 //     or used as an ALO name. Not for dying objects.
-//   * Foot plants (InterpolatedFrame::foot_plants, the sim's per-tick events): the event's trigger, else the type's
+//   * Foot plants (SnapshotTransients::foot_plants, the sim's per-tick events): the event's trigger, else the type's
 //     SurfaceFX_Name triggers [port: the first one whose settings for the surface have a Decal_Name or Particle_Name;
 //     *_LEFT / *_RIGHT triggers by foot], settings for the surface at the foot -> Decal_Name through RuntimeDecals at the
 //     foot (the object's heading) and Particle_Name as a one-shot world effect at the foot, listed for

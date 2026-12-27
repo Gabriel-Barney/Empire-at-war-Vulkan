@@ -4,7 +4,7 @@ Retail FoC x64 `StarWarsG.exe`, read in the disassembly with capstone (#335, 202
 left for daytime review: t04 (full Euler placements) and t05 (placement mini 0x2B). Tiers: **[H]** read directly,
 **[M]** inferred with good support, **[L]** guess. The port is `terrain::placement_transform`
 (`engine/terrain/src/placement.cpp`), `TacticalBattle::map_placement_pose` (`sim::MapPlacementPose`;
-`engine/apps/sim/src/tactical_battle_bt.cpp`, `tactical_battle_part3.cpp`), and `render::apply_battle_placements` with
+`engine/apps/sim/src/tactical_battle_bt.cpp`, `tactical_battle_part3.cpp`), and `render::apply_battle_state` with
 `render::object_transform` (`engine/render/src/sim_snapshot.cpp`).
 
 ## t04: the object matrix `0x3ac530` [H]
@@ -42,7 +42,7 @@ Port:
   matrix, with `rotation_deg = {x, y, z}`.
 - `TacticalBattle` keeps each map object's x and y angles and its mini 0x2B value in `map_poses_` (saved since state
   version 31). An object with a locomotor gets no tilt: retail hands the locomotor body the yaw alone **[M]**.
-- `render::apply_battle_placements` copies the angles to `SnapshotObject::tilt_x / tilt_y` (corpses keep 0), and
+- `render::apply_battle_state` copies the angles to `SnapshotObject::tilt_x / tilt_y` (corpses keep 0), and
   `render::object_transform` turns the object about its own axes by `Ry(tilt_y) Rx(tilt_x)` before the model's nose is put on x.
 - Tilt axes (#2240): `Prop_Urban_Tunnel_B` pieces with an x or y angle, stock land maps, each against its nearest piece of the
   same type and angles. 84 pieces continue along the long axis (model x) that this matrix gives, none along the axis that
@@ -72,7 +72,7 @@ Conclusions:
 - The drawn ALT never comes from mini 0x2B. A type with thresholds is redrawn from health at load. A type without
   thresholds never has `model +0xc4` written by this path.
 - The port's per-frame `damage_alt_index` from health already matches what is drawn. **t05 is not visual.** The port
-  keeps the value in `sim::MapPlacementPose::alt` and does not draw it (`render::apply_battle_placements`).
+  keeps the value in `sim::MapPlacementPose::alt` and does not draw it (`render::apply_battle_state`).
 - Visual check (2026-12-04, `_MP_LAND_CORELLIA`): the bunker pad at (1243, 3028) has `0x2B = 0`. Drawing the map value
   shows the intact bunker; the health ALT, which retail draws, shows the ruin, like the pads with `0x2B = 3`.
 - The only effect of mini 0x2B is the previous stage of the load-time recompute. When the stage from the initial health

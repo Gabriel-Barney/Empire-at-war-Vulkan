@@ -15,7 +15,7 @@
 // Fade: 1 for live objects; 0 for objects destroyed this tick but not yet flushed (kSnapDying) - the
 // smooth mode fades them out over one tick, the original mode hides them.
 // Hardpoints: battle hardpoints are CombatSystem records, not objects; their destroyed bits come from
-// apply_hardpoint_source (r1b t02 removed the provisional attach-child rule). The render side keeps destroyed
+// apply_battle_state (r1b t02 removed the provisional attach-child rule). The render side keeps destroyed
 // bits sticky (the game never repairs hardpoint visuals, legacy docs/re/SPACE_AND_OPEN.md B.10).
 //
 // Interpolation (legacy docs/re/MAIN_LOOP.md: the original renders once per loop iteration with NO
@@ -365,19 +365,19 @@ struct SnapshotObject {
     uint32_t hardpoint_count = 0;
     // Attitude on top of the facing frame (radians; object_transform): roll right-handed about the forward axis (positive
     // = right wing down), pitch right-handed about the left axis (positive = nose down), pitch applied first. Live
-    // objects: the movement attitude of fighters / flyers (apply_snapshot_attitude, apply_battle_state; the facing stays
+    // objects: the movement attitude of fighters / flyers (apply_battle_state; the facing stays
     // the level heading); R3 spin-away corpses: the spin roll. 0 otherwise.
     float roll = 0.0f;
     float pitch = 0.0f;
     // #728: a TURRET unit's turret elevation / yaw (degrees, relative to the body; MovementSystem UnitView), drawn on the
-    // type's turret / barrel bones. 0 for everything else. Not in digest().
+    // type's turret / barrel bones. 0 for everything else.
     float turret_pitch = 0.0f, turret_yaw = 0.0f;
     // #728: how far a HOLSTER_WEAPON hero's holster bone is drawn (BattleReadView::holster_draw): 1 drawn, 0
-    // holstered, -1 no holster. Not in digest().
+    // holstered, -1 no holster.
     float holster = -1.0f;
-    // #335: a map placement's tilt (radians, sim::MapPlacementPose; apply_battle_placements): turned by
+    // #335: a map placement's tilt (radians, sim::MapPlacementPose; apply_battle_state): turned by
     // Ry(tilt_y) Rx(tilt_x) about its own axes (nose, left, up), after the facing frame above (roll / pitch
-    // included). 0 for everything else. Not in digest().
+    // included). 0 for everything else.
     float tilt_x = 0.0f;
     float tilt_y = 0.0f;
     // R5: active unit-ability types (bit t of ability_bits[t / 64], AbilitySystem::is_active; apply_battle_state) and the
@@ -387,33 +387,30 @@ struct SnapshotObject {
     // R5 stealth fade time override (ABILITY_VISUALS §1.1/§6): seconds of the stealth spring's smooth time while the
     // fade target changes; 0 = the type's Stealth_Transition_Time / Force_Cloak_Transition_In_Secs. apply_battle_state
     // sets kStealthBreakFade (0.3 s, the firing / stun break) when the ability is still active but no longer applied.
-    // Presentation only, not in digest().
     float stealth_time = 0.0f;
     // q6 t19 (OBJECT_SCRIPTS §10.3, Lua Hide(true): the model hide switch 0x264c80 + obj +0x3a2 bit 0): set between ticks by
     // apply_script_hidden. The model and its particles are not drawn, no last-seen ghost is made (FoggedModelManager
     // 0x4eb020), no surface FX / foot plants play (surface type 0x11); the host also drops its radar blip, mutes its sounds
-    // and skips it in the mouse pick. Presentation only, not in digest().
+    // and skips it in the mouse pick.
     bool script_hidden = false;
     // #732 obj +0x3cc: converted by a Tactical_Bribe (AbilitySystem::bribed; apply_battle_state). The colour callback
     // 0x3a0c20 then multiplies the model colour by the owner faction's Bribed_Color (SimInstanceBuilder::set_bribed_colors).
-    // Presentation only, not in digest().
     bool bribed = false;
-    // The squad (team container) the object belongs to, kNoObjectId: none (apply_battle_state). Not in digest().
+    // The squad (team container) the object belongs to, kNoObjectId: none (apply_battle_state).
     objects::ObjectId squad = objects::kNoObjectId;
     // #1343 marked by a Find_Weakness ability (AbilitySystem::weakness_marks; apply_battle_state): 0x392ba0(pick, 4)
     // runs the colour cycle with GameConstants.GUI_Cycle_Color on it (SimInstanceBuilder::set_weakness_cycle).
-    // Presentation only, not in digest().
     bool weakness_marked = false;
     // #734 0x437b60 [H]: a space combat unit inside a nebula field (Is_Nebula + SPACE_OBSTACLE circle, space_fields;
     // apply_battle_state). The colour callback 0x3a0c20 fades it towards Nebula_Effect_Color
-    // (SimInstanceBuilder::set_nebula_color). Presentation only, not in digest().
+    // (SimInstanceBuilder::set_nebula_color).
     bool in_nebula = false;
     // #733 the shield look (kShieldLook* bits; apply_battle_state): a BASE_SHIELD generator's pack (Set_State 0x56b540)
-    // and a shielded unit's shield state (Set_Shield 0x549810). Presentation only, not in digest().
+    // and a shielded unit's shield state (Set_Shield 0x549810).
     uint8_t shield_look = 0;
     // bkx1 t05 (BKX1_RENDER_RE §1): the engine glow inputs of a space unit with a non-fighter locomotor
     // (apply_battle_state): kEngineGlow* bits (hardpoints.hpp), the timed engine disable's frames left (0 = none or
-    // permanent) and speed / effective max speed. Presentation only, not in digest().
+    // permanent) and speed / effective max speed.
     uint8_t engine_flags = 0;
     uint32_t engine_timer_frames = 0;
     float engine_speed_ratio = 0.0f;
@@ -568,28 +565,46 @@ struct SnapshotBeam {
     float speed = 0.0f;
 };
 
-struct SimSnapshot {
+// A drawn frame reads these collections from the held tick. Only motion is interpolated.
+// The event cursor can replace the one-tick fields after a skipped or repeated draw (#1911).
+// The same list declares the fields and drives reset, digest and byte accounting.
+#define ALAMO_SNAPSHOT_COLLECTIONS(FIELD, EVENT)                                                        \
+    FIELD(std::vector<SnapshotObject>, objects)              /* ascending id */                         \
+    FIELD(std::vector<SnapshotProjectile>, projectiles)      /* ascending serial */                     \
+    FIELD(std::vector<uint8_t>, hardpoint_destroyed)         /* ranges per object */                    \
+    FIELD(std::vector<float>, hardpoint_turret)              /* #728 pitch, yaw in degrees or empty */  \
+    FIELD(std::vector<SnapshotEffect>, effects)              /* ascending id, report order per id */    \
+    FIELD(std::shared_ptr<const FogFrameInput>, fog)         /* local player, null without fog */       \
+    FIELD(SnapshotJamming, jamming)                                                                     \
+    EVENT(std::vector<SnapshotHardpointEvent>, hardpoint_events)  /* destruction order */               \
+    EVENT(std::vector<SnapshotMuzzle>, muzzles)              /* ascending id */                         \
+    EVENT(std::vector<SnapshotFootPlant>, foot_plants)       /* event order */                          \
+    EVENT(std::vector<SnapshotAbilityEvent>, ability_events) /* ascending id, then type */              \
+    EVENT(std::vector<SnapshotBeam>, beams)                  /* continuous beams plus one-tick zaps */  \
+    EVENT(std::vector<SimWorldEffect>, world_effects)        /* dome contacts, key (id << 8) | 2 */
+
+#define ALAMO_DECLARE_COLLECTION(type, name) type name;
+#define ALAMO_SKIP_COLLECTION(type, name)
+struct SnapshotTransients {
+    ALAMO_SNAPSHOT_COLLECTIONS(ALAMO_SKIP_COLLECTION, ALAMO_DECLARE_COLLECTION)
+};
+
+struct SimSnapshot : SnapshotTransients {
     uint64_t tick = 0;       // SimHost global frame of the finished tick
     uint64_t mode_frame = 0;  // the tactical mode's frame
     objects::ModeKind mode = objects::ModeKind::Space;
-    std::vector<SnapshotObject> objects;       // ascending id
-    std::vector<uint8_t> hardpoint_destroyed;  // 1 = destroyed, ranges per object
-    // #728: (pitch, yaw) in degrees per hardpoint_destroyed entry, 2 floats each (CombatSystem::hardpoint_turret_pose);
-    // empty when no hardpoint is turned.
-    std::vector<float> hardpoint_turret;
-    std::vector<SnapshotEffect> effects;       // attached effects of objects in `objects`: ascending id, report order per id
-    std::vector<SnapshotHardpointEvent> hardpoint_events;  // R5: this tick's destructions, event order
-    std::shared_ptr<const FogFrameInput> fog;  // R5: the local player's FOW grid (null = no fog of war)
-    std::vector<SnapshotMuzzle> muzzles;       // R3: muzzles showing this tick (ascending id)
-    std::vector<SnapshotFootPlant> foot_plants;  // R5: this tick's foot plants (event order)
-    std::vector<SnapshotAbilityEvent> ability_events;  // R5: changes against the previous snapshot (ascending id, type)
-    std::vector<SnapshotProjectile> projectiles;  // live projectiles (ascending serial; apply_battle_projectiles)
-    std::vector<SnapshotBeam> beams;              // R5: ability beams (ascending owner id, then kind; apply_battle_beams;
-                                                  // vis1 t08 drain bolts appended after them)
-    SnapshotJamming jamming;                      // R5: sensor jamming (apply_battle_jamming)
-    // world-placed sim effects (Base_Shield_Penetration_Particle at the dome contact; apply_battle_ability_fx),
-    // synced with the decoration effects (keys (id << 8) | 2).
-    std::vector<SimWorldEffect> world_effects;
+    ALAMO_SNAPSHOT_COLLECTIONS(ALAMO_DECLARE_COLLECTION, ALAMO_SKIP_COLLECTION)
+#undef ALAMO_SKIP_COLLECTION
+#undef ALAMO_DECLARE_COLLECTION
+
+    template <class Snapshot, class Visit>
+    static void visit_collections(Snapshot& s, Visit visit) {
+#define ALAMO_VISIT_COLLECTION(type, name) visit(s.name);
+        ALAMO_SNAPSHOT_COLLECTIONS(ALAMO_VISIT_COLLECTION, ALAMO_VISIT_COLLECTION)
+#undef ALAMO_VISIT_COLLECTION
+    }
+#undef ALAMO_SNAPSHOT_COLLECTIONS
+
     uint32_t store_objects = 0;                // objects in the store (incl. not drawable / dying)
     const SnapshotObject* find(objects::ObjectId id) const;  // binary search, null if absent
     // Ordered digest of every field (thread-determinism tests).
@@ -642,16 +657,6 @@ std::vector<SnapshotEffect> snapshot_lua_effects(const RequestRange& requests, c
     }
     return out;
 }
-// Destroyed hardpoints from a source that knows them per (object, HardPoints index) - the battle's CombatSystem, whose
-// hardpoints are flat sub-records: written into snap.hardpoint_destroyed for
-// every object with `count(id)` == its type's hardpoint count (other counts: a different list, left alone).
-void apply_hardpoint_source(SimSnapshot& snap, const std::function<uint32_t(objects::ObjectId)>& count,
-                            const std::function<bool(objects::ObjectId, uint32_t)>& destroyed);
-// the movement attitude of live objects (FIGHTER_FLYING §1.1: fighter roll / pitch, flyer bank / pitch, bike
-// lean) from a source that knows it per object id (TacticalBattle::unit_attitude: radians, SnapshotObject::roll / pitch
-// conventions). Every object that is not a corpse (kSnapCorpse) and for which `source` returns true gets roll / pitch
-// (non-finite values -> 0); the others keep theirs. Null source: no-op.
-void apply_snapshot_attitude(SimSnapshot& snap, const std::function<bool(objects::ObjectId, float& roll, float& pitch)>& source);
 // R5: this tick's hardpoint destructions (event order); entries whose object is not in `snap.objects` or whose index is
 // out of its type's hardpoint range are dropped. Also ORs them into snap.hardpoint_destroyed.
 void set_snapshot_hardpoint_events(SimSnapshot& snap, std::span<const SnapshotHardpointEvent> events);
@@ -710,9 +715,9 @@ std::vector<SnapshotFootPlant> snapshot_foot_plants(const EventRange& events) {
 // The battle readers below take the battle read view (alamo/sim/battle_read_view.hpp) and are the parts of
 // render::fill_snapshot (snapshot_fill.hpp), which runs them in their order; hosts call fill_snapshot. A view without a
 // combat / ability system (a hand-built one) skips what needs it.
-// Both of the above from a running battle (snapshot captured from the battle's tactical mode): attached_effects(),
+// Read a running battle (snapshot captured from the battle's tactical mode): attached_effects(),
 // CombatSystem::hardpoint_count / hardpoint_destroyed and (R5) this tick's CombatSystem::hardpoint_events, and
-// the movement attitude of every mover (TacticalBattle::unit_attitude through apply_snapshot_attitude). With `table`
+// the movement attitude of every mover (TacticalBattle::unit_attitude). With `table`
 // (R4) also the Particle_Effect of every active unit ability (AbilitySystem::is_active + record): the name is resolved as
 // a GameObjectType (its model, e.g. a Particles.xml type) and used as an ALO name otherwise; one effect per (object,
 // ability type), SnapshotEffect::percent = kEffectAbilityBase + type. Const reads between ticks only. `pf` runs the
@@ -725,10 +730,6 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
 // AbilityEvent::Zap is still pending (the host's tick clears it: use apply_battle_zaps). The beam fields come from `styles`
 // (the ability XML over the GameConstants fallbacks; null = the GC-only defaults). Const reads only. apply_battle_state calls it.
 void apply_battle_beams(const sim::BattleReadView& battle, SimSnapshot& snap, const BeamStyleTable* styles = nullptr);
-// #335 (sim::MapPlacementPose): every map-placed object's tilt (SnapshotObject::tilt_x / tilt_y; corpses keep 0). The
-// mini 0x2B _ALT index is not drawn: SnapshotObject::alt stays the health ALT (docs/re/MAP_PLACEMENT_ROTATION_AND_ALT.md).
-// apply_battle_state calls it.
-void apply_battle_placements(const sim::BattleReadView& battle, SimSnapshot& snap);
 // R5 laser-defense zaps (kind 56, fixed end) of this tick from `prev` (the previously captured snapshot, null = none) and
 // snap.projectiles: call AFTER apply_battle_projectiles. See apply_beam_zaps (sim_beams.hpp).
 void apply_battle_zaps(const sim::BattleReadView& battle, SimSnapshot& snap, const SimSnapshot* prev, const BeamStyleTable* styles = nullptr);
@@ -867,26 +868,23 @@ struct InterpolatedFrame {
     float alpha = 1.0f;
     InterpMode mode = InterpMode::Original;
     objects::ModeKind sim_mode = objects::ModeKind::Space;
-    std::vector<SnapshotObject> objects;       // ascending id
-    std::vector<uint8_t> hardpoint_destroyed;  // the current snapshot's
-    std::vector<float> hardpoint_turret;       // the current snapshot's (#728) [port: not blended between ticks]
-    std::vector<SnapshotEffect> effects;       // the current snapshot's
-    std::vector<SnapshotHardpointEvent> hardpoint_events;  // the current snapshot's (R5)
-    std::shared_ptr<const FogFrameInput> fog;  // the current snapshot's (R5; shared, immutable)
-    std::vector<SnapshotMuzzle> muzzles;       // the current snapshot's (R3)
-    std::vector<SnapshotFootPlant> foot_plants;  // the current snapshot's (R5)
-    std::vector<SnapshotAbilityEvent> ability_events;  // the current snapshot's (R5)
-    // Projectiles of the current snapshot (ascending serial). Smooth: a projectile also in prev is placed at
-    // lerp(prev, curr, alpha); one new this tick appears at its current position (like objects).
-    // Original: the current positions.
-    std::vector<SnapshotProjectile> projectiles;
-    std::vector<SnapshotBeam> beams;  // the current snapshot's (R5 ability beams)
-    SnapshotJamming jamming;  // the current snapshot's (R5)
-    std::vector<SimWorldEffect> world_effects;  // the current snapshot's
+    std::vector<SnapshotObject> objects;          // ascending id
+    std::vector<SnapshotProjectile> projectiles;   // ascending serial
+    std::shared_ptr<const SimSnapshot> held;
+    std::optional<SnapshotTransients> consumed;
+
+    const SimSnapshot& current() const {
+        static const SimSnapshot empty;
+        return held ? *held : empty;
+    }
+    const SnapshotTransients& events() const {
+        if (consumed) return *consumed;
+        return current();
+    }
 };
 
-// Frame view between prev (may be null) and curr at `alpha` in [0, 1] (clamped; non-finite -> 1).
-void interpolate(const SimSnapshot* prev, const SimSnapshot& curr, float alpha, InterpMode mode, InterpolatedFrame& out);
+// Hold curr until the next sample. prev is read only during the call. Alpha is clamped, non-finite -> 1.
+void interpolate(const SimSnapshot* prev, std::shared_ptr<const SimSnapshot> curr, float alpha, InterpMode mode, InterpolatedFrame& out);
 
 // Tick alpha of a frame at wall time now_ms when the last tick ran at last_tick_ms with ticks every
 // period_ms (32-bit wrapping milliseconds like the pacing): (now - last) / period clamped to [0, 1].

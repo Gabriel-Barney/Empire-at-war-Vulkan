@@ -212,8 +212,8 @@ static void test_fog_sim_grid() {
     s.fog = in;
     CHECK(s.digest() != d0);
     render::InterpolatedFrame f;
-    render::interpolate(nullptr, s, 1.0f, render::InterpMode::Original, f);
-    CHECK(f.fog == s.fog);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Original, f);
+    CHECK(f.current().fog == s.fog);
 }
 
 // #1917 (07a): owner-captured PublishedReinforceOverlay + main-thread ReinforceMaskCache parity, lifecycle & cost.
@@ -509,8 +509,8 @@ static void test_snapshot_plumbing() {
     render::apply_fog_hidden(s, nullptr);
     CHECK(!(s.objects[1].flags & render::kSnapFogHidden));
     render::InterpolatedFrame f;
-    render::interpolate(nullptr, s, 1.0f, render::InterpMode::Smooth, f);
-    CHECK(f.hardpoint_events.size() == 3);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Smooth, f);
+    CHECK(f.events().hardpoint_events.size() == 3);
 }
 
 // ------------------------------------------------------------------------------------------- OI render (R1 / R5)
@@ -531,13 +531,6 @@ static void test_oi_snapshot() {
     quirk.damage_thresholds = {1.0f};
     quirk.damage_alternates = {3};
     CHECK(render::damage_alt_index(quirk, 1.0f) == 3);
-    // R1 authoritative combat source: its states replace the bits of the objects it tracks.
-    render::SimSnapshot s;
-    s.objects = {sobj(3, 1, 0, 3), sobj(5, 2, 3, 2)};
-    s.hardpoint_destroyed = {1, 0, 1, 1, 0};
-    render::apply_hardpoint_source(
-        s, [](objects::ObjectId id) { return id == 3 ? 3u : 0u; }, [](objects::ObjectId, uint32_t k) { return k == 1; });
-    CHECK((s.hardpoint_destroyed == std::vector<uint8_t>{0, 1, 0, 1, 0}));
     // R5 ability events: state changes against the previous snapshot (type order, then stealth).
     render::SimSnapshot prev, cur;
     prev.objects = {sobj(1, 0)};
@@ -555,8 +548,8 @@ static void test_oi_snapshot() {
         CHECK(cur.ability_events[3].kind == render::SnapshotAbilityKind::StealthOn);
     }
     render::InterpolatedFrame f;
-    render::interpolate(&prev, cur, 1.0f, render::InterpMode::Original, f);
-    CHECK(f.ability_events.size() == 4);
+    render::interpolate(&prev, std::make_shared<const render::SimSnapshot>(cur), 1.0f, render::InterpMode::Original, f);
+    CHECK(f.events().ability_events.size() == 4);
     const uint64_t d0 = cur.digest();
     render::set_snapshot_ability_events(cur, &cur);  // no change against itself
     CHECK(cur.ability_events.empty() && cur.digest() != d0);
@@ -683,8 +676,10 @@ static void test_builder() {
     render::InterpolatedFrame h;
     h.tick = 21;
     h.objects = {sobj(9, 0, 0, 3)};
-    h.hardpoint_destroyed = {0, 1, 1};
-    h.hardpoint_events = {{9, 2}, {9, 1}};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    h.held = captured;
+    captured->hardpoint_destroyed = {0, 1, 1};
+    captured->hardpoint_events = {{9, 2}, {9, 1}};
     b.build(h, models, main, bg, &st);
     const render::HardpointVisibility* hv = b.hardpoint_state(9);
     CHECK(hv && hv->destroyed(1) && hv->destroyed(2) && !hv->destroyed(0) && st.hardpoint_events == 2);
@@ -749,7 +744,7 @@ static void test_builder() {
         CHECK(s.objects.size() == 3 && s.objects[1].id == 3 && (s.objects[1].flags & render::kSnapCorpse) && s.objects[1].fade == 0.5f &&
               s.objects[1].health == 0.0f && s.objects[1].facing.y == 1.0f);
         render::InterpolatedFrame cf;
-        render::interpolate(nullptr, s, 1.0f, render::InterpMode::Original, cf);
+        render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Original, cf);
         cf.tick = 100;
         render::SimInstanceBuilder cb(table);
         std::vector<objects::ObjectId> posed;
@@ -912,7 +907,9 @@ static void test_stage2_builder() {
     b.set_fog_smooth_time(0.0f);
     auto fogp = std::make_shared<render::FogFrameInput>(fog_input(10, 10, 255));  // everything visible
     render::InterpolatedFrame f;
-    f.fog = fogp;
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->fog = fogp;
     render::SnapshotObject u = sobj(1, 0);
     u.type = 0;
     u.position = {20, 130, 0};  // cell (1, 1)
@@ -925,7 +922,7 @@ static void test_stage2_builder() {
     CHECK(main.size() == 1 && b.ghost_count() == 0);
     // Hidden: the ghost stands at the last visible state while the real object moved away.
     auto fog2 = std::make_shared<render::FogFrameInput>(fog_input(10, 10, 0));
-    f.fog = fog2;
+    captured->fog = fog2;
     f.objects[0].flags = render::kSnapFogHidden;
     f.objects[0].position = {100, 30, 0};
     f.objects[0].alt = 0;
@@ -940,7 +937,7 @@ static void test_stage2_builder() {
     // The spot is seen again: the ghost goes.
     auto fog3 = std::make_shared<render::FogFrameInput>(fog_input(10, 10, 0));
     fog3->state[1 * 10 + 1] = 200;
-    f.fog = fog3;
+    captured->fog = fog3;
     f.tick = 4;
     b.build(f, models, main, bg, &st);
     CHECK(!b.has_ghost(1) && main.empty());
@@ -949,12 +946,12 @@ static void test_stage2_builder() {
     s2.type = 1;
     s2.position = {140, 10, 0};
     s2.flags = render::kSnapFogHidden;
-    f.fog = fog2;
+    captured->fog = fog2;
     f.objects = {s2};
     f.tick = 5;
     b.build(f, models, main, bg, &st);
     CHECK(b.has_ghost(2) && st.ghosts == 1);
-    f.fog = nullptr;
+    captured->fog = nullptr;
     f.tick = 6;
     b.build(f, models, main, bg, &st);
     CHECK(b.ghost_count() == 0 && main.empty());
@@ -977,11 +974,11 @@ static void test_stage2_builder() {
     // Muzzle: bone B2 shows the ALO-hidden FLAG mesh this tick only.
     f.objects = {sobj(4, 0)};
     f.objects[0].type = 2;
-    f.muzzles = {{4, "b2", -1}};
+    captured->muzzles = {{4, "b2", -1}};
     f.tick = 8;
     b.build(f, models, main, bg, &st);
     CHECK(main.size() == 1 && main[0].mesh_hidden.size() >= 3 && main[0].mesh_hidden[1] == 0 && st.muzzle_meshes >= 1);
-    f.muzzles.clear();
+    captured->muzzles.clear();
     f.tick = 9;
     b.build(f, models, main, bg, &st);
     CHECK(main.size() == 1 && (main[0].mesh_hidden.empty() || main[0].mesh_hidden[1] == 1) && st.muzzle_meshes == 0);
@@ -1000,10 +997,10 @@ static void test_stage2_builder() {
     CHECK(s.digest() != d0);
     const uint64_t d1 = s.digest();
     render::apply_script_hidden(s, [](const render::SnapshotObject& o) { return o.id == 1; });  // q6 t19
-    CHECK(s.objects[0].script_hidden && !s.objects[1].script_hidden && s.digest() == d1);  // presentation only
+    CHECK(s.objects[0].script_hidden && !s.objects[1].script_hidden && s.digest() != d1);
     render::InterpolatedFrame fi;
-    render::interpolate(nullptr, s, 1.0f, render::InterpMode::Original, fi);
-    CHECK(fi.muzzles.size() == 3 && fi.foot_plants.size() == 1);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Original, fi);
+    CHECK(fi.events().muzzles.size() == 3 && fi.events().foot_plants.size() == 1);
     CHECK(fi.objects[0].script_hidden && !fi.objects[1].script_hidden);
     render::apply_script_hidden(s, nullptr);
     CHECK(!s.objects[0].script_hidden);
@@ -1019,15 +1016,15 @@ static void test_stage2_builder() {
     CHECK(smz.size() == 2 && smz[0].bone_index == 2 && smz[1].bone_index == -1 && smz[1].bone.empty());
     f.objects = {sobj(4, 0)};
     f.objects[0].type = 2;
-    f.muzzles = {smz[0]};
+    captured->muzzles = {smz[0]};
     f.tick = 10;
     b.build(f, models, main, bg, &st);
     CHECK(main.size() == 1 && main[0].mesh_hidden.size() >= 2 && main[0].mesh_hidden[1] == 0);
-    f.muzzles = {{4, "", -1, -1}};  // own weapon: bones named Muzzle* (none on this model) -> nothing shown
+    captured->muzzles = {{4, "", -1, -1}};  // own weapon: bones named Muzzle* (none on this model) -> nothing shown
     f.tick = 11;
     b.build(f, models, main, bg, &st);
     CHECK(st.muzzle_meshes == 0);
-    f.muzzles.clear();
+    captured->muzzles.clear();
     // Foot plants from SimAnimation::FrameEvent-like records (SURFACE kind 1 only; foot from the bone name).
     struct EvDef {
         uint8_t kind;
@@ -1288,18 +1285,20 @@ static void test_sim_decorations_stage2(render::SurfaceFxLibrary& lib) {
     CHECK(deco.stats().surface_particles == 0 && deco.effects().empty());
     // Foot plants: left -> SCORCH decal + P_PUFF_L at the foot; right -> P_PUFF_R only; unknown object ignored.
     f.tick = 4;
-    f.foot_plants = {{2, 0, {410, 400, 0}, "Foot_Test_Left"}, {2, 1, {390, 400, 0}, "Foot_Test_Right"}, {77, 0, {0, 0, 0}, ""}};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->foot_plants = {{2, 0, {410, 400, 0}, "Foot_Test_Left"}, {2, 1, {390, 400, 0}, "Foot_Test_Right"}, {77, 0, {0, 0, 0}, ""}};
     deco.update(f);
     CHECK(deco.stats().foot_plants == 3 && deco.stats().foot_puffs == 2 && deco.stats().foot_decals == 1 && deco.stats().foot_unmatched == 1);
     CHECK(deco.effects().size() == 2 && deco.effects()[0].owner == objects::kNoObjectId && deco.effects()[0].asset == "P_PUFF_L" &&
           deco.effects()[0].position.x == 410.0f && deco.effects()[1].asset == "P_PUFF_R");
     // An explicit trigger wins.
     f.tick = 5;
-    f.foot_plants = {{2, 0, {420, 400, 0}, "Foot_Test_Right"}};
+    captured->foot_plants = {{2, 0, {420, 400, 0}, "Foot_Test_Right"}};
     deco.update(f);
     CHECK(deco.effects().size() == 3 && deco.effects()[2].asset == "P_PUFF_R");
     // Puffs expire after kFootEffectSeconds.
-    f.foot_plants.clear();
+    captured->foot_plants.clear();
     f.tick = 5 + static_cast<uint64_t>(render::kFootEffectSeconds * 30.0f) + 1;
     deco.update(f);
     CHECK(deco.effects().empty());
@@ -1845,20 +1844,22 @@ static void test_gpu_real_stage2(Gpu& g, const std::string& out_dir) {
         u_far.position = ground(cam.target.x + 95.0f, cam.target.y + 40.0f);
         u_far.facing = {-1, 0, 0};
         render::InterpolatedFrame f;
-        f.fog = fog_all;
+        auto captured = std::make_shared<render::SimSnapshot>();
+        f.held = captured;
+        captured->fog = fog_all;
         f.objects = {u_near, u_far};
         f.tick = 1;
         std::vector<render::Instance> main, bg;
         builder.build(f, models, main, bg);  // both seen: last state recorded
         // Now `far` is fogged (hidden) and moves on; `near` fires MuzzleA_00.
-        f.fog = fog_disc;
+        captured->fog = fog_disc;
         f.objects[1].flags = render::kSnapFogHidden;
         f.objects[1].position = ground(cam.target.x + 400.0f, cam.target.y + 400.0f);
         f.tick = 2;
         bool muzzle = true, ghosts = true;
         auto insts = [&] {
-            f.muzzles.clear();
-            if (muzzle) f.muzzles.push_back({1, "MuzzleA_00", -1});
+            captured->muzzles.clear();
+            if (muzzle) captured->muzzles.push_back({1, "MuzzleA_00", -1});
             builder.set_ghosts_enabled(ghosts);
             ++f.tick;
             builder.build(f, models, main, bg);

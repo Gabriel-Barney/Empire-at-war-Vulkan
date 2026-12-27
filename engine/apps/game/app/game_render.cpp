@@ -1093,8 +1093,8 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
             held.curr && held.curr->beam_styles ? *held.curr->beam_styles : *beam_styles_;
         composer_.sample(p, alpha);  // alpha 1 = the current snapshot (Original)
         // #1911 (04b): consume ordered one-tick transient effects strictly up to the acquired cursor.
-        const render::ConsumedTransientEffects consumed_fx = effect_cursor_.consume(exchange_, held.event_cursor, /*acknowledge=*/true);
-        render::apply_transient_effects_to_frame(composer_.frame, consumed_fx);
+        render::apply_transient_effects_to_frame(composer_.frame,
+                                                 effect_cursor_.consume(exchange_, held.event_cursor, /*acknowledge=*/true));
 #ifdef ALAMO_PARTICLES_HAVE_SIM
         // #733 WIND_DISTURBANCE: the latest tick's records push the particles of 0x31 + 0x44 emitters.
         if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, tbl));

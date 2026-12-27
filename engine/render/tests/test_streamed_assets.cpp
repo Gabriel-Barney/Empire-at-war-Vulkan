@@ -1039,7 +1039,7 @@ void test_pinned_vfs_and_published_snapshot_across_teardown(const fs::path& base
         held_pub = pub;
 
         render::InterpolatedFrame frame_before;
-        render::interpolate(nullptr, *held_pub->snapshot, 1.0f, render::InterpMode::Original, frame_before);
+        render::interpolate(nullptr, held_pub->snapshot, 1.0f, render::InterpMode::Original, frame_before);
         streamed_models->request(frame_before);
         streamer.finish_pending();
 
@@ -1074,7 +1074,7 @@ void test_pinned_vfs_and_published_snapshot_across_teardown(const fs::path& base
     after_models.m = &surviving_model;
 
     render::InterpolatedFrame frame_after;
-    render::interpolate(nullptr, *held_pub->snapshot, 1.0f, render::InterpMode::Original, frame_after);
+    render::interpolate(nullptr, held_pub->snapshot, 1.0f, render::InterpMode::Original, frame_after);
     render::SimInstanceBuilder builder_after(*held_pub->table);
     const auto ap_after = held_pub->appearance;
     builder_after.set_hidden_mesh_source([ap_after](objects::ObjectId id) { return ap_after->hidden_sub_objects(id); });

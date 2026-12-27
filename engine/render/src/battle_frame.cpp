@@ -38,13 +38,14 @@ void BattleFrameComposer::configure(SimInstanceBuilder& builder, const data::Gam
 }
 
 void BattleFrameComposer::sample(const SnapshotBuffer::Pair& pair, float alpha) {
-    interpolate(pair.prev.get(), *pair.curr, alpha, InterpMode::Smooth, frame);
+    interpolate(pair.prev.get(), pair.curr, alpha, InterpMode::Smooth, frame);
 }
 
 std::span<const SimWorldEffect> BattleFrameComposer::effects(std::span<const SimWorldEffect> decorations) {
-    if (frame.world_effects.empty()) return decorations;
+    const auto& effects = frame.events().world_effects;
+    if (effects.empty()) return decorations;
     world_fx_.assign(decorations.begin(), decorations.end());
-    world_fx_.insert(world_fx_.end(), frame.world_effects.begin(), frame.world_effects.end());
+    world_fx_.insert(world_fx_.end(), effects.begin(), effects.end());
     return world_fx_;
 }
 
@@ -101,8 +102,8 @@ BattleFrameComposer::BlobPasses BattleFrameComposer::blobs(bool space, const Int
         passes.rings = rings;
     }
     if (frame) {
-        passes.jammers = !frame->jamming.jammers.empty();
-        if (!frame->jamming.heal_blobs.empty() && !selected.empty()) passes.heal = heal_range_blobs(*frame, selected, local);
+        passes.jammers = !frame->current().jamming.jammers.empty();
+        if (!frame->current().jamming.heal_blobs.empty() && !selected.empty()) passes.heal = heal_range_blobs(*frame, selected, local);
     }
     return passes;
 }

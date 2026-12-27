@@ -91,6 +91,9 @@ std::unique_ptr<SyntheticSimWorld> make_synthetic_sim_world(const std::string& d
     const std::string model = std::string("<Space_Model_Name>") + kSyntheticModel + "</Space_Model_Name>";
     const bool ok =
         write_file(root / "Data/XML/GameObjectFiles.xml", "<GameObjectFiles><File>RenderSimTest.xml</File></GameObjectFiles>\n") &&
+        write_file(root / "Data/XML/HardPointDataFiles.xml", "<List><File>Station.xml</File></List>") &&
+        write_file(root / "Data/XML/Station.xml", "<HardPoints><HardPoint Name=\"HP_A\"/><HardPoint Name=\"HP_B\"/>"
+                                                   "<HardPoint Name=\"HP_C\"/></HardPoints>") &&
         write_file(root / "Data/XML/RenderSimTest.xml",
                    "<RenderSimTest>\n"
                    " <SpaceUnit Name=\"Sim_Frigate\">" + model + "<Scale_Factor>60</Scale_Factor>\n"
@@ -102,7 +105,7 @@ std::unique_ptr<SyntheticSimWorld> make_synthetic_sim_world(const std::string& d
                    " <SpaceUnit Name=\"Sim_Corvette\"><Variant_Of_Existing_Type>Sim_Frigate</Variant_Of_Existing_Type>\n"
                    "  <Scale_Factor>40</Scale_Factor><Max_Speed>6.5</Max_Speed><Tactical_Health>600</Tactical_Health></SpaceUnit>\n"
                    " <SpaceUnit Name=\"Sim_Station\">" + model + "<Scale_Factor>240</Scale_Factor><Tactical_Health>8000</Tactical_Health>\n"
-                   "  <Custom_Hard_XExtent>300</Custom_Hard_XExtent><Behavior>SELECTABLE</Behavior>\n"
+                   "  <HardPoints>HP_A, HP_B, HP_C</HardPoints><Custom_Hard_XExtent>300</Custom_Hard_XExtent><Behavior>SELECTABLE</Behavior>\n"
                    "  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></SpaceUnit>\n"
                    " <SpaceUnit Name=\"Sim_Asteroid\">" + model + "<Tactical_Health>50</Tactical_Health><Scale_Factor>90</Scale_Factor>\n"
                    "  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></SpaceUnit>\n"
@@ -116,7 +119,7 @@ std::unique_ptr<SyntheticSimWorld> make_synthetic_sim_world(const std::string& d
     }
     auto w = std::make_unique<SyntheticSimWorld>();
     w->files = std::make_unique<DirectoryProvider>(dir);
-    if (!w->db.load(*w->files) || !w->types.build(w->db)) {
+    if (!w->db.load(*w->files) || !w->types.build(w->db, w->files.get())) {
         if (error) *error = "synthetic types did not load";
         return nullptr;
     }

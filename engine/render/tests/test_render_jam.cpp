@@ -4,7 +4,7 @@
 //   * jam_blobs over an InterpolatedFrame: centre = the jammer object's position, half size = radius (side 2 r), material and
 //     Blob_Color carried over, ascending jammer id, missing objects skipped
 //   * jam_blob_model / jam_blob_instance: unit quad with the MeshAlpha effect, BaseTexture + Diffuse, scale r, lift in z
-//   * snapshot plumbing: SnapshotJamming::is_jammed, digest sensitivity (and unchanged when empty), interpolate() copies it
+//   * snapshot plumbing: SnapshotJamming::is_jammed, digest sensitivity (and unchanged when empty), interpolate() retains it
 //   * vis1 t06 AbilityFxTracker (ability_fx.hpp): state effects once per (target, percent), one-shots with their own
 //     fx_seq until Particle_Lifetime_Frames pass or the target leaves, missing targets skipped
 //   * vis1 t08 heal_range_blobs (selected local-player owners only) and the snapshot's heal blobs / world effects
@@ -81,12 +81,14 @@ static void test_visibility() {
 static render::InterpolatedFrame make_frame() {
     render::InterpolatedFrame f;
     f.objects = {object(2, 0, 10, 20, 5), object(5, 1, -30, 40, 0), object(9, 1, 1, 2, 3, render::kSnapFogHidden), object(12, 0, 7, 7, 7)};
-    f.jamming.jammers = {jammer(2, 0, 300, true),                 // ally: drawn
-                         jammer(5, 1, 1000, false),               // enemy, no Show_Blob_To_Enemies: hidden
-                         jammer(9, 1, 150, false, true),          // enemy shown, but fogged: hidden
-                         jammer(11, 0, 100, true),                // object missing: skipped
-                         jammer(12, 0, 50, true, true)};          // ally: drawn
-    f.jamming.jammed = {5, 12};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->jamming.jammers = {jammer(2, 0, 300, true),                 // ally: drawn
+                                 jammer(5, 1, 1000, false),               // enemy, no Show_Blob_To_Enemies: hidden
+                                 jammer(9, 1, 150, false, true),          // enemy shown, but fogged: hidden
+                                 jammer(11, 0, 100, true),                // object missing: skipped
+                                 jammer(12, 0, 50, true, true)};          // ally: drawn
+    captured->jamming.jammed = {5, 12};
     return f;
 }
 
@@ -103,7 +105,8 @@ static void test_blobs() {
     }
     CHECK(render::jam_blobs(render::InterpolatedFrame{}).empty());
     // Is_Jammed list.
-    CHECK(f.jamming.is_jammed(5) && f.jamming.is_jammed(12) && !f.jamming.is_jammed(2) && !f.jamming.is_jammed(99));
+    const auto& j = f.current().jamming;
+    CHECK(j.is_jammed(5) && j.is_jammed(12) && !j.is_jammed(2) && !j.is_jammed(99));
 }
 
 static void test_model() {
@@ -176,10 +179,10 @@ static void test_snapshot() {
     // interpolate() carries the section through, in both modes.
     for (render::InterpMode mode : {render::InterpMode::Original, render::InterpMode::Smooth}) {
         render::InterpolatedFrame f;
-        render::interpolate(&a, c, 0.5f, mode, f);
-        CHECK(f.jamming.jammers.size() == 1 && f.jamming.jammers[0].id == 2 && f.jamming.jammers[0].radius == 300.0f);
-        render::interpolate(nullptr, b, 1.0f, mode, f);
-        CHECK(f.jamming.jammers.empty() && f.jamming.jammed.size() == 1 && f.jamming.is_jammed(2));
+        render::interpolate(&a, std::make_shared<const render::SimSnapshot>(c), 0.5f, mode, f);
+        CHECK(f.current().jamming.jammers.size() == 1 && f.current().jamming.jammers[0].id == 2 && f.current().jamming.jammers[0].radius == 300.0f);
+        render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(b), 1.0f, mode, f);
+        CHECK(f.current().jamming.jammers.empty() && f.current().jamming.jammed.size() == 1 && f.current().jamming.is_jammed(2));
     }
     // The particle variant is an ordinary attached effect.
     static_assert(render::kEffectJamming != render::kEffectLua && render::kEffectJamming >= render::kEffectAbilityBase + 76);
@@ -257,7 +260,9 @@ static void test_heal_blobs_and_world_effects() {
     f.objects = {object(1, 0, 10, 20, 0), object(2, 1, 50, 0, 0), object(3, 0, 90, 0, 0, render::kSnapDying), object(4, 0, 0, 0, 0)};
     render::SnapshotJammer h = jammer(1, 0, 5.0f, true);
     h.blob_material = "Reinforcement_Point_Radius_Overlay";
-    f.jamming.heal_blobs = {h, jammer(2, 1, 5.0f, false), jammer(3, 0, 5.0f, true), jammer(4, 0, 5.0f, true)};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->jamming.heal_blobs = {h, jammer(2, 1, 5.0f, false), jammer(3, 0, 5.0f, true), jammer(4, 0, 5.0f, true)};
     const uint32_t sel[] = {1, 2, 3};  // 4 is not selected, 2 is not ours, 3 is dying
     std::vector<render::JamBlob> b = render::heal_range_blobs(f, sel, 0);
     CHECK(b.size() == 1);
@@ -279,8 +284,8 @@ static void test_heal_blobs_and_world_effects() {
     const uint64_t d2 = s.digest();
     CHECK(d0 != d1 && d1 != d2);
     render::InterpolatedFrame out;
-    render::interpolate(nullptr, s, 1.0f, render::InterpMode::Original, out);
-    CHECK(out.world_effects.size() == 1 && out.world_effects[0].key == ((4ull << 8) | 2u) && out.jamming.heal_blobs.size() == 1);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Original, out);
+    CHECK(out.events().world_effects.size() == 1 && out.events().world_effects[0].key == ((4ull << 8) | 2u) && out.current().jamming.heal_blobs.size() == 1);
     // #76 t08: the pitch and the anchor take part in the digest once set
     s.world_effects[0].use_rotation = true;
     const uint64_t d3 = s.digest();

@@ -31,7 +31,7 @@ struct SimAttachStats {
     uint32_t objects = 0, synced = 0, effects = 0, no_model = 0, faded_out = 0;  // effects: particle-file types (B.1.1)
     uint32_t below_detail = 0;  // skipped: Particle Detail < the type's No_Particle_Below_Detail_Level (no systems)
     uint32_t culled = 0;        // Allow_Particle_Model_Culling types the local player cannot see (systems kept, not drawn)
-    uint32_t attached = 0, attached_missing = 0;  // InterpolatedFrame::effects synced / whose asset is no particle file
+    uint32_t attached = 0, attached_missing = 0;  // SimSnapshot::effects synced / whose asset is no particle file
     uint32_t world = 0, world_missing = 0;        // R5 world effects synced / whose asset is no particle file
     uint32_t contained = 0;                       // R3: kSnapContained objects skipped (and Lua-hidden ones)
     uint32_t lua = 0, lua_bones = 0;              // R5: Lua Attach_Particle_Effect systems synced / effects placed at a bone
@@ -55,7 +55,7 @@ struct SimAttachOptions {
 // builder.build(frame, ...)). Objects that left the frame release their systems. `pose` (optional, R3): the object's
 // current bone matrices, as given to SimInstanceBuilder::set_pose_source; it must be a pure getter here (it is called a
 // second time per object). Null = bind pose. `options` null = detail 1, everything visible.
-// Int-B: every frame.effects entry (sim-attached effects, e.g. damaged smoke) whose object passes the same gates is one
+// Int-B: every frame.current().effects entry (sim-attached effects, e.g. damaged smoke) whose object passes the same gates is one
 // system under attached_effect_key(id, percent) at the object's transform; it is released with its object. Lua requests
 // (lua_seq) use lua_effect_key, ability one-shots (fx_seq) ability_fx_key. An entry's bone may list candidates, comma
 // separated: the first one the object's model has places it (none: the object's transform).

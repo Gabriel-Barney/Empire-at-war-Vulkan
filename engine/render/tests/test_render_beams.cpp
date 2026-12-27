@@ -483,7 +483,9 @@ static void test_frame_resolution() {
     zp.frame = 1234;
     zp.style = render::default_beam_style(render::kBeamLaserZap, {});
     zp.style.bones = {"muzzleB_00", "muzzleB_01", "nope"};
-    f.beams = {tr, ew, sl, zp};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->beams = {tr, ew, sl, zp};
     const std::vector<render::BeamInstance> out = render::beams_from_frame(f, &styles, bone);
     CHECK(out.size() == 4);
     if (out.size() == 4) {
@@ -492,7 +494,7 @@ static void test_frame_resolution() {
         CHECK(out[1].kind == 31 && out[1].end.x == 610.0f && out[1].end.y == 3.0f && out[1].end.z == 4.0f);  // the hardpoint's bone
         CHECK(out[2].kind == 55 && out[2].start.x == 9.0f && out[2].end.y == 500.0f);  // MuzzleA_00, target centre (type 1 has z adjust only via the record: 0)
         CHECK(out[3].kind == 56 && !out[3].continuous && out[3].start.y == 50.0f && out[3].end.y == 80.0f);  // nearest bone to the end point
-        CHECK(out[0].key != out[1].key && out[3].key != beam_key(f.beams[0]));
+        CHECK(out[0].key != out[1].key && out[3].key != beam_key(captured->beams[0]));
     }
     // no bone source: owner position, target centre + z
     const std::vector<render::BeamInstance> nb = render::beams_from_frame(f, &styles, {});
@@ -529,7 +531,9 @@ static void test_drain_beams() {
     render::SnapshotBeam d2 = d;
     d.target = 20;
     d2.target = 30;
-    f.beams = {d, d2};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->beams = {d, d2};
     CHECK(render::beam_key(d) != render::beam_key(d2));
     {  // #728: Force_Lightning bolts are keyed per victim too, apart from a drain on the same victim
         render::SnapshotBeam l = d, l2 = d2;
@@ -590,10 +594,10 @@ static void test_snapshot_fields() {
     c.beams[0].hardpoint = 3;
     CHECK(b.digest() != c.digest());
     render::InterpolatedFrame f;
-    render::interpolate(&a, b, 0.5f, render::InterpMode::Smooth, f);
-    CHECK(f.beams.size() == 1 && f.beams[0].owner == 1 && f.beams[0].style.width == 10.0f);
-    render::interpolate(nullptr, a, 1.0f, render::InterpMode::Original, f);
-    CHECK(f.beams.empty());
+    render::interpolate(&a, std::make_shared<const render::SimSnapshot>(b), 0.5f, render::InterpMode::Smooth, f);
+    CHECK(f.events().beams.size() == 1 && f.events().beams[0].owner == 1 && f.events().beams[0].style.width == 10.0f);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(a), 1.0f, render::InterpMode::Original, f);
+    CHECK(f.events().beams.empty());
 }
 
 // ------------------------------------------------------------------------------------------------ #1294 cable rope
@@ -790,7 +794,9 @@ static void test_cables() {
         cb.counter = 7;
         cb.speed = 5.0f;
         cb.style = render::default_beam_style(render::kBeamCable, {});
-        f.beams = {cb};
+        auto captured = std::make_shared<render::SimSnapshot>();
+        f.held = captured;
+        captured->beams = {cb};
         const std::vector<render::BeamInstance> out = render::beams_from_frame(f, nullptr, {});
         CHECK(out.size() == 1);
         if (out.size() == 1)
