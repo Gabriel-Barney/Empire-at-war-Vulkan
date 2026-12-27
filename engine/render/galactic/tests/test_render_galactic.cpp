@@ -181,6 +181,22 @@ static void test_r2_records() {
         CHECK(near(on.advance(12.0, true), 4.5f));                          // a long frame counts as 0.1 s
         CHECK(near(on.advance(-1.0, true), 4.5f));                          // no wall clock: unchanged
     }
+    {  // #2257 a planet's particle lives on the galactic frame: it outlasts a pause and a battle, however long they are.
+        render::GalacticParticleLifetimes fx;
+        std::vector<uint64_t> ended;
+        const auto end = [&ended](uint64_t system) { ended.push_back(system); };
+        fx.start(7, 100, 30);
+        fx.start(8, 100, 1119);
+        for (int render_frame = 0; render_frame < 10000; ++render_frame) fx.expire(129, end);  // the map stands at 129
+        CHECK(ended.empty());
+        fx.expire(130, end);
+        CHECK(ended == std::vector<uint64_t>{7});
+        fx.expire(1218, end);
+        CHECK(ended.size() == 1);
+        fx.expire(1219, end);
+        fx.expire(1220, end);
+        CHECK(ended == std::vector<uint64_t>({7, 8}));
+    }
     const render::GalacticCorruptionSettings cs = render::load_galactic_corruption_settings(gc_doc.root());
     CHECK(cs.planet_particle == "Light_Galactic_Corruption_Particles" && cs.line_particle == "Galactic_Corruption_Line_Particles" &&
           near(cs.brightness[0], 0.25f) && near(cs.brightness[1], 0.75f));

@@ -122,10 +122,10 @@ void App::special_feedback(const game::GalacticFeedbackBatch& fb) {
             };
             if (a.hero != 0) gview_.start_light_pulse(static_cast<uint64_t>(a.hero), pulse(fx.owner_light), now_s_);
             if (planet != 0) {
-                gview_.spawn_planet_particle(fx.owner_particle.type, static_cast<uint32_t>(planet), {}, fx.owner_particle.lifetime_frames, now_s_);
+                gview_.spawn_planet_particle(fx.owner_particle.type, static_cast<uint32_t>(planet), {}, fx.owner_particle.lifetime_frames);
                 gview_.start_light_pulse(planet, pulse(fx.target_light), now_s_);
                 gview_.spawn_planet_particle(fx.target_particle.type, static_cast<uint32_t>(planet), fx.target_particle.bones,
-                                             fx.target_particle.lifetime_frames, now_s_);
+                                             fx.target_particle.lifetime_frames);
             }
         }
     }

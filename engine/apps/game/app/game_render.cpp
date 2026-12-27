@@ -395,13 +395,8 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
             if (e.line) pattach_->set_effect_line_shape(e.key, e.line_radius, e.line_length, e.line_fraction);  // 0x172df0
         }
         pattach_->end();
-        // #331 an ability particle object's lifetime ran out: its system stops spawning, its particles finish.
-        std::erase_if(timed_fx_, [&](const TimedParticle& t) {
-            if (!pworld_->valid(t.handle)) return true;
-            if (now_s < 0.0 || now_s < t.release_s) return false;
-            pworld_->release(t.handle);
-            return true;
-        });
+        // A particle object's lifetime ran out: its system stops spawning, its particles finish.
+        timed_fx_.expire(p.curr->mode_frame, [this](uint64_t system) { pworld_->release(system); });
         const double dt = now_s >= 0.0 && last_frame_s_ >= 0.0 ? std::clamp(now_s - last_frame_s_, 0.0, 0.1) : 1.0 / 30.0;
         if (now_s >= 0.0) last_frame_s_ = now_s;
         pworld_->update(static_cast<float>(dt));
@@ -410,9 +405,10 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
 }
 
 bool GalacticView::spawn_planet_particle(std::string_view type, uint32_t planet, std::span<const std::string> bones,
-                                         int32_t lifetime_frames, double now, bool lua) {
+                                         int32_t lifetime_frames, bool lua) {
 #ifdef ALAMO_PARTICLES_HAVE_SIM
-    if (!pworld_ || !plib_ || !builder_ || !models_ || type.empty() || planet == 0) return false;
+    const auto snap = buffer_.latest().curr;
+    if (!snap || !pworld_ || !plib_ || !builder_ || !models_ || type.empty() || planet == 0) return false;
     const render::GalacticPlanetSnap* p = nullptr;
     for (const render::GalacticPlanetSnap& s : frame_.planets)
         if (s.id == static_cast<objects::ObjectId>(planet)) {
@@ -429,11 +425,10 @@ bool GalacticView::spawn_planet_particle(std::string_view type, uint32_t planet,
                                                   : builder_->planet_attach_transform(*p, *models_, bones, types_[t].scale);
     const render::particles::ParticleWorld::Handle h = pworld_->create(std::move(def), m);
     if (h == 0) return false;
-    const int32_t frames = lifetime_frames > 0 ? lifetime_frames : 30;
-    timed_fx_.push_back({h, (now >= 0.0 ? now : 0.0) + static_cast<double>(frames) / galactic::econ::kFramesPerSecond});
+    timed_fx_.start(h, snap->mode_frame, lifetime_frames > 0 ? lifetime_frames : 30);
     return true;
 #else
-    (void)type, (void)planet, (void)bones, (void)lifetime_frames, (void)now, (void)lua;
+    (void)type, (void)planet, (void)bones, (void)lifetime_frames, (void)lua;
     return false;
 #endif
 }

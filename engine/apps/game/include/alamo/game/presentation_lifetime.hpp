@@ -161,7 +161,6 @@ struct SessionPresentation {
     bool planet_map_open = false;  // GALACTIC_DIALOGS §4: the FoC planet map (organiser's advanced_planetary button)
     uint32_t planet_map_planet = 0;  // the planet the map was opened for (another selection closes it)
     BattleTransition transition;
-    uint32_t last_fleet_sel = 0;  // galactic: the fleet selection of the last frame (organiser planet)
     uint32_t selected_planet = 0;        // galactic planet selection (object id, 0 = none)
     // §2 mission holocron. The list itself is sim state (sim::StorySession::holocron, GALACTIC_DIALOGS §2.8); here the
     // presented adds (Story_Dialog events, oldest first; presentation log only), the loaded story dialog scripts and the

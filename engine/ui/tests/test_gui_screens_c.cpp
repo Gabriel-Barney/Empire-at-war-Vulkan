@@ -428,9 +428,10 @@ void test_anim_hack_drag() {
         r.hover_component = to_component;
         hud.update_input(r, false, false, 1.1, out);
         CHECK(hud.drag().active && hud.drag().component == fc);
-        drag_valid = hud.drag().valid;
-        hud.build(gf);  // the dragged icon follows the cursor
+        hud.build(gf);  // the dragged icon follows the cursor, the free slots show
         CHECK(!hud.draw_list().items(kHudLayers - 1, HudList::Alpha).empty());
+        hud.update_input(r, false, false, 1.15, out);
+        drag_valid = hud.drag().valid;
         r.owner = {};
         r.hud = {{HudPointerEvent::Kind::Release, Button::Left, to_component, r.world.mouse_x, r.world.mouse_y}};
         hud.update_input(r, false, false, 1.2, out);
@@ -672,8 +673,8 @@ void test_anim_hack_drag() {
         hud.build(gf);
     }
 
-    // Playtest 3 fleet slots (base 40.jpg): the free slots of every planet show as fleet_empty ovals with a fleet selected
-    // or while dragging; drops on a slot issue FleetManagement / MoveObjectToObject (galactic_hud.hpp "Fleet-slot drops").
+    // Playtest 3 fleet slots (base 40.jpg): the free slots of every planet show as fleet_empty ovals while a fleet is
+    // dragged; drops on a slot issue FleetManagement / MoveObjectToObject (galactic_hud.hpp "Fleet-slot drops").
     {
         constexpr uint32_t kNone = commands::kNoObject;
         const int32_t gpf = ft.find("g_planet_fleet");
@@ -689,24 +690,6 @@ void test_anim_hack_drag() {
         planets[1].stacks.clear();
         cam.set_look_at({275.0f, 150.0f, 0.0f});  // both planets on screen
         gf.view = make_view(cam.params(4.0f / 3.0f), 1024, 768);
-        gf.show_fleet_slots = false;
-        hud.build(gf);
-        CHECK(!hud.stats().fleet_slots_shown && hud.stats().empty_slots == 0);
-        gf.show_fleet_slots = true;
-        hud.build(gf);
-        CHECK(hud.stats().fleet_slots_shown && hud.stats().empty_slots == 1 + 3);
-        gf.providers.fleet_destination = [](std::span<const uint32_t> drag, uint32_t planet) { return drag.empty() && planet == 100; };
-        hud.build(gf);
-        CHECK(hud.stats().empty_slots == 1);
-        gf.providers.fleet_destination = {};
-        // R5 (base 40.jpg): the empty ovals take the frame's tint (host: the local player's faction colour) at full alpha.
-        gf.empty_slot_color = Rgba8{54, 134, 242, 255};
-        hud.build(gf);
-        int tinted = 0;
-        for (const HudQuad& q : hud.draw_list().items(0, HudList::Alpha))
-            if (q.color.r == 54 && q.color.g == 134 && q.color.b == 242 && q.color.a == 255) ++tinted;
-        CHECK(tinted == 1 + 3);
-        gf.empty_slot_color = Rgba8{};
         hud.build(gf);
         auto slot_px = [&](size_t pi, int k) {
             float sx = 0, sy = 0;
@@ -715,6 +698,52 @@ void test_anim_hack_drag() {
             const Vec2f off[3] = {{-36, 42}, {0, 47}, {36, 42}};
             return hud.canvas().canvas_to_pixel(at.x + off[k].x, at.y + off[k].y);
         };
+        // #2220 (0x3eb680): a selected fleet shows no free slot; its drag does, in retail's fixed blue; a cancelled drag
+        // (0x2e7780: a dialog opens) lets go of the fleet, and the release after it drops nothing.
+        const auto slots = [&hud] { return hud.stats().empty_slots; };
+        planets[0].stacks[0].selected = true;
+        gf.slot_sources = {{true, 960, 0, 100, {}}};
+        hud.build(gf);
+        CHECK(!hud.stats().fleet_slots_shown && slots() == 0);
+        planets[0].stacks[0].selected = false;
+        gf.slot_sources.clear();
+        hud.build(gf);
+        {
+            std::vector<commands::EventData> out;
+            RoutedInput rr;
+            const Vec2f from = slot_px(0, 0);
+            rr.world.mouse_x = static_cast<int32_t>(from.x);
+            rr.world.mouse_y = static_cast<int32_t>(from.y);
+            rr.hover_component = gpf;
+            rr.owner[static_cast<size_t>(Button::Left)] = PointerTarget::Hud;
+            rr.hud = {{HudPointerEvent::Kind::Press, Button::Left, gpf, rr.world.mouse_x, rr.world.mouse_y}};
+            hud.update_input(rr, false, false, 4.0, out);
+            rr.hud.clear();
+            rr.world.mouse_x = static_cast<int32_t>(slot_px(1, 1).x);
+            rr.world.mouse_y = static_cast<int32_t>(slot_px(1, 1).y);
+            hud.update_input(rr, false, false, 4.1, out);
+            hud.build(gf);
+            CHECK(hud.stats().fleet_slots_shown && slots() == 1 + 3);
+            const auto blue = std::ranges::count_if(hud.draw_list().items(0, HudList::Alpha),
+                                                    [](const HudQuad& q) { return q.color == Rgba8{25, 85, 151, 255}; });
+            CHECK(blue == 1 + 3);
+            gf.cursor_px = slot_px(1, 1);  // the free slot under the cursor is highlighted
+            hud.build(gf);
+            CHECK(hud.stats().slot_highlights == 1);
+            gf.cursor_px = {};
+            gf.providers.fleet_destination = [](std::span<const uint32_t>, uint32_t planet) { return planet == 100; };
+            hud.build(gf);
+            CHECK(slots() == 1);
+            gf.providers.fleet_destination = {};
+            hud.cancel_drag();
+            hud.build(gf);
+            CHECK(!hud.drag().active && slots() == 0);
+            hud.update_input(rr, false, false, 4.2, out);  // still held, then released
+            rr.owner = {};
+            rr.hud = {{HudPointerEvent::Kind::Release, Button::Left, gpf, rr.world.mouse_x, rr.world.mouse_y}};
+            hud.update_input(rr, false, false, 4.3, out);
+            CHECK(!hud.drag().active && out.empty());
+        }
         // The fleet a click at a slot selects (0 = none / empty oval).
         auto fleet_at = [&](size_t pi, int k) -> uint32_t {
             const Vec2f p = slot_px(pi, k);
@@ -733,9 +762,13 @@ void test_anim_hack_drag() {
             const auto* sel = acts.size() == 1 ? acts[0].as<hud_act::GalacticSelect>() : nullptr;
             return sel && sel->ids.size() == 1 ? sel->ids[0] : 0u;
         };
-        CHECK(hud.hit_test(static_cast<int32_t>(slot_px(0, 2).x), static_cast<int32_t>(slot_px(0, 2).y)) == gpf);  // empty oval
         CHECK(fleet_at(0, 0) == 960 && fleet_at(0, 1) == 961 && fleet_at(0, 2) == 0);
-        // #1610: the move click on an oval carries the same slot request as a drag.
+        // #1610: the move click on a fleet at another planet carries the same slot request as a drag.
+        GalacticPlanetStack there1 = b2, there2 = b2;
+        there1.fleet = 970;
+        there2.fleet = 971;
+        there2.slot = 2;
+        planets[1].stacks = {there1, there2};
         for (const bool alternate : {false, true}) {
             gf.slot_sources = {{true, 960, 0, 100, {}}};
             gf.alternate_mouse = alternate;
@@ -755,6 +788,7 @@ void test_anim_hack_drag() {
         }
         gf.alternate_mouse = false;
         gf.slot_sources.clear();
+        planets[1].stacks.clear();
         hud.build(gf);
         // Map drag: press on a slot's fleet, move to `to`, release there (hover from the HUD hit test, as the router does).
         auto drag_map = [&](Vec2f from, Vec2f to, bool* valid) {
@@ -823,12 +857,7 @@ void test_anim_hack_drag() {
         CHECK(fleet_at(0, 0) == 990);
         so = drag_map(slot_px(0, 1), slot_px(0, 0), &valid);
         CHECK(!valid && so.empty());
-        // 7. Hover highlight on the slot under the cursor while the slots are shown.
-        gf.cursor_px = slot_px(1, 0);
-        hud.build(gf);
-        CHECK(hud.stats().slot_highlights == 1);
-        gf.cursor_px = {};
-        // 8. #1477 / #1478: the host feeds the local player's slot-0 fleets as one button (merged_fleets). A click selects
+        // 7. #1477 / #1478: the host feeds the local player's slot-0 fleets as one button (merged_fleets). A click selects
         //    them all; a drag merges them into the dragged fleet ahead of the drop's order, so the whole slot moves.
         GalacticPlanetStack s0 = a;
         s0.slot = 0;
@@ -855,6 +884,8 @@ void test_anim_hack_drag() {
         }
         const commands::EventData m962 = fleet_management_event(commands::kFleetMerge, 960, 962, kNone);
         const commands::EventData m963 = fleet_management_event(commands::kFleetMerge, 960, 963, kNone);
+        there1.slot = 0;
+        planets[1].stacks = {there1};
         for (const bool alternate : {false, true}) {
             gf.slot_sources = {{true, 960, 0, 100, {}, true}, {true, 962, 0, 100, {}, true}, {true, 963, 0, 100, {}, true}};
             gf.alternate_mouse = alternate;
@@ -875,6 +906,7 @@ void test_anim_hack_drag() {
         }
         gf.slot_sources.clear();
         gf.alternate_mouse = false;
+        planets[1].stacks.clear();
         hud.build(gf);
         gf.providers.fleet_destination = [](std::span<const uint32_t> drag, uint32_t planet) {
             return planet == 100 || (drag.size() == 3 && drag[0] == 960 && drag[1] == 962 && drag[2] == 963);
@@ -883,14 +915,13 @@ void test_anim_hack_drag() {
         CHECK(valid && so.size() == 4 && so[0] == m962 && so[1] == m963 &&
               so[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, 1) &&
               so[3] == commands::ev::move_object_to_object(960, 101));
-        CHECK(hud.stats().empty_slots == 1);  // the drag ended, no selection can reach the other planet
+        CHECK(hud.stats().empty_slots == 0);  // the drag ended
         gf.providers.fleet_destination = {};
         so = drag_map(slot_px(0, 0), slot_px(0, 2), &valid);  // onto its own planet's empty slot
         CHECK(valid && so.size() == 3 && so[0] == m962 && so[1] == m963 &&
               so[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, commands::kNoObject, 2));
         so = drag_map(slot_px(0, 0), slot_px(0, 1), &valid);  // onto its own other fleet: the slot merges, then joins it
         CHECK(valid && so.size() == 3 && so[0] == m962 && so[1] == m963 && so[2] == fleet_management_event(commands::kFleetMerge, 961, 960, kNone));
-        gf.show_fleet_slots = false;
         planets[0].stacks.clear();
         hud.build(gf);
         CHECK(!hud.stats().fleet_slots_shown && hud.stats().empty_slots == 0);
@@ -906,7 +937,6 @@ void test_anim_hack_drag() {
         GalacticHudFrame g = gf;
         std::vector<GalacticPlanetInfo> two = planets;
         g.planets = two;
-        g.show_fleet_slots = false;
         GalacticPlanetStack fleet;
         fleet.units = 3;
         fleet.fleet = 960;
@@ -1203,6 +1233,8 @@ void test_anim_hack_drag() {
             r.hover_component = oc;
             h.update_input(r, false, ctrl, 1.1, out);
             CHECK(h.drag().active && h.drag().component == fc);
+            h.build(g);  // the drop targets of the drag
+            h.update_input(r, false, ctrl, 1.15, out);
             const bool valid = h.drag().valid;
             h.build(g);
             if (texts) *texts = h.stats().drag_texts;
@@ -1229,10 +1261,8 @@ void test_anim_hack_drag() {
         destination.fleet = 950;
         destination.units = 1;
         planets[0].stacks = {destination};
-        g.show_fleet_slots = true;
         CHECK(run(st, "q1_0001", "g_planet_fleet", false) == o);
         CHECK(run(st, "q1_0001", "g_planet_fleet", true) == both);
-        g.show_fleet_slots = false;
         planets[0].stacks.clear();
         // A pad that is not Stackable moves one unit, Ctrl or not.
         o = run(st, "q1_0002", "q2_0001", true);
@@ -1709,7 +1739,6 @@ void test_drag_over_planet_index() {
         s.fleet = 960;
         s.slot = 0;
         planets[2].stacks = {s};
-        gf.show_fleet_slots = true;
         hud.build(gf);
         auto slot_px = [&](size_t pi, int k) {
             float px = 0, py = 0;

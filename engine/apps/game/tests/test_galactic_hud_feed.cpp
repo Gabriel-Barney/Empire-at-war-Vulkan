@@ -1188,7 +1188,7 @@ int main() {
     view.selection.clear();
     view.selected_fleet = 0;
     feed.fill(&sim, shown, view, planets, frame);
-    CHECK(frame.slot_sources.empty() && !frame.show_fleet_slots);
+    CHECK(frame.slot_sources.empty());
     // #1600: allied fleets have separate buttons even without enemy fleet-count visibility.
     sim.set_relation(0, 1, Relation::Ally);
     CHECK(sim.spawn_unit(1, 2, 4));

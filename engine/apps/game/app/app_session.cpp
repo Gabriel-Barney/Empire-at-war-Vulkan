@@ -182,7 +182,7 @@ void App::galactic_lua_particles(std::span<const lua::ParticleEffectRequest> fx,
             if (const int32_t l = data_.types.get(t, objects::tags::Particle_Lifetime_Frames); l > 0) life = l;
         std::vector<std::string> bones;
         if (!r.bone.empty()) bones.push_back(r.bone);
-        (void)gview_.spawn_planet_particle(r.type_name, static_cast<uint32_t>(r.object), bones, life, now_s_, true);
+        (void)gview_.spawn_planet_particle(r.type_name, static_cast<uint32_t>(r.object), bones, life, true);
     }
 }
 
