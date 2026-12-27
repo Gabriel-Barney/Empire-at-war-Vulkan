@@ -78,7 +78,7 @@ bool PublishedPickView::is_enemy(int32_t player) const {
 }
 
 bool PublishedPickView::pickable_target(const PublishedPickObject& o) const {
-    if (!o.alive || !o.active || o.contained || o.script_hidden || o.is_corpse || o.is_death_clone) return false;
+    if (!o.alive || !o.active || o.contained || o.script_hidden || o.marker || o.is_corpse || o.is_death_clone) return false;
     // Hidden/stealthed enemy objects are not pickable targets.
     if (o.enemy_to_local && (o.fog_hidden || o.stealthed)) return false;
     return true;
@@ -382,6 +382,7 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
         po.is_death_clone = (st.flags(h) & objects::kFlagDeathClone) != 0;
         po.is_corpse = !po.alive;
         if (ty < types.size()) {
+            po.marker = types.get(ty, objects::tags::Is_Marker);
             po.not_really_selectable = types.get_bool(ty, "Not_Really_Selectable");
             const std::string_view cat = types.get_string(ty, "CategoryMask");
             po.is_structure = category_contains(cat, "Structure") || category_contains(cat, "SpaceStructure") ||
@@ -615,19 +616,19 @@ ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, std::share
         const objects::TypeIndex ty = st.type(h);
         return ty < spheres.size() ? pick_sphere(spheres[ty], st.position(h), centre) : 0.0f;
     };
-    if (battle || script_hidden) {
-        t.skip = [tm, battle = std::move(battle), hidden = std::move(script_hidden), local_player](uint32_t id) {
-            const auto oid = static_cast<objects::ObjectId>(id);
-            if (hidden && hidden(oid)) return true;  // Lua Hide(true)
-            if (!battle) return false;
-            if (battle->contained_by(oid) != objects::kNoObjectId) return true;
-            const objects::ObjectStore& st = tm->primary();
-            const int32_t owner = st.owner(st.find(oid));
-            if (local_player < 0 || owner < 0 || owner == local_player || !battle->is_enemy(local_player, owner)) return false;
-            return (battle->has_fog() && battle->fog_object_hidden(local_player, oid, false)) ||
-                   battle->is_stealthed(oid, battle->frame());
-        };
-    }
+    t.skip = [tm, battle = std::move(battle), hidden = std::move(script_hidden), local_player](uint32_t id) {
+        const auto oid = static_cast<objects::ObjectId>(id);
+        if (hidden && hidden(oid)) return true;  // Lua Hide(true)
+        const objects::ObjectStore& st = tm->primary();
+        const objects::ObjectHandle h = st.find(oid);
+        if (!st.exists(h)) return false;
+        if (st.object_types().get(st.type(h), objects::tags::Is_Marker)) return true;
+        if (!battle) return false;
+        if (battle->contained_by(oid) != objects::kNoObjectId) return true;
+        const int32_t owner = st.owner(h);
+        if (local_player < 0 || owner < 0 || owner == local_player || !battle->is_enemy(local_player, owner)) return false;
+        return (battle->has_fog() && battle->fog_object_hidden(local_player, oid, false)) || battle->is_stealthed(oid, battle->frame());
+    };
     return t;
 }
 
