@@ -490,7 +490,7 @@ void reinforcement_pad_by_type() {
     // #1603, #2147: ground companies wait in the space tray as their transports, one entry beside the corvette's.
     me.reserves.clear();
     me.reserves.push_back({.galactic_id = 800, .type = 5});
-    for (const uint64_t id2 : {801, 802}) me.reserves.push_back({.galactic_id = id2, .type = 7});
+    for (const int unit : {801, 802}) me.reserves.push_back({.galactic_id = unit, .type = 7});
     s.v.space = true;
     s.v.standalone = false;
     ht[7].icon_name = "transport.tga";
