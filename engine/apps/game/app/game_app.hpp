@@ -246,8 +246,8 @@ private:
     CameraPlayback camera_;
     CinematicView& cine() { return session_ui_.battle.camera.view; }
     const CinematicView& cine() const { return session_ui_.battle.camera.view; }
-    void tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const objects::ObjectStore& st);
-    void tsw_shake(const TswCue& c, const sim::BattleReadView& b);
+    void tsw_shot_begin(const TswCue& c, uint32_t tick);  // the published tick the cue came with, as cinematic_step counts
+    void tsw_shake(const TswCue& c, uint32_t tick);
     void tsw_shot_end();      // End_Cinematic_Mode + letterbox out
     void cinematic_reset();   // a battle view starts / stops: everything off at once
     void cinematic_step();    // per frame after the sim: shot clock, timer end, letterbox slide
@@ -661,7 +661,7 @@ private:
     // the one camera that skips the audio fog test (#327 t01).
     bool presentation_cinematic() const;
     void special_feedback(const game::GalacticFeedbackBatch& b);
-    void pump_battle_post_tick(const sim::TacticalBattle& b, const objects::ObjectStore& st);
+    void pump_battle_post_tick(const sim::TacticalBattle& b);
     void handle_screen_actions(const std::vector<ui::ScreenAction>& acts);
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
     // #803: the host state game::plan_hud_action reads, and the host requests it returns.
@@ -864,7 +864,7 @@ private:
         bool allow_different_data = false;
     };
     bool start_dedicated_campaign(const DedicatedCampaignStart& start, std::string* err, bool* different_data = nullptr);
-    void dedicated_campaign_entered(game::LiveSessionHost& live, const GalacticView::StartInfo& start);
+    void dedicated_game_entered(game::LiveSessionHost& live, const std::string& local_faction);
     void dedicated_save_loaded(game::LiveSessionHost& live, const std::string& path, const game::LoadedSessionSnapshot& snap);
     // #2070: what inline session_started resets, for a dedicated start (`loaded` null) or a dedicated load.
     void dedicated_session_started(const game::LoadedSessionSnapshot* loaded);
@@ -882,6 +882,10 @@ private:
     // #2066: what inline begin_battle / end_battle do for the App, for a dedicated campaign battle; and the per-tick
     // selection reconcile of a dedicated battle (from the published tactical HUD copy).
     void dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter);
+    // #2235 / #2245: a dedicated battle's load screen, then its view (start_battle_view); reveal lets the owner tick.
+    void begin_dedicated_battle(game::BattlePresentation::DedicatedStart start, PlanetIndex planet, const BattleTransition::Start& entry);
+    void start_dedicated_battle_view();
+    void reveal_dedicated_battle();
     void dedicated_battle_left(bool skipped_dialog);
     void reconcile_published_battle_selection();
     // the battle load screen, filled from the planet's text, is on screen before the blocking loads.
@@ -900,6 +904,8 @@ private:
     void post_tick();
     uint64_t published_battle_tick() const;
     void consume_published_battle_streams();
+    void present_battle_notices(uint64_t up_to);  // both thread modes: the stream's notices through that cursor, once each
+    void say_battle_intro();
     void sync_audio_positions();
     void bench_probe_local_click();
     bool bench_write_event_log() const;

@@ -535,6 +535,7 @@ Run run(const Data& d, int32_t workers, int follow = 0, bool via_command = false
         }
         const TacticalBattle* cb = b;
         for (const auto& e : cb->records().special_weapon_events()) {
+            if (e.kind == tactical::abilities::SwEventKind::TargetingOn) continue;  // the direct calls' alone (below)
             trace.u8(static_cast<uint8_t>(e.kind));
             trace.i32(e.id);
             trace.i32(e.value);

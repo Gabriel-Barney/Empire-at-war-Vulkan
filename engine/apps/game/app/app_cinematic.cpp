@@ -15,40 +15,21 @@
 
 namespace alamo_game_app {
 
-namespace {
-constexpr const char* kStationMarker = "Space Station Position";  // MARKERS.XML (Behavior MARKER)
-}
-
 // Fire (0x42a200) -> 0x2ccf30 -> 0x4a5ef0(controller, mode, TSW, dummy, 1) + cinematic mode on (0x49b1a0).
-void App::tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const objects::ObjectStore& st) {
+void App::tsw_shot_begin(const TswCue& c, uint32_t tick) {
     // [port] In_Game_Cinematics false: no shot (the original would hold it at frame 0 until input ends it [L]).
     if (!camera_.enabled || !bview_.active()) return;
-    if (c.target == objects::kNoObjectId) return;  // 0x4a5ef0 fails without a dummy: no camera move at all
-    const objects::ObjectHandle dh = st.find(c.target);
-    if (!st.exists(dh)) return;
+    std::optional<TswShotInputs> in = tsw_shot_inputs(c);
+    if (!in) return;  // no dummy: no camera move at all
     if (cine().shot.active()) tsw_shot_end();  // a running shot is stopped first (0x2cbb80)
     if (cine().cam.active()) {                 // and so is the battle cam (#462)
         cine().cam.stop();
         battle_cam_sync();
     }
-    TswShotInputs in;
-    in.tsw_position = c.position;
-    const auto dp = st.position(dh);
-    in.dummy_position = {dp.x, dp.y, dp.z};
     const ui::Vec3 e = shot_half_extents(c.type);
-    in.half_extents = e;
-    in.z_adjust = shot_z_adjust(c.type);
-    // M: the first `Space Station Position` marker of the store query 0x2a9ff0(store, 0x11) [M: the marker list; here
-    // the primary store's objects of that type, creation order].
-    if (const objects::TypeIndex mt = data_.types.resolve_name(kStationMarker); mt != objects::kNone)
-        for (const objects::ObjectHandle h : st.find_all_of_type(mt))
-            if (st.alive(h)) {
-                const auto mp = st.position(h);
-                in.have_station = true;
-                in.station_position = {mp.x, mp.y, mp.z};
-                break;
-            }
-    cine().shot.begin(in, b.frame(), controls_.world.mouse_x(), controls_.world.mouse_y());
+    in->half_extents = e;
+    in->z_adjust = shot_z_adjust(c.type);
+    cine().shot.begin(*in, tick, controls_.world.mouse_x(), controls_.world.mouse_y());
     cine().tsw = c.object;
     cine().clock = 0;
     ++camera_.shots;
@@ -60,16 +41,16 @@ void App::tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const ob
     set_presentation_rate_lock(true);
     cine().letterbox.slide_in();
     std::printf("cinematic: TSW firing shot (tsw %u, tick %u, E %.1f %.1f %.1f, station marker %s)\n", static_cast<unsigned>(c.object),
-                b.frame(), static_cast<double>(e.x), static_cast<double>(e.y), static_cast<double>(e.z), in.have_station ? "yes" : "no");
+                tick, static_cast<double>(e.x), static_cast<double>(e.y), static_cast<double>(e.z), in->have_station ? "yes" : "no");
 }
 
 // TSW state 9: 0x2cdbb0(controller, dummy, the chosen Death_Explosions type, fixed = 1).
-void App::tsw_shake(const TswCue& c, const sim::BattleReadView& b) {
+void App::tsw_shake(const TswCue& c, uint32_t tick) {
     // §11.1 gate (cinematic_shake): only while the cinematic runs (a battle = land / space mode).
     const objects::TypeIndex ex = tsw_explosion_type(data_.types, c.type, c.pick);
     if (ex == objects::kNone) return;  // no Death_Explosions entry: no explosion, no shake (§11.3)
     if (cinematic_shake(cine().shake, cine().shot.active(), true, explosion_jitter_factor(data_.types, ex), kTswShakeDistance,
-                        cine().shot.clock(b.frame()), camera_.rng))
+                        cine().shot.clock(tick), camera_.rng))
         ++camera_.shakes;
 }
 

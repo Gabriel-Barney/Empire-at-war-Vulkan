@@ -513,23 +513,9 @@ public:
     // (_Land_Attacker only when the defender's faction is playable, else nothing). An empty field is skipped.
     static std::string intro_speech_pick(FactionFieldList fields, const IntroSpeechFacts& f,
                                          const std::function<bool(std::string_view)>& present);
-    // Steps 1-2 of §9.7: Stop = never in this battle (skirmish / multiplayer / story-linked battle: `eligible` false);
-    // Wait = retry next tick (a cinematic camera, the battle frame below 10 s x 30 fps, or speech queued / playing);
-    // Speak = decide now (step 3 onwards).
-    enum class IntroGate : uint8_t { Wait, Speak, Stop };
-    static IntroGate intro_speech_gate(bool eligible, uint32_t battle_frame, bool cinematic, bool speech_busy);
-    // After every battle tick: the gate, then once `facts` (false = the local player is neither attacker nor defender:
-    // nothing) and intro_speech_pick for the local faction (GameAudio::local_faction), queued like speech(). Decided once
-    // per battle; a battle frame lower than the last one seen starts a new battle. Returns the queued event ("" = none).
-    std::string intro_speech_tick(uint32_t battle_frame, bool eligible, bool cinematic,
-                                  const std::function<bool(IntroSpeechFacts&)>& facts,
-                                  const std::function<bool(std::string_view)>& present);
-
-private:
-    bool intro_decided_ = false;  // t07: this battle's intro was decided (played or not)
-    uint32_t intro_frame_ = 0;    // t07: the battle frame of the last intro_speech_tick
-
-public:
+    // The line picked for the battle (BattleObservers::intro), queued like speech(). False while it must wait: under a
+    // cinematic camera, or with speech queued or playing.
+    bool say_intro(std::string_view event, bool cinematic);
     // --- end aud1 t07 ---
     // ccpgu t01 (SKIRMISH_SETUP 4.2 announcer 0x3611f0, presentation only): the local faction's Faction tag for the control
     // point domination countdown after a battle tick, or "" for none. Retail plays it when the timer (mode +0x2b4) equals

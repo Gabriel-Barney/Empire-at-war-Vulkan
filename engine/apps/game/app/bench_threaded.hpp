@@ -190,8 +190,9 @@ struct DedicatedSkirmishConfig {
 
 struct DedicatedSkirmishRuntime {
     std::shared_ptr<LiveSessionHost> host;
-    BattleView::StartInfo start_info;
-    std::function<bool(const BattleView&, std::string*)> attach_and_begin;
+    std::shared_ptr<const BattleView::StartInfo> start_info;
+    // Attaches the owner's capture to the view. The battle's first tick stays held (#2245), as a campaign battle's does.
+    std::function<bool(LiveSessionHost&, const BattleView&, std::string*)> attach;
 };
 
 bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, DedicatedSkirmishRuntime& out, std::string* err);
@@ -234,14 +235,13 @@ struct DedicatedCampaignRuntime {
     std::shared_ptr<LiveSessionHost> host;
     GalacticView::StartInfo galactic_start;
     bool different_data = false;  // the save needs / was loaded with allow_different_data (set on failure too)
-    std::function<bool(const BattleView&, const BattleView::StartInfo&, std::string*)> attach_battle;
 };
 
 bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, DedicatedCampaignRuntime& out, std::string* err);
-// `resume` = false keeps the owner held at the battle's first tick (#2062: until the battle load screen's Begin, as inline
-// play's BattleLoad screen); LiveSessionHost::resume_after_battle_enter releases it.
+// The owner stays held at the battle's first tick (#2062: until the battle load screen's Begin, as inline play's BattleLoad
+// screen); LiveSessionHost::resume_after_battle_enter releases it.
 bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& bview, const BattleView::StartInfo& info,
-                                      std::string* err = nullptr, bool resume = true);
+                                      std::string* err = nullptr);
 // #2045: IDC_SIMPLIFIED_FACTION_COLORS in dedicated campaign play: an owner op rebuilds the palette and the capture's
 // colours; the next drain_live_campaign_into applies the palette to the GalacticView. False with no campaign owner.
 bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const render::SimplifiedColors& colors);

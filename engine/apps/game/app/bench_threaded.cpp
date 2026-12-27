@@ -454,8 +454,8 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
     if (!live->start(std::move(lcfg), err)) return false;
 
     out.host = live;
-    out.start_info = st->start_info;
-    out.attach_and_begin = [live, st](const BattleView& bview, std::string* attach_err) -> bool {
+    out.start_info = std::make_shared<const BattleView::StartInfo>(st->start_info);
+    out.attach = [st](LiveSessionHost& host, const BattleView& bview, std::string* attach_err) -> bool {
         BattleCaptureConfig cap_cfg;
         cap_cfg.table = bview.pinned_table();
         cap_cfg.beam_styles = bview.pinned_beam_styles();
@@ -465,8 +465,8 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
         cap_cfg.standalone = st->start_info.standalone;
         cap_cfg.fleet_groups_option = st->start_info.fleet_groups_option;
         cap_cfg.faction_icon = st->start_info.faction_icon;
-        cap_cfg.generation = live->session_generation();
-        cap_cfg.mode_instance = live->mode_instance();
+        cap_cfg.generation = host.session_generation();
+        cap_cfg.mode_instance = host.mode_instance();
         cap_cfg.status_bones = bview.status_bones();
         cap_cfg.target_poses = bview.target_poses();
 #ifdef ALAMO_GAME_HAVE_CONTROLS
@@ -474,8 +474,9 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
         cap_cfg.hud_consts = st->hud_consts;
 #endif
         st->capture = std::make_unique<BattleCapture>(std::move(cap_cfg));
-        if (!live->owner() || !live->owner()->trigger_initial_capture(attach_err)) return false;
-        live->begin_run(profile::now_ns());
+        if (!host.owner() || !host.owner()->trigger_initial_capture(attach_err)) return false;
+        host.owner()->set_tick_hold(true);  // before the run is released, so no tick slips through
+        host.begin_run(profile::now_ns());
         return true;
     };
     return true;
@@ -763,15 +764,11 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
 
     out.host = live;
     out.galactic_start = st->galactic_start;
-    out.attach_battle = [live](const BattleView& bview, const BattleView::StartInfo& info,
-                               std::string* attach_err) -> bool {
-        return attach_dedicated_campaign_battle(*live, bview, info, attach_err);
-    };
     return true;
 }
 
 bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& bview, const BattleView::StartInfo& info,
-                                      std::string* err, bool resume) {
+                                      std::string* err) {
     auto* st = static_cast<SharedCampaignCapture*>(live.host_context().get());
     if (!st) {
         if (err) *err = "DedicatedCampaign: missing host capture context";
@@ -799,7 +796,7 @@ bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& b
         st->battle_capture = std::make_unique<BattleCapture>(std::move(cap_cfg));
     }
     live.publish_if_paused();
-    return !resume || live.resume_after_battle_enter();
+    return true;
 }
 
 bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const render::SimplifiedColors& colors) {
