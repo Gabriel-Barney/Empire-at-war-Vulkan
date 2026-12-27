@@ -371,9 +371,9 @@ struct TacticalHudFrame {
     bool shells_loaded = false;     // shell models drawn by alamo_ui_draw: no [port] 2D placeholder frames
     double time = 0.0;              // wall seconds (tooltip delay, blink, flash)
     HudProviders providers;
-    // Radar (stage 2): the dynamic picture (terrain + FOW, uploaded by the renderer as page kHudPageRadar; null =
-    // backdrop only), pings, camera footprint (ground plane z).
-    const RadarImage* radar_image = nullptr;
+    // Radar (stage 2): the dynamic pictures (uploaded by the host to their pages; none = backdrop only), pings, camera
+    // footprint (ground plane z).
+    RadarPictures radar_pictures;
     const RadarEvents* radar_events = nullptr;
     const RadarSettings* radar_settings = nullptr;
     bool radar_footprint = true;
@@ -767,8 +767,9 @@ float radar_range_radius(const HudUnit& u, const HudTypeInfo& t, bool allied_loc
 // #1021 the radar backdrop grid (render 0x26a7d0 [H]): retail tiles i_radar_map_grid.dds (32 x 32 white, alpha 55 on its
 // top row and left column only) 25 times across the radar with a wrap sampler, over the terrain, fog and field layers and
 // under the blips, in land and space. [port] the HUD sampler clamps, so the grid is drawn as its lines: 25 vertical lines
-// from the radar's left edge and 25 horizontal lines from its top edge, one tile (size / 25) apart, each one screen pixel
-// wide (`upp_x` / `upp_y` canvas units per pixel), white at alpha 55, on the white page.
+// from the radar's left edge and 25 horizontal lines from its top edge, one tile (size / 25) apart, each one texel (tile /
+// 32) wide, white at alpha 55, on the white page. A texel narrower than a screen pixel (`upp_x` / `upp_y` canvas units per
+// pixel) is drawn one pixel wide with its share of the alpha (#2247: 22 at 2560x1440, as measured in retail).
 std::vector<HudQuad> radar_grid_quads(Vec2f center, Vec2f size, float upp_x, float upp_y);
 // Whether `owner` is hostile to the local player: the host's rule (WorldHudContext::hostile), else any other owner.
 inline bool hud_hostile(const WorldHudContext& w, int32_t owner) {

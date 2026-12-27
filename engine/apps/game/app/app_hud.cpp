@@ -472,7 +472,7 @@ void App::build_tactical_hud() {
         hf.paused = pause_requested_now();  // #2045
         hf.dialog_has_focus = ui_.gui.has_focus();
         update_radar();
-        hf.radar_image = radar_.picture(session_ui_.battle.radar);
+        hf.radar_pictures = radar_.pictures(session_ui_.battle.radar);
         hf.radar_settings = &radar_.settings;
         hf.has_radar_pivot = true;
         hf.radar_pivot = bview_.camera().look_at();
@@ -633,7 +633,7 @@ void App::build_tactical_hud() {
     hf.paused = pause_requested_now();
     hf.dialog_has_focus = ui_.gui.has_focus();
     update_radar();
-    hf.radar_image = radar_.picture(session_ui_.battle.radar);
+    hf.radar_pictures = radar_.pictures(session_ui_.battle.radar);
     hf.radar_settings = &radar_.settings;
     hf.has_radar_pivot = true;
     hf.radar_pivot = bview_.camera().look_at();

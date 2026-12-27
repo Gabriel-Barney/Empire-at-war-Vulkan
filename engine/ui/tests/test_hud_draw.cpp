@@ -448,7 +448,7 @@ void test_gpu_real(Gpu& g, [[maybe_unused]] const std::string& src_dir, bool str
         hf.credits = 4250;
         hf.faction_alt = 1;  // Empire pads
         hf.shells_loaded = true;
-        hf.radar_image = &radar;
+        hf.radar_pictures.map = &radar;
         hf.radar_events = &pings;
         hf.radar_settings = &rs;
         hf.waypoints = lines;
@@ -955,7 +955,7 @@ void test_gpu(const std::string& src_dir) {
         hf.map_max_x = hf.map_max_y = 600.0f;
         hf.credits = 4250;
         hf.shells_loaded = true;
-        hf.radar_image = &radar_img;
+        hf.radar_pictures.map = &radar_img;
         hud.build(hf, units, types, &fly);
         CHECK(hud.stats().world.brackets == 4 && hud.stats().world.group_numbers == 3 && hud.stats().world.flytexts == 1);
         CHECK(hud.selection_blobs().size() == 3 && hud.stats().panel_slots == 2 && hud.stats().radar_blips == 5);

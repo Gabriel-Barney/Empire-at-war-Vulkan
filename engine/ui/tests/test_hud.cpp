@@ -2295,15 +2295,19 @@ void test_tactical_panels() {
           hud_thousands(1234567) == U"1,234,567" && hud_thousands(0) == U"0");
     // #47 t08 (0x3e6dc0 [H]): the battle credits text is "$ " and the grouped whole credits, set each HUD frame (no tick).
     {  // #1021 radar_grid_quads: a 175 x 175 radar at (100, 50), 2 canvas units per pixel: 25 columns 7 units apart from the
-       // left edge and 25 rows from the top edge, each one pixel (2 units) wide, white at alpha 55 on the white page.
+       // left edge and 25 rows from the top edge, each one pixel (2 units) wide, white on the white page. #2247: a line is
+       // one texel (7 / 32 units) of alpha 55, so a pixel of 2 units shows 55 x 0.109.
         const std::vector<HudQuad> g = radar_grid_quads({100.0f, 50.0f}, {175.0f, 175.0f}, 2.0f, 2.0f);
         CHECK(g.size() == 50);
         if (g.size() == 50) {
             CHECK(near(g[0].min.x, 12.5f) && near(g[0].max.x, 14.5f) && near(g[0].min.y, -37.5f) && near(g[0].max.y, 137.5f));
             CHECK(near(g[1].min.x, 19.5f) && near(g[24].min.x, 12.5f + 24.0f * 7.0f));
             CHECK(near(g[25].max.y, 137.5f) && near(g[25].min.y, 135.5f) && near(g[26].max.y, 130.5f) && near(g[49].min.x, 12.5f));
-            CHECK(g[0].color == (Rgba8{255, 255, 255, 55}) && g[0].page == kHudPageWhite && g[49].color == g[0].color);
+            CHECK(g[0].color == (Rgba8{255, 255, 255, 6}) && g[0].page == kHudPageWhite && g[49].color == g[0].color);
         }
+        // a texel of two pixels keeps its width and the texture's alpha
+        const std::vector<HudQuad> wide = radar_grid_quads({0.0f, 0.0f}, {1600.0f, 1600.0f}, 1.0f, 1.0f);
+        CHECK(wide.size() == 50 && near(wide[0].max.x - wide[0].min.x, 2.0f) && wide[0].color == (Rgba8{255, 255, 255, 55}));
         CHECK(radar_grid_quads({0.0f, 0.0f}, {0.0f, 10.0f}, 1.0f, 1.0f).empty());
     }
     CHECK(hud_credits_text(13000) == U"$ 13,000" && hud_credits_text(0) == U"$ 0" && hud_credits_text(-1250) == U"$ -1,250");
