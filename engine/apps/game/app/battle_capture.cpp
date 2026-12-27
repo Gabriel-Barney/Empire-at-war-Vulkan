@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstring>
 #include <utility>
 
 #include "alamo/core/ascii.hpp"
@@ -44,12 +43,6 @@ uint64_t fnv_mix(uint64_t h, uint64_t v) {
     h ^= v;
     h *= 1099511628211ull;
     return h;
-}
-
-uint64_t fnv_float(uint64_t h, float f) {
-    uint32_t bits = 0;
-    std::memcpy(&bits, &f, sizeof(bits));
-    return fnv_mix(h, bits);
 }
 
 uint64_t fnv_bytes(uint64_t h, std::string_view s) {
@@ -100,33 +93,6 @@ void capture_autofire(const sim::BattleReadView& rv, std::span<const render::Sna
 }
 #endif
 
-}  // namespace
-
-uint64_t deterministic_snapshot_digest(const render::SimSnapshot& snap) {
-    uint64_t h = 14695981039346656037ull;
-    h = fnv_mix(h, snap.tick);
-    h = fnv_mix(h, snap.objects.size());
-    h = fnv_mix(h, snap.effects.size());
-    h = fnv_mix(h, snap.beams.size());
-    h = fnv_mix(h, snap.projectiles.size());
-    h = fnv_mix(h, snap.muzzles.size());
-    h = fnv_mix(h, snap.hardpoint_events.size());
-    h = fnv_mix(h, snap.ability_events.size());
-    h = fnv_mix(h, snap.world_effects.size());
-    for (const render::SnapshotObject& o : snap.objects) {
-        h = fnv_mix(h, static_cast<uint64_t>(o.id));
-        h = fnv_mix(h, o.type);
-        h = fnv_mix(h, static_cast<uint64_t>(static_cast<int64_t>(o.owner)));
-        h = fnv_mix(h, static_cast<uint64_t>(o.flags) | (o.script_hidden ? 0x100ull : 0ull));
-        h = fnv_float(h, o.position.x);
-        h = fnv_float(h, o.position.y);
-        h = fnv_float(h, o.position.z);
-        h = fnv_float(h, o.health_fraction);
-    }
-    return h;
-}
-
-namespace {
 void hash_transient_vectors(uint64_t tick, std::span<const render::SnapshotMuzzle> muzzles,
                             std::span<const render::SnapshotFootPlant> foot_plants,
                             std::span<const render::SnapshotHardpointEvent> hardpoint_events,
@@ -707,7 +673,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     out.fog = snap->fog != nullptr;
     out.copy_bytes = copy_bytes;
     out.copy_ms = copy_ms;
-    out.snapshot_digest = deterministic_snapshot_digest(*snap);
+    out.snapshot_digest = render::snapshot_sample(*snap);
     deterministic_transient_summary(*snap, out.transient_events, out.transient_digest);
     const uint32_t tick_steps = (!input.discontinuity && prev_snapshot_ && snap->tick > prev_snapshot_->tick)
                                     ? static_cast<uint32_t>(snap->tick - prev_snapshot_->tick)

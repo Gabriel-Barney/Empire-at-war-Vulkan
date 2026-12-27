@@ -28,6 +28,12 @@ struct PublishedReinforceOverlay;
 // Estimated owned heap bytes of a SimSnapshot (excluding shared static/game data).
 size_t snapshot_bytes(const SimSnapshot& s);
 
+// The benchmark and retained-view stamp sample only the tick, collection sizes, object identity,
+// owner, flags, visibility, position and health fraction. Reading every payload (including strings
+// and fog texels) on every publication would slow the exchange. Use SimSnapshot::digest()
+// for full comparisons. Benchmark CSV snapshot_digest values are comparable within one build.
+uint64_t snapshot_sample(const SimSnapshot& s);
+
 struct SnapshotTiming {
     uint64_t generation = 0;          // session generation
     uint64_t mode_instance = 0;       // tactical mode instance

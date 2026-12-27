@@ -317,7 +317,7 @@ void test_concurrent_vfs_and_scene_retirement(const fs::path& root) {
 
         // Draw BEFORE retiring scene or destroying session.
         render::InterpolatedFrame frame;
-        render::interpolate(nullptr, *held_pub->snapshot, 1.0f, render::InterpMode::Original, frame);
+        render::interpolate(nullptr, held_pub->snapshot, 1.0f, render::InterpMode::Original, frame);
         render::SimInstanceBuilder builder(*held_pub->table);
         const auto ap = held_pub->appearance;
         builder.set_hidden_mesh_source([ap](objects::ObjectId id) { return ap->hidden_sub_objects(id); });
@@ -346,7 +346,7 @@ void test_concurrent_vfs_and_scene_retirement(const fs::path& root) {
 
     // Draw again from held_pub AFTER session and scene retirement.
     render::InterpolatedFrame frame_after;
-    render::interpolate(nullptr, *held_pub->snapshot, 1.0f, render::InterpMode::Original, frame_after);
+    render::interpolate(nullptr, held_pub->snapshot, 1.0f, render::InterpMode::Original, frame_after);
     render::SimInstanceBuilder builder_after(*held_pub->table);
     const auto ap = held_pub->appearance;
     builder_after.set_hidden_mesh_source([ap](objects::ObjectId id) { return ap->hidden_sub_objects(id); });

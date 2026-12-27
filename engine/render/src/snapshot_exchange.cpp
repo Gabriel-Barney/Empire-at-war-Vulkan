@@ -1,21 +1,61 @@
-#include <cassert>
-#include <cstring>
 // #1905 (03): coherent, immutable battle snapshot publication and exchange.
 #include "alamo/render/snapshot_exchange.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cassert>
+#include <type_traits>
 
 namespace alamo::render {
 
 namespace {
-template <class T>
-size_t vec_bytes(const std::vector<T>& v) {
-    return v.size() * sizeof(T);
+// Payload beyond the record itself. A non-trivial element type must account for its own allocations.
+size_t payload(const SnapshotEffect& e) { return e.asset.size() + e.bone.size(); }
+size_t payload(const SnapshotMuzzle& m) { return m.bone.size(); }
+size_t payload(const SnapshotFootPlant& p) { return p.trigger.size(); }
+size_t payload(const SnapshotJammer& j) { return j.blob_material.size(); }
+size_t payload(const SimWorldEffect& w) { return w.asset.size(); }
+size_t payload(const SnapshotBeam& b) {
+    const BeamStyle& s = b.style;
+    size_t n = s.texture.size() + s.lightning.size() + s.start_bone.size() + s.end_bone.size();
+    for (const auto& bone : s.bones) n += sizeof(std::string) + bone.size();
+    return n;
 }
 
-size_t fog_bytes(const FogFrameInput* fog) {
-    if (!fog) return 0;
-    return sizeof(FogFrameInput) + vec_bytes(fog->state) + vec_bytes(fog->fade) + vec_bytes(fog->reinforce);
+template <class T>
+size_t payload(const std::vector<T>& v) {
+    size_t n = v.size() * sizeof(T);
+    if constexpr (!std::is_trivially_copyable_v<T>)
+        for (const T& item : v) n += payload(item);
+    return n;
+}
+
+size_t payload(const SnapshotJamming& j) {
+    return payload(j.jammers) + payload(j.jammed) + payload(j.stealthed) + payload(j.heal_blobs);
+}
+size_t payload(const std::shared_ptr<const FogFrameInput>& f) {
+    return f ? sizeof(FogFrameInput) + payload(f->state) + payload(f->fade) + payload(f->reinforce) : 0;
+}
+
+void mix(uint64_t& h, uint64_t value) {
+    h ^= value;
+    h *= 1099511628211ull;
+}
+
+template <class T>
+void sample_size(uint64_t& h, const std::vector<T>& v) {
+    mix(h, v.size());
+}
+void sample_size(uint64_t& h, const SnapshotJamming& j) {
+    mix(h, j.jammers.size());
+    mix(h, j.jammed.size());
+    mix(h, j.stealthed.size());
+    mix(h, j.heal_blobs.size());
+}
+void sample_size(uint64_t& h, const std::shared_ptr<const FogFrameInput>& f) {
+    mix(h, f ? f->state.size() : 0);
+    mix(h, f ? f->fade.size() : 0);
+    mix(h, f ? f->reinforce.size() : 0);
 }
 }  // namespace
 
@@ -51,28 +91,25 @@ size_t appearance_bytes(const PublishedAppearance& a) {
 
 size_t snapshot_bytes(const SimSnapshot& s) {
     size_t n = sizeof(SimSnapshot);
-    n += vec_bytes(s.objects);
-    n += vec_bytes(s.hardpoint_destroyed);
-    n += vec_bytes(s.hardpoint_turret);
-    n += vec_bytes(s.effects);
-    for (const SnapshotEffect& e : s.effects) n += e.asset.size() + e.bone.size();
-    n += vec_bytes(s.hardpoint_events);
-    n += vec_bytes(s.muzzles);
-    for (const SnapshotMuzzle& m : s.muzzles) n += m.bone.size();
-    n += vec_bytes(s.foot_plants);
-    for (const SnapshotFootPlant& fp : s.foot_plants) n += fp.trigger.size();
-    n += vec_bytes(s.ability_events);
-    n += vec_bytes(s.projectiles);
-    n += vec_bytes(s.beams);
-    for (const SnapshotBeam& b : s.beams) n += b.style.texture.size();
-    n += vec_bytes(s.jamming.jammers) + vec_bytes(s.jamming.jammed) + vec_bytes(s.jamming.stealthed) +
-         vec_bytes(s.jamming.heal_blobs);
-    for (const SnapshotJammer& j : s.jamming.jammers) n += j.blob_material.size();
-    for (const SnapshotJammer& j : s.jamming.heal_blobs) n += j.blob_material.size();
-    n += vec_bytes(s.world_effects);
-    for (const SimWorldEffect& w : s.world_effects) n += w.asset.size();
-    n += fog_bytes(s.fog.get());
+    SimSnapshot::visit_collections(s, [&](const auto& field) { n += payload(field); });
     return n;
+}
+
+uint64_t snapshot_sample(const SimSnapshot& s) {
+    uint64_t h = 14695981039346656037ull;
+    mix(h, s.tick);
+    SimSnapshot::visit_collections(s, [&](const auto& field) { sample_size(h, field); });
+    for (const SnapshotObject& o : s.objects) {
+        mix(h, static_cast<uint64_t>(o.id));
+        mix(h, o.type);
+        mix(h, static_cast<uint64_t>(o.owner));
+        mix(h, static_cast<uint64_t>(o.flags) | (o.script_hidden ? 0x100ull : 0ull));
+        mix(h, std::bit_cast<uint32_t>(o.position.x));
+        mix(h, std::bit_cast<uint32_t>(o.position.y));
+        mix(h, std::bit_cast<uint32_t>(o.position.z));
+        mix(h, std::bit_cast<uint32_t>(o.health_fraction));
+    }
+    return h;
 }
 
 float snapshot_alpha(const SnapshotTiming& timing, uint64_t now_ns) {
@@ -87,34 +124,22 @@ float snapshot_alpha(const SnapshotTiming& timing, uint64_t now_ns) {
     return static_cast<float>(static_cast<double>(elapsed) / static_cast<double>(period_ns));
 }
 
-uint64_t SnapshotExchange::compute_integrity_digest(const PublishedSnapshot& pub) {
-    auto mix = [](uint64_t h, uint64_t v) {
-        h ^= v;
-        h *= 1099511628211ull;
-        return h;
-    };
+namespace {
+uint64_t publication_content(const PublishedSnapshot& pub) {
     uint64_t h = 14695981039346656037ull;
-    h = mix(h, pub.timing.generation);
-    h = mix(h, pub.timing.mode_instance);
-    h = mix(h, pub.timing.tick);
-    h = mix(h, pub.timing.completed_ns);
-    h = mix(h, pub.event_cursor);
-    h = mix(h, static_cast<uint64_t>(pub.copy_bytes));
-    if (pub.snapshot) {
-        h = mix(h, pub.snapshot->objects.size());
-        h = mix(h, pub.snapshot->effects.size());
-        h = mix(h, pub.snapshot->beams.size());
-        h = mix(h, pub.snapshot->projectiles.size());
-        for (const SnapshotObject& o : pub.snapshot->objects) {
-            h = mix(h, static_cast<uint64_t>(o.id));
-            uint32_t px = 0, py = 0, pz = 0;
-            std::memcpy(&px, &o.position.x, sizeof(px));
-            std::memcpy(&py, &o.position.y, sizeof(py));
-            std::memcpy(&pz, &o.position.z, sizeof(pz));
-            h = mix(h, (static_cast<uint64_t>(px) << 32) | py);
-            h = mix(h, pz);
-        }
-    }
+    mix(h, pub.timing.generation);
+    mix(h, pub.timing.mode_instance);
+    mix(h, pub.timing.tick);
+    mix(h, pub.timing.completed_ns);
+    mix(h, static_cast<uint64_t>(pub.copy_bytes));
+    if (pub.snapshot) mix(h, snapshot_sample(*pub.snapshot));
+    return h;
+}
+}  // namespace
+
+uint64_t SnapshotExchange::compute_integrity_digest(const PublishedSnapshot& pub) {
+    uint64_t h = publication_content(pub);
+    mix(h, pub.event_cursor);
     return h;
 }
 
@@ -173,6 +198,8 @@ uint64_t SnapshotExchange::publish(PublishedSnapshot pub, std::vector<SnapshotEv
             assert(false && "SnapshotExchange::publish called from non-owner thread");
         }
     }
+    // The snapshot is immutable. Only its event cursor needs to be stamped under the lock.
+    pub.integrity_digest = publication_content(pub);
     std::lock_guard<std::mutex> lock(mutex_);
     // Commit the event batch BEFORE exposing its cursor on the published snapshot.
     for (SnapshotEvent& ev : events) {
@@ -180,7 +207,7 @@ uint64_t SnapshotExchange::publish(PublishedSnapshot pub, std::vector<SnapshotEv
         events_.push_back(std::move(ev));
     }
     pub.event_cursor = committed_seq_;
-    pub.integrity_digest = compute_integrity_digest(pub);
+    mix(pub.integrity_digest, pub.event_cursor);
     auto next = std::make_shared<const PublishedSnapshot>(std::move(pub));
     const bool reset_history =
         next->timing.discontinuity || !pair_.curr ||

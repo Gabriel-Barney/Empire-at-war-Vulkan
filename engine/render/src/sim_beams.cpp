@@ -194,7 +194,7 @@ bool hidden(const SnapshotObject& o) { return (o.flags & (kSnapFogHidden | kSnap
 
 std::vector<BeamInstance> beams_from_frame(const InterpolatedFrame& frame, const BeamStyleTable* styles, const BeamBoneFn& bone) {
     std::vector<BeamInstance> out;
-    for (const SnapshotBeam& r : frame.beams) {
+    for (const SnapshotBeam& r : frame.events().beams) {
         const SnapshotObject* owner = find_object(frame, r.owner);
         if (!owner || hidden(*owner)) continue;
         const SnapshotObject* target = nullptr;

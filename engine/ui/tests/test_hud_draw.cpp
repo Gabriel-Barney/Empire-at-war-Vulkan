@@ -167,12 +167,14 @@ void test_cpu() {
     CHECK(hu.size() == 3 && hu[2].control_group == 7 && hu[2].radius == 12.0f && hu[0].radius == 30.0f &&
           hu[1].health == 0.5f && hu[0].team_color == (ui::Rgba8{255, 128, 0, 255}) && hu[0].shield < 0.0f);
     // R5 sensor jamming: the snapshot's Is_Jammed ids reach HudUnit::jammed (the radar filter's input).
-    fr.jamming.jammed = {2, 4};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    fr.held = captured;
+    captured->jamming.jammed = {2, 4};
     ui::hud_units_from_frame(fr, owner_color, sel, {}, 0, [](objects::TypeIndex) { return 1.0f; }, hu);
     CHECK(hu.size() == 3 && !hu[0].jammed && hu[1].jammed && hu[2].jammed);
     // R5 stealth: the snapshot's hostile-stealthed ids reach HudUnit::stealthed (same radar filter).
     CHECK(!hu[0].stealthed && !hu[1].stealthed && !hu[2].stealthed);
-    fr.jamming.stealthed = {1, 4};
+    captured->jamming.stealthed = {1, 4};
     ui::hud_units_from_frame(fr, owner_color, sel, {}, 0, [](objects::TypeIndex) { return 1.0f; }, hu);
     CHECK(hu.size() == 3 && hu[0].stealthed && !hu[1].stealthed && hu[2].stealthed);
 #endif

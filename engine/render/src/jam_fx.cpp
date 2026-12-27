@@ -38,7 +38,7 @@ bool jam_blob_visible(const SnapshotJammer& j, const SnapshotObject* jammer) {
 
 std::vector<JamBlob> jam_blobs(const InterpolatedFrame& frame) {
     std::vector<JamBlob> out;
-    for (const SnapshotJammer& j : frame.jamming.jammers) {
+    for (const SnapshotJammer& j : frame.current().jamming.jammers) {
         const auto it = std::lower_bound(frame.objects.begin(), frame.objects.end(), j.id,
                                          [](const SnapshotObject& o, objects::ObjectId v) { return o.id < v; });
         const SnapshotObject* o = it != frame.objects.end() && it->id == j.id ? &*it : nullptr;

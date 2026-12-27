@@ -182,7 +182,7 @@ void AbilityFxTracker::apply(const AbilityFxInput& in, SimSnapshot& snap, const 
 
 std::vector<JamBlob> heal_range_blobs(const InterpolatedFrame& frame, std::span<const uint32_t> selected, int32_t local_player) {
     std::vector<JamBlob> out;
-    for (const SnapshotJammer& h : frame.jamming.heal_blobs) {
+    for (const SnapshotJammer& h : frame.current().jamming.heal_blobs) {
         if (h.owner != local_player || !(h.radius > 0.0f) || !std::isfinite(h.radius)) continue;
         if (!std::binary_search(selected.begin(), selected.end(), static_cast<uint32_t>(h.id))) continue;
         const auto it = std::lower_bound(frame.objects.begin(), frame.objects.end(), h.id,

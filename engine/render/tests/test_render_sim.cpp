@@ -1,7 +1,7 @@
 // alamo_render_sim_tests - R1 sim -> render snapshot (no framework; non-zero exit on failure).
 //   * math: lerp / facing nlerp / tick alpha / object_transform (= terrain::placement_transform for yaw)
 //   * SnapshotBuffer double buffering, interpolate() original vs smooth
-//   * S7 t05 attitude: object_transform pitch + roll (FIGHTER_FLYING §1.1), apply_snapshot_attitude, angle interpolation
+//   * S7 t05 attitude: object_transform pitch + roll (FIGHTER_FLYING §1.1), fill_snapshot, angle interpolation
 //   * read-only: the synthetic map for 600 ticks with and without a snapshot + interpolation + instance build
 //     after every tick -> identical per-tick CRC logs; the store digest is unchanged by a capture
 //   * thread determinism: snapshot digests per tick identical for 0/1/4/N workers and serial building
@@ -44,11 +44,11 @@
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/render/sim_beams.hpp"
 #include "alamo/render/sim_view.hpp"
+#include "alamo/render/snapshot_exchange.hpp"
+#include "alamo/render/transient_effects.hpp"
 #ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/render/ability_fx.hpp"     // #812
 #include "alamo/render/hardpoints.hpp"     // kEngineGlow*
-#include "alamo/render/snapshot_exchange.hpp"
-#include "alamo/render/transient_effects.hpp"
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
 #include "alamo/render/anim/anim_pose_cache.hpp"
 #endif
@@ -128,6 +128,8 @@ static void test_buffer_interp() {
     s1->objects = {obj(1, 0), obj(2, 10), obj(4, 100)};
     auto s2 = std::make_shared<render::SimSnapshot>();
     s2->tick = 2;
+    s2->muzzles.push_back({1, "Muzzle_A"});
+    s2->hardpoint_destroyed = {1};
     s2->objects = {obj(1, 4), obj(3, 50), obj(4, 104, 0.0f)};
     s2->objects[0].facing = {0, 1, 0};
     buf.publish(s1);
@@ -138,22 +140,43 @@ static void test_buffer_interp() {
     CHECK(s2->find(3) == &s2->objects[1] && s2->find(2) == nullptr);
 
     render::InterpolatedFrame f;
-    render::interpolate(p.prev.get(), *p.curr, 0.25f, render::InterpMode::Original, f);
+    render::interpolate(p.prev.get(), p.curr, 0.25f, render::InterpMode::Original, f);
     CHECK(f.objects.size() == 3 && f.objects[0].position.x == 4.0f && f.objects[2].fade == 0.0f && f.tick == 2);
-    render::interpolate(p.prev.get(), *p.curr, 0.25f, render::InterpMode::Smooth, f);
+    render::interpolate(p.prev.get(), p.curr, 0.25f, render::InterpMode::Smooth, f);
+    CHECK(f.current().hardpoint_destroyed.data() == s2->hardpoint_destroyed.data());
+    CHECK(f.events().muzzles.data() == s2->muzzles.data());
     CHECK(f.objects.size() == 3);                                               // id 2 (gone) dropped
     CHECK(f.objects[0].position.x == 1.0f && f.objects[0].position.y == 2.0f);  // 0 -> 4 at 0.25
     CHECK(f.objects[0].facing.x > f.objects[0].facing.y && near(std::hypot(f.objects[0].facing.x, f.objects[0].facing.y), 1.0f));
     CHECK(f.objects[1].id == 3 && f.objects[1].position.x == 50.0f);            // new this tick: current state
     CHECK(f.objects[2].position.x == 101.0f && f.objects[2].fade == 0.75f);     // dying: fades out over the tick
-    render::interpolate(p.prev.get(), *p.curr, 7.0f, render::InterpMode::Smooth, f);  // clamped to 1 = current
+    render::interpolate(p.prev.get(), p.curr, 7.0f, render::InterpMode::Smooth, f);  // clamped to 1 = current
     CHECK(f.alpha == 1.0f && f.objects[0].position.x == 4.0f);
-    render::interpolate(p.prev.get(), *p.curr, std::nanf(""), render::InterpMode::Smooth, f);
+    render::interpolate(p.prev.get(), p.curr, std::nanf(""), render::InterpMode::Smooth, f);
     CHECK(f.alpha == 1.0f);
-    render::interpolate(nullptr, *p.curr, 0.0f, render::InterpMode::Smooth, f);  // no previous: current
+    render::interpolate(nullptr, p.curr, 0.0f, render::InterpMode::Smooth, f);  // no previous: current
     CHECK(f.objects[0].position.x == 4.0f);
     buf.clear();
     CHECK(!buf.latest().curr);
+
+    // The frame itself keeps the tick alive and a new sample discards the old cursor override.
+    auto next = std::make_shared<render::SimSnapshot>();
+    next->beams.emplace_back().style.bones = {"Left", "Right"};
+    const auto digest = next->digest();
+    const auto sample = render::snapshot_sample(*next);
+    const size_t bytes = render::snapshot_bytes(*next);
+    next->beams[0].style.bones[1] = "RightGun";
+    CHECK(next->digest() != digest && render::snapshot_bytes(*next) == bytes + 3);
+    CHECK(render::snapshot_sample(*next) == sample);  // sampling skips nested strings
+    next->jamming.stealthed.push_back(3);
+    CHECK(render::snapshot_sample(*next) != sample);
+    std::weak_ptr<const render::SimSnapshot> active = next;
+    render::apply_transient_effects_to_frame(f, {});
+    CHECK(f.events().muzzles.empty() && s2->muzzles.size() == 1);
+    render::interpolate(nullptr, std::move(next), 1.0f, render::InterpMode::Original, f);
+    CHECK(!active.expired() && f.events().beams.size() == 1);
+    render::interpolate(nullptr, p.curr, 1.0f, render::InterpMode::Original, f);
+    CHECK(active.expired() && f.events().muzzles.size() == 1);
 }
 
 // movement attitude (fighter / flyer roll and pitch) - transform, snapshot fill, digest, interpolation.
@@ -197,30 +220,11 @@ static void test_attitude() {
     const assets::Mat3x4 dive = render::object_transform({0, 0, 0}, {1, 0, 0}, 1.0f, 0.0f, 0.5f);
     CHECK(column(dive, 1).z > 0.4f && near3v(column(dive, 0), {0, 1, 0}));  // nose (-Y) below the horizon, wings level
 
-    // apply_snapshot_attitude: live movers get the source's values (non-finite -> 0); corpses keep their spin roll;
-    // objects the source does not know keep theirs. The digest covers pitch.
     render::SimSnapshot s;
-    s.objects = {obj(1, 0), obj(2, 1), obj(3, 2), obj(4, 3)};
-    s.objects[1].flags = render::kSnapCorpse;
-    s.objects[1].roll = 0.7f;
-    s.objects[2].roll = 0.25f;
-    const uint64_t d0 = s.digest();
-    render::apply_snapshot_attitude(s, [](objects::ObjectId id, float& r, float& p) {
-        if (id == 3) return false;
-        r = id == 4 ? std::nanf("") : -0.3f;
-        p = id == 4 ? 0.1f : 0.2f;
-        return true;
-    });
-    CHECK(s.objects[0].roll == -0.3f && s.objects[0].pitch == 0.2f);
-    CHECK(s.objects[1].roll == 0.7f && s.objects[1].pitch == 0.0f);   // corpse untouched
-    CHECK(s.objects[2].roll == 0.25f && s.objects[2].pitch == 0.0f);  // unknown to the source
-    CHECK(s.objects[3].roll == 0.0f && s.objects[3].pitch == 0.1f);
-    const uint64_t d1 = s.digest();
-    CHECK(d1 != d0);
+    s.objects = {obj(1, 0)};
+    const uint64_t d = s.digest();
     s.objects[0].pitch = 0.21f;
-    CHECK(s.digest() != d1);
-    render::apply_snapshot_attitude(s, nullptr);  // no source: unchanged
-    CHECK(s.objects[0].pitch == 0.21f);
+    CHECK(s.digest() != d);
 
     // interp_angle: the shorter way across +-pi; an in-range step is exactly interp_lerp.
     CHECK(render::interp_angle(0.25f, 0.75f, 0.3f) == render::interp_lerp(0.25f, 0.75f, 0.3f));
@@ -243,22 +247,17 @@ static void test_attitude() {
     p1.objects[1].pitch = 1.5f;
     p1.objects[1].roll = 0.2f - 3.14159265f;
     render::InterpolatedFrame f;
-    render::interpolate(&p0, p1, 0.5f, render::InterpMode::Smooth, f);
+    render::interpolate(&p0, std::make_shared<const render::SimSnapshot>(p1), 0.5f, render::InterpMode::Smooth, f);
     CHECK(near(std::fabs(f.objects[0].roll), 3.14159265f, 1e-4f) && near(f.objects[0].pitch, 0.2f));
     CHECK(f.objects[1].facing.x == -1.0f && f.objects[1].pitch == 1.5f && f.objects[1].roll == p1.objects[1].roll);
-    render::interpolate(&p0, p1, 0.5f, render::InterpMode::Original, f);
+    render::interpolate(&p0, std::make_shared<const render::SimSnapshot>(p1), 0.5f, render::InterpMode::Original, f);
     CHECK(f.objects[0].roll == -3.0f && f.objects[0].pitch == 0.3f);
 }
 
-// Int-B consumers: sim-attached effects (damaged smoke) and a per-(object, index) destroyed-hardpoint source.
-static void test_effects_hardpoints() {
+// Int-B consumers: sim-attached effects (damaged smoke).
+static void test_effects() {
     render::SimSnapshot s;
     s.objects = {obj(1, 0), obj(3, 1), obj(5, 2)};
-    s.objects[1].hardpoint_count = 3;
-    s.objects[1].hardpoint_first = 0;
-    s.objects[2].hardpoint_count = 2;
-    s.objects[2].hardpoint_first = 3;
-    s.hardpoint_destroyed.assign(5, 0);
     const uint64_t d0 = s.digest();
     const std::vector<render::SnapshotEffect> fx = {
         {5, "P_SMOKE_A", 75, 10}, {3, "P_SMOKE_B", 75, 11}, {4, "P_GONE", 75, 12}, {5, "P_SMOKE_A", 50, 13}, {1, "", 75, 14}};
@@ -267,14 +266,9 @@ static void test_effects_hardpoints() {
     CHECK(s.effects.size() == 3 && s.effects[0].id == 3 && s.effects[1].id == 5 && s.effects[1].percent == 75 &&
           s.effects[2].id == 5 && s.effects[2].percent == 50);
     CHECK(s.digest() != d0);
-    // Source: object 3 has 3 hardpoints (index 1 destroyed), object 5 reports 4 (a different list: left alone).
-    render::apply_hardpoint_source(
-        s, [](objects::ObjectId id) { return id == 3 ? 3u : id == 5 ? 4u : 0u; },
-        [](objects::ObjectId id, uint32_t k) { return id == 5 || k == 1; });
-    CHECK((s.hardpoint_destroyed == std::vector<uint8_t>{0, 1, 0, 0, 0}));
     render::InterpolatedFrame f;
-    render::interpolate(nullptr, s, 1.0f, render::InterpMode::Smooth, f);
-    CHECK(f.effects.size() == 3 && f.effects[0].asset == "P_SMOKE_B" && f.hardpoint_destroyed == s.hardpoint_destroyed);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Smooth, f);
+    CHECK(f.current().effects.size() == 3 && f.current().effects[0].asset == "P_SMOKE_B");
 }
 
 // ------------------------------------------------------------------------------------ sim runs
@@ -360,9 +354,9 @@ static void test_projectiles(const render::SyntheticSimWorld& w) {
     render::set_snapshot_projectiles(s0, std::span<const FakeProjectileView>(v.data(), 1), types);
     // Smooth interpolation by serial; serial 4 is new (current position); Original = current positions.
     render::InterpolatedFrame f;
-    render::interpolate(&s0, s1, 0.25f, render::InterpMode::Smooth, f);
+    render::interpolate(&s0, std::make_shared<const render::SimSnapshot>(s1), 0.25f, render::InterpMode::Smooth, f);
     CHECK(f.projectiles.size() == 2 && std::fabs(f.projectiles[1].position.x - 2.5f) < 1e-5f && f.projectiles[0].position.x == 0.0f);
-    render::interpolate(&s0, s1, 0.25f, render::InterpMode::Original, f);
+    render::interpolate(&s0, std::make_shared<const render::SimSnapshot>(s1), 0.25f, render::InterpMode::Original, f);
     CHECK(f.projectiles.size() == 2 && f.projectiles[1].position.x == 10.0f);
     // Not custom-rendered: object transform (the model's nose -Y along the direction, Scale_Factor) with the type's model.
     render::GpuModel box;
@@ -383,7 +377,7 @@ static void test_projectiles(const render::SyntheticSimWorld& w) {
     render::SimInstanceBuilder b(table);
     std::vector<render::Instance> main, bg;
     render::SimInstanceStats st;
-    render::interpolate(nullptr, s1, 1.0f, render::InterpMode::Original, f);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s1), 1.0f, render::InterpMode::Original, f);
     b.build(f, models, main, bg, &st);
     CHECK(st.projectiles == 2 && st.projectiles_drawn == 1 && main.size() == 1 && b.lasers().empty());  // serial 4 has no type
     // legacy docs/re/PROJECTILE_NEBULA_DRAW.md 1: Projectile_Custom_Render 1 / 2 never use the ALO (the model is dropped) and become a
@@ -411,7 +405,8 @@ static void test_projectiles(const render::SyntheticSimWorld& w) {
     fog->cell_w = fog->cell_h = 50;
     fog->state.assign(4, 0);  // all fogged
     fog->fade.assign(4, 0);
-    f.fog = fog;
+    s1.fog = fog;
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s1), 1.0f, render::InterpMode::Original, f);
     b.build(f, models, main, bg, &st);
     CHECK(st.projectiles_fogged == 2 && st.projectiles_drawn == 0 && main.empty());
 }
@@ -506,7 +501,7 @@ static CrcLog run(const objects::GameObjectTypes& types, const terrain::MapData&
         buf.publish(std::move(snap));
         const render::SnapshotBuffer::Pair p = buf.latest();
         for (render::InterpMode m : {render::InterpMode::Original, render::InterpMode::Smooth}) {
-            render::interpolate(p.prev.get(), *p.curr, 0.5f, m, frame);
+            render::interpolate(p.prev.get(), p.curr, 0.5f, m, frame);
             builder.build(frame, models, fg, bg);
         }
     }
@@ -670,24 +665,9 @@ static void test_synthetic(const render::SyntheticSimWorld& w) {
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
 // ------------------------------------------------------------------------- #812 the one snapshot fill
-// The presentation-only object fields digest() leaves out (stealth fade, Lua hide, engine glow).
-static uint64_t presentation_digest(const render::SimSnapshot& s) {
-    uint64_t x = 1469598103934665603ull;
-    auto mix = [&x](uint64_t v) { x = (x ^ v) * 1099511628211ull; };
-    for (const render::SnapshotObject& o : s.objects) {
-        uint32_t st = 0, sp = 0;
-        std::memcpy(&st, &o.stealth_time, 4);
-        std::memcpy(&sp, &o.engine_speed_ratio, 4);
-        for (uint64_t v : {static_cast<uint64_t>(o.id), uint64_t{o.script_hidden ? 1u : 0u}, uint64_t{st}, uint64_t{o.engine_flags},
-                           uint64_t{o.engine_timer_frames}, uint64_t{sp}})
-            mix(v);
-    }
-    return x;
-}
-
 // fill_snapshot from a hand-built battle (StubBattleView: no campaign, no TacticalBattle) on the synthetic map: every
 // reader the view feeds without combat / ability state, and the same snapshot as the separate calls in the order the
-// game's capture made them before #812 (digest and the presentation-only fields).
+// game's capture made them before #812 (including presentation fields).
 // #1841: stealth shared a bit with the death clone, so the game took every cloaked ship for a wreck. Two flags with one value
 // do not compile here (duplicate case), and neither does a flag this list leaves out (-Wswitch).
 constexpr bool own_bit(render::SnapshotFlag f) {
@@ -762,6 +742,30 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
     corpse.id = corpse_id;
     corpse.type = drawable;
     corpse.alpha = 0.5f;
+    corpse.roll = 0.7f;
+    v.unit(corpse_id).has_attitude = true;
+    v.unit(corpse_id).pitch = 1.0f;
+    v.unit(id[5]).has_attitude = true;
+    v.unit(id[5]).roll = std::nanf("");
+    v.unit(id[5]).pitch = 0.1f;
+
+    // #335: placement tilt reaches live objects. The mini 0x2B ALT never replaces the health ALT.
+    v.poses[id[0]] = {0.25f, -0.5f, 2, 100.0f};
+    v.poses[corpse_id] = {0.1f, 0.2f, 1, 100.0f};
+    v.poses[id[4]] = {0.0f, 0.0f, 3, 100.0f};
+
+    // The two stations share a type. Only the first combat list matches its three hardpoints.
+    std::vector<objects::ObjectId> stations;
+    for (const auto& o : probe.objects)
+        if (o.hardpoint_count == 3) stations.push_back(o.id);
+    CHECK(stations.size() == 2);
+    if (stations.size() != 2) return;
+    for (size_t i = 0; i < stations.size(); ++i) {
+        auto& unit = v.unit(stations[i]);
+        unit.combat = true;
+        unit.hardpoints.resize(3 + i);
+        unit.hardpoints[1].destroyed = true;
+    }
     const std::vector<render::SnapshotCorpse> corpses = {corpse};
     const std::vector<render::SnapshotMuzzle> muzzles = {{id[0], "MuzzleA_00", -1, -1}};
     const std::vector<render::SnapshotFootPlant> plants = {{id[1], 1, {1, 2, 3}, "FP"}};
@@ -790,6 +794,11 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
           snap.effects[1].lua_seq == 1 && snap.effects[2].asset == "LOB");  // ascending id, report order per id
     CHECK((o1->flags & render::kSnapContained) != 0 && (o0->flags & render::kSnapContained) == 0);
     CHECK(o5->script_hidden && !o0->script_hidden);
+    CHECK(o5->roll == 0.0f && o5->pitch == 0.1f);
+    CHECK(oc->roll == 0.7f && oc->pitch == 0.0f && oc->tilt_x == 0.0f && oc->tilt_y == 0.0f);
+    CHECK(o0->tilt_x == 0.25f && o0->tilt_y == -0.5f && o0->alt == 0);
+    CHECK(o1->tilt_x == 0.0f && o1->alt == 0 && o4->tilt_y == 0.0f && o4->alt == 0);
+    CHECK((snap.hardpoint_destroyed == std::vector<uint8_t>{0, 1, 0, 0, 0, 0}));
     CHECK((o4->flags & render::kSnapFogHidden) != 0 && (o3->flags & render::kSnapFogHidden) == 0);
     CHECK(snap.fog && snap.fog->width == 2 && snap.fog->state.size() == 4 && snap.fog->reinforce.size() == 4 && snap.fog->reinforce[2] == 1);
     CHECK(o2->roll == 0.25f && o2->pitch == -0.5f && o1->roll == 0.0f);
@@ -800,6 +809,27 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
     CHECK(snap.ability_events.size() == 1 && snap.ability_events[0].id == id[0] && snap.ability_events[0].type == 3 &&
           snap.ability_events[0].kind == render::SnapshotAbilityKind::Deactivated);
     CHECK(snap.projectiles.empty() && snap.beams.empty() && snap.jamming.jammers.empty() && snap.hardpoint_events.empty());
+
+    // The separate calls in the order BattleView::capture made them before #812.
+    render::SimSnapshot ref;
+    CHECK(render::capture_snapshot(s.host(), table, ref));
+    render::apply_battle_state(v, ref, &table, nullptr);
+    render::apply_battle_projectiles(v, ref, table);
+    render::apply_battle_zaps(v, ref, &prev, nullptr);
+    render::apply_battle_jamming(v, 0, ref, &table);
+    render::append_snapshot_effects(ref, host_fx);
+    render::apply_contained(ref, [&v](const render::SnapshotObject& o) { return v.contained_by(o.id) != objects::kNoObjectId; });
+    render::apply_script_hidden(ref, [&id](const render::SnapshotObject& o) { return o.id == id[5]; });
+    render::apply_battle_fog(v, 0, ref);
+    render::apply_battle_fog_reinforce(v, 0, ref);
+    render::append_snapshot_effects(ref, lua_fx);
+    render::add_snapshot_corpses(ref, table, corpses);
+    render::set_snapshot_muzzles(ref, muzzles);
+    render::set_snapshot_foot_plants(ref, plants);
+    render::apply_battle_ability_fx(v, fx_b, {}, nullptr, ref, &table);
+    render::set_snapshot_ability_events(ref, &prev);
+    CHECK(snap.digest() == ref.digest());
+    std::printf("  snapshot fill: digest %016" PRIx64 " (separate calls %016" PRIx64 ")\n", snap.digest(), ref.digest());
 
     {  // #1579 the fill sees values without live combat or ability systems.
         auto& source = v.looks[id[0]];
@@ -845,34 +875,13 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
         v.enemies.pop_back();
         v.zap_sources.clear();
         v.looks.clear();
+        v.units[id[1]].container = objects::kNoObjectId;
         v.marked.clear();
         v.beam_sources.clear();
         v.ability_log.clear();
         v.jammers.clear();
         v.specials.clear();
     }
-
-    // The separate calls in the order BattleView::capture made them before #812.
-    render::SimSnapshot ref;
-    CHECK(render::capture_snapshot(s.host(), table, ref));
-    render::apply_battle_state(v, ref, &table, nullptr);
-    render::apply_battle_projectiles(v, ref, table);
-    render::apply_battle_zaps(v, ref, &prev, nullptr);
-    render::apply_battle_jamming(v, 0, ref, &table);
-    render::append_snapshot_effects(ref, host_fx);
-    render::apply_contained(ref, [&v](const render::SnapshotObject& o) { return v.contained_by(o.id) != objects::kNoObjectId; });
-    render::apply_script_hidden(ref, [&id](const render::SnapshotObject& o) { return o.id == id[5]; });
-    render::apply_battle_fog(v, 0, ref);
-    render::apply_battle_fog_reinforce(v, 0, ref);
-    render::append_snapshot_effects(ref, lua_fx);
-    render::add_snapshot_corpses(ref, table, corpses);
-    render::set_snapshot_muzzles(ref, muzzles);
-    render::set_snapshot_foot_plants(ref, plants);
-    render::apply_battle_ability_fx(v, fx_b, {}, nullptr, ref, &table);
-    render::set_snapshot_ability_events(ref, &prev);
-    CHECK(snap.digest() == ref.digest() && presentation_digest(snap) == presentation_digest(ref));
-    std::printf("  snapshot fill: digest %016" PRIx64 " (separate calls %016" PRIx64 "), presentation %016" PRIx64 " (%016" PRIx64 ")\n",
-                snap.digest(), ref.digest(), presentation_digest(snap), presentation_digest(ref));
 
     {  // #1841, 0x53ddc0: without fog an enemy's cloaked ship is still not drawn, an own one is.
         const int32_t owner = o1->owner, enemy = owner + 1;
@@ -908,8 +917,14 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
     }
 
     // No battle: the store, the corpses / muzzles / foot plants and the ability events only.
-    render::SimSnapshot bare;
+    render::SimSnapshot bare = snap;
+    bare.jamming.jammed.push_back(id[1]);
+    bare.jamming.jammers.emplace_back();
+    bare.jamming.stealthed.push_back(id[2]);
+    bare.jamming.heal_blobs.emplace_back();
     CHECK(render::fill_snapshot(s.host(), nullptr, in, bare));
+    CHECK(bare.jamming.jammed.empty() && bare.jamming.jammers.empty() && bare.jamming.stealthed.empty() &&
+          bare.jamming.heal_blobs.empty());
     const render::SnapshotObject* b1 = bare.find(id[1]);
     CHECK(bare.effects.empty() && !bare.fog && b1 && (b1->flags & render::kSnapContained) == 0 && bare.find(corpse_id) &&
           bare.muzzles.size() == 1 && bare.ability_events.size() == 1);
@@ -951,8 +966,10 @@ static void test_instances(const render::SyntheticSimWorld& w) {
     none.id = 8;
     none.type = mark;
     none.hardpoint_count = 0;
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
     f.objects = {a, bgo, faded, none};
-    f.hardpoint_destroyed = {0, 1};
+    captured->hardpoint_destroyed = {0, 1};
     render::SimInstanceBuilder builder(table);
     std::vector<render::Instance> fg, bg;
     render::SimInstanceStats st;
@@ -970,7 +987,7 @@ static void test_instances(const render::SyntheticSimWorld& w) {
     const render::HardpointVisibility* hv = builder.hardpoint_state(5);
     CHECK(hv && hv->destroyed(1) && !hv->destroyed(0));
     // Sticky: the destroyed bit stays when a later frame no longer reports it; objects leaving the frame drop state.
-    f.hardpoint_destroyed = {0, 0};
+    captured->hardpoint_destroyed = {0, 0};
     f.objects = {a};
     builder.build(f, models, fg, bg, &st);
     hv = builder.hardpoint_state(5);
@@ -1250,7 +1267,7 @@ static void test_gpu(const render::SyntheticSimWorld& w, const std::string& src_
             buf.publish(std::move(snap));
             const render::SnapshotBuffer::Pair p = buf.latest();
             for (float alpha : {0.0f, 0.5f}) {
-                render::interpolate(p.prev.get(), *p.curr, alpha, render::InterpMode::Smooth, frame);
+                render::interpolate(p.prev.get(), p.curr, alpha, render::InterpMode::Smooth, frame);
                 builder.build(frame, models, fg, bg);
                 all_drawn = render_frame(g, o, vm, fg, box, st) && all_drawn;
                 ++frames;
@@ -1307,7 +1324,7 @@ static void test_gpu(const render::SyntheticSimWorld& w, const std::string& src_
         }
         CHECK(held_gpu.prev && held_gpu.curr && held_gpu.curr->snapshot && held_gpu.curr->table && held_gpu.curr->appearance);
         render::InterpolatedFrame post_frame;
-        render::interpolate(held_gpu.prev->snapshot.get(), *held_gpu.curr->snapshot, 0.5f, render::InterpMode::Smooth, post_frame);
+        render::interpolate(held_gpu.prev->snapshot.get(), held_gpu.curr->snapshot, 0.5f, render::InterpMode::Smooth, post_frame);
         render::SimInstanceBuilder post_builder(*held_gpu.curr->table);
         std::vector<render::Instance> post_fg, post_bg;
         post_builder.build(post_frame, models, post_fg, post_bg);
@@ -1546,8 +1563,8 @@ static void test_battle_turret() {
     CHECK(s.hardpoint_turret.size() == 6 && s.hardpoint_turret[0] == pitch && s.hardpoint_turret[1] == yaw);
     CHECK(s.hardpoint_turret.size() == 6 && s.hardpoint_turret[2] == 0.0f && s.hardpoint_turret[5] == 0.0f);
     render::InterpolatedFrame f;
-    render::interpolate(nullptr, s, 1.0f, render::InterpMode::Original, f);
-    CHECK(f.hardpoint_turret == s.hardpoint_turret);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Original, f);
+    CHECK(f.current().hardpoint_turret == s.hardpoint_turret);
     // a TURRET unit: its movement turret elevation / yaw (unit 2 here); a corpse and a unit without movement stay 0
     v.unit(2).movable = true;
     v.unit(2).movement.turret_elevation = 12.0f;
@@ -1561,12 +1578,11 @@ static void test_battle_turret() {
     CHECK(s.objects[1].holster == 0.25f && s.objects[0].holster == -1.0f);
     render::SimSnapshot prev = s;
     prev.objects[1].turret_yaw = -20.0f;
-    render::interpolate(&prev, s, 0.5f, render::InterpMode::Smooth, f);
+    render::interpolate(&prev, std::make_shared<const render::SimSnapshot>(s), 0.5f, render::InterpMode::Smooth, f);
     CHECK(f.objects.size() == 2 && near(f.objects[1].turret_yaw, -30.0f, 1e-3f) && f.objects[1].turret_pitch == 12.0f);
     std::printf("  battle turret: yaw %.1f after one update toward the 30 degree rest\n", yaw);
 }
 
-// #335: apply_battle_placements - the tilt on live objects only; the mini 0x2B ALT is never drawn (the health ALT stays).
 // #1294 the state effects of one applied special on its target (special_target_states)
 static void test_special_target_states() {
     namespace ab = tactical::abilities;
@@ -1692,28 +1708,6 @@ static void test_target_poses() {
     }
 }
 
-static void test_placement_poses() {
-    render::SimSnapshot s;
-    for (int32_t id : {1, 2, 3, 4}) {
-        render::SnapshotObject o;
-        o.id = id;
-        o.type = objects::kNone;  // no table entry: thresholds assumed
-        o.health = 100.0f;
-        o.alt = 0;
-        s.objects.push_back(o);
-    }
-    s.objects[2].flags = render::kSnapCorpse;
-    s.objects[3].health = 60.0f;  // damaged since the spawn
-    test::StubBattleView v;
-    v.poses[1] = {0.25f, -0.5f, 2, 100.0f};
-    v.poses[3] = {0.1f, 0.2f, 1, 100.0f};
-    v.poses[4] = {0.0f, 0.0f, 3, 100.0f};
-    render::apply_battle_placements(v, s);
-    CHECK(s.objects[0].tilt_x == 0.25f && s.objects[0].tilt_y == -0.5f && s.objects[0].alt == 0);  // map ALT 2 not drawn
-    CHECK(s.objects[1].tilt_x == 0.0f && s.objects[1].alt == 0);                                   // no pose
-    CHECK(s.objects[2].tilt_x == 0.0f && s.objects[2].alt == 0);                                   // corpse: no tilt
-    CHECK(s.objects[3].tilt_x == 0.0f && s.objects[3].alt == 0);  // pose {0, 0, 3}: the health ALT stays
-}
 #endif
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
@@ -1831,6 +1825,7 @@ static void test_published_snapshot_exchange(const render::SyntheticSimWorld& w)
     // Hold tick 2's acquired pair across an entire frame while simulation advances 5 more ticks and swaps table_v2.
     const render::SnapshotExchange::Pair held = exchange.acquire();
     CHECK(held.prev && held.curr && held.event_cursor == 4);
+    CHECK(render::SnapshotExchange::verify_retained_pair(held));
     CHECK(held.prev->timing.tick == 1 && held.curr->timing.tick == 2);
     CHECK(held.curr->table == table_v1 && held.curr->beam_styles == beams_v1);
     CHECK(held.curr->copy_bytes > 0 && held.curr->copy_ms >= 0.0);
@@ -1992,7 +1987,7 @@ static void test_appearance_after_session_teardown(const render::SyntheticSimWor
 
         // Build draw instances BEFORE destroying the session, battle view and exchange.
         render::InterpolatedFrame frame;
-        render::interpolate(nullptr, *held.curr->snapshot, 1.0f, render::InterpMode::Original, frame);
+        render::interpolate(nullptr, held.curr->snapshot, 1.0f, render::InterpMode::Original, frame);
         render::SimInstanceBuilder builder(*held.curr->table);
         const auto appearance = held.curr->appearance;
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
@@ -2025,7 +2020,7 @@ static void test_appearance_after_session_teardown(const render::SyntheticSimWor
     // Draw again from the held publication AFTER complete session teardown.
     CHECK(held.curr && held.curr->snapshot && held.curr->table && held.curr->appearance);
     render::InterpolatedFrame frame_after;
-    render::interpolate(nullptr, *held.curr->snapshot, 1.0f, render::InterpMode::Original, frame_after);
+    render::interpolate(nullptr, held.curr->snapshot, 1.0f, render::InterpMode::Original, frame_after);
     render::SimInstanceBuilder builder_after(*held.curr->table);
     const auto appearance = held.curr->appearance;
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
@@ -2179,7 +2174,7 @@ static void test_ordered_transient_effects_04b() {
             const auto pair = ex.acquire();
             const auto consumed = cursor.consume(ex, pair.event_cursor);
             render::InterpolatedFrame frame;
-            render::interpolate(pair.prev ? pair.prev->snapshot.get() : nullptr, *pair.curr->snapshot, 1.0f, render::InterpMode::Smooth, frame);
+            render::interpolate(pair.prev ? pair.prev->snapshot.get() : nullptr, pair.curr->snapshot, 1.0f, render::InterpMode::Smooth, frame);
             render::apply_transient_effects_to_frame(frame, consumed);
             record(inline_trace, consumed, cursor.take_particle_steps());
         }
@@ -2217,14 +2212,14 @@ static void test_ordered_transient_effects_04b() {
         const auto p3 = ex.acquire();
         const auto c3 = cursor.consume(ex, p3.event_cursor);
         render::InterpolatedFrame f3;
-        render::interpolate(p3.prev ? p3.prev->snapshot.get() : nullptr, *p3.curr->snapshot, 1.0f, render::InterpMode::Smooth, f3);
+        render::interpolate(p3.prev ? p3.prev->snapshot.get() : nullptr, p3.curr->snapshot, 1.0f, render::InterpMode::Smooth, f3);
         render::apply_transient_effects_to_frame(f3, c3);
         // One-tick effects from ticks 1, 2 and 3 all present once, plus continuous tractor beam.
-        CHECK(f3.beams.size() == 2);  // tractor + tick-1 zap
-        CHECK(f3.hardpoint_events.size() == 1);
-        CHECK(f3.muzzles.size() == 1);
-        CHECK(f3.foot_plants.size() == 1);
-        CHECK(f3.world_effects.size() == 1);
+        CHECK(f3.events().beams.size() == 2);  // tractor + tick-1 zap
+        CHECK(f3.events().hardpoint_events.size() == 1);
+        CHECK(f3.events().muzzles.size() == 1);
+        CHECK(f3.events().foot_plants.size() == 1);
+        CHECK(f3.events().world_effects.size() == 1);
         record(skipped_trace, c3, cursor.take_particle_steps());
 
         // Repeated draw frame at tick 3: ZERO duplicate transient effects, ZERO extra particle steps, tractor kept!
@@ -2233,11 +2228,11 @@ static void test_ordered_transient_effects_04b() {
         CHECK(c3_rep.empty());
         CHECK(cursor.take_particle_steps() == 0);
         render::InterpolatedFrame f3_rep;
-        render::interpolate(p3_rep.prev ? p3_rep.prev->snapshot.get() : nullptr, *p3_rep.curr->snapshot, 1.0f, render::InterpMode::Smooth, f3_rep);
+        render::interpolate(p3_rep.prev ? p3_rep.prev->snapshot.get() : nullptr, p3_rep.curr->snapshot, 1.0f, render::InterpMode::Smooth, f3_rep);
         render::apply_transient_effects_to_frame(f3_rep, c3_rep);
-        CHECK(f3_rep.beams.size() == 1 && f3_rep.beams[0].kind == render::kBeamTractor);
-        CHECK(f3_rep.hardpoint_events.empty() && f3_rep.muzzles.empty() && f3_rep.foot_plants.empty() &&
-              f3_rep.ability_events.empty() && f3_rep.world_effects.empty());
+        CHECK(f3_rep.events().beams.size() == 1 && f3_rep.events().beams[0].kind == render::kBeamTractor);
+        CHECK(f3_rep.events().hardpoint_events.empty() && f3_rep.events().muzzles.empty() && f3_rep.events().foot_plants.empty() &&
+              f3_rep.events().ability_events.empty() && f3_rep.events().world_effects.empty());
 
         // Another gap: ticks 4, 5, 6, 7 then draw.
         publish_tick(ex, prev, 4);
@@ -2295,13 +2290,12 @@ int main() {
     test_math();
     test_buffer_interp();
     test_attitude();
-    test_effects_hardpoints();
+    test_effects();
     test_damage_alt();
     test_placement_tilt();
 #ifdef ALAMO_SIM_HAVE_BATTLES
     test_special_target_states();
     test_target_poses();
-    test_placement_poses();
     test_battle_health();
     test_battle_turret();
 #endif

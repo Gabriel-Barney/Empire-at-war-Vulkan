@@ -413,7 +413,7 @@ static void health_bar_follows_hardpoints() {
         }
         render::apply_battle_state(view, current, nullptr, nullptr);
         render::InterpolatedFrame frame;
-        render::interpolate(previous.objects.empty() ? nullptr : &previous, current, alpha, render::InterpMode::Smooth, frame);
+        render::interpolate(previous.objects.empty() ? nullptr : &previous, std::make_shared<const render::SimSnapshot>(current), alpha, render::InterpMode::Smooth, frame);
         if (alpha == 1.0f) previous = current;
         const std::vector<uint32_t> selection{1, 2, 3};
         std::vector<ui::HudUnit> units;

@@ -1854,7 +1854,7 @@ static void test_sim() {
             render::capture_snapshot(s.host(), table, *snap, jobs::make_parallel_for(js));
             buf.publish(std::move(snap));
             const render::SnapshotBuffer::Pair p = buf.latest();
-            render::interpolate(p.prev.get(), *p.curr, 1.0f, render::InterpMode::Smooth, frame);
+            render::interpolate(p.prev.get(), p.curr, 1.0f, render::InterpMode::Smooth, frame);
             builder.build(frame, models, fg, bg);
             sync_sim_frame(at, frame, table, models, builder);
             pw.update(ParticleWorld::tick_delta(1));
@@ -1925,7 +1925,7 @@ static void test_sim_engine_glow() {
     CHECK(targets.size() == 2 && targets[0] == 1.0f && targets[1] == 1.0f);
 }
 
-// Int-B: sim-attached effects (InterpolatedFrame::effects, damaged smoke) become systems per (object, percent) and are
+// Int-B: sim-attached effects (SimSnapshot::effects, damaged smoke) become systems per (object, percent) and are
 // released with their object.
 static void test_sim_effects() {
     std::string err;
@@ -1959,7 +1959,9 @@ static void test_sim_effects() {
         o.position = {static_cast<float>(id) * 100.0f, 0, 0};
         f.objects.push_back(o);
     }
-    f.effects = {{10, "SYN_SMOKE", 75, 1}, {10, "SYN_SMOKE", 50, 2}, {11, "P_NOT_A_SYSTEM", 75, 3}, {12, "SYN_FIRE", 75, 4}};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->effects = {{10, "SYN_SMOKE", 75, 1}, {10, "SYN_SMOKE", 50, 2}, {11, "P_NOT_A_SYSTEM", 75, 3}, {12, "SYN_FIRE", 75, 4}};
     std::vector<render::Instance> fg, bg;
     builder.build(f, models, fg, bg);
     SimAttachStats st = sync_sim_frame(at, f, table, models, builder);
@@ -2070,7 +2072,7 @@ static void test_sim_lua_effects() {
         }
         render::append_snapshot_effects(s, render::snapshot_lua_effects(reqs, table, 2));  // since 2: frame 1 belongs to another mode
         render::InterpolatedFrame f;
-        render::interpolate(nullptr, s, 1.0f, render::InterpMode::Smooth, f);
+        render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Smooth, f);
         return f;
     };
     auto live_systems = [&]() {
@@ -2089,7 +2091,7 @@ static void test_sim_lua_effects() {
                                         {8, 4, 12, -1, "SYN_SMOKE", ""},      // object 12 is not in the snapshot
                                         {9, 5, 10, -1, "P_MISSING", ""}};     // not a particle file
     render::InterpolatedFrame f = make_snapshot({10, 11}, reqs);
-    CHECK(f.effects.size() == 4 && f.effects[0].lua_seq == 2 && f.effects[0].bone.empty());  // seq + 1; object 12 and frame 1 dropped
+    CHECK(f.current().effects.size() == 4 && f.current().effects[0].lua_seq == 2 && f.current().effects[0].bone.empty());  // seq + 1; object 12 and frame 1 dropped
     SimAttachStats st = sync(f);
     pw.update(ParticleWorld::tick_delta(1));
     std::printf("sim lua effects: %u lua, %u at a bone, %u missing, %u systems\n", st.lua, st.lua_bones, st.attached_missing,

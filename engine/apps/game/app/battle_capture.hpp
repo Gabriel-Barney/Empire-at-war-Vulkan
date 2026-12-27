@@ -182,8 +182,6 @@ BattleStreamsCaptureResult capture_battle_streams_for_session(
     const GameSession& session, const objects::GameObjectTypes& types, int32_t local_player,
     BattleAudioCapture& audio, BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust);
 
-// Deterministic 64-bit digest of immutable snapshot state (excludes wall-clock timestamps and pointers).
-uint64_t deterministic_snapshot_digest(const render::SimSnapshot& snap);
 // Deterministic count and 64-bit digest of one tick's transient visual effects in `snap`.
 void deterministic_transient_summary(const render::SimSnapshot& snap, uint32_t& count, uint64_t& digest);
 void deterministic_transient_summary_from_events(uint64_t sim_tick, std::span<const render::SnapshotEvent> events,

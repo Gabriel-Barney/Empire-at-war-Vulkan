@@ -155,9 +155,11 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
     cursor_.ok = false;  // states_ changes below
     main.clear();
     background.clear();
-    const FogFrameInput* fog = ghosts_enabled_ && frame.fog && frame.fog->usable() ? frame.fog.get() : nullptr;
+    const auto& current = frame.current();
+    const auto& events = frame.events();
+    const FogFrameInput* fog = ghosts_enabled_ && current.fog && current.fog->usable() ? current.fog.get() : nullptr;
     if (!fog) ghosts_.clear();
-    size_t mz = 0;  // cursor into frame.muzzles (ascending id, like the objects)
+    size_t mz = 0;  // cursor into events.muzzles (ascending id, like the objects)
     // states_ walked beside the objects (both ascending id): `st_at` is lower_bound of the next id; an id below the last
     // one (not expected) takes the plain lookup.
     auto st_at = states_.begin();
@@ -190,7 +192,7 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
         s.seen = generation_;
         if (fresh) s.vis.reset(o.hardpoint_count);
         // R5: this tick's destruction events first, in event order (B.10 order of overlapping subtrees).
-        for (const SnapshotHardpointEvent& e : frame.hardpoint_events)
+        for (const SnapshotHardpointEvent& e : events.hardpoint_events)
             if (e.id == o.id && e.index < o.hardpoint_count && !s.vis.destroyed(e.index)) {
                 s.vis.set_destroyed(e.index, true);
                 ++st.hardpoint_events;
@@ -198,15 +200,15 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
         // Destroyed hardpoints are sticky (B.10: never repaired); applied before the model is ready too.
         for (uint32_t k = 0; k < o.hardpoint_count; ++k) {
             const size_t idx = static_cast<size_t>(o.hardpoint_first) + k;
-            if (idx < frame.hardpoint_destroyed.size() && frame.hardpoint_destroyed[idx] && !s.vis.destroyed(k))
+            if (idx < current.hardpoint_destroyed.size() && current.hardpoint_destroyed[idx] && !s.vis.destroyed(k))
                 s.vis.set_destroyed(k, true);
         }
         for (uint32_t k = 0; k < o.hardpoint_count; ++k) st.hardpoints_destroyed += s.vis.destroyed(k) ? 1u : 0u;
-        // R3 muzzles of this object (frame.muzzles ascends by id).
-        while (mz < frame.muzzles.size() && frame.muzzles[mz].id < o.id) ++mz;
+        // R3 muzzles of this object (events.muzzles ascends by id).
+        while (mz < events.muzzles.size() && events.muzzles[mz].id < o.id) ++mz;
         size_t mz_end = mz;
-        while (mz_end < frame.muzzles.size() && frame.muzzles[mz_end].id == o.id) ++mz_end;
-        const std::span<const SnapshotMuzzle> muzzles(frame.muzzles.data() + mz, mz_end - mz);
+        while (mz_end < events.muzzles.size() && events.muzzles[mz_end].id == o.id) ++mz_end;
+        const std::span<const SnapshotMuzzle> muzzles(events.muzzles.data() + mz, mz_end - mz);
         // R5 HideWhenFogged fade (local player), stepped once per new sim tick.
         const bool fog_hidden = (o.flags & kSnapFogHidden) != 0;
         st.fog_hidden += fog_hidden ? 1u : 0u;
@@ -732,12 +734,12 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
             // #728 HP turret (legacy docs/re/TACTICAL_COMBAT.md, slew 0x381ff0 [H]): the turret bone turns about Z by the yaw, the
             // barrel bone about Y by the pitch, on top of the attached model's own pose.
             if (const size_t ti = (static_cast<size_t>(o.hardpoint_first) + h) * 2;
-                am->asset && h < lay->turret_bone.size() && ti + 1 < frame.hardpoint_turret.size() &&
-                (frame.hardpoint_turret[ti] != 0.0f || frame.hardpoint_turret[ti + 1] != 0.0f)) {
+                am->asset && h < lay->turret_bone.size() && ti + 1 < current.hardpoint_turret.size() &&
+                (current.hardpoint_turret[ti] != 0.0f || current.hardpoint_turret[ti + 1] != 0.0f)) {
                 const assets::Skeleton& sk = am->asset->skeleton;
                 const int32_t tb = lay->turret_bone[h].empty() ? -1 : sk.find(lay->turret_bone[h]);
                 const int32_t bb = lay->barrel_bone[h].empty() ? -1 : sk.find(lay->barrel_bone[h]);
-                if (turret_pose(sk, at.bone_world, tb, bb, frame.hardpoint_turret[ti], frame.hardpoint_turret[ti + 1],
+                if (turret_pose(sk, at.bone_world, tb, bb, current.hardpoint_turret[ti], current.hardpoint_turret[ti + 1],
                                 s.attach_turret[h])) {
                     at.bone_world = s.attach_turret[h];
                     ++st.turrets_posed;
@@ -838,7 +840,8 @@ bool projectile_laser(const SnapshotProjectile& p, const SnapshotTypeInfo& type,
 }
 
 bool projectile_fogged(const InterpolatedFrame& frame, const SnapshotProjectile& p) {
-    return frame.fog && frame.fog->drawn() && !fog_point_visible(*frame.fog, p.position.x, p.position.y);
+    const auto& fog = frame.current().fog;
+    return fog && fog->drawn() && !fog_point_visible(*fog, p.position.x, p.position.y);
 }
 
 // ------------------------------------------------------------------------------------------ camera
