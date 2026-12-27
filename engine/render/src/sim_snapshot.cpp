@@ -127,22 +127,23 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
     mode_ = mode;
     id_ = {};
     info_.assign(types.size(), {});
+    capture_point_.assign(types.size(), 0);
     const bool space = mode == objects::ModeKind::Space;
     const MpPalette pal = resolver ? resolver->palette() : default_mp_palette();
     for (uint32_t i = 0; i < kMpPaletteSize; ++i) palette_[i] = pal.color[i];
     neutral_.clear();
-    neutral_color_.clear();
+    no_colorization_.clear();
     if (resolver && !resolver->factions().empty()) {
         for (const GameTypeResolver::Faction& f : resolver->factions()) {
             neutral_.push_back(f.neutral ? 1 : 0);
-            neutral_color_.push_back(f.no_colorization);
+            no_colorization_.push_back(f.no_colorization);
         }
     } else {
         // Typed view: every <Faction> definition in file order (duplicates kept) [approximation of the
         // placement owner -> FactionFiles index rule MapScene uses].
         for (uint8_t n : types.faction_is_neutral()) {
             neutral_.push_back(n);
-            neutral_color_.push_back({1, 1, 1, 1});
+            no_colorization_.push_back({1, 1, 1, 1});
         }
     }
     const objects::ObjectTypeDatabase& raw = types.raw();
@@ -317,6 +318,8 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
         const bool marker = types.get_bool(t, "Is_Marker") || yes_text(type_text(types, t, "Is_Marker"));
         // storyb t16 [port]: a SKY_DOME object (the battle's environment sky dome, STORYB_T16_SKY_DOME) is drawn by the map
         // scene from the environment (MapScene skydomes), so its store object adds no snapshot model.
+        static const objects::BehaviorTypeId kCapturePoint = objects::behavior_type_id("CAPTURE_POINT");
+        capture_point_[t] = kCapturePoint != objects::kNoBehavior && types.has_behavior(t, objects::BehaviorSet::Union, kCapturePoint) ? 1 : 0;
         static const objects::BehaviorTypeId kSkyDome = objects::behavior_type_id("SKY_DOME");
         const bool sky_dome = kSkyDome != objects::kNoBehavior && types.has_behavior(t, objects::BehaviorSet::Union, kSkyDome);
         terrain::ResolvedType rt;
@@ -396,19 +399,34 @@ int64_t snapshot_owner_faction(int32_t owner, std::span<const uint32_t> owner_fa
     return static_cast<size_t>(owner) < owner_factions.size() ? static_cast<int64_t>(owner_factions[static_cast<size_t>(owner)]) : owner;
 }
 
-materials::float4 SnapshotTypeTable::team_color(int32_t owner, const SnapshotTypeInfo& t, uint8_t& index) const {
+bool SnapshotTypeTable::neutral_owner(int32_t owner) const {
     const int64_t faction = snapshot_owner_faction(owner, owner_factions_);
-    const bool neutral = owner < 0 || (faction >= 0 && static_cast<size_t>(faction) < neutral_.size() && neutral_[static_cast<size_t>(faction)] != 0);
-    if (!neutral) {
-        const auto o = static_cast<size_t>(owner);
-        index = static_cast<uint8_t>(o < owner_colours_.size() ? owner_colours_[o] % kMpPaletteSize : static_cast<uint32_t>(owner) % kMpPaletteSize);
-        if (o < display_colors_.size() && display_colors_[o]) return *display_colors_[o];  // #468
-        return palette_[index];
-    }
-    index = kNeutralTeam;
-    if (t.has_no_colorization) return t.no_colorization;
-    if (faction >= 0 && static_cast<size_t>(faction) < neutral_color_.size()) return neutral_color_[static_cast<size_t>(faction)];
+    return owner < 0 || (faction >= 0 && static_cast<size_t>(faction) < neutral_.size() && neutral_[static_cast<size_t>(faction)] != 0);
+}
+
+uint8_t SnapshotTypeTable::palette_index(int32_t owner) const {
+    const auto o = static_cast<size_t>(owner);
+    return static_cast<uint8_t>(o < owner_colours_.size() ? owner_colours_[o] % kMpPaletteSize : static_cast<uint32_t>(owner) % kMpPaletteSize);
+}
+
+materials::float4 SnapshotTypeTable::no_colorization(int32_t owner, objects::TypeIndex type) const {
+    if (valid(type) && info_[type].has_no_colorization) return info_[type].no_colorization;
+    const int64_t faction = snapshot_owner_faction(owner, owner_factions_);
+    if (faction >= 0 && static_cast<size_t>(faction) < no_colorization_.size()) return no_colorization_[static_cast<size_t>(faction)];
     return {1, 1, 1, 1};
+}
+
+materials::float4 SnapshotTypeTable::owner_color(int32_t owner, objects::TypeIndex type) const {
+    if (neutral_owner(owner)) return no_colorization(owner, type);
+    const auto o = static_cast<size_t>(owner);
+    if (o < display_colors_.size() && display_colors_[o]) return *display_colors_[o];  // #468
+    return palette_[palette_index(owner)];
+}
+
+materials::float4 SnapshotTypeTable::hull_color(int32_t owner, objects::TypeIndex type, uint8_t& index) const {
+    index = neutral_owner(owner) ? kNeutralTeam : palette_index(owner);
+    if (faction_hulls_ && !(valid(type) && capture_point_[type] != 0)) return no_colorization(owner, type);
+    return owner_color(owner, type);
 }
 
 // ---------------------------------------------------------------------------------------- snapshot
@@ -654,7 +672,7 @@ void build_snapshot(const objects::ObjectStore& store, uint64_t tick, uint64_t m
                 o.lod_bias = ti.lod_bias;
                 o.health_fraction = ti.max_health > 0.0f ? o.health / ti.max_health : 1.0f;
                 o.alt = damage_alt_index(ti, o.health_fraction);  // empty lists on space maps -> 0
-                o.team_color = table.team_color(o.owner, ti, o.team_index);
+                o.team_color = table.hull_color(o.owner, o.type, o.team_index);
                 if (!ti.model.empty()) o.flags = static_cast<uint8_t>(o.flags | kSnapDrawable);
                 if (space && ti.in_background) o.flags = static_cast<uint8_t>(o.flags | kSnapBackground);
                 o.hardpoint_count = static_cast<uint32_t>(ti.hardpoint_crcs.size());
@@ -805,7 +823,7 @@ void add_snapshot_corpses(SimSnapshot& snap, const SnapshotTypeTable& table, std
         o.health_fraction = 0.0f;
         o.lod_bias = ti.lod_bias;
         o.fade = c.alpha < 1.0f ? c.alpha : 1.0f;
-        o.team_color = table.team_color(o.owner, ti, o.team_index);
+        o.team_color = table.hull_color(o.owner, o.type, o.team_index);
         o.alt = damage_alt_index(ti, 0.0f);
         o.roll = std::isfinite(c.roll) ? c.roll : 0.0f;
         o.flags = static_cast<uint8_t>(kSnapDrawable | kSnapCorpse);

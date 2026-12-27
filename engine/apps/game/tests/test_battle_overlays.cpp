@@ -377,7 +377,7 @@ static void health_bar_follows_hardpoints() {
         if (alpha == 1.0f) previous = current;
         const std::vector<uint32_t> selection{1, 2, 3};
         std::vector<ui::HudUnit> units;
-        ui::hud_units_from_frame(frame, selection, {}, 0, {}, units);
+        ui::hud_units_from_frame(frame, [](const auto&) { return materials::float4{1.0f, 1.0f, 1.0f, 1.0f}; }, selection, {}, 0, {}, units);
         std::array<float, 3> bars{};
         for (size_t i = 0; i < units.size() && i < bars.size(); ++i) {
             ui::HudDrawList dl;
@@ -458,7 +458,7 @@ static void test_cloaked_ship_is_no_wreck() {
     frame.objects = snap.objects;
     std::vector<ui::HudUnit> units;
     const std::vector<uint32_t> selection = {kOwn};
-    ui::hud_units_from_frame(frame, selection, {}, 0, {}, units);
+    ui::hud_units_from_frame(frame, [](const auto&) { return materials::float4{1.0f, 1.0f, 1.0f, 1.0f}; }, selection, {}, 0, {}, units);
     const auto portraits = ui::group_selection(units);
     CHECK(portraits.size() == 1 && portraits[0].ids == selection);
 }

@@ -356,6 +356,7 @@ void App::start_dedicated_battle_view() {
     const auto& info = *std::static_pointer_cast<const BattleView::StartInfo>(start.info);
     std::string err;
     if (bview_.start_from_info(gpu_, data_, info, targets_.width, targets_.height, &err, {}, ui_.hud_types, &hud_consts_)) {
+        sync_simplified_colors();  // before the owner's capture takes the view's type table
         preload_battle_assets();
         if (!bview_.space()) build_radar_terrain();
         audio_.begin_battle(info.player_factions);

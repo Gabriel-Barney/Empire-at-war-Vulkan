@@ -193,15 +193,22 @@ public:
     bool valid(objects::TypeIndex t) const { return t < info_.size(); }
     objects::ModeKind mode() const { return mode_; }
     bool space() const { return mode_ == objects::ModeKind::Space; }
-    // B.3 team colour: non-neutral owner -> palette[owner % 9] (index = owner % 9); neutral -> the type's
-    // No_Colorization_Color when set, else the owner faction's (index kNeutralTeam).
-    materials::float4 team_color(int32_t owner, const SnapshotTypeInfo& t, uint8_t& index) const;
+    // The owner's colour (0x396190 [H]): radar blips, unit icons, the occlusion silhouette. Non-neutral owner -> its display
+    // colour, else palette[owner % 9]; neutral -> the type's No_Colorization_Color when set, else the owner faction's.
+    materials::float4 owner_color(int32_t owner, objects::TypeIndex type) const;
+    // The colour of an object's hull (0x3935b0 [H]) and its palette index (kNeutralTeam for a neutral owner). The owner's
+    // colour in a skirmish; with set_faction_hulls every owner's hulls take the neutral rule above, except a capture point's
+    // (0x5013b0 colours those by owner).
+    materials::float4 hull_color(int32_t owner, objects::TypeIndex type, uint8_t& index) const;
+    // A campaign battle (#2189): retail turns its object manager's owner colouring (+0x63c, 0x2a74f0) on only for a battle of
+    // type 3: skirmish, multiplayer, and a campaign battle that starts under the story reward SKIRMISH_RULES (0x28fda0).
+    void set_faction_hulls(bool on) { faction_hulls_ = on; }
     // the palette index (0..8) a non-neutral owner uses instead of owner % 9: owner k takes colours[k]; owners past
     // the list keep owner % 9. Presentation only (the sim never reads a colour). Empty = every owner % 9.
     void set_owner_colours(std::vector<uint8_t> colours) { owner_colours_ = std::move(colours); }
-    // #468 (unit colorization 0x396190 -> 0x33e340 [H], docs/re/GAMEPLAY_OPTIONS_AND_MOUSE.md t10): a colour, per player
-    // id, that replaces a non-neutral owner's palette entry (IDC_SIMPLIFIED_FACTION_COLORS outside the MP-colour mode).
-    // The palette index stays (it only feeds the snapshot digest). nullopt / owners past the list keep the palette.
+    // #468 (0x396190 -> 0x33e340 [H], docs/re/GAMEPLAY_OPTIONS_AND_MOUSE.md t10): a colour, per player id, that replaces a
+    // non-neutral owner's palette entry in owner_color (outside the MP-colour mode). nullopt / owners past the list keep
+    // the palette.
     void set_owner_display_colors(std::vector<std::optional<materials::float4>> colors) { display_colors_ = std::move(colors); }
     const std::vector<std::optional<materials::float4>>& owner_display_colors() const { return display_colors_; }
     // The faction (FactionFiles index, the order of the neutral flags) of each player id. A skirmish's players are the slots
@@ -298,6 +305,10 @@ public:
     objects::TypeIndex find(std::string_view name) const;
 
 private:
+    bool neutral_owner(int32_t owner) const;
+    uint8_t palette_index(int32_t owner) const;  // a non-neutral owner's MP palette entry
+    materials::float4 no_colorization(int32_t owner, objects::TypeIndex type) const;  // the type's, else the owner faction's
+
     objects::ModeKind mode_ = objects::ModeKind::Space;
     std::vector<SnapshotTypeInfo> info_;
     InstanceId id_;
@@ -306,8 +317,10 @@ private:
     std::vector<uint8_t> owner_colours_;  // set_owner_colours
     std::vector<std::optional<materials::float4>> display_colors_;  // set_owner_display_colors
     std::vector<uint32_t> owner_factions_;             // set_owner_factions
+    bool faction_hulls_ = false;                       // set_faction_hulls
+    std::vector<uint8_t> capture_point_;               // per type: it has the CAPTURE_POINT behaviour
     std::vector<uint8_t> neutral_;                     // per faction (FactionFiles order)
-    std::vector<materials::float4> neutral_color_;     // per faction: its No_Colorization_Color
+    std::vector<materials::float4> no_colorization_;   // per faction: its No_Colorization_Color
 };
 
 enum SnapshotFlag : uint8_t {
@@ -343,7 +356,7 @@ struct SnapshotObject {
                                    // a combat unit's ObjectLook::bar_health
     float lod_bias = 4.0f;
     float fade = 1.0f;             // LIGHT_SCALE.w
-    materials::float4 team_color{1, 1, 1, 1};
+    materials::float4 team_color{1, 1, 1, 1};  // the hull's (SnapshotTypeTable::hull_color)
     uint8_t team_index = kNeutralTeam;
     uint8_t flags = 0;
     int8_t alt = 0;                // current model _ALT index (damage state, land and space - see damage_alt_index)
