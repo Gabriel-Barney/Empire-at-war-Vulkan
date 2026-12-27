@@ -40,10 +40,17 @@ Gabriel, 2026-10-27 to 2026-10-29.
 
 Codex, under Gabriel's delegated decision for #1516, 2026-12-11.
 
-The game chooses its simulation settings at launch (#1498). Live play enables space steering, parallel combat with
-per-unit random streams, and tactical AI amortization when tactical AI is available. Smoke scripts and benchmark
-runs leave all three off. Steering changes how ships navigate. Parallel combat and spreading AI work across ticks
-reduce the work on the critical path during play. Scripted runs keep their existing comparison baseline.
+The game chooses its simulation settings at launch (#1498). Live play enables space steering for large battles, parallel
+combat with per-unit random streams, and tactical AI amortization when tactical AI is available. Smoke scripts and
+benchmark runs leave all three off. Steering changes how ships navigate. Parallel combat and spreading AI work across
+ticks reduce the work on the critical path during play. Scripted runs keep their existing comparison baseline.
+
+Ships are steered only in a battle with 100 ships or more, all sides together and fighters not counted
+(`sim::kLiveSteeringShips`); ships in flight are steered until fewer than 75 are left. At each change they fly on from
+where they are and get a new path to the same goal. In every smaller battle they fly the paths of retail's planner.
+Taking the recommended option in the TR parity run, 2026-12-26 (#2185, #2217): the planner reproduces retail's
+recorded flights, steering does not. Above that number the planner no longer fits a 16.7 ms tick when every ship gets
+a new order every two seconds.
 
 Keep the host's settings on load (#1515). Accept saves across modes without changing the save format. This keeps
 existing saves usable and lets a benchmark apply the same rules to every input. A cross-mode load can change
@@ -1167,10 +1174,13 @@ Taking the recommended option in the TR parity run, 2026-12-26 (#2185, #2217). R
 8 ticks" of 2026-12-10 (PR #1497).
 
 `[port]` Retail plans every space path in the tick that asks for it, all tries of 0x417520 at once. The port's planner adds
-about 48,000 search nodes per tick at most, and 16,000 for one ship; a try is never split. What is left goes on in the next
-tick, the ship that has waited longest first, and a ship flies its old path until its new one is ready. The budget counts
-nodes, never time, so the result is the same on any machine and worker count. A battle save holds each ship's place in its
-retries (movement save version 43).
+about 12,000 search nodes per tick at most; a try is never split, so one of the large last tries has a tick for itself. What
+is left goes on in the next tick, the ship that has waited longest first, and a ship flies its old path until its new one is
+ready. The budget counts nodes, never time, so the result is the same on any machine and worker count. A battle save holds
+each ship's place in its retries and in the queue (movement save version 44).
+
+A new order does not send a waiting ship back to the end of the queue. In retail it throws the unfinished path away, so
+ships that get orders faster than paths never start; that is not copied.
 
 A ship whose new path would touch one given out on the same tick plans again on the next tick: retail plans one ship after
 another, so each sees the paths before its own.

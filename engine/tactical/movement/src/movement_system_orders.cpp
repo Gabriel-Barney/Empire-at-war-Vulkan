@@ -935,8 +935,8 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
         Unit& u = units_[idx[member]];
         u.goal = target;
         u.has_goal = true;
+        u.space_plan = {{}, avoid, u.need_path ? u.space_plan.since : frame};
         u.need_path = true;
-        u.space_plan = {{}, avoid};
         u.arrived = false;
         u.failed = false;
         u.turning = false;

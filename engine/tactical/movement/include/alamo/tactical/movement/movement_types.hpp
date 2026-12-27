@@ -22,6 +22,9 @@ struct MovementConfig {
     // [port] Space steering mode (--space-steering, tier 3, CHANGES per-seed outcomes): replaces retail's space-time
     // A* retry chain with 2D static/threat navgrid routing + parallel turn-clamped, layer-filtered ORCA/RVO avoidance.
     bool space_steering = false;
+    // Steering starts with this many ships on the field, fighters not counted, and ends below three quarters of it; the
+    // others fly retail's planner. 0 = always steering.
+    uint32_t space_steering_ships = 0;
     // [port] #1605: constrain close passes of ships in scripted menu battles.
     bool space_demo = false;
 };
