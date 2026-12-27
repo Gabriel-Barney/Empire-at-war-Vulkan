@@ -31,6 +31,26 @@ void set_ability_slots([[maybe_unused]] const objects::GameObjectTypes& types, [
     }
 #endif
 }
+
+void set_hero_glow(const objects::GameObjectTypes& types, objects::TypeIndex t, HudTypeInfo& h) {
+    const objects::ObjectTypeDatabase& db = types.raw();
+    const objects::FieldColumns& fields = db.fields();
+    for (const objects::FieldIndex ability : types.get_sub_objects(t, "Abilities")) {
+        if (ability >= fields.size()) continue;
+        std::string_view style;
+        bool enabled = true;  // Initially_Enabled, as the tactical ability table reads it
+        const objects::FieldIndex end = db.types().field_end[fields.type[ability]];
+        for (objects::FieldIndex f = ability + 1; f < end && fields.depth[f] > fields.depth[ability]; ++f) {
+            if (fields.parent[f] != ability) continue;
+            if (ascii_iequals(db.tag_name(f), "Activation_Style")) style = ascii_trim(fields.text[f]);
+            if (ascii_iequals(db.tag_name(f), "Initially_Enabled")) enabled = data::parse_bool_or(ascii_trim(fields.text[f]), enabled);
+        }
+        if (!enabled) continue;
+        const bool both = ascii_iequals(style, "Combat_Automatic");
+        h.space_glow = h.space_glow || both || ascii_iequals(style, "Space_Automatic");
+        h.land_glow = h.land_glow || both || ascii_iequals(style, "Ground_Automatic");
+    }
+}
 }  // namespace
 
 std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& types) {
@@ -54,6 +74,7 @@ std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& ty
         h.is_hero = types.get_bool(t, "Is_Named_Hero");
         h.generic_hero = types.get_bool(t, "Is_Generic_Hero");
         h.show_hero_head = types.get_bool(t, "Show_Hero_Head");  // #1548: command ships / flagships
+        if (h.is_hero || h.show_hero_head) set_hero_glow(types, t, h);
         h.squadron_member = types.squadron_member(t);
         h.homogeneous = types.get_bool(t, "Is_Homogeneous");  // ledger: consumes GameObjectType.Is_Homogeneous
         set_ability_slots(types, t, h);

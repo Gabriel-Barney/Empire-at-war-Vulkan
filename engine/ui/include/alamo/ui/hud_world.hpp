@@ -59,6 +59,9 @@ struct HudTypeInfo {
     bool is_hero = false;                 // Is_Named_Hero
     bool generic_hero = false;            // Is_Generic_Hero (#1059: the land grab bar's hero test)
     bool show_hero_head = false;          // Show_Hero_Head (#1548: non-hero command ships / flagships)
+    // #2282 (0x31af30 [H]): the battle's hero bar gives this hero a glow: it has an <Abilities> entry that is on by itself in
+    // that mode (Combat_Automatic, or Space_Automatic / Ground_Automatic). Set for the types with a portrait there.
+    bool space_glow = false, land_glow = false;
     // #1148: a member of a space squadron (GameObjectTypes::squadron_member: a fighter / bomber in a Squadron's Squadron_Units).
     // Its world unit icon stands for the squadron, above it with the squadron's bar; any other ship's icon sits on its hull.
     bool squadron_member = false;

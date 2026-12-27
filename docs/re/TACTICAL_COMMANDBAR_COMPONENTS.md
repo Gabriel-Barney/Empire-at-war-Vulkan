@@ -402,6 +402,28 @@ a group assigned in the pause show at once.
 
 Port: the simulation runs commands on its ticks, so `game::predicted_selection` gives the shown selection until the tick has run.
 
+## Hero bars of a battle (`good_hero_frame` 0x27d, `evil_hero_frame` 0x294, #2282) [H]
+
+`0x318720` walks every object of the mode each frame and collects the heroes, `0x31af30` puts them into the slots.
+
+- **Who.** A type with Is_Named_Hero (+0x13) or Show_Hero_Head (+0x17). One of:
+  - a unit whose container (+0x2b0) has no TRANSPORT slot (+0x337). A hero's container is its team, so a hero on board a company's
+    transport ship qualifies too: Lando in the Lady Luck, whose own type has Is_Named_Hero No (seen in Thrawn's Revenge);
+  - a transport with the flag itself; the cargo of one with Display_Contained_Hero_Grab_Bars (+0x96);
+  - a garrisoned hero (+0xf8), shown with the object that holds it.
+  There is no test of fog or stealth. An enemy hero has its portrait from the start of the battle.
+- **Which bar.** Allied to the local player (`0x39a2c0`, the player's own too): slots 0x27e..0x288. Everybody else: 0x295..0x29f.
+  11 slots each, in the order of the walk, with no sort.
+- **Health.** The container's (`0x396df0`) when there is one [M: the argument is not in the decompile], the unit's otherwise. A team's
+  is the mean of its members (`0x405230`).
+- **Frame.** Alternate mesh `min(count, 6) - 1`: `_ALT0`..`_ALT5` are six widths.
+- **Glow.** One instance of the particle system `p_hero_empire_fx.alo` per slot, for both bars (`0x2fa890`). It shows on a hero with an
+  enabled `<Abilities>` entry of Activation_Style 2 (Combat_Automatic) in a battle, 4 (Space_Automatic) in space or 5 (Ground_Automatic)
+  on land. On the galactic map it never shows. The file has one emitter: a ring every 0.75 s, 2 s of life, 45 to 75 units, additive.
+
+[port] A hero aboard a ship that has a portrait itself gets none (Han Solo in the Millennium Falcon). By the walk above retail shows both
+[M], but no picture of it exists yet. Heroes that ride inside a flagship (Attach_To_Flagship_During_Space_Battle) have none either.
+
 ## 2. Port today and changes, ranked (smallest and most certain first)
 
 1. **garrison_respawn_counter** [H rule]. sim: TacticalBattle `std::optional<std::pair<float,bool>> garrison_respawn(player)`

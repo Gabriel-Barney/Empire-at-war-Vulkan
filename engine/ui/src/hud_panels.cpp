@@ -759,6 +759,16 @@ void HeroPanel::build(const HeroPanelFrame& f) {
             slot.id = h.object;
             slot.value = k;
             slots_.push_back(slot);
+            if (h.glow && slot.component >= 0) {
+                const auto u = static_cast<uint32_t>(slot.component);
+                const ComponentPlacement& p = layout_.placement(u);
+                const uint32_t layer = std::max(layer_of((*table_)[u], p), 1u) - 1;
+                for (HudQuad q : f.glow) {
+                    q.min = {q.min.x + p.center.x, q.min.y + p.center.y};
+                    q.max = {q.max.x + p.center.x, q.max.y + p.center.y};
+                    if (p.placed) dl_.add(layer, HudList::Additive, q);
+                }
+            }
             PanelSlot bar;
             bar.component = find(fmts("hero_hb_%s%02d", s, k));
             bar.bar = h.respawn >= 0.0f ? -1.0f : h.health;

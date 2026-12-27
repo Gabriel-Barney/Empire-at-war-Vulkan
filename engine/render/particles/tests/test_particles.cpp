@@ -43,6 +43,7 @@
 #include "alamo/render/particles/particle_gpu.hpp"
 #include "alamo/render/particles/particle_kite.hpp"
 #include "alamo/render/particles/particle_sim.hpp"
+#include "alamo/render/particles/particle_still.hpp"
 #include "alamo/render/particles/particle_synthetic.hpp"
 #include "alamo/render/particles/particle_weather.hpp"
 #include "alamo/render/png.hpp"
@@ -2252,6 +2253,31 @@ static void test_weather_fade() {
     for (uint32_t m = 0; m < 12; ++m) CHECK(weather_fade_channel(m) == want[m]);
 }
 
+// #2282: a glow the HUD draws itself. One additive particle every 0.75 s that lives 2 s, as p_hero_empire_fx.alo.
+void test_still_particles() {
+    SystemDef s;
+    EmitterDef e = basic_emitter(1, 2.0f, 45.0f);
+    e.blend_mode = 1;
+    e.use_bursts = true;
+    e.burst_delay = 0.75f;
+    e.particles_per_burst = 1;
+    e.texture_cells = 4;
+    e.tracks[kScale] = resample_track(45.0f, 75.0f, 0, {}, false);
+    e.tracks[kTexture] = resample_track(3.0f, 3.0f, 0, {}, false);
+    s.emitters = {e, basic_emitter(10, 1.0f)};  // the second one is not additive
+    s.emitters[1].blend_mode = 2;
+    finalize_system(s);
+    CHECK(still_particles(s, 0.0).size() == 1);
+    const auto live = still_particles(s, 1.6);  // born at 0, 0.75 and 1.5
+    CHECK(live.size() == 3 && live[0].emitter == &s.emitters[0]);
+    CHECK(live.size() == 3 && live[0].size > live[1].size && live[1].size > live[2].size && live[0].size < 75.0f && live[2].size >= 45.0f);
+    CHECK(!live.empty() && live[0].u0 == 0.5f && live[0].v0 == 0.5f && live[0].u1 == 1.0f && live[0].v1 == 1.0f);
+    const auto late = still_particles(s, 3600.1);
+    CHECK(late.size() == 2 || late.size() == 3);
+    s.emitters[0].burst_count = 2;
+    CHECK(still_particles(s, 1.6).size() == 2 && still_particles(s, 60.0).empty());
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
@@ -2267,6 +2293,7 @@ int main() {
     test_shape_kind5();  // #1215
     test_spawn_sources();
     test_track_resample();  // #1328
+    test_still_particles();
     test_real_data();
     test_bump();
     test_gpu(src_dir);

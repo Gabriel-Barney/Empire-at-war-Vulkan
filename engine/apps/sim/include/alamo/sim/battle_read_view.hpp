@@ -63,6 +63,7 @@ public:
 
     // --- players and diplomacy ---
     virtual bool is_enemy(int32_t a, int32_t b) const = 0;          // CombatSystem::is_enemy (battle diplomacy)
+    virtual bool is_ally(int32_t a, int32_t b) const = 0;           // relation 0, a player with itself too
     virtual float population_used(int32_t player) const = 0;
     virtual float population_cap(int32_t player) const = 0;         // < 0: no cap (#1039: land has one, §3.3)
     virtual bool fleet_cohesion(uint8_t player) const = 0;
@@ -339,6 +340,7 @@ public:
     const TacticalBattle& battle() const { return *b_; }
 
     bool is_enemy(int32_t a, int32_t b) const override;
+    bool is_ally(int32_t a, int32_t b) const override;
     float population_used(int32_t player) const override;
     float population_cap(int32_t player) const override;
     bool fleet_cohesion(uint8_t player) const override;
