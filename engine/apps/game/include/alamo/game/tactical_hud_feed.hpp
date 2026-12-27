@@ -127,6 +127,9 @@ struct SpaceWeaponPick {
     int32_t pointer = 0;
     bool station = false;
 };
+// The local player's space weapon as App::space_weapon picks it: the first ready one in id order, else the first. Read
+// from the store: a planetary gun has no space model, so no snapshot object (#2262).
+SpaceWeaponPick pick_space_weapon(const sim::BattleReadView& rv, const objects::ObjectStore& store, int32_t local_player, bool skip_stations);
 struct TacticalHudWeapons {
     SpaceWeaponPick space;            // any space weapon (the button)
     SpaceWeaponPick space_no_station;  // the hotkey's (skip_stations)

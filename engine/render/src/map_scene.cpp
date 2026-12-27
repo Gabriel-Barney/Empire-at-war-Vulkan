@@ -38,8 +38,8 @@ std::vector<const data::GameObjectRecord*> variant_chain(const data::GameDatabas
     return chain;
 }
 
-// Model: the map mode's field first, searched along the whole variant chain (an explicit field on the
-// variant wins over its base), then the other mode's field, then Galactic_Model_Name, likewise.
+// Model: the map mode's own field, searched along the whole variant chain (an explicit field on the variant wins over
+// its base). #2262 (0x375380 [H], docs/re/LAND_TERRAIN_MODEL.md): a type without it has no model in that mode.
 // Scale_Factor: the first record of the chain that writes it (an explicit 1.0 on a variant wins).
 std::string model_of_record(const data::GameDatabase& db, const data::GameObjectRecord* rec, bool space, float& scale) {
     const std::vector<const data::GameObjectRecord*> chain = variant_chain(db, rec);
@@ -51,14 +51,10 @@ std::string model_of_record(const data::GameDatabase& db, const data::GameObject
         if (!(scale > 0.0f) || !std::isfinite(scale)) scale = 1.0f;
         break;
     }
-    static const char* const kLand[] = {"Land_Model_Name", "Space_Model_Name", "Galactic_Model_Name"};
-    static const char* const kSpace[] = {"Space_Model_Name", "Land_Model_Name", "Galactic_Model_Name"};
-    const char* const* order = space ? kSpace : kLand;
-    for (int i = 0; i < 3; ++i)
-        for (const data::GameObjectRecord* r : chain) {
-            const std::string_view v = r->element.child_text(order[i]);
-            if (!v.empty()) return std::string(v);
-        }
+    for (const data::GameObjectRecord* r : chain) {
+        const std::string_view v = r->element.child_text(space ? "Space_Model_Name" : "Land_Model_Name");
+        if (!v.empty()) return std::string(v);
+    }
     return {};
 }}  // namespace
 

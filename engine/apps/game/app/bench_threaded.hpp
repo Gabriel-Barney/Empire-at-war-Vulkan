@@ -234,6 +234,9 @@ struct DedicatedCampaignConfig {
 struct DedicatedCampaignRuntime {
     std::shared_ptr<LiveSessionHost> host;
     GalacticView::StartInfo galactic_start;
+    // #2286: a save with a battle: the galaxy around it (the load screen's planet texts). The owner publishes none until the
+    // battle ends.
+    std::shared_ptr<const render::GalacticSnapshot> battle_galaxy;
     bool different_data = false;  // the save needs / was loaded with allow_different_data (set on failure too)
 };
 

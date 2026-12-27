@@ -174,6 +174,8 @@ void GameSession::check_live_read() const {
     }
 }
 
+bool GameSession::battle_at_start() const { return in_battle() && battle()->frame() == 0; }
+
 const galactic::GalacticSim* GameSession::galaxy() const {
     check_live_read();
     if (!host_) return nullptr;

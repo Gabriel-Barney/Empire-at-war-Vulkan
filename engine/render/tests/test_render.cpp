@@ -1114,8 +1114,9 @@ void test_type_resolution() {
         CHECK(model("Var_Space", false) == "base_land.alo");   // the base's land field beats the variant's space field
         CHECK(model("Var_Land", false) == "var_land.alo" && model("Var_Land", true) == "base_space.alo");
         CHECK(model("Var_Var", true) == "var_space.alo" && model("Var_Var", false) == "base_land.alo");  // two levels
-        CHECK(model("Space_Only", false) == "only_space.alo");  // land map: falls back to the space field
-        CHECK(model("Gal_Only", false) == "only_gal.alo" && model("Gal_Only", true) == "only_gal.alo");
+        // #2262 (0x375380): the mode's own field only - no model of another mode.
+        CHECK(model("Space_Only", true) == "only_space.alo" && model("Space_Only", false).empty());
+        CHECK(model("Loop_A", true).empty() && model("Gal_Only", false).empty() && model("Gal_Only", true).empty());
         CHECK(model("Loop_A", false) == "loop.alo");           // cycle terminates, the base's field found
         CHECK(model("No_Model", false).empty() && model("Unknown_Type", false).empty());
         terrain::ResolvedType t;

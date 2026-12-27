@@ -30,12 +30,12 @@ inline constexpr const char* kLoadScreenReadySfx = "GUI_Text_Hint_SFX";
 enum class LoadScreenKind : uint8_t { LandBattle, SpaceBattle, Skirmish, LandMission, SpaceMission };
 const char* load_screen_dialog(LoadScreenKind k);
 // legacy docs/re/UI.md §5.1 "Which dialog": a battle that names its own map opens the Mission pair: a SET_TACTICAL_MAP
-// override (0x8d930), a LINK_TACTICAL story battle (0x28f590 calls 0x8dc40 with its map) and a save taken in the battle.
-bool mission_load_screen(bool story_map, bool linked, bool from_save, std::string_view map);
+// override (0x8d930) and a LINK_TACTICAL story battle (0x28f590 calls 0x8dc40 with its map).
+bool mission_load_screen(bool story_map, bool linked, std::string_view map);
 // The Mission pair's text ids (0x8f6c0 [H]): "MT" (title) or "MB" (briefing) before the map's name, upper case, without .TED.
 std::string mission_text_id(std::string_view prefix, std::string_view map);
-// The dialog of a battle: a mission the Mission pair (a skirmish save too: retail's load path clears the skirmish flag), a
-// skirmish start the Skirmish dialog, every other battle the Battle pair; land or space by the battle's kind.
+// The dialog of a battle: a mission the Mission pair, a skirmish the Skirmish dialog, every other battle the Battle pair;
+// land or space by the battle's kind.
 LoadScreenKind battle_load_screen(bool mission, bool skirmish, bool space);
 
 // #2176 (0x8f6c0 [H]): the load screen's IDC_WEATHER_ICON is the planet's Encyclopedia_Weather_Icon. Only a name that

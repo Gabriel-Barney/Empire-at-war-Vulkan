@@ -72,7 +72,13 @@ bool App::story_present_restore() {
     else if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) saved = live->take_loaded_presentation();
     if (!saved) return false;
     ByteReader r(*saved);
-    if (session_ui_.presenter.read(r, now_s_) && ui_.galactic_hud.read_fleet_order(r)) return true;
+    if (session_ui_.presenter.read(r, now_s_) && ui_.galactic_hud.read_fleet_order(r)) {
+        // #2286 (0x28fda0): the start of a battle clears the text column. [AutoSave] was written just before.
+        const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
+        if (session_ ? session_->battle_at_start() : live->in_battle() && session_ui_.live_story.state.battle_frame == 0)
+            session_ui_.presenter.remove_all_text();
+        return true;
+    }
     std::printf("saves: the story presentation state did not read; the lasting rewards are fed again\n");
     session_ui_.presenter.reset();
     return false;

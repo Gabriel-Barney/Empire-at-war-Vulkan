@@ -664,6 +664,11 @@ function(alamo_game_add_exe)
   add_test(NAME alamo_game_smoke_dedicated COMMAND alamo_game --smoke dedicated --hidden --audio null --png-dir ${_smoke_out}
                                                   --saves-dir ${_smoke_out}/dedicated_saves)
   set_tests_properties(alamo_game_smoke_dedicated PROPERTIES TIMEOUT 1800)
+  # #2286: the saveload smoke's battle saves (one taken in the battle, [AutoSave]) loaded on the dedicated sim thread.
+  add_test(NAME alamo_game_smoke_battle_saves COMMAND alamo_game --smoke dedicated --hidden --audio null --png-dir ${_smoke_out}
+                                                     --saves-dir ${_smoke_out}/saveload_saves)
+  set_tests_properties(alamo_game_smoke_battle_saves PROPERTIES TIMEOUT 1800 ENVIRONMENT "ALAMO_SMOKE_BATTLE_SAVES=1"
+                       FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
   # #1961 / #1963: the GPU device lost (--inject-device-lost) on the main menu, the galactic map (inline and on the
   # dedicated sim thread) and in a space battle: exit code, report, and a recovery save that loads and ticks on.
   add_executable(alamo_game_device_loss_tests ${_dir}/tests/test_device_loss.cpp)

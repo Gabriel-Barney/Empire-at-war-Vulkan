@@ -1550,18 +1550,13 @@ std::string model_of(const alamo::data::GameDatabase& db, const alamo::data::Gam
                      float& scale) {
     for (int depth = 0; rec && depth < 8; ++depth) {
         const auto& el = rec->element;
-        const char* order_land[] = {"Land_Model_Name", "Space_Model_Name", "Galactic_Model_Name"};
-        const char* order_space[] = {"Space_Model_Name", "Land_Model_Name", "Galactic_Model_Name"};
         if (scale == 1.0f) {
             const std::string_view sf = el.child_text("Scale_Factor");
             if (!sf.empty()) scale = std::strtof(std::string(sf).c_str(), nullptr);
             if (!(scale > 0.0f) || !std::isfinite(scale)) scale = 1.0f;
         }
-        const char* const* order = space ? order_space : order_land;
-        for (int i = 0; i < 3; ++i) {
-            const std::string_view v = el.child_text(order[i]);
-            if (!v.empty()) return std::string(v);
-        }
+        const std::string_view v = el.child_text(space ? "Space_Model_Name" : "Land_Model_Name");
+        if (!v.empty()) return std::string(v);
         const std::string_view base = el.child_text("Variant_Of_Existing_Type");
         if (base.empty()) break;
         rec = db.find_game_object(base);

@@ -336,6 +336,7 @@ private:
     }
     uint64_t encyclopedia_shown() const override { return info_ui_.encyclopedia_shown; }
     const std::vector<ui::GalacticScreenText>& screen_text() const override { return session_ui_.screen_text; }
+    game::StoryPresenter& story_presenter() override { return session_ui_.presenter; }
     size_t display_mode_count() const override { return display_.modes.size(); }
     uint64_t holocron_updates() const override { return totals_.holocron_updates; }
     size_t holocron_chapters() const override { return session_ui_.holocron_chapters.size(); }
@@ -870,12 +871,11 @@ private:
     void show_different_data_load(const std::string& path, const std::string& err);  // mcx3 t05 "Load anyway"
     std::string session_title() const;  // the campaign's display name / the skirmish map (save descriptions)
     const SessionSpec* running_spec() const;  // #2068 the inline session's, else the dedicated host's; null without one
-    // from_save: the battle came back with a save taken during it (the Mission load dialogs, legacy docs/re/UI.md §5.1).
-    void begin_battle(bool from_save = false);
+    void begin_battle(bool from_save = false);  // from_save: the battle came back with its save
     void start_battle_view() override;
     void preload_battle_assets();
     void stop_battle_view() override;
-    bool reveal_battle() override { return flow_.on(ScreenEvent::LoadScreenDone); }
+    bool reveal_battle() override;
     void end_battle();
     void leave_skirmish();
     // #2066: begin_battle / end_battle and the per-tick selection reconcile (published order facts) of a dedicated battle.

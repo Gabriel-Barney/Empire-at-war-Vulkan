@@ -4,8 +4,8 @@
 // the name. Resolving it needs the game database, which this library does not depend on: callers
 // pass a TypeResolver (engine/data GameDatabase in the test / app; see the test for the
 // reference implementation: first definition by CRC, model = Land_Model_Name for land maps,
-// Space_Model_Name for space maps, falling back to the other and to Galactic_Model_Name, following
-// Variant_Of_Existing_Type when the variant has no model of its own; Scale_Factor likewise).
+// Space_Model_Name for space maps, following Variant_Of_Existing_Type when the variant has no model of
+// its own; Scale_Factor likewise).
 //
 // What a placement needs for drawing:
 //   * position: 0x4B0 mini 04 as stored. Its z is the absolute world height (the editor snapped it
