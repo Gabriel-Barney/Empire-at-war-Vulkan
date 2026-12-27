@@ -294,6 +294,7 @@ void battle_observers() {
 
     s.view.frame_value = 50;
     state.bounty(50, {}, 8);
+    CHECK(state.live_texts(49).size() == 1);  // read before its tick is on the screen
     CHECK(state.live_texts(50).size() == 1);
     CHECK(state.live_texts(50).front().text == U"+8");
     CHECK(state.live_texts(50 + ui::kFlyTextFrames + 1).empty());

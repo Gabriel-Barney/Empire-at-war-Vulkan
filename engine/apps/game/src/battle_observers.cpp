@@ -95,18 +95,22 @@ void BattleObservers::bounty(uint64_t tick, Vec3 at, int32_t amount) {
     texts_.push_back({at, tick, std::u32string(n, n + std::strlen(n))});
 }
 
+namespace {
+// A notice can be read before the tick it came with is on the screen: its text waits at age 0.
+int32_t text_age(uint64_t tick, uint64_t start) {
+    return tick > start ? static_cast<int32_t>(std::min<uint64_t>(tick - start, ui::kFlyTextFrames + 1)) : 0;
+}
+}  // namespace
+
 std::span<const BattleObservers::FlyText> BattleObservers::live_texts(uint64_t tick) {
-    std::erase_if(texts_, [now = static_cast<int64_t>(tick)](const FlyText& r) {
-        const int64_t age = now - static_cast<int64_t>(r.start);
-        return !ui::fly_text_look(static_cast<int32_t>(std::clamp<int64_t>(age, -1, ui::kFlyTextFrames + 1))).alive;
-    });
+    std::erase_if(texts_, [tick](const FlyText& r) { return !ui::fly_text_look(text_age(tick, r.start)).alive; });
     return texts_;
 }
 
 void BattleObservers::show_texts(uint64_t tick, ui::TacticalHudFrame& hf) {
     projected_.clear();
     for (const FlyText& r : live_texts(tick)) {
-        const ui::FlyTextLook l = ui::fly_text_look(static_cast<int32_t>(tick - r.start));
+        const ui::FlyTextLook l = ui::fly_text_look(text_age(tick, r.start));
         float sx = 0.0f, sy = 0.0f;
         if (ui::project(hf.world.view, {r.at.x, r.at.y, r.at.z}, sx, sy)) projected_.push_back({{sx, sy}, l.rise, l.alpha, r.text});
     }

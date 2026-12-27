@@ -162,22 +162,18 @@ void add_paused_selection(std::vector<ScriptStep>& s) {
     s.push_back(step_hotkey("pause the battle", ui::hk::kPause));
     s.push_back(step_wait("battle paused", [](AppProbe& a) { return a.sim_paused(); }, 300));
     s.push_back(step_wait("nothing selected", [](AppProbe& a) {
+        camera_on_local_units(a);
         a.clear_selection();
         return a.ui().tactical_hud.stats().ability_buttons == 0;
     }, 60));
+    s.push_back(step_drag_box("game_smoke_dedicated_drag_box.png"));
     auto n = std::make_shared<int>(0);
     s.push_back(step_wait("ability buttons of units selected in a pause", [n](AppProbe& a) {
-        if ((*n)++ == 0) {
-            std::vector<uint32_t> own;
-            for (const ProbeUnit& u : a.battle_units())
-                if (u.owner == a.local_player() && u.fights) own.push_back(static_cast<uint32_t>(u.id));
-            a.submit_command(commands::ev::select(std::move(own)));
-        }
         if (const uint32_t shown = a.ui().tactical_hud.stats().ability_buttons; shown > 0) {
             std::printf("dedicated: %u ability buttons for %zu units selected in a pause\n", shown, a.selection().size());
             return true;
         }
-        if (*n < 150) return false;
+        if (++*n < 150) return false;
         fail(a, "ability buttons", "none for " + std::to_string(a.selection().size()) + " selected units");
         return true;
     }));

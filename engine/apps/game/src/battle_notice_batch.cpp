@@ -41,6 +41,7 @@ uint64_t BattleNoticeTickBatch::deterministic_digest() const {
         h = mix(h, x.tsw_cue.frame);
         for (const auto& at : {x.tsw_cue.target_position, x.tsw_cue.station_position})
             for (const float f : {at ? at->x : 0.0f, at ? at->y : 0.0f, at ? at->z : 0.0f}) h = mix_f(h, f);
+        h = mix(h, static_cast<uint64_t>(static_cast<int64_t>(x.amount)));
         h = mix_s(h, x.speech_event);
         h = mix_s(h, x.advisor_movie);
     }
