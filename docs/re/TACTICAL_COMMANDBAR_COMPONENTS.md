@@ -393,6 +393,15 @@ In space the squadron's icon carries the group's digit as the grab bar's text (`
 (`fleet_selection_cards`) keeps one entry per type and group. Not done: the small icon that retail puts on a card while the unit's
 ability is on or recharging (`0x3108b0`).
 
+### Selecting in a pause (#2284) [H]
+
+Select, SelectAll and ControlGroup are scheduled events. In single player the main loop `0x5d990` runs `0x3b08c0` on every pass, which
+gives the waiting events the current frame's number, and `0x2c0c70`, which executes them. Only then `0x27c5f0` asks whether a frame is
+due, and a battle's pause (`0x140b153d0`, byte 0xb0b0 of the frame timer `0x140b0a320`) stops there. So a selection, a recalled group and
+a group assigned in the pause show at once.
+
+Port: the simulation runs commands on its ticks, so `game::predicted_selection` gives the shown selection until the tick has run.
+
 ## 2. Port today and changes, ranked (smallest and most certain first)
 
 1. **garrison_respawn_counter** [H rule]. sim: TacticalBattle `std::optional<std::pair<float,bool>> garrison_respawn(player)`

@@ -82,6 +82,7 @@ std::vector<objects::ObjectId> App::sim_selection() const {
 
 std::vector<objects::ObjectId> App::control_group(uint8_t group) const {
 #ifdef ALAMO_GAME_HAVE_UI
+    if (const std::vector<uint32_t>* fresh = session_ui_.admission.selection.local_group(group)) return {fresh->begin(), fresh->end()};
     if (const auto pub = bview_.latest_publication())
         if (const auto pv = published_pick_view(*pub); pv && group < pv->control_groups.size())
             return {pv->control_groups[group].begin(), pv->control_groups[group].end()};

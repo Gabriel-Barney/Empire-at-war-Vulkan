@@ -374,9 +374,18 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
     if (ev.type() == commands::EventType::MoveObjectToObject)
         detail = " (object " + std::to_string(ev.u("object")) + " -> target " + std::to_string(ev.u("target")) + ", player " +
                  std::to_string(local_player()) + ")";
-    const bool is_select = ev.type() == commands::EventType::Select;
-    std::vector<uint32_t> predicted_sel;
-    if (is_select) predicted_sel = ev.ids("ids");
+    std::optional<std::vector<uint32_t>> predicted_sel;
+    std::optional<std::pair<uint8_t, std::vector<uint32_t>>> assigned;  // #2284: a control group and its new members
+#ifdef ALAMO_GAME_HAVE_UI
+    const auto pub = screen() == Screen::Battle ? bview_.latest_publication() : nullptr;
+    const auto picks = pub ? published_pick_view(*pub) : nullptr;
+    predicted_sel = game::predicted_selection(ev, picks.get(), session_ui_.admission.selection);
+    if (picks && ev.type() == commands::EventType::ControlGroup && ev.u("assign") != 0) {
+        assigned.emplace(static_cast<uint8_t>(ev.u("group") % 10u), session_ui_.orders.selection());
+        if (ev.u("add") != 0)
+            for (const objects::ObjectId id : control_group(assigned->first)) assigned->second.push_back(static_cast<uint32_t>(id));
+    }
+#endif
     const uint64_t mode = session_ ? session_->active_mode_instance() : live->mode_instance();
     const game::AdmissionAck accepted =
         screen() == Screen::Galactic
@@ -385,7 +394,7 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
                   std::move(ev), target, rename_object, rename_name))
             : session_ui_.admission.queue().enqueue_command(session_ui_.admission.session_generation,
                                                             mode, std::move(ev), target,
-                                                            predicted_sel, rename_object, rename_name);
+                                                            predicted_sel.value_or(std::vector<uint32_t>{}), rename_object, rename_name);
     if (accepted.refused()) {
         if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->record_request_refused(accepted.id);
         std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), game::admission_refusal_name(accepted.refusal), detail.c_str());
@@ -394,11 +403,12 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
     }
     if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency))
         plt->record_request_enqueued(accepted.id, game::present_latency_now_ns(), frames_);
-    if (is_select) {
+    if (assigned) session_ui_.admission.selection.on_local_group(accepted.id, assigned->first, std::move(assigned->second));
+    if (predicted_sel) {
         // The HUD draws the translator's copy, and the next order goes to this selection. A card, a wing or a hotkey does not
         // set the copy itself, and the reconciler below reports only what differs from its own (#2279).
-        session_ui_.orders.set_selection(predicted_sel);
-        session_ui_.admission.selection.on_local_select(accepted.id, std::move(predicted_sel));
+        session_ui_.orders.set_selection(*predicted_sel);
+        session_ui_.admission.selection.on_local_select(accepted.id, std::move(*predicted_sel));
         session_ui_.last_submit_frame = UINT64_MAX;
     }
     if (rename_object != 0) session_ui_.panels.pending_rename_request(accepted.id, rename_object, std::move(rename_name));
@@ -1095,23 +1105,12 @@ void App::battle_input() {
     };
     ui::CameraFocus focus;
     const std::vector<uint32_t> sel = session_ui_.orders.selection();
-    const int32_t me = local_player();
     focus.selection = [&] { return centroid([&](const render::SnapshotObject& o) { return std::binary_search(sel.begin(), sel.end(), static_cast<uint32_t>(o.id)); }); };
     focus.space = bview_.space();
-    // Control groups live in the sim (SimHost::control_group, assigned / recalled by ControlGroup commands): const read.
-    // #2039: dedicated play reads them from the published pick view (pv: PublishedPickView::control_groups).
     focus.group = [&](int8_t g) -> std::optional<ui::Vec3> {
         if (g < 0 || g > 9) return std::nullopt;
-        if (session_) {
-            const sim::SimHost& host = session_->host();
-            const std::vector<objects::ObjectId>& ids = host.control_group(static_cast<uint8_t>(me), static_cast<uint8_t>(g));
-            return centroid([&ids](const render::SnapshotObject& o) { return std::binary_search(ids.begin(), ids.end(), o.id); });
-        }
-        if (!pv) return std::nullopt;
-        const std::span<const uint32_t> ids = pv->control_group(static_cast<uint8_t>(g));
-        return centroid([ids](const render::SnapshotObject& o) {
-            return std::binary_search(ids.begin(), ids.end(), static_cast<uint32_t>(o.id));
-        });
+        const std::vector<objects::ObjectId> ids = control_group(static_cast<uint8_t>(g));
+        return centroid([&ids](const render::SnapshotObject& o) { return std::binary_search(ids.begin(), ids.end(), o.id); });
     };
     // #462 (docs/re/TACTICAL_HOTKEYS.md slot 76 [H]): no Overview while the battle cam runs.
     if (cine().cam.active()) {

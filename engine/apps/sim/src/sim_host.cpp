@@ -944,6 +944,15 @@ cmd::RejectReason SimHost::handle(uint64_t tick, const cmd::Command& c) {
     return r;
 }
 
+bool SimHost::select_all_candidate(const objects::ObjectStore& store, ObjectHandle h) {
+    static const objects::BehaviorTypeId kExcluded[] = {
+        objects::behavior_type_id("DUMMY_GROUND_STRUCTURE"), objects::behavior_type_id("DUMMY_STAR_BASE"),
+        objects::behavior_type_id("DUMMY_ORBITAL_STRUCTURE"), objects::behavior_type_id("PROXIMITY_MINE")};
+    return store.active(h) && store.has_behavior(h, objects::beh::Selectable) &&
+           std::ranges::none_of(kExcluded, [&](objects::BehaviorTypeId b) { return store.has_behavior(h, b); }) &&
+           !store.exists(store.container(h));  // a parent (store link: contained / transported)
+}
+
 void SimHost::station_replaced(ObjectId old_station, ObjectId new_station) {
     for (uint32_t p = 0; p < cfg_.players; ++p) {
         std::vector<ObjectId>& sel = selection_[p];
@@ -1018,21 +1027,13 @@ cmd::RejectReason SimHost::apply(uint8_t player, const cmd::EventData& ev) {
         case T::SelectAll: {
             // q6 (COMMANDS §2.4.1): replace the selection with the issuer's SELECTABLE objects in owner-list order, without
             // base structures, star bases, orbital structures, mines and objects with a parent; no category filter, no cap.
-            static const objects::BehaviorTypeId kGroundStructure = objects::behavior_type_id("DUMMY_GROUND_STRUCTURE");
-            static const objects::BehaviorTypeId kStarBase = objects::behavior_type_id("DUMMY_STAR_BASE");
-            static const objects::BehaviorTypeId kOrbital = objects::behavior_type_id("DUMMY_ORBITAL_STRUCTURE");
-            static const objects::BehaviorTypeId kMine = objects::behavior_type_id("PROXIMITY_MINE");
             sel.clear();
             std::vector<ObjectId> members;
             auto add = [&sel](ObjectId id) {
                 if (std::find(sel.begin(), sel.end(), id) == sel.end()) sel.push_back(id);  // already selected: nothing
             };
             for (ObjectHandle h : store.owned_by(player)) {
-                if (!store.active(h) || !store.has_behavior(h, objects::beh::Selectable)) continue;
-                if (store.has_behavior(h, kGroundStructure) || store.has_behavior(h, kStarBase) || store.has_behavior(h, kOrbital) ||
-                    store.has_behavior(h, kMine))
-                    continue;
-                if (store.exists(store.container(h))) continue;  // a parent (store link: contained / transported)
+                if (!select_all_candidate(store, h)) continue;
                 members.clear();
                 if (select_all_hook_ && !select_all_hook_(*this, player, h, members)) continue;
                 add(store.id(h));

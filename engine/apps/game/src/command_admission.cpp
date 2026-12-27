@@ -828,6 +828,18 @@ void SelectionReconciler::reset() {
     effect_tick_ = 0;
     awaiting_ack_ = false;
     awaiting_effect_tick_ = false;
+    groups_ = {};
+}
+
+void SelectionReconciler::on_local_group(RequestId req_id, uint8_t group, std::vector<uint32_t> ids) {
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    groups_[group % groups_.size()] = {req_id, UINT64_MAX, std::move(ids)};
+}
+
+const std::vector<uint32_t>* SelectionReconciler::local_group(uint8_t group) const noexcept {
+    const LocalGroup& g = groups_[group % groups_.size()];
+    return g.request != kNoRequestId ? &g.ids : nullptr;
 }
 
 void SelectionReconciler::on_local_select(RequestId req_id, std::vector<uint32_t> predicted) {
@@ -842,7 +854,12 @@ void SelectionReconciler::on_local_select(RequestId req_id, std::vector<uint32_t
 }
 
 bool SelectionReconciler::on_ack(const AdmissionAck& ack, std::span<const uint32_t> authoritative_selection) {
-    if (!ack.is_select || ack.id == kNoRequestId) return false;
+    if (ack.id == kNoRequestId) return false;
+    for (LocalGroup& g : groups_) {
+        if (g.request != ack.id) continue;
+        if (ack.stage == AckStage::Refused) g = {};
+        else if (ack.stage == AckStage::Scheduled) g.effect_tick = ack.effect_tick;
+    }
     // Ignore stale acknowledgements / refusals for superseded local selections.
     if (ack.id != latest_req_) return false;
     if (ack.stage == AckStage::Scheduled) {
@@ -866,6 +883,8 @@ bool SelectionReconciler::on_ack(const AdmissionAck& ack, std::span<const uint32
 }
 
 bool SelectionReconciler::on_published_tick(uint64_t published_tick, std::span<const uint32_t> authoritative_selection) {
+    for (LocalGroup& g : groups_)
+        if (g.request != kNoRequestId && published_tick >= g.effect_tick) g = {};
     if (awaiting_ack_) return false;
     if (awaiting_effect_tick_ && published_tick < effect_tick_) return false;
     awaiting_effect_tick_ = false;

@@ -54,10 +54,8 @@ engine/apps/game/app/app_input.cpp	App::world_pick_tests	indirect_helper	const s
 engine/apps/game/app/app_input.cpp	App::world_pick_tests	indirect_helper	session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_spheres,	1
 engine/apps/game/app/app_input.cpp	commands::reject_reason_name	direct_host	if (std::getenv( )) std::printf( PRIu64 , name.c_str(), session_->host().frame());	1
 engine/apps/game/app/app_input.cpp	ui::group_abilities	direct_host	const sim::GameMode* tt = session_ ? session_->host().modes().top_tactical() : nullptr;	1
-engine/apps/game/app/app_input.cpp	ui::group_abilities	direct_host	const sim::SimHost& host = session_->host();	1
 engine/apps/game/app/app_input.cpp	ui::group_abilities	indirect_helper	const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;	1
 engine/apps/game/app/app_input.cpp	ui::group_abilities	indirect_helper	const sim::GameMode* tt = session_ ? session_->host().modes().top_tactical() : nullptr;	1
-engine/apps/game/app/app_input.cpp	ui::group_abilities	indirect_helper	const sim::SimHost& host = session_->host();	1
 engine/apps/game/app/app_options.cpp	App::apply_gameplay_options	direct_host	sim::FrameSynchronizer& fs = session_->host().pacing();	1
 engine/apps/game/app/app_options.cpp	App::apply_gameplay_options	indirect_helper	if (session_ && session_->battles())	1
 engine/apps/game/app/app_options.cpp	App::apply_gameplay_options	indirect_helper	session_->battles()->conflicts().config().always_auto_resolve = menu_.options.gameplay.auto_resolve;	1

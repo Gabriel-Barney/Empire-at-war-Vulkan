@@ -463,7 +463,43 @@ static void test_cloaked_ship_is_no_wreck() {
     CHECK(portraits.size() == 1 && portraits[0].ids == selection);
 }
 
+// #2284: what a recall and Select All will select, before the simulation runs: the living members the player still owns; a squad's
+// container decides for its members.
+void test_predicted_selection() {
+    game::PublishedPickView view;
+    view.local_player = 0;
+    const auto add = [&](uint32_t id, bool select_all, uint32_t squad = 0) -> game::PublishedPickObject& {
+        game::PublishedPickObject o;
+        o.id = id;
+        o.owner = 0;
+        o.alive = o.active = true;
+        o.select_all = select_all;
+        if (squad) o.squad_container = static_cast<objects::ObjectId>(squad);
+        return view.objects.emplace_back(o);
+    };
+    add(1, true);
+    add(2, false);  // a station
+    add(3, true).owner = 1;
+    add(4, true).alive = false;
+    add(5, true);  // a squadron's container and its fighters
+    add(6, false, 5);
+    add(7, false, 5);
+    add(8, true).contained = true;
+    view.control_groups[1] = {1, 3, 4, 6};
+    using Ids = std::vector<uint32_t>;
+    game::SelectionReconciler local;
+    const auto after = [&](const commands::EventData& ev) { return game::predicted_selection(ev, &view, local); };
+    CHECK(after(commands::ev::select({9})) == Ids{9});
+    CHECK(after(commands::ev::select_all()) == (Ids{1, 5, 6, 7}));
+    CHECK(after(commands::ev::control_group(1, false)) == (Ids{1, 6}));
+    CHECK(after(commands::ev::control_group(2, false)) == Ids{});
+    CHECK(!after(commands::ev::control_group(1, true)) && !after(commands::ev::stop()));
+    local.on_local_group(1, 1, {2, 7});  // assigned in this pause
+    CHECK(after(commands::ev::control_group(1, false)) == (Ids{2, 7}));
+}
+
 int main() {
+    test_predicted_selection();
     health_bar_follows_hardpoints();
     test_cloaked_ship_is_no_wreck();
     game::BattleOverlays state;
