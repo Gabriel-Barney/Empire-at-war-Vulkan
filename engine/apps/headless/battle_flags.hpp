@@ -11,7 +11,7 @@
 
 struct BattleFlags {
 #ifdef ALAMO_SIM_HAVE_BATTLES
-    // --svc-mode, --svc-check, --svc-parallel-min, --svc-streams, --space-steering, --space-steering-ships, --parallel-combat
+    // --svc-mode, --svc-check, --svc-parallel-min, --svc-streams, --space-steering, --parallel-combat
     alamo::sim::BattleSettings battle;
 #endif
     bool ai_lane = false;          // --ai-lane

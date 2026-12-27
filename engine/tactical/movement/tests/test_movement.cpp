@@ -3075,8 +3075,15 @@ static void test_space_ships_meet() {
     }
 }
 
+static uint64_t state_hash(const MovementSystem& m) {
+    StateHasher h;
+    m.hash_units(h);
+    return h.digest();
+}
+
 // #2217: steering takes over while many ships are on the field, and hands them back. No ship jumps, turns faster than it can
-// or loses its order at either change, and a battle save written in one mode goes on in the other.
+// or loses its order at either change. A battle save made on either side of a change goes on exactly as the battle it was made
+// in, also across the next change, and loads under settings that steer from another number on.
 static void test_space_steering_ships() {
     const auto config = [](uint32_t from) {
         MovementConfig cfg;
@@ -3120,8 +3127,24 @@ static void test_space_steering_ships() {
     sys.move(move, rng, 0);
     run(sys, rng, 0, 400);  // planned
     CHECK(sys.stats().paths_planned == 3);
+    ByteWriter planned;
+    sys.write(planned);
     CHECK(sys.add_unit(ship(4, {0.0f, 7000.0f})));
     run(sys, rng, 400, 700);  // steered
+    {
+        MovementSystem copy(config(4));
+        ByteReader reader(planned.bytes());
+        CHECK(copy.read(reader) && copy.add_unit(ship(4, {0.0f, 7000.0f})));
+        SimRng next(5);
+        run(copy, next, 400, 700);
+        CHECK(state_hash(copy) == state_hash(sys));
+        MovementSystem steered(config(1));
+        ByteReader again(planned.bytes());
+        CHECK(steered.read(again));
+        run(steered, next, 400, 2000);
+        for (uint32_t f = 2000; f < 4000; ++f) steered.tick(f, next, serial_for);  // steering snaps onto the goal at the end
+        for (ObjectId id : move.units) CHECK(steered.view(id).arrived && !steered.view(id).has_goal);
+    }
     CHECK(sys.stats().paths_planned == 6);
     // steering ends below three quarters of the number that starts it, so one ship lost changes nothing
     CHECK(sys.remove_unit(4));
@@ -3131,14 +3154,18 @@ static void test_space_steering_ships() {
     sys.write(w);
     CHECK(sys.remove_unit(3));
     move.units.pop_back();
-    for (const bool loaded : {false, true}) {
-        MovementSystem other(config(100));
+    uint64_t hash = 0;
+    for (const uint32_t loaded : {0u, 4u, 100u}) {  // the battle itself, its save, its save under other settings
+        MovementSystem other(config(loaded));
         ByteReader reader(w.bytes());
-        if (loaded) CHECK(other.read(reader));
-        MovementSystem& now = loaded ? other : sys;
+        if (loaded != 0) CHECK(other.read(reader));
+        if (loaded == 4) CHECK(other.remove_unit(3));
+        MovementSystem& now = loaded != 0 ? other : sys;
         SimRng next(5);
         run(now, next, 720, 4000);  // planned again
-        CHECK(now.stats().paths_planned == (loaded ? 9u : 8u));
+        CHECK(now.stats().paths_planned == (loaded == 100 ? 9u : 8u));
+        if (loaded == 0) hash = state_hash(now);
+        if (loaded == 4) CHECK(state_hash(now) == hash);
         for (ObjectId id : move.units) {
             const UnitView u = now.view(id);
             CHECK(u.arrived && !u.has_goal && distance(u.pos, u.goal) < 1.0f);
@@ -3264,11 +3291,6 @@ static void test_space_group() {
 // [port] #2217: a tick plans about 48,000 nodes at most and one ship's tries add 16,000 at most, so a burst of orders and a
 // ship without a way are spread over ticks. Every ship is planned, with the same paths on any pool.
 static void test_space_plan_budget() {
-    const auto state_hash = [](const MovementSystem& m) {
-        StateHasher h;
-        m.hash_units(h);
-        return h.digest();
-    };
     const alamo::ParallelFor reversed = [](uint32_t n, uint32_t, const alamo::RangeFn& fn) {
         for (uint32_t i = n; i-- > 0;) fn(i, i + 1);
     };
@@ -3302,8 +3324,8 @@ static void test_space_plan_budget() {
         uint32_t ticks = 0, most = 0;
         bool resumed = false;
         uint64_t resumed_hash = 0;
-        constexpr uint32_t kEnd = 80;
-        for (; ticks < 60 && sys.stats().paths_planned < kStuck; ++ticks) {
+        constexpr uint32_t kEnd = 140;
+        for (; ticks < 120 && sys.stats().paths_planned < kStuck; ++ticks) {
             const uint32_t before = sys.stats().paths_planned;
             sys.tick(ticks, rng, backwards ? reversed : alamo::ParallelFor(serial_for));
             most = std::max(most, sys.stats().paths_planned - before);
@@ -3320,7 +3342,7 @@ static void test_space_plan_budget() {
                 resumed_hash = state_hash(copy);
             }
         }
-        CHECK(most > 0 && most < kShips / 2 && ticks > 3 && ticks < 60 && resumed);
+        CHECK(most > 0 && most < kShips / 2 && ticks > 3 && ticks < 120 && resumed);
         CHECK(sys.stats().paths_planned == kStuck && sys.stats().space_fallbacks == 1 && sys.view(kStuck).has_goal);
         const uint32_t planned_in = ticks;
         for (; ticks <= kEnd; ++ticks) sys.tick(ticks, rng, serial_for);
@@ -3329,6 +3351,40 @@ static void test_space_plan_budget() {
         std::printf("space plan budget: %u paths in %u ticks, at most %u in one, %d resumed, %u fallbacks\n", sys.stats().paths_planned, planned_in, most, resumed, sys.stats().space_fallbacks);
     }
     CHECK(hashes[0] == hashes[1]);
+}
+
+// #2217: ships that get new orders faster than the tick can plan them all still start, one after the other.
+static void test_space_plan_queue() {
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    MovementSystem sys(cfg);
+    sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+    constexpr ObjectId kShips = 120;
+    for (ObjectId id = 1; id <= kShips; ++id) {
+        UnitDesc d;
+        d.id = id;
+        d.pos = {-8000.0f + static_cast<float>(id % 20) * 250.0f, -8000.0f + static_cast<float>(id / 20) * 250.0f};
+        d.max_speed = 4.0f;
+        d.turn_rate = 1.5f;
+        d.radius = 20.0f;
+        d.space_layer = kLayerFrigate;
+        sys.add_unit(d);
+    }
+    SimRng rng(3);
+    std::vector<bool> started(kShips + 1, false);
+    for (uint32_t f = 0; f < 120; ++f) {
+        if (f % 5 == 0)
+            for (ObjectId id : sys.unit_ids()) {
+                MoveOrder o;
+                o.units = {id};
+                o.destination = {-8000.0f + static_cast<float>(id % 20) * 250.0f, 1000.0f + static_cast<float>(id / 20) * 250.0f};
+                sys.move(o, rng, f);
+            }
+        sys.tick(f, rng, serial_for);
+        for (ObjectId id : sys.unit_ids())
+            if (sys.view(id).speed > 0.0f) started[static_cast<size_t>(id)] = true;
+    }
+    CHECK(std::count(started.begin(), started.end(), true) == kShips);
 }
 
 // The times of a path never go back, also when a ship reaches a slow circle at speed: one that need not slow down first
@@ -4480,7 +4536,7 @@ static CrcLog space_crc_run(const ParallelFor& pf) {
 // s78n t26.2 (MOVEMENT §3.5.2 A / B): the speed controller (End Move T = a, 0x15 restarts), the start turn in place.
 // s78n t26 closing review (FIGHTER_FLYING §7.5 item 4): formation mates side-step by their footprint overlap.
 static constexpr uint64_t kGoldenLand = 0x115781e4407dc80full;  // #334: playable-box edge cells are Obstacle; #282 (MSVC): a 0x15 restart ends its frame; mov2 t01 / t03 / t08 / t09 and review fixes: formation path copies, 3-D recruitment, rejoin tracker, squad re-order at speed; tracker snapshot before the walk; mov1: Starved count, tie-break extent, terrain corners, +0x28c, overtake rank, step 10, SvS kept, tick order; sp6: tree-hash layout (movement / combat / objects hashes); bkm1: lane fallback / stop point, shield-free class, recruitment, stored z, secondary facing; s78p: formation path and lanes; s78n t26 review round 2 (mixed formations, range rank); closing review; t26.4 the move step C; t26.3 the corner pass
-static constexpr uint64_t kGoldenSpace = 0x452ee4e6592a5427ull;  // #2185 / #2217: retail's planner operators, group placement, starts and pace
+static constexpr uint64_t kGoldenSpace = 0x749e2e1e6e6e4623ull;  // #2185 / #2217: retail's planner operators, group placement, starts and pace, the budget per tick
 
 static void test_determinism() {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
@@ -5218,6 +5274,7 @@ int main() {
     test_space_steering_ships();
     test_space_arrival();
     test_space_plan_budget();
+    test_space_plan_queue();
     test_space_facing_times();
     test_space_order_during_flight();
     test_space_group();

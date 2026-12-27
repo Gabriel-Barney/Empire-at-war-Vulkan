@@ -239,12 +239,16 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
     // The two modes can follow each other: with the number of ships, or in a battle save loaded under other settings. A
     // steered ship has a waypoint to go for (m.next), a planned one has none.
     uint32_t ships_here = 0;
-    for (const Unit& u : units_) ships_here += !is_fighter(u) && !u.d.no_locomotor;
+    bool steered = false;
+    for (const Unit& u : units_) {
+        ships_here += !is_fighter(u) && !u.d.no_locomotor;
+        steered |= u.following && !is_fighter(u) && u.m.next != 0;
+    }
     const uint32_t from = cfg_.space_steering_ships;
-    steering_ = cfg_.space_steering && ships_here >= (steering_ ? from - from / 4 : from);
-    const bool steering = steering_;
+    const bool steering = cfg_.space_steering && ships_here >= (steered ? from - from / 4 : from);
     for (Unit& u : units_) {
         if (!u.following || is_fighter(u) || steering == (u.m.next != 0)) continue;
+        if (!u.need_path) u.space_plan.since = frame;
         u.need_path = true;
         u.start_frame = std::min(u.start_frame, frame);
         if (steering) continue;  // planned on this tick
@@ -646,14 +650,15 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             q.threat = tf ? &tf : nullptr;
             return q;
         };
-        // [port] The tick plans at most about kTickNodes nodes and searches at most kShipNodes of them for one ship; what is
-        // left goes on next tick, the longest waiting ship first, and a ship flies its old path until then. The unit is one
-        // try, whose node count does not depend on the worker that runs it. Every tick finishes at least one try.
-        constexpr uint32_t kTickNodes = 48000, kShipNodes = 16000;
+        // [port] The tick plans at most about kTickNodes nodes; what is left goes on next tick, the longest waiting ship
+        // first, and a ship flies its old path until then. The unit is one try, whose node count does not depend on the worker
+        // that runs it. Every tick finishes at least one try.
+        constexpr uint32_t kTickNodes = 12000;
         std::vector<uint32_t> queue(req.size());
         std::iota(queue.begin(), queue.end(), 0u);
         std::stable_sort(queue.begin(), queue.end(), [&](uint32_t a, uint32_t b) {
-            return units_[req[a]].start_frame < units_[req[b]].start_frame;
+            const Unit &ua = units_[req[a]], &ub = units_[req[b]];
+            return std::pair(ua.space_plan.since, ua.start_frame) < std::pair(ub.space_plan.since, ub.start_frame);
         });
         std::vector<uint8_t> planned(req.size(), 0);
         std::vector<uint32_t> batch;
@@ -663,7 +668,6 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             for (uint32_t r : queue) {
                 if (planned[r]) continue;
                 const uint32_t next = space_try_budget(k, units_[req[r]].space_plan.tries);
-                if (out[r].pushes > 0 && out[r].pushes + next > kShipNodes) continue;
                 if (bound > 0 && bound + next > kTickNodes) break;
                 bound += next;
                 batch.push_back(r);

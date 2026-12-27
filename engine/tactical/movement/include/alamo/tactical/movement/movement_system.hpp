@@ -980,7 +980,6 @@ private:
     uint32_t form_serial_ = 0;                // the last Unit::form_id given (saved, version 18)
     uint32_t coord_serial_ = 0;               // the last Unit::coord_id given (saved, version 34)
     uint32_t cohesion_serial_ = 0;            // [port] #157: the last Unit::cohesion_group given (saved, version 41)
-    bool steering_ = false;  // the last space tick steered its ships (MovementConfig::space_steering_ships)
     // [port] #157: this tick's playback advance (frames) of every space unit, before the pose pass (tick_space)
     void cohesion_pace(std::vector<float>& advance) const;
     FighterFormationHooks fhooks_;          // s78f t02 (not saved: the loader re-sets them)

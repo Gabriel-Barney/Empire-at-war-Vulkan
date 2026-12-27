@@ -345,10 +345,6 @@ int parse_battle_flag(const std::string& a, Next&& next, Options& opt) {
         f.battle.space_steering = true;
         return read();
     }
-    if (a == "--space-steering-ships") {  // steer only battles with this many ships or more
-        f.battle.space_steering_ships = static_cast<uint32_t>(std::strtoul(value().c_str(), nullptr, 10));
-        return read();
-    }
     if (a == "--parallel-combat") {  // parallel hardpoint weapon/opp-fire pass with per-unit counter RNG
         f.battle.parallel_combat = true;
         return read();

@@ -424,7 +424,8 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
 SpaceScratch& thread_space_scratch();
 // The same plan one try at a time, so tick_space can spread a long retry chain over ticks. `chain` holds what the next try
 // needs of the ones before it; true: the plan is finished and `out` is its result. Only a try's cost bound is known before it
-// runs: space_try_budget is the most nodes the next one adds.
+// runs: space_try_budget is the most nodes the next one adds. The rescue route after the last try is a step of its own: it
+// costs about as much as that try.
 struct SpaceTries {
     uint32_t done = 0;         // tries that failed
     float weight_dist = 0.0f;  // the weighting distance of the last one
@@ -434,6 +435,7 @@ struct SpaceTries {
 struct SpacePlan {
     SpaceTries tries;                    // those that failed so far
     uint32_t avoid = kSpaceDefaultMask;  // SpaceCollisionType bits, set by the order (block +0x4c)
+    uint32_t since = 0;                  // the frame it began to wait for a path; another order does not begin again
 };
 uint32_t space_try_budget(const MovementConstants& k, const SpaceTries& chain);
 bool plan_space_try(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
