@@ -429,7 +429,7 @@ end
 }
 
 // #2241: script threads that wait in and below functions reached by tail calls load, save to the same bytes and go on.
-static void test_tail_calls(const World& w) {
+static std::vector<uint8_t> test_tail_calls(const World& w) {
     static const char* const script = R"(
 function wait_twice(a, b) local t = a + b coroutine.yield(true) print('first ' .. t) coroutine.yield(true) return t * 2 end
 function in_tail(a) return wait_twice(a, 1) end
@@ -459,6 +459,7 @@ Create_Thread('Varargs')
     CHECK(std::equal(b.messages().begin(), b.messages().end(), a.messages().begin() + static_cast<std::ptrdiff_t>(before),
                      a.messages().end()));
     CHECK(a.thread_count() == 0 && b.thread_count() == 0);
+    return saved;
 }
 
 // #144: a heap saved under one type list and read under a TypeRemapScope into a VM whose types are the same names in
@@ -538,6 +539,45 @@ static void reseal(std::vector<uint8_t>& d) {
     if (d.size() < 13) return;
     const uint64_t sum = fnv1a64(d.data() + 13, d.size() - 13);
     for (int i = 0; i < 8; ++i) d[static_cast<size_t>(5 + i)] = static_cast<uint8_t>(sum >> (8 * i));
+}
+
+// #2241: every script frame of a thread that waits in coroutine.yield, damaged behind a valid checksum. A frame's top may
+// be one slot high only after a tail call, no top reaches the end of the stack, and a callee sits where its call put it.
+static void test_bad_frames(const World& w, const std::vector<uint8_t>& good) {
+    const LuaHost host = w.host(nullptr);
+    LuaVm vm(host, options());
+    const auto i32 = [&](size_t at) {
+        int32_t v = 0;
+        std::memcpy(&v, good.data() + at, sizeof v);
+        return v;
+    };
+    const auto refused = [&](size_t at, int32_t value) {
+        std::vector<uint8_t> d = good;
+        std::memcpy(d.data() + at, &value, sizeof value);
+        reseal(d);
+        return !load(vm, d);
+    };
+    CHECK(load(vm, good));
+    // A thread: stack size (i32), CallInfo count (u32), top, stack_last (i32), 1 + 4 + 4 bytes of hook state, its globals
+    // (tag, u32), then its frames: their count and per frame base, top, state, saved pc and tail calls (i32). Its first and
+    // last frame are C frames: saved pc -1.
+    constexpr size_t kFrame = 20, kHead = 34;
+    int frames = 0, raised = 0;
+    for (size_t at = 13 + kHead; at + 4 * kFrame < good.size(); ++at) {
+        const int32_t count = i32(at - 4), stack = i32(at - kHead);
+        if (count < 3 || count > 8 || i32(at) != 1 || i32(at + 12) != -1 || stack < 1 || stack > 1000) continue;
+        const size_t last = at + static_cast<size_t>(count - 1) * kFrame;
+        if (last + kFrame > good.size() || i32(last + 12) != -1) continue;
+        CHECK(refused(at + 4, stack) && refused(last + 4, stack));
+        for (size_t f = at + kFrame; f < last; f += kFrame) {
+            ++frames;
+            const int32_t top = i32(f + 4), tail_calls = i32(f + 16);
+            CHECK(refused(f + 4, top + 2) && refused(f + 4, top - 2) && refused(f + 4, stack) && refused(f + 16, -1));
+            CHECK(refused(f + kFrame, i32(f + kFrame) + 1) && refused(f + kFrame, i32(f + kFrame) - 1));
+            if (tail_calls > 0 && refused(f + 16, 0)) ++raised;
+        }
+    }
+    CHECK(frames == 6 && raised == 1);
 }
 
 static void test_corruption(const World& w, const std::vector<uint8_t>& good) {
@@ -1107,9 +1147,10 @@ int main() {
     const std::vector<uint8_t> saved = test_lockstep(w);
     std::printf("twins\n");
     test_twins(w);
-    test_tail_calls(w);
+    const std::vector<uint8_t> tail_calls = test_tail_calls(w);
     std::printf("corruption\n");
     test_corruption(w, saved);
+    test_bad_frames(w, tail_calls);
     std::printf("old index closure\n");
     test_old_index_closure(w);
     std::printf("unsaveable\n");
