@@ -7,6 +7,7 @@
 #include "alamo/core/sim_crc.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/bindings.hpp"
+#include "alamo/lua/players.hpp"
 #include "alamo/sim/battle_script_hooks.hpp"
 #endif
 
@@ -800,6 +801,100 @@ void test_arrival_hold() {
     std::printf("  arrival hold, then a declared victory: declared %d, pool %zu, Reinforce decided %d\n", declared ? 1 : 0,
                 pool_after, static_cast<int>(decided));
     CHECK(declared && pool_after > 0 && decided == R::NotAllowed);
+}
+
+// #1841: a script's Make_Ally / Make_Enemy during the battle reaches the running battle (one relation table in retail,
+// player +0x370, read live by every test). Thrawn's Revenge's Fleet Builder makes every pair of factions allied for its
+// setup and hostile again at the start of the battle.
+CrcLog run_relation_change(const Data& d, int32_t workers) {
+    jobs::JobSystem js(jobs::JobSystemConfig{workers});
+    SimConfig cfg;
+    cfg.seed = 2026;
+    cfg.players = 4;
+    SimHost host(d.types, js, cfg);
+    galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, false));
+    CHECK(gs != nullptr);
+    if (!gs) return {};
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.max_frames = 6000;
+    CampaignBattles battles(host, d.crules, *d.catalog, [](const std::string& name, terrain::MapData& m) {
+        if (name != "S10_Space_B") return false;
+        m = space_map();
+        return true;
+    }, opt);
+    CHECK(battles.attach(nullptr));
+    for (const auto f : gs->fleets_at(2, 1)) CHECK(gs->move_fleet(1, f, 1) == commands::RejectReason::None);
+    for (int i = 0; i < 2500 && (!battles.battle() || !battles.battle()->frame()); ++i) host.tick_once();
+    TacticalBattle* b = battles.battle();
+    TacticalMode* tm = host.tactical();
+    CHECK(b && tm);
+    if (!b || !tm) return {};
+    lua::LuaPlayerWorld world;
+    world.attach_galactic(gs);
+    lua::LuaVm vm(lua::LuaHost{});
+    lua::attach_player_world(vm, &world);
+    const auto script = [&vm](const char* code) {
+        std::string err;
+        CHECK(vm.run(code, "test", &err));
+        if (!err.empty()) std::printf("  lua: %s\n", err.c_str());
+    };
+    script("emp = Find_Player('Empire') und = Find_Player('Underworld')");
+    const tactical::combat::CombatSystem& combat = b->combat();
+    // Shots and hits over `ticks`, and whether any ship still aims at the other side at the end.
+    struct Fire {
+        uint64_t shots = 0, hits = 0;
+        bool aiming = false;
+    };
+    bool over = false;  // the battle ended under the test
+    const auto fight = [&](int ticks, bool until_hit = false) {
+        if (over) return Fire{};
+        const uint64_t shots = combat.stats().shots, hits = combat.stats().hits;
+        for (int i = 0; i < ticks; ++i) {
+            host.tick_once();
+            if (battles.battle() != b) {
+                over = true;
+                return Fire{};
+            }
+            if (until_hit && combat.stats().hits > hits) break;
+        }
+        Fire f{combat.stats().shots - shots, combat.stats().hits - hits, false};
+        for (const auto& u : b->units())
+            f.aiming = f.aiming || (combat.has_unit(u.id) && combat.current_target(u.id) != tactical::combat::kNoObject);
+        return f;
+    };
+
+    script("emp.Make_Ally(und) und.Make_Ally(emp)");
+    const Fire setup = fight(900);
+    // The battle as saved during the peace, read back below: the pair is not in the campaign's lists.
+    ByteWriter peace;
+    b->write_part(TacticalBattle::SavePart::Combat, peace);
+    script("emp.Make_Enemy(und) und.Make_Enemy(emp)");
+    const Fire war = fight(1500, true);
+    script("emp.Make_Ally(und) und.Make_Ally(emp)");
+    fight(120);  // the shots in flight land or expire
+    const Fire truce = fight(300);
+    CHECK(!over);
+    if (over) return {};
+    script("und.Make_Enemy(emp)");  // 0x288800 writes the caller's own row only
+    CHECK(!combat.is_enemy(0, 1) && combat.is_enemy(1, 0));
+    std::printf("  relation change, %d workers: shots / hits allied %llu / %llu, hostile %llu / %llu, allied again %llu / %llu, frame %u\n",
+                workers, static_cast<unsigned long long>(setup.shots), static_cast<unsigned long long>(setup.hits),
+                static_cast<unsigned long long>(war.shots), static_cast<unsigned long long>(war.hits),
+                static_cast<unsigned long long>(truce.shots), static_cast<unsigned long long>(truce.hits), b->frame());
+    CHECK(setup.shots == 0 && setup.hits == 0 && !setup.aiming);
+    CHECK(war.shots > 0 && war.hits > 0 && war.aiming);
+    CHECK(truce.shots == 0 && truce.hits == 0 && !truce.aiming);
+    ByteReader r(peace.bytes());
+    CHECK(b->read_part(TacticalBattle::SavePart::Combat, r));
+    CHECK(!combat.is_enemy(0, 1) && !combat.is_enemy(1, 0));
+    CHECK(TacticalBattleTestAccess::relation(*b, 0, 1) == 0 && TacticalBattleTestAccess::relation(*b, 1, 0) == 0);
+    return host.crc_log();
+}
+
+void test_relation_change(const Data& d) {
+    const auto a = run_relation_change(d, 0);
+    CHECK(!first_divergence(a, run_relation_change(d, 4)).diverged);
 }
 
 // #1778: the TR object script cancels the original flight, reads its destination synchronously,
@@ -1860,6 +1955,8 @@ int main(int argc, char** argv) {
     test_linked_battle(*d);
     test_linked_params(*d);  // story t07
     test_linked_map_objects(*d);  // story t10
+    std::printf("#1841: Make_Ally / Make_Enemy during a battle\n");
+    test_relation_change(*d);
     std::printf("story t09 / t11 / t12: victory rewards (tactical, galactic) and the P9 hyperspace hold\n");
     test_story_victory_rewards(*d);
     test_galactic_story_victory(*d);

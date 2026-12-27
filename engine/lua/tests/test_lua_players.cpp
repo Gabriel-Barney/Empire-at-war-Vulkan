@@ -369,15 +369,17 @@ void test_players() {
                   "ge = emp.Get_Enemy(); ge_id = ge.Get_ID(); ne = neu.Get_Enemy()") == "");
     CHECK(gtrue(vm, "a1") && !gtrue(vm, "a2") && gtrue(vm, "a3") && !gtrue(vm, "a4") && gnum(vm, "ge_id") == 1.0 &&
           gnil(vm, "ne"));
-    CHECK(run(vm, "emp.Make_Ally(und); b1 = und.Is_Ally(emp); b2 = und.Is_Enemy(emp); ge2 = emp.Get_Enemy(); "
-                  "emp.Make_Enemy(neu); b3 = neu.Is_Enemy(emp)") == "");
-    CHECK(gtrue(vm, "b1") && !gtrue(vm, "b2") && gnil(vm, "ge2") && gtrue(vm, "b3"));
-    CHECK(g.world.relation(0, 1) == PlayerRelation::Ally && g.world.relation(2, 0) == PlayerRelation::Enemy);
+    // Each call writes the caller's own entry only (#1841).
+    CHECK(run(vm, "emp.Make_Ally(und); b0 = emp.Is_Ally(und); b1 = und.Is_Ally(emp); b2 = und.Is_Enemy(emp); "
+                  "ge2 = emp.Get_Enemy(); emp.Make_Enemy(neu); b3 = emp.Is_Enemy(neu); b5 = neu.Is_Enemy(emp)") == "");
+    CHECK(gtrue(vm, "b0") && !gtrue(vm, "b1") && gtrue(vm, "b2") && gnil(vm, "ge2") && gtrue(vm, "b3") && !gtrue(vm, "b5"));
+    CHECK(run(vm, "und.Make_Ally(emp)") == "");
+    CHECK(g.world.relation(0, 1) == PlayerRelation::Ally && g.world.relation(2, 0) == PlayerRelation::Neutral);
     // OI lua: the GalacticSim's table is the one written / read.
     CHECK(g.sim->relation(1, 0) == galactic::Relation::Ally && g.sim->relation(0, 2) == galactic::Relation::Enemy);
-    g.sim->set_relation(0, 1, galactic::Relation::Enemy);
+    g.sim->set_relation(1, 0, galactic::Relation::Enemy);
     CHECK(run(vm, "b4 = und.Is_Enemy(emp)") == "" && gtrue(vm, "b4"));
-    g.sim->set_relation(0, 1, galactic::Relation::Ally);
+    g.sim->set_relation(1, 0, galactic::Relation::Ally);
     CHECK(run(vm, "emp.Is_Enemy()").find("PlayerWrapper::Lua_Is_Enemy -- invalid number of parameters. Expected 1, got 0.") !=
           std::string::npos);
     CHECK(run(vm, "emp.Make_Ally(5)").find("PlayerWrapper::Make_Ally -- invalid type for parameter 1. Expected player.") !=

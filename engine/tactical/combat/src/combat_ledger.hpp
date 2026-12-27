@@ -14,7 +14,7 @@
     CHECKED(data_, "the host's type tables; write() stores their counts, read() refuses others") \
     REBUILT(cfg_, "set by the battle at construction") \
     SAVED(players_, unhashed) \
-    SAVED(enemy_, unhashed) \
+    SAVED(relation_, unhashed) \
     SAVED(sw_hp_enabled_, hashed) \
     SAVED(player_mods_, hashed) \
     SAVED(units_, hashed) \
