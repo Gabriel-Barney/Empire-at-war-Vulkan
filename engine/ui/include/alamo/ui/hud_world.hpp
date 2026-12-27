@@ -137,6 +137,7 @@ struct HudUnit {
     // marker's anchor and bar: the squadron's centre and its live members' mean health (icon_anchored false: the unit's own).
     bool unit_icon = false;
     bool icon_anchored = false;
+    bool icon_fogged = false;  // no member of the squadron is seen: the marker of another player's is not drawn (0x311ab0 [H])
     Vec3 icon_anchor{};
     float icon_health = 1.0f;
     Rgba8 team_color{255, 255, 255, 255};  // the owner's colour (radar blips, unit icons)
@@ -151,7 +152,8 @@ struct HudUnit {
     // its blip for every viewer unless the type has Visible_On_Radar_When_Fogged.
     bool script_hidden = false;
     // map1 t01 (radar filter 0x35b4d0): hidden from the local player by the fog (render::kSnapFogHidden: HIDE_WHEN_FOGGED
-    // not visible, or a hostile Is_Stealthed object). The radar drops its blip unless Visible_On_Radar_When_Fogged.
+    // not visible, or a hostile Is_Stealthed object). The radar drops its blip unless Visible_On_Radar_When_Fogged; the
+    // world HUD drops its status record (0x31de70 [H]).
     bool fog_hidden = false;
     // #1069 (same filter: retail tests the render object's hidden flag, 0x264cb0 [H]): the renderer keeps this fog-hidden
     // object drawn as a fog ghost (Initial_State_ / Last_State_Visible_Under_FOW; render::SimInstanceBuilder::has_ghost).

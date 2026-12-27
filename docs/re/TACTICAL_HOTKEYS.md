@@ -98,6 +98,8 @@ The space FOW update `0x4d8de0` draws the fog with palette 3 and `SpaceReinforce
 
 The port: `ui::space_reinforce_overlay_shown` and `App::space_reinforce_overlay_now`. With FoC's value the grid follows the list: it shows during a pick while the list stays open, and goes when R or `b_reinforcement` closes the list mid-pick.
 
+The grid is part of the fog mesh: `0x4d8de0` first tests the fog switch `0x140a12501` (`0x13ecd0`) and hides the whole mesh while it is off, so a battle without fog shows no grid either. The retail pictures of #2277 are of such a battle.
+
 ## Open
 
 - The names of the reinforcement list's four gates [M].

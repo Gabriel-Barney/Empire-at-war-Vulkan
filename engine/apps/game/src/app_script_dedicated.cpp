@@ -28,6 +28,7 @@
 #include <memory>
 
 #include "alamo/data/values.hpp"
+#include "alamo/vfs/vfs.hpp"
 #include "script_steps.hpp"
 
 namespace alamo_game_app::script {
@@ -93,6 +94,7 @@ void add_game_menu_steps(std::vector<ScriptStep>& s, const std::string& where, c
 
 // #2220: a click on an own fleet's map button selects the fleet, not its planet, and shows no free slot. Its drag shows
 // them until the in-game menu opens; the button released over the menu drops nothing and the fleet is off the cursor.
+// A mod's campaign may start without a fleet.
 ScriptStep step_fleet_drag_and_menu() {
     struct State {
         int phase = -3;  // below 0: the camera moved, its frame is not drawn yet
@@ -109,6 +111,10 @@ ScriptStep step_fleet_drag_and_menu() {
                 if (st->phase < 0) {
                     if (st->phase == -3) {
                         const std::vector<DrawnPlanet> planets = a.drawn_planets();
+                        if (std::ranges::none_of(planets, &DrawnPlanet::own_fleet) && vfs::has_mod_layer(*a.data().vfs)) {
+                            std::printf("dedicated: fleet drag skipped, no fleet of the player's orbits a planet in this campaign\n");
+                            return true;
+                        }
                         if (st->planet == planets.size()) {
                             check(false, "no own fleet button on the map");
                             return true;

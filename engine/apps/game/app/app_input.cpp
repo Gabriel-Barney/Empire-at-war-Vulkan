@@ -876,8 +876,10 @@ const ui::WorldPickTests* App::world_pick_tests() {
     if (!tm) return nullptr;
     if (controls_.pick_spheres.size() != data_.types.size()) controls_.pick_spheres = game::mouse_spheres(data_.types);
     const game::GameSession* gs = session_.get();
-    session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_spheres,
-                                            [gs](objects::ObjectId id) { return gs->script_hidden(id); });  // q6 t19 §10.3
+    const sim::TacticalBattle* tb = session_->battle();
+    session_ui_.battle.pick_tests = game::tactical_pick_tests(
+        *tm, tb ? std::make_shared<sim::LiveBattleReadView>(*tb) : nullptr, controls_.pick_spheres,
+        [gs](objects::ObjectId id) { return gs->script_hidden(id); }, local_player());  // q6 t19 §10.3
     return &session_ui_.battle.pick_tests;
 }
 

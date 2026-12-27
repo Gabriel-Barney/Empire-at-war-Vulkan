@@ -1296,6 +1296,32 @@ void test_world() {
         fleet.erase(fleet.begin());
         assign_unit_icons(fleet, links);
         CHECK(fleet[0].id == 11u && fleet[0].unit_icon && near(fleet[0].icon_anchor.x, 120.0f, 1e-3f));
+        // #2276 (0x311ab0 [H]): an enemy squadron's icon and bar are gone once every member is in the fog, and stay while one
+        // is seen. The player's own always show.
+        const auto icons = [&](int32_t owner, uint32_t seen) {
+            std::vector<HudUnit> squad(fleet.begin(), fleet.begin() + 3);
+            for (HudUnit& m : squad) {
+                m.owner = owner;
+                m.fog_hidden = m.id != seen;
+            }
+            assign_unit_icons(squad, links);
+            HudDrawList dl7;
+            wh.build(ctx, squad, icon_types, empty_atlas, fonts, dl7, nullptr);
+            return std::pair(wh.stats().unit_icons, dl7.items(0, HudList::Alpha).size());
+        };
+        CHECK(icons(5, 0) == std::pair(0u, size_t{0}));
+        CHECK(icons(5, 13).first == 1);
+        CHECK(icons(ctx.local_player, 0).first == 1);
+        // 0x31de70 [H]: nor does a selected or hovered object keep its brackets and bars in the fog.
+        HudUnit target = plain;
+        target.owner = 5;
+        target.selected = target.hovered = true;
+        for (const bool fogged : {false, true}) {
+            target.fog_hidden = fogged;
+            HudDrawList dl8;
+            wh.build(ctx, std::span<const HudUnit>(&target, 1), types, empty_atlas, fonts, dl8, nullptr);
+            CHECK((wh.stats().brackets + wh.stats().bars == 0) == fogged);
+        }
     }
     // Fly-text: projected, rising, expiring.
     const HudCanvas cv = HudCanvas::make(1024, 768);
