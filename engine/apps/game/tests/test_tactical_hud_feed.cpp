@@ -141,19 +141,56 @@ void hud_hover() {
     game::TacticalHudState hud;
     game::BattleObservers observers;
     ui::TacticalHudFrame frame;
-    hud.hover(&s.view, kMe, 20, -1, observers);
+    hud.hover(&s.view, kMe, 20, -1, observers, frame);
     hud.step(&s.view, nullptr, nullptr, s.v, frame);
     CHECK(frame.hardpoints.size() == 1);
     if (frame.hardpoints.empty()) return;
     CHECK(frame.hardpoints.front().health == 0.25f && !frame.hardpoints.front().tracked);
     // The first point reappears while the mouse is still on the second point's reticle.
     ship.hardpoints[0].disabled = false;
-    hud.hover(&s.view, kMe, 20, 0, observers);
+    hud.hover(&s.view, kMe, 20, 0, observers, frame);
     hud.step(&s.view, nullptr, nullptr, s.v, frame);
     CHECK(frame.hardpoints.size() == 2 && !frame.hardpoints[0].tracked && frame.hardpoints[1].tracked);
-    hud.hover(&s.view, kMe, 0, -1, observers);
+    hud.hover(&s.view, kMe, 0, -1, observers, frame);
     hud.step(&s.view, nullptr, nullptr, s.v, frame);
     CHECK(frame.hardpoints.empty());
+}
+
+// #2215, #2216: with the simulation on its own thread the HUD is built from the published tick alone, and still draws the
+// hovered object's hard points, a station's as well as a ship's.
+void published_hud_hover() {
+    Scene s;
+    game::PublishedPickView published;
+    for (const uint32_t id : {10u, 20u}) {
+        game::PublishedPickObject o;
+        o.id = id;
+        published.objects.push_back(o);
+        for (uint32_t i = 0; i < 2; ++i) published.hardpoints.push_back({.ship = id, .index = i});
+    }
+    s.view.combat_tables.units.resize(1);
+    s.view.combat_tables.units[0].shield_points = 300.0f;
+    s.view.unit(20).combat = true;
+    s.view.unit(20).shield = 0.4f;
+    game::TacticalHudState hud;
+    hud.units.resize(2);
+    hud.units[0].id = 10;
+    hud.units[0].selected = true;
+    hud.units[1].id = 20;
+    game::TacticalHudCopy copy;
+    const game::TacticalHudExtra extra;
+    CHECK(copy.capture(1, s.view, nullptr, s.v, hud.units, &extra));  // the owner does not know what the cursor is on
+    const game::BattleObservers observers;
+    game::TacticalHudReader reader;
+    const auto drawn = [&](uint32_t hovered) {
+        ui::TacticalHudFrame frame;
+        hud.hover(published, hovered, -1, observers, frame);
+        reader.fill_full(copy, s.consts, {}, hud.units, frame);
+        return ui::filter_hardpoints(frame.hardpoints, hud.units);
+    };
+    const auto points = drawn(20);
+    CHECK(points.size() == 2 && points.front().parent == 20 && hud.units[1].shield == 0.4f);
+    CHECK(drawn(10).size() == 2);
+    CHECK(drawn(0).empty());  // retail: a selected ship away from the cursor shows none
 }
 
 void battle_observers() {
@@ -1076,6 +1113,7 @@ int main() {
     battle_hud();
     hud_group_digits();
     hud_hover();
+    published_hud_hover();
     hud_frame_in_overview();
     battle_observers();
     battle_view_queries();

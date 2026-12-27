@@ -496,13 +496,16 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
             }
         }
         x.group = group_for(view, x);
-        if (!x.selected && !x.hovered) continue;
+        const bool status_shown = x.selected || x.hovered;
+        // Another thread draws the full copy, and only that one knows the hovered object: its shield bar needs every value.
+        if (!status_shown && !extra) continue;
         x.shield = -1;
         if (b.has_combat_unit(id)) {
             const auto di = b.combat_desc_index(id);
             const auto& desc = b.combat_data().units;
             if (di < desc.size() && desc[di].shield_points > 0) x.shield = b.shield_fraction(id);
         }
+        if (!status_shown) continue;
         const auto status = b.unit_hud_status(id);
         x.bribed = status.bribed;
         x.bomb = status.bombs > 0;

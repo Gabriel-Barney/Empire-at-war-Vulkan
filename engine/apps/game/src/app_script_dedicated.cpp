@@ -10,8 +10,9 @@
 //      session with a new dedicated host: the galaxy runs on from the save's tick;
 //   5. #2070: Quit to the main menu and Load of the same save from there: a dedicated host again, not an inline session;
 //   6. #2069 / #2071: a space skirmish on the dedicated sim thread, driven by the probes' published state: select all, a
-//      control group, a move order, the forces fighting and a save; the battle cam (Movie Mode) starts and keeps running.
-//      #2187: its quit shows the results, then the skirmish setup, where the campaign's save loads again;
+//      control group, an own object's hard points under the cursor, a move order, the forces fighting and a save; the
+//      battle cam (Movie Mode) starts and keeps running. #2187: its quit shows the results, then the skirmish setup,
+//      where the campaign's save loads again;
 //   7. the run ends with the dedicated session still running, so App::shutdown stops it (no end_session first).
 // There is no presentation-on/off check: the dedicated sim thread records no command stream (App::crc_check).
 // PNGs (--png-dir): game_smoke_dedicated_*.png. Saves: --saves-dir (default <png-dir>/saves).
@@ -129,6 +130,33 @@ void load_the_save(std::vector<ScriptStep>& s, const std::string& where, const s
     s.push_back(step_game_runs("galaxy ticks after the load " + where));
 }
 
+// #2215, #2216: the cursor on an own ship or station with hard points shows them. The camera puts each in turn at the
+// screen's centre, where the idle cursor is: one can stand behind another, or have open space at its own centre.
+ScriptStep step_hard_points() {
+    auto n = std::make_shared<uint32_t>(0);
+    return step_wait("hard points of the object under the cursor", [n](AppProbe& a) {
+        constexpr uint32_t kFramesEach = 30;
+        if (a.ui().tactical_hud.stats().reticles > 0) {
+            std::printf("dedicated: object %u under the cursor shows %u hard points\n", a.hover_ship(), a.ui().tactical_hud.stats().reticles);
+            return true;
+        }
+        std::vector<DrawnUnit> armed = a.drawn_units();
+        std::erase_if(armed, [&a](const DrawnUnit& o) {
+            return o.owner != a.local_player() || a.data().types.get_list(o.type, "HardPoints").empty();
+        });
+        const uint32_t aim = *n / kFramesEach;
+        if (aim >= armed.size()) {
+            fail(a, "hard points", "none shown on any of " + std::to_string(armed.size()) + " own objects that have them");
+            return true;
+        }
+        if ((*n)++ % kFramesEach == 0) {
+            const Vec3& at = armed[aim].position;
+            a.battle_camera().jump_to({at.x, at.y, at.z});
+        }
+        return false;
+    });
+}
+
 void add_skirmish(std::vector<ScriptStep>& s) {
     s.push_back(step_wait("start the skirmish", [](AppProbe& a) {
         const std::vector<std::string> maps = skirmish_space_maps(a.data());
@@ -160,6 +188,8 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     const size_t unit_steps = s.size();
     add_control_group_steps(s);
     s.push_back(step_encyclopedia("encyclopedia over a unit"));
+    s.push_back(step_hard_points());
+    s.push_back(step_shot("game_smoke_dedicated_hard_points.png"));
     s.push_back(step_wait("camera on the local units", [](AppProbe& a) {
         camera_on_local_units(a);
         return true;
