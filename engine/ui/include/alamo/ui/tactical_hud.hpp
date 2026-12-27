@@ -368,9 +368,9 @@ struct TacticalHudFrame {
     bool shells_loaded = false;     // shell models drawn by alamo_ui_draw: no [port] 2D placeholder frames
     double time = 0.0;              // wall seconds (tooltip delay, blink, flash)
     HudProviders providers;
-    // Radar (stage 2): the dynamic picture (terrain + FOW, uploaded by the renderer as page kHudPageRadar; null =
-    // backdrop only), pings, camera footprint (ground plane z).
-    const RadarImage* radar_image = nullptr;
+    // Radar (stage 2): the dynamic pictures (uploaded by the host to their pages; none = backdrop only), pings, camera
+    // footprint (ground plane z).
+    RadarPictures radar_pictures;
     const RadarEvents* radar_events = nullptr;
     const RadarSettings* radar_settings = nullptr;
     bool radar_footprint = true;

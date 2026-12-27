@@ -452,10 +452,8 @@ std::vector<HudQuad> radar_grid_quads(Vec2f center, Vec2f size, float upp_x, flo
     const float lw = std::min(std::max(upp_x, texel_x), size.x / kTiles), lh = std::min(std::max(upp_y, texel_y), size.y / kTiles);
     const auto add = [&out](Vec2f min, Vec2f max, float share) {
         HudQuad& q = out.emplace_back();
-        q.min = min;
-        q.max = max;
+        q.min = min, q.max = max;
         q.color = {255, 255, 255, static_cast<uint8_t>(std::lround(kLineAlpha * share))};
-        q.page = kHudPageWhite;
     };
     out.reserve(2 * kTiles);
     for (int i = 0; i < kTiles; ++i) {  // the left column of each tile
@@ -922,12 +920,13 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
     // fill under the terrain picture.
     const Rgba8 base = f.world.land ? Rgba8{4, 10, 18, 200} : f.radar_settings ? f.radar_settings->space_fill : RadarSettings{}.space_fill;
     add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, {}, center, {}, 1.0f, base, size);
-    // Terrain + fog of war + the field layer: the dynamic radar page.
-    if (f.radar_image && !f.radar_image->empty()) {
+    // Terrain + fog of war, then the field layer: the dynamic radar pages.
+    for (const auto& [image, page] : {std::pair{f.radar_pictures.map, kHudPageRadar}, std::pair{f.radar_pictures.fields, kHudPageRadarFields}}) {
+        if (!image || image->empty()) continue;
         HudQuad q;
         q.min = {center.x - 0.5f * size.x, center.y - 0.5f * size.y};
         q.max = {center.x + 0.5f * size.x, center.y + 0.5f * size.y};
-        q.page = kHudPageRadar;
+        q.page = page;
         dl_.add(layer, HudList::Alpha, q);
     }
     // #1021: the backdrop grid over them, under the blips (Space_ / Land_Backdrop_Texture_Name; "" = none).
@@ -941,6 +940,7 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
     hit(radar_, layer, center, size);
     radar_view_.center = center;
     radar_view_.size = size;
+    radar_view_.pixels = static_cast<uint32_t>(std::ceil(std::max(size.x / canvas_.units_per_pixel_x, size.y / canvas_.units_per_pixel_y)));
     radar_view_.min_x = f.map_min_x;
     radar_view_.min_y = f.map_min_y;
     radar_view_.max_x = f.map_max_x;

@@ -9,7 +9,8 @@
 // scenes, cursor).
 //
 // Texture pages: 0 = white, 1 = the MT_CommandBar atlas, 2 = the radar image (terrain + fog of war, a dynamic
-// page the host refreshes), 3..15 = FontCache pages (kHudPageFontBase + page), 16..31 = image pages (P4: stand-alone
+// page the host refreshes), 3 = the radar's field layer (dynamic too, #2247), 4..15 = FontCache pages
+// (kHudPageFontBase + page), 16..31 = image pages (P4: stand-alone
 // GUI textures such as MenuBack_overlay_panel / loadmenuback / planet icons that are not in the atlas).
 // Blend (legacy docs/re/STRATEGIC_GAPS.md §7.2 [H]): the layer draw submits each sub-list with a 2D-effect selector, so the
 // LIST decides the blend, not the item: plain quads -> 0 PrimOpaque (no blend), fill dials -> 2 PrimAlpha
@@ -60,7 +61,7 @@ const char* hud_effect_name(HudEffect e);
 // Effect of a sub-list: Opaque 0, Alpha 2, Additive 1, Modulate 3, ModelText / Text PrimAlpha [port].
 HudEffect hud_list_effect(HudList list);
 
-inline constexpr uint16_t kHudPageWhite = 0, kHudPageAtlas = 1, kHudPageRadar = 2, kHudPageFontBase = 3;
+inline constexpr uint16_t kHudPageWhite = 0, kHudPageAtlas = 1, kHudPageRadar = 2, kHudPageRadarFields = 3, kHudPageFontBase = 4;
 inline constexpr uint16_t kHudPageImageBase = 16;  // P4 image pages (HudRenderer::set_image_page)
 inline constexpr uint16_t kHudPageCount = 32;      // texture pages bound per HUD pass
 inline constexpr uint16_t kHudFontPages = kHudPageImageBase - kHudPageFontBase;

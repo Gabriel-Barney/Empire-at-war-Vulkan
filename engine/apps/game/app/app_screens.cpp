@@ -810,8 +810,11 @@ void App::update_radar() {
         }
         radar.fields_built = bview_.models_finished();
         if (!radar.fields_built) radar.fields.clear();
-        radar.fields_dirty = !radar.fields.empty();
     }
+    ui::RadarFieldPaint paint = radar_world_box();  // the radar's world box (build_tactical_hud's map_min / max)
+    radar_.paint_fields(radar, paint, ui_.tactical_hud.radar_view().pixels);
+    if (const auto* image = radar_.pictures(radar).fields)
+        gpu_.hud.set_dynamic_page(ui::kHudPageRadarFields, image->width(), image->height(), image->rgba(), image->generation());
     if (!radar.take_update(!fog.processed().empty(), fog.stats().uploads)) return;
     uint32_t w = 0, h = 0;
     std::span<const uint8_t> vis;
@@ -821,7 +824,6 @@ void App::update_radar() {
         if (static_cast<size_t>(w) * h != fog.processed().size()) return;
         vis = fog.processed();  // the FowGrid order (row 0 = max y), which RadarImage::build takes as is (#1143)
     }
-    ui::RadarFieldPaint paint = radar_world_box();  // the radar's world box (build_tactical_hud's map_min / max)
     if (!bview_.space() && w > 0 && h > 0) {  // #320: land fog covers the playable box, inside the square radar rect
         const terrain::FowGridDesc& fd = fog.grid().desc();
         paint.fog_box = true;
@@ -832,7 +834,7 @@ void App::update_radar() {
     }
     if (!radar.terrain_built) build_radar_terrain();  // normally built by begin_battle
     radar_.paint(radar, paint, vis, w, h, bview_.space());
-    if (const auto* image = radar_.picture(radar))
+    if (const auto* image = radar_.pictures(radar).map)
         gpu_.hud.set_dynamic_page(ui::kHudPageRadar, image->width(), image->height(), image->rgba(), image->generation());
 }
 

@@ -961,11 +961,24 @@ void radar_lifetime() {
     CHECK(radar.take_update(true, 1));
     display.paint(radar, {}, {}, 0, 0, true);
     CHECK(!radar.take_update(true, 1));
-    CHECK(display.picture(radar) && display.picture(radar)->width() == 128);
+    CHECK(display.pictures(radar).map && display.pictures(radar).map->width() == 128);
+    // #2247: the field layer is as large as the radar on screen, and painted again when that changes.
+    display.paint_fields(radar, {}, 300);
+    CHECK(!display.pictures(radar).fields);
+    radar.fields = {{0.0f, 0.0f, 100.0f}};
+    display.paint_fields(radar, {}, 0);
+    CHECK(!display.pictures(radar).fields);  // the radar has not been laid out yet
+    display.paint_fields(radar, {}, 300);
+    CHECK(display.pictures(radar).fields && display.pictures(radar).fields->width() == 300);
+    const uint64_t painted = display.pictures(radar).fields->generation();
+    display.paint_fields(radar, {}, 300);
+    CHECK(display.pictures(radar).fields->generation() == painted);
+    display.paint_fields(radar, {}, 200);
+    CHECK(display.pictures(radar).fields->width() == 200);
     radar.terrain = {1, 2, 3, 4};
     radar.terrain_built = true;
     session.end_battle();
-    CHECK(!display.picture(radar) && radar.terrain.empty() && !radar.terrain_built);
+    CHECK(!display.pictures(radar).map && !display.pictures(radar).fields && radar.terrain.empty() && !radar.terrain_built);
     CHECK(radar.take_update(true, 1));
 }
 
