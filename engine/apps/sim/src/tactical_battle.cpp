@@ -71,6 +71,7 @@ TacticalBattle::TacticalBattle(const BattleCatalog& catalog, const galactic::Gal
         Participant p;
         p.galactic = gs.find(c.galactic);
         p.type = c.type;
+        p.released = true;
         spawn_sources.push_back(p);
     }
     for (const Participant& p : spawn_sources) {
@@ -250,6 +251,20 @@ void TacticalBattle::add_participant(objects::ObjectHandle g, int32_t owner, uin
 }
 
 std::vector<uint32_t> TacticalBattle::spawn_types(const Participant& p) const {
+    std::vector<uint32_t> members = participant_members(p);
+    if (!flies_as_transport(p)) return members;
+    std::vector<uint32_t> out;
+    for (const galactic::CompanyShip& ship : galactic::company_ships(*rules_, p.type, members)) out.push_back(ship.type);
+    return out;
+}
+
+uint32_t TacticalBattle::recorded_type(const Unit& u) const {
+    if (u.container != kNoContainer) return teams_.containers[u.container].type;
+    const Participant& p = parts_[u.participant];
+    return flies_as_transport(p) && u.type == rules_->type(p.type).space_transport ? p.type : u.type;
+}
+
+std::vector<uint32_t> TacticalBattle::participant_members(const Participant& p) const {
     std::vector<uint32_t> out;
     const galactic::ConflictTypeInfo& ti = rules_->type(p.type);
     // a company that lost members in an earlier battle spawns its survivors only.

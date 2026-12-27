@@ -63,6 +63,13 @@ namespace alamo::galactic {
 // the battle end then removes it and schedules its respawn. Only a hero member counts (0x3a01f0); squadron holders
 // (TEAM branch) never are.
 bool company_team_lost(const ConflictRules& rules, uint32_t company_type, std::span<const uint32_t> dead_member_types);
+// #2147 (0x2a00b0 [H]): the ships a company flies in a space battle, with the members aboard: its transport, unless every
+// member has a Unique_Space_Unit, then each of those ships.
+struct CompanyShip {
+    uint32_t type;
+    std::vector<uint32_t> members;
+};
+std::vector<CompanyShip> company_ships(const ConflictRules& rules, uint32_t company_type, std::span<const uint32_t> members);
 
 // The auto-resolve combatant of one object of type `type` owned by `owner` (BT §4.3, #193): its own piece once (a type with
 // Squadron_Units / Company_Units members: their summed P, a company's survivors when given), its Starting_Spawned_Units at
@@ -111,12 +118,12 @@ struct BattleForces {
     std::vector<ObjectHandle> start;    // GOM+0x498: placed at battle start
     std::vector<ObjectHandle> reserve;  // GOM+0x4d8: reinforcement pool
     // #754 (legacy MCX4_T11_T12_RE_ANSWERS B2 note steps 1 / 3 [H], ConflictConfig::attach_to_flagship): space - each
-    // fleet content whose type has Attach_To_Flagship_During_Space_Battle, with its fleet's flagship (the fleet lead,
-    // BATTLE_TRANSITIONS §2.3 rule 3) when that ship starts the battle; the battle keeps it inside the flagship.
+    // fleet content whose type has Attach_To_Flagship_During_Space_Battle, with its flagship (add_flagship_contents), a
+    // ship that starts the battle; the battle keeps it inside.
     // Saved with the pending request (conflict save v7, #758).
     struct FlagshipContent {
         ObjectHandle unit;      // the fleet content (FoC: a hero team)
-        ObjectHandle flagship;  // its fleet's lead, in `start`
+        ObjectHandle flagship;  // in `start`
     };
     std::vector<FlagshipContent> flagship_contents;
 };
@@ -392,6 +399,9 @@ private:
     std::vector<ObjectHandle> orbit_contents(PlanetIndex planet, int32_t player, bool (*keep)(UnitKind)) const;
     void add_flagship_contents(PlanetIndex planet, BattleForces& f) const;  // #754
     std::vector<ObjectHandle> orbit_units(PlanetIndex planet, int32_t player) const;  // space kinds
+    // #2147: what enters a space battle: orbit_units, then the ground companies whose transports fly.
+    std::vector<ObjectHandle> space_battle_units(PlanetIndex planet, int32_t player) const;
+    bool flies_as_transport(ObjectHandle h) const;
     std::vector<ObjectHandle> surface_units(PlanetIndex planet, int32_t player) const;
     bool can_fight_space(ObjectHandle h) const;
     float unit_power(ObjectHandle h) const;

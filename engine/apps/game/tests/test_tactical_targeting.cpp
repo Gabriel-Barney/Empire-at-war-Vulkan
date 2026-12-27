@@ -274,6 +274,10 @@ void drop_models() {
       <Squadron Name="Wing"><Squadron_Units>Fighter, Fighter, Fighter</Squadron_Units>
         <Squadron_Offsets>0, 0, 5</Squadron_Offsets><Squadron_Offsets>10, 4, 0</Squadron_Offsets></Squadron>
       <GroundCompany Name="Company"><Company_Units>Trooper, Trooper</Company_Units></GroundCompany>
+      <SpaceUnit Name="Transport"><Layer_Z_Adjust>30</Layer_Z_Adjust></SpaceUnit>
+      <GroundInfantry Name="Ace"><Unique_Space_Unit>Fighter</Unique_Space_Unit></GroundInfantry>
+      <GroundCompany Name="Riders"><Company_Units>Trooper, Trooper</Company_Units><Company_Transport_Unit>Transport</Company_Transport_Unit></GroundCompany>
+      <HeroCompany Name="Ace_Team"><Company_Units>Trooper, Ace</Company_Units><Company_Transport_Unit>Transport</Company_Transport_Unit></HeroCompany>
     </Drop>)");
     alamo::objects::ObjectTypeDatabase raw;
     alamo::objects::GameObjectTypes types;
@@ -283,7 +287,7 @@ void drop_models() {
     Battle b;
     b.view.space = true;
     b.view.player(kMe).drop_yaw = 90.0f;
-    b.view.player(kMe).reserves = {{1, type("Wing")}, {2, type("Cruiser")}};
+    b.view.player(kMe).reserves = {{1, type("Wing")}, {2, type("Cruiser")}, {3, type("Riders")}, {4, type("Ace_Team")}};
     auto ctx = b.ctx();
     ctx.space = true;
     ctx.types = &types;
@@ -311,6 +315,10 @@ void drop_models() {
     CHECK(units.size() == 3 && units[0].light[0] > 0.7f && units[0].light[1] == 0.0f);
     units = drag(2, 50);
     CHECK(units.size() == 1 && units[0].type == type("Cruiser") && near(units[0].position.z, -150));
+    units = drag(3, 50);  // #2147: a company shows its transport
+    CHECK(units.size() == 1 && units[0].type == type("Transport") && near(units[0].position.z, 30));
+    units = drag(4, 50);  // and one whose member has a ship of its own, that ship
+    CHECK(units.size() == 1 && units[0].type == type("Fighter") && near(units[0].position.z, 20));
     b.t.escape();
     CHECK(b.t.drop_units().empty());
     drag(1, 100);

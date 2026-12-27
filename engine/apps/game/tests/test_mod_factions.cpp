@@ -985,6 +985,40 @@ void test_setup_ai_waits(const game::GameData& m) {
     CHECK(setup < 1.0f && fight > 100.0f);
 }
 
+// #2147: two Freerunner companies travel with a ship into a space battle: each is there as its transport and no tank is.
+void test_companies_in_space_battle(const game::GameData& m) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, tr_campaign());
+    if (!start_tr_campaign(s)) return;
+    galactic::GalacticSim& g = *s.host().galactic_mode()->sim();
+    const int32_t me = s.local_player();
+    const PlanetIndex at = planet_named(g, "Duro");
+    const auto home = static_cast<PlanetIndex>(
+        std::find_if(g.planets().begin(), g.planets().end(), [&](const galactic::PlanetState& p) { return p.is_planet && p.owner == me; }) - g.planets().begin());
+    const objects::TypeIndex company = m.types.resolve_name("New_Republic_Freerunner_Company"), transport = m.types.resolve_name("Gallofree_Transport_Tanks"),
+                             tank = m.types.resolve_name("Freerunner");
+    CHECK(company != objects::kNone && transport != objects::kNone && tank != objects::kNone);
+    if (at == kInvalidPlanet || company == objects::kNone) return;
+    const objects::ObjectHandle ship = g.spawn_unit(me, home, own_type(g, me, galactic::UnitKind::SpaceUnit));
+    const std::vector<objects::ObjectHandle> companies = {g.spawn_unit(me, home, company), g.spawn_unit(me, home, company)};
+    CHECK(ship && companies[0] && companies[1]);
+    const uint32_t fleet = g.lift_into_new_fleet(me, home, std::vector<objects::ObjectHandle>{ship, companies[0], companies[1]});
+    CHECK(g.move_fleet_direct(me, fleet, at) == commands::RejectReason::None);
+    CHECK(fight_at(s, at));
+    if (!s.in_battle()) return;
+    s.tick();
+    const objects::ObjectStore& battle = s.host().modes().top_tactical()->primary();
+    std::multiset<objects::ObjectId> flying;
+    size_t tanks = 0;
+    for (const objects::ObjectHandle h : battle.all_objects()) {
+        if (!battle.alive(h) || battle.owner(h) != me) continue;
+        if (battle.type(h) == transport) flying.insert(battle.parent_mode_id(h));
+        tanks += battle.type(h) == tank ? 1u : 0u;
+    }
+    std::printf("TR companies in space: %zu transports, %zu tanks\n", flying.size(), tanks);
+    CHECK(tanks == 0 && flying == (std::multiset<objects::ObjectId>{g.store().id(companies[0]), g.store().id(companies[1])}));
+}
+
 void test_ai_planets(const game::GameData& m) {
     test_hidden_fleet_passes_closed_system(m);
     test_ai_planet_structures(m);
@@ -1089,6 +1123,7 @@ void test_shipped_data_and_tr() {
     test_space_battle_plots(m);
     test_ship_names(m);
     test_setup_ai_waits(m);
+    test_companies_in_space_battle(m);
     test_menu_flybys(m);
 #ifdef ALAMO_GAME_HAVE_AUDIO
     test_fire_audio(m);

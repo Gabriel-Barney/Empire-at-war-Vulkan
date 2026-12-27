@@ -70,8 +70,8 @@ bool strike_ready(const TargetingContext& ctx, bool bombard) {
 }
 
 // #1824 (0x33d50, 0x345c0 [H]): the models a dragged space reserve shows. A squadron's ships stand at Squadron_Offsets
-// turned by the entry facing, each at its own Layer_Z_Adjust. Anything else shows itself. [port] Retail also shows a
-// company's transport; the port has no company in a space reserve (ConflictManager::orbit_units).
+// turned by the entry facing, each at its own Layer_Z_Adjust. A company shows one ship: the first Unique_Space_Unit of its
+// members, else its transport (#2147). Anything else shows itself.
 std::vector<DropUnit> space_drop_units(const objects::GameObjectTypes& types, objects::TypeIndex reserve, float x, float y, float yaw_deg) {
     namespace tags = objects::tags;
     std::vector<DropUnit> out;
@@ -95,7 +95,17 @@ std::vector<DropUnit> space_drop_units(const objects::GameObjectTypes& types, ob
         }
         return out;
     }
-    add(reserve, {x, y, types.get(reserve, tags::Layer_Z_Adjust)});
+    objects::TypeIndex ship = reserve;
+    if (const std::vector<objects::TypeIndex> members = types.get_type_refs(reserve, tags::Company_Units); !members.empty()) {
+        const std::vector<objects::TypeIndex> transports = types.get_type_refs(reserve, tags::Company_Transport_Unit);
+        ship = transports.empty() ? objects::kNone : transports.front();
+        for (const objects::TypeIndex m : members)
+            if (const auto own = m == objects::kNone ? m : types.resolve_name(ascii_trim(types.get(m, tags::Unique_Space_Unit))); own != objects::kNone) {
+                ship = own;
+                break;
+            }
+    }
+    if (ship != objects::kNone) add(ship, {x, y, types.get(ship, tags::Layer_Z_Adjust)});
     return out;
 }
 
