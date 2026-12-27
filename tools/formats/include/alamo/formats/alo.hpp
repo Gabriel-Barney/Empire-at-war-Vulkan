@@ -20,8 +20,8 @@ enum class BillboardMode : std::uint32_t {
     Parallel = 1,     // aligned with the camera's right/up axes (screen-parallel)
     Face = 2,         // faces the camera position
     ZAxisView = 3,    // rotates about local Z toward the view direction
-    ZAxisWind = 4,    // rotates about local Z toward the scene wind vector
-    ZAxisLight = 5,   // rotates about local Z toward the sun/light direction
+    ZAxisLight = 4,   // rotates about local Z toward the sun/light direction (0x147390, 0x276d80 [H])
+    ZAxisWind = 5,    // rotates about local Z toward the scene wind vector
     SunGlow = 6,      // placed along the sun direction from the parent bone (translation zeroed on load)
     Sun = 7,          // placed at camera + sun direction * bone distance (translation zeroed on load)
 };

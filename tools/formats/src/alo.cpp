@@ -442,7 +442,7 @@ void validate_model(const Model& m) {
 
 // ---- public helpers ----
 const char* billboard_mode_name(std::uint32_t m) {
-    static const char* n[] = {"none", "parallel", "face", "z_axis_view", "z_axis_wind", "z_axis_light", "sun_glow", "sun"};
+    static const char* n[] = {"none", "parallel", "face", "z_axis_view", "z_axis_light", "z_axis_wind", "sun_glow", "sun"};
     return m < 8 ? n[m] : "unknown";
 }
 

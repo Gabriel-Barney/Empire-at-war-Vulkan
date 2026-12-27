@@ -102,12 +102,12 @@ Mat3x4 billboard_world(const Mat3x4& world, uint32_t mode, const Mat3x4& parent_
             break;
         }
         case 3:    // z_axis_view: about local Z towards the view
-        case 5: {  // z_axis_light: about local Z towards the sun
+        case 4: {  // z_axis_light: about local Z towards the sun (0x147390: scene +0x1d8, set by 0x276d80 [H]; #2263)
             Float3 z = bb_col(world, 2);
             const float sz = std::sqrt(bb_dot(z, z));
             if (!bb_norm(z)) break;
             Float3 to = mode == 3 ? bb_sub(eye, o) : s;
-            if (mode == 5 && !have_sun) break;
+            if (mode == 4 && !have_sun) break;
             to = bb_sub(to, bb_scale(z, bb_dot(to, z)));
             if (!bb_norm(to)) break;
             const Float3 fwd = bb_scale(to, -1.0f);  // -Y faces the target
@@ -131,7 +131,7 @@ Mat3x4 billboard_world(const Mat3x4& world, uint32_t mode, const Mat3x4& parent_
             if (bb_norm(f)) bb_face(m, f, cam_up);
             break;
         }
-        default:  // 0 none, 4 z_axis_wind (no scene wind vector here [port]): unchanged
+        default:  // 0 none, 5 z_axis_wind (no scene wind vector here [port]): unchanged
             break;
     }
     return m;
@@ -151,7 +151,7 @@ Mat3x4 static_mesh_world(const Instance& inst, const assets::ModelAsset& ma, std
     Mat3x4 w = inst.transform * bone_or_identity(bw, bone);
     const assets::Skeleton& sk = ma.skeleton;
     const uint32_t mode = bone < sk.billboard_mode.size() ? sk.billboard_mode[bone] : 0u;
-    if (mode == 0 || mode == 4) return w;
+    if (mode == 0 || mode == 5) return w;
     const int32_t parent = bone < sk.parents.size() ? sk.parents[bone] : -1;
     const Mat3x4 pw = inst.transform * (parent >= 0 ? bone_or_identity(bw, static_cast<uint32_t>(parent)) : Mat3x4{});
     // Bone distance from its parent in model units (bind pose: the loader keeps the ALO translation).
