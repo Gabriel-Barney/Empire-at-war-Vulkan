@@ -92,8 +92,15 @@ struct RadarFieldPaint {
 // than 85 from the left or up neighbour, OR'd with the same on A flipped vertically); both blurred with the 3 x 3
 // [1 2 1] kernel (0x7d4d20) into f and b; per texel: neither = transparent, f only = fill colour with alpha fill.a f / 255,
 // b only = border colour with alpha border.a b / 255, both = lerp(border, fill, f / 255) on every channel. So a field is a
-// translucent disc with a soft, lighter 1 - 2 texel fringe. ([port] the resolution is the radar image's, not the screen's.)
+// translucent disc with a soft, lighter 1 - 2 texel fringe. `size` is the radar's size in screen pixels, as in retail
+// (0x358cd0 [H]: ceil(screen size x the rect's share of it), #2247): on a coarser grid the fringes close the gaps between fields.
 std::vector<uint8_t> radar_field_layer(const RadarFieldPaint& fields, uint32_t size);
+
+// The radar's dynamic pictures, bottom to top; each on its own page, null = not drawn.
+struct RadarPictures {
+    const class RadarImage* map = nullptr;     // kHudPageRadar: terrain and fog of war
+    const class RadarImage* fields = nullptr;  // kHudPageRadarFields: the field layer
+};
 
 class RadarImage {
 public:
@@ -115,13 +122,6 @@ private:
     std::vector<uint8_t> px_;
     uint32_t w_ = 0, h_ = 0;
     uint64_t generation_ = 0;
-    // The last field layer and what it was made from: the fields and the radar box are fixed for a battle while the fog
-    // re-runs build every tick.
-    std::vector<uint8_t> field_layer_;
-    std::vector<RadarField> layer_fields_;
-    float layer_box_[4] = {0, 0, 0, 0};
-    Rgba8 layer_fill_{}, layer_border_{};
-    uint32_t layer_size_ = 0;
 };
 // Passability classes (w x h, values Passability) -> RGBA with a palette.
 std::vector<uint8_t> passability_rgba(std::span<const uint8_t> classes, const PassabilityPalette& palette);
@@ -197,6 +197,7 @@ private:
 // Radar rectangle on the canvas <-> the map's world box.
 struct RadarView {
     Vec2f center{}, size{171, 175};  // canvas units
+    uint32_t pixels = 0;             // the longer side on screen; 0 before the radar was first laid out
     float min_x = -5000, min_y = -5000, max_x = 5000, max_y = 5000;
     bool valid() const { return max_x > min_x && max_y > min_y && size.x > 0 && size.y > 0; }
     Vec2f to_canvas(float wx, float wy) const;

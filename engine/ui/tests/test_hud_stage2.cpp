@@ -1592,6 +1592,11 @@ void test_radar() {
         ff.build(16, {}, 0, 0, fogged, 16, 16, s.space_fow, paint);
         CHECK2(texel(ff, 8, 8)[0] > 70 && texel(ff, 8, 8)[3] > s.space_fow.a && texel(ff, 0, 0)[0] == s.space_fow.r &&
                texel(ff, 0, 0)[3] == s.space_fow.a);
+        // #2247: two fields with a small gap run together on a coarse grid and stay apart at the radar's size on screen.
+        const RadarField pair[2] = {{-120.0f, 0.0f, 100.0f}, {120.0f, 0.0f, 100.0f}};
+        paint.fields = pair;
+        const auto gap_alpha = [&](uint32_t size) { return radar_field_layer(paint, size)[(static_cast<size_t>(size) / 2 * size + size / 2) * 4 + 3]; };
+        CHECK2(gap_alpha(32) > 0 && gap_alpha(320) == 0);
         // radar_field_layer alone: transparent without fields.
         CHECK2(radar_field_layer(RadarFieldPaint{}, 4) == std::vector<uint8_t>(64, 0));
     }

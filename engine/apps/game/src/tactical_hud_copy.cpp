@@ -910,15 +910,7 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
     buy_bar_behind_camera_ = !show_build_list(build_list_, frame);
     frame.providers.build_queue = [q = f.build_queue](std::vector<ui::HudQueueEntry>& out) { out = q; };
 
-    if (!f.objectives.empty()) {
-        objectives_ = f.objectives;
-    } else {
-        objectives_.clear();
-        if (info.standalone) {
-            objectives_.emplace_back().text_key =
-                !d.land ? "TEXT_TACTICAL_PRIMARY_SPACE_ATTACK" : "TEXT_TACTICAL_PRIMARY_LAND_ATTACK";
-        }
-    }
+    objectives_ = f.objectives;
     frame.objectives = objectives_;
     frame.paused = f.meta.paused;
 }

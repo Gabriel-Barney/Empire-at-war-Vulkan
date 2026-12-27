@@ -277,16 +277,21 @@ std::vector<uint8_t> radar_field_layer(const RadarFieldPaint& fields, uint32_t s
         return std::hypot(wx - fl.x, wy - fl.y) <= fl.radius;
     };
     std::vector<uint8_t> a(n, 0);
-    for (uint32_t y = 0; y < size; ++y)
-        for (uint32_t x = 0; x < size; ++x) {
-            const float wx = fields.min_x + (static_cast<float>(x) + 0.5f) / static_cast<float>(size) * span_x;
-            const float wy = fields.min_y + (static_cast<float>(y) + 0.5f) / static_cast<float>(size) * span_y;
-            for (const RadarField& fl : fields.fields)
-                if (inside(fl, wx, wy)) {
-                    a[static_cast<size_t>(y) * size + x] = 255;
-                    break;
-                }
-        }
+    const auto texel = [size](float w, float min, float span) {
+        return static_cast<int64_t>(std::clamp((w - min) / span, 0.0f, 1.0f) * static_cast<float>(size));
+    };
+    for (const RadarField& fl : fields.fields) {  // only the texels of the field's box
+        const bool ellipse = fl.rx > 0.0f && fl.ry > 0.0f;
+        const float rx = ellipse ? fl.rx : fl.radius, ry = ellipse ? fl.ry : fl.radius;
+        const int64_t x1 = std::min<int64_t>(size - 1, texel(fl.x + rx, fields.min_x, span_x));
+        const int64_t y1 = std::min<int64_t>(size - 1, texel(fl.y + ry, fields.min_y, span_y));
+        for (int64_t y = texel(fl.y - ry, fields.min_y, span_y); y <= y1; ++y)
+            for (int64_t x = texel(fl.x - rx, fields.min_x, span_x); x <= x1; ++x) {
+                const float wx = fields.min_x + (static_cast<float>(x) + 0.5f) / static_cast<float>(size) * span_x;
+                const float wy = fields.min_y + (static_cast<float>(y) + 0.5f) / static_cast<float>(size) * span_y;
+                if (inside(fl, wx, wy)) a[static_cast<size_t>(y) * size + static_cast<size_t>(x)] = 255;
+            }
+    }
     // Border mask B: the edge filter (0x7d4880: a change of more than 85 from the left or the up neighbour) on A, OR'd with
     // the same filter on A flipped vertically (the down neighbour). [M] a texel on the image edge compares with itself.
     const auto at = [&](const std::vector<uint8_t>& m, int64_t x, int64_t y) {
@@ -340,29 +345,7 @@ void RadarImage::build(uint32_t size, std::span<const uint8_t> terrain, uint32_t
     const bool has_fog = fw && fh && vis.size() >= static_cast<size_t>(fw) * fh;
     const float span_x = fields.max_x - fields.min_x, span_y = fields.max_y - fields.min_y;
     // #1021: the field layer (0x268fb0 [H]), composited over the fog.
-    if (fields.fields.empty()) {
-        field_layer_.clear();
-        layer_fields_.clear();
-        layer_size_ = 0;
-    } else {
-        const auto same_field = [](const RadarField& a, const RadarField& b) {
-            return a.x == b.x && a.y == b.y && a.radius == b.radius && a.rx == b.rx && a.ry == b.ry;
-        };
-        const auto same_rgba = [](Rgba8 a, Rgba8 b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; };
-        const bool same = layer_size_ == size && layer_box_[0] == fields.min_x && layer_box_[1] == fields.min_y &&
-                          layer_box_[2] == fields.max_x && layer_box_[3] == fields.max_y && same_rgba(layer_fill_, fields.fill) &&
-                          same_rgba(layer_border_, fields.border) &&
-                          std::equal(layer_fields_.begin(), layer_fields_.end(), fields.fields.begin(), fields.fields.end(), same_field);
-        if (!same) {
-            field_layer_ = radar_field_layer(fields, size);
-            layer_fields_.assign(fields.fields.begin(), fields.fields.end());
-            layer_box_[0] = fields.min_x, layer_box_[1] = fields.min_y, layer_box_[2] = fields.max_x, layer_box_[3] = fields.max_y;
-            layer_fill_ = fields.fill;
-            layer_border_ = fields.border;
-            layer_size_ = size;
-        }
-    }
-    const std::vector<uint8_t>& field_layer = field_layer_;
+    const std::vector<uint8_t> field_layer = fields.fields.empty() ? std::vector<uint8_t>() : radar_field_layer(fields, size);
     for (uint32_t y = 0; y < size; ++y)
         for (uint32_t x = 0; x < size; ++x) {
             uint8_t* o = &px[(static_cast<size_t>(y) * size + x) * 4];
