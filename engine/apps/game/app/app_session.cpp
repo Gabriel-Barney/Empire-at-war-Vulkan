@@ -162,7 +162,8 @@ void App::movie_step() {
 // Galactic_Model_Name plays at the planet (at the bone when its model has it) until Particle_Lifetime_Frames run out.
 // The EaWX influence service of Thrawn's Revenge draws its influence heart and bar (Display_Influence_N), its unrest
 // marks and the owner's emblem this way on every owned planet. Requests made while the map has no planets yet (the GC's
-// first frames) wait for it; tactical requests are the battle's (GameRender, snapshot_lua_effects).
+// first frames) wait for it. A loaded save brings back every request since the campaign began; those whose life is over are
+// not drawn (#2266). Tactical requests are the battle's (GameRender, snapshot_lua_effects).
 void App::galactic_lua_particles(std::span<const lua::ParticleEffectRequest> fx, bool galactic) {
     if (fx.empty()) return;
     if (galactic && gview_.frame().planets.empty()) return;  // the map is not built yet: keep the requests
@@ -182,7 +183,7 @@ void App::galactic_lua_particles(std::span<const lua::ParticleEffectRequest> fx,
             if (const int32_t l = data_.types.get(t, objects::tags::Particle_Lifetime_Frames); l > 0) life = l;
         std::vector<std::string> bones;
         if (!r.bone.empty()) bones.push_back(r.bone);
-        (void)gview_.spawn_planet_particle(r.type_name, static_cast<uint32_t>(r.object), bones, life, true);
+        (void)gview_.spawn_planet_particle(r.type_name, static_cast<uint32_t>(r.object), bones, life, static_cast<int32_t>(r.frame), true);
     }
 }
 
