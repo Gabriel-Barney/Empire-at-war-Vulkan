@@ -88,8 +88,9 @@ struct SceneLightConstants {
 SceneLightConstants scene_light_constants(const Lighting& l);
 // Lights 0..2 (DIR_LIGHT_*_0..2: sun + the two fills, zero when a fill is off) and ambient of FrameCB.
 void fill_frame_lights(const Lighting& l, materials::FrameCB& cb);
-// Model transform of background object k (0/1): uniform scale (TEE 1B/1C), rotation about Z by the first
-// angle and about X by the second (TEE 1D/1F, 1E/20, degrees). The renderer adds the camera position.
+// Model transform of background object k (0/1): uniform scale (TEE 1B/1C), turned like an object at the rotation
+// (first angle, 0, second angle) (TEE 1D / 1E and 1F / 20, degrees; terrain::placement_transform). The renderer adds the
+// camera position.
 assets::Mat3x4 skydome_transform(const Lighting& l, int k);
 // The one scene fog state every draw path uses (hot set, FF, translated, terrain / post). Returns
 // l.fog_enabled; x / y = FOG_VALS = (1/(start-end), -end/(start-end)), or the legacy docs/re/RENDER.md 2.2 default

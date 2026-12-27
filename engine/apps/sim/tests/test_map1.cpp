@@ -345,12 +345,13 @@ void test_land_placement_pose(const Data& d) {
 }
 
 // #709 (0x2a00b0 [H]): a land campaign defender's start company stands at the Defending Forces marker and its members
-// search from the carrier's door: the marker (yaw 0, facing -Y) + Exit_Door_Distance 400 along the facing turned by
+// search from the carrier's door: the marker (yaw 270, facing -Y) + Exit_Door_Distance 400 along the facing turned by
 // Exit_Door_Angle_Degrees 90, i.e. (900, 600). The plain S10_Squad (no door) stands at the marker itself.
 void test_land_exit_door(const Data& d, bool door) {
     const uint32_t trooper = type_of(d, "S10_Trooper");
     terrain::MapData m = land_map();
     m.objects.push_back(place("Defending Forces Position", 500.0f, 600.0f, 0));
+    m.objects.back().rotation_deg[2] = 270.0f;
     m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
     galactic::GalacticSetup setup = make_setup(d, true);
     const uint32_t company = type_of(d, door ? "M1_Door_Squad" : "S10_Squad");
@@ -795,7 +796,7 @@ void write_spawn_bone_model(const fs::path& root) {
 
 // #44 t02 (R3G_ANIM_TIMED_RE §3 [H]; 0x594dc0 and 0x593960 read 2026-11-23): with Spawned_Squadron_Location_Bones the
 // spawn facing is the bone's world x axis (matrix column 0) and the fly-out point is spawn point + that facing x the bone's
-// fly-out distance. M1_Bone_Hangar faces +x (map yaw 90); its SPAWN_00 bone sits 30 in front of the nose (model
+// fly-out distance. M1_Bone_Hangar faces +x; its SPAWN_00 bone sits 30 in front of the nose (model
 // (0, -30, 0); ALO model space: nose -Y, left +X) with its x axis at model (0.6, -0.8): 0.8 forward and 0.6 to the left.
 // In the world: spawn point = hangar + (30, 0), facing (0.8, 0.6), fly-out point hangar + (110, 60); along the structure's
 // facing (the port before t02) it was hangar + (130, 0).
@@ -808,7 +809,6 @@ void test_land_spawn_bone(const Data& d, bool garrison) {
     m.objects.push_back(place("Defending Forces Position", 600.0f, 600.0f, 0));
     m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
     terrain::ObjectPlacement hp = place(garrison ? "M1_Bone_Garrison" : "M1_Bone_Hangar", 1000.0f, 1000.0f, 0);
-    hp.rotation_deg[2] = 90.0f;  // the map yaw: 0 faces -y, 90 faces +x
     m.objects.push_back(hp);
     // the battle as run_map_battle, ticked until the hangar's trooper shows up (the launch: ordered; the garrison: at the
     // fly-out point)
@@ -901,7 +901,7 @@ void test_land_spawner_cycle(const Data& d) {
     m.objects.push_back(place("Defending Forces Position", 600.0f, 600.0f, 0));
     m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
     terrain::ObjectPlacement hp = place("M1_Bone_Hangar", 1000.0f, 1000.0f, 0);
-    hp.rotation_deg[2] = 90.0f;  // faces +x: the fly-out point is hangar + (110, 60) (test_land_spawn_bone)
+    // It faces +x: the fly-out point is hangar + (110, 60) (test_land_spawn_bone).
     m.objects.push_back(hp);
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;

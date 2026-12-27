@@ -1505,23 +1505,21 @@ struct S4Run {
 
 terrain::MapData s4_map(bool sensor = false) {
     terrain::MapData m = land_map();
-    auto place = [&m](const char* type, float x, float y, uint32_t owner, float yaw = 0.0f) {
+    auto place = [&m](const char* type, float x, float y, uint32_t owner) {
         terrain::ObjectPlacement p;
         p.type_crc = name_crc(type);
         p.owner = owner;
         p.position[0] = x;
         p.position[1] = y;
-        p.rotation_deg[2] = yaw;
         m.objects.push_back(p);
     };
     // REMAINING_GAPS §3.3: placements keep their map owner (player id): the post and the bunker belong to the neutral
     // player (2) of this galaxy.
-    // Yaw 90 = facing +x (a placement's facing is Rz(yaw) x the model nose -Y): the facings this scenario was laid out
-    // with (defenders' row along y, the bunker's door side).
-    place("Defending Forces Position", 900.0f, 660.0f, 0, 90.0f);  // the defenders' anchor (marker, no type needed)
-    place("S4_Post", 900.0f, 660.0f, 2, 90.0f);                    // on the defender anchor
-    place("S4_Bunker", 900.0f, 700.0f, 2, 90.0f);                  // among the defenders' first row
-    if (sensor) place("S4_Sensor", 940.0f, 660.0f, 2, 90.0f);      // next to the defenders, neutral
+    // Everything faces +x: the defenders' row runs along y, and so does the bunker's door side.
+    place("Defending Forces Position", 900.0f, 660.0f, 0);  // the defenders' anchor (marker, no type needed)
+    place("S4_Post", 900.0f, 660.0f, 2);                    // on the defender anchor
+    place("S4_Bunker", 900.0f, 700.0f, 2);                  // among the defenders' first row
+    if (sensor) place("S4_Sensor", 940.0f, 660.0f, 2);      // next to the defenders, neutral
     return m;
 }
 
