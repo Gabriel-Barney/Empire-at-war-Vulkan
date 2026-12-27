@@ -314,6 +314,17 @@ at twice that lead. So a speed factor on one ship (an ability, disabled engines)
 while a slow-turning ship comes about. An immobilised ship (speed factor 0) does not hold the group, and an arrived or
 stopped ship leaves it.
 
+An attack on a moving target follows retail (0x5d51e0, 0x5d55f0): when one ship of a layer would end out of range, the
+whole layer gets a new arc, and from then on its ships fly at their own speed. `[port]` A player's ships that attack
+one target count as one group, also when they got their orders apart; retail keeps each order's ships together. Taking
+the recommended option in the TR parity run, 2026-12-26 (#2268): it needs no lasting group in the battle save.
+
+The ships of an attack on a chosen hard point stop on an arc around that point when the target is a station, and around
+the centre when it is a ship (0x583930). `[port]` If the point would be out of range from an arc around the ship's
+centre, the arc lies around the point. By retail's rule, as read in the decompile, ships would never get into range of
+the far end of an Executor. An order that never gets into range is worse for the player than a different stop. A retail
+recording settles it: two Nebulon-Bs coming from the bow, ordered onto the stern-most hard point of an Executor (#2268).
+
 ## Fleet groups
 
 Gabriel, 2026-11-13.

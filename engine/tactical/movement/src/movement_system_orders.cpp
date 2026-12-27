@@ -926,7 +926,7 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
     const auto paced = [](const Unit& u) { return u.d.locomotor != LocomotorKind::Fighter && u.lp.max_speed > 0.0f; };
     float longest = 0.0f;
     for (uint32_t i : idx)
-        if (group == 0 && paced(units_[i])) longest = std::max(longest, way(units_[i]));
+        if (group == 0 && !order.attack_again && paced(units_[i])) longest = std::max(longest, way(units_[i]));
     for (uint32_t i : idx) {
         Unit& u = units_[i];
         if (paced(u) && way(u) > 0.0f && way(u) < longest) u.cohesion_speed = std::max(u.lp.max_speed * way(u) / longest, k.space_idle_movement_speed);
@@ -953,16 +953,14 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
         if (u.d.locomotor == LocomotorKind::Fighter) fighter_order(u);  // FIGHTER_FLYING §2 step 6
     };
     const bool validate = !(order.flags & kMoveFlagSkipValidation);
-    // The spots given out on these layers: the goals of ships that keep their path, and those of the ships that have not
-    // submitted their path yet (in retail an order's ships submit theirs before the next order is placed).
+    // The spots given out on these layers: the goals of the ships that have not submitted their path yet (in retail an
+    // order's ships submit theirs before the next order is placed).
     std::vector<ReservedSpot> reserved;
     const auto reserve_goals = [&](uint32_t layers) {
         reserved.clear();
         for (const Unit& u : units_) {
             if (!u.has_goal || (u.d.space_layer & layers) == 0) continue;
-            const auto& kept = order.holding;
-            const bool retained = std::find(kept.begin(), kept.end(), u.d.id) != kept.end();
-            if (!retained && (!u.need_path || std::binary_search(ordered.begin(), ordered.end(), u.d.id))) continue;
+            if (!u.need_path || std::binary_search(ordered.begin(), ordered.end(), u.d.id)) continue;
             reserved.push_back({u.goal, u.d.radius * k.occupation_radius_coefficient_space});
         }
     };
@@ -992,7 +990,7 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
             const Unit& u = units_[idx[m]];
             if (const auto a = order.attackers.find(u.d.id); a != order.attackers.end()) {
                 attacking.push_back(m);
-                attackers.push_back({group_ship(u, order.attack_target), u.m.yaw, a->second.stand_off, a->second.nearest});
+                attackers.push_back({group_ship(u, a->second.aim), u.m.yaw, a->second.stand_off, a->second.nearest});
             } else {
                 placed.push_back(m);
                 ships.push_back(group_ship(u, dest));
@@ -1001,9 +999,10 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
         std::vector<SpaceGroupShip> holding;
         for (ObjectId id : order.holding) {
             const Unit* u = unit_ptr(id);
-            if (u && !u->has_goal && u->d.space_layer == layer) holding.push_back(group_ship(*u, u->m.pos));
+            if (u && u->d.space_layer == layer) holding.push_back(group_ship(*u, u->m.pos));
         }
-        const auto spots = place_space_attack(space_, k, order.attack_target, holding, attackers, frame, reserved);
+        const V2 aim = attacking.empty() ? V2{} : order.attackers.at(units_[idx[attacking[0]]].d.id).aim;
+        const auto spots = place_space_attack(space_, k, aim, holding, attackers, frame, reserved);
         for (size_t i = 0; i < attacking.size(); ++i) {
             const Unit& u = units_[idx[attacking[i]]];
             const uint32_t avoid = attackers[i].ship.mask;
@@ -1035,6 +1034,25 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
             }
         }
     }
+}
+
+std::optional<V2> MovementSystem::space_path_end(ObjectId id) const {
+    const Unit* u = unit_ptr(id);
+    if (!u || (u->has_goal && u->need_path)) return std::nullopt;
+    if (!u->following) return u->m.pos;
+    return u->m.next != 0 || u->wps.empty() ? u->goal : u->wps.back().pos;
+}
+
+V2 MovementSystem::space_position_ahead(ObjectId id, uint32_t frame, uint32_t ahead) const {
+    const Unit* u = unit_ptr(id);
+    if (!u) return {};
+    const bool fighter = u->d.locomotor == LocomotorKind::Fighter;
+    if (u->following && !fighter && u->m.next == 0 && !u->wps.empty())
+        return eval_space_path(u->wps, static_cast<float>(frame - u->path_start + ahead) + u->path_lag).pos;
+    if (!u->following && !fighter) return u->m.pos;
+    float way = u->m.speed * static_cast<float>(ahead);
+    if (!fighter) way = std::min(way, distance(u->m.pos, u->goal));
+    return u->m.pos + dir_from_deg(u->m.yaw) * way;
 }
 
 void MovementSystem::stop(std::span<const ObjectId> ids) {

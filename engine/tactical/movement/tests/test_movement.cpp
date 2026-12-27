@@ -3445,6 +3445,35 @@ static void test_space_attack_arc() {
                 static_cast<double>(closest(rings)));
 }
 
+// #2268: four boosted Nebulon-Bs of Thrawn's Revenge ordered onto one hard point of a Golan-I, recorded in retail (r7). They
+// stop 2218 from its bone, 0.9 x (range 2450 + radius 14).
+static void test_space_attack_retail_places() {
+    const V2 bone{-1618.0f, -1288.0f};
+    const V2 from[] = {{6245.3f, 924.4f}, {6129.7f, 751.5f}, {6126.5f, -194.5f}, {6963.7f, -277.0f}};
+    const V2 stop[] = {{453.4f, -493.7f}, {541.8f, -781.3f}, {590.4f, -1078.1f}, {596.3f, -1421.8f}};
+    SpaceOccupancy occ;
+    occ.set_box({-16000.0f, -16000.0f}, {16000.0f, 16000.0f});
+    std::vector<SpaceAttackShip> ships;
+    for (const V2 at : from) {
+        SpaceAttackShip s;
+        s.ship.id = static_cast<ObjectId>(ships.size() + 1);
+        s.ship.pos = at;
+        s.ship.radius = 77.0f;
+        s.ship.footprint = 0.64f;
+        s.ship.speed = 5.1205f;
+        s.ship.turn_rate = 0.4f;
+        s.ship.layer = kLayerCorvette;
+        s.yaw_deg = 180.0f;
+        s.stand_off = 2218.5f;
+        ships.push_back(s);
+    }
+    std::vector<ReservedSpot> taken;
+    const auto arc = place_space_attack(occ, MovementConstants{}, bone, {}, ships, 0, taken);
+    // The last one stands 44 further along the same circle in retail; why is not known.
+    const float within[] = {2.0f, 2.0f, 2.0f, 50.0f};
+    for (size_t i = 0; i < arc.size(); ++i) CHECK(arc[i] && distance(*arc[i], stop[i]) < within[i]);
+}
+
 // #2217: a fleet of Thrawn's Revenge attacks a station, recorded in retail.
 static void test_space_attack_retail() {
     const V2 station{-3495.7f, -1693.3f};
@@ -3476,15 +3505,17 @@ static void test_space_attack_retail() {
         if (i > 0 && arc[i] && arc[i - 1]) CHECK(arc[i]->y < arc[i - 1]->y);
     }
 
-    // The larger ships of the same order arrive together at the station (0x5d05c0). The last ship here stands for the one
-    // that sets their time, which the recording does not show.
+    // The ships of the order arrive together at the station (0x5d05c0). The last ship here stands for the one that sets their
+    // time, which the recording does not show.
     struct Ship {
         V2 pos;
         float z, max_speed, speed;
     };
     const Ship recorded[] = {{{6622.38f, 1090.59f}, -200.0f, 5.6f, 2.6072f},  {{5767.75f, 297.41f}, -220.0f, 3.5f, 2.3422f},
                              {{6622.38f, 4.27f}, -320.0f, 5.6f, 2.5377f},     {{7477.00f, 797.45f}, -160.0f, 3.5f, 2.7766f},
-                             {{7477.00f, 1297.48f}, -280.0f, 3.5f, 2.8099f}, {{10745.0f, -1693.3f}, 0.0f, 3.5f, 3.5f}};
+                             {{7477.00f, 1297.48f}, -280.0f, 3.5f, 2.8099f}, {{6148.78f, 526.62f}, -220.0f, 5.1205f, 2.4501f},
+                             {{6077.09f, 546.32f}, -400.0f, 5.1205f, 2.4355f}, {{5890.65f, -14.04f}, -340.0f, 5.1205f, 2.3581f},
+                             {{6975.34f, -304.69f}, -280.0f, 5.1205f, 2.6035f}, {{10745.0f, -1693.3f}, 0.0f, 3.5f, 3.5f}};
     MovementConfig cfg;
     cfg.mode = MoveMode::Space;
     cfg.constants.space_speed_multiplier = 1.0f;
@@ -3501,25 +3532,39 @@ static void test_space_attack_retail() {
         d.z = s.z;
         d.yaw_deg = 180.0f;
         d.max_speed = s.max_speed;
-        d.turn_rate = 0.45f;
+        const bool nebulon = s.max_speed == 5.1205f;
+        d.turn_rate = nebulon ? 0.4f : 0.45f;
         d.accel = 0.25f;
         d.decel = 0.5f;
         d.radius = 60.0f;
-        d.space_layer = s.max_speed > 5.0f ? kLayerFrigate : kLayerCapital;
+        d.space_layer = nebulon ? kLayerCorvette : s.max_speed > 5.0f ? kLayerFrigate : kLayerCapital;
         CHECK(sys.add_unit(d));
         order.units.push_back(d.id);
         const V2 out = normalize_retail(s.pos - station) * 2205.0f;
-        order.attackers.emplace(d.id, MoveOrder::SpaceAttacker{station + out, 2205.0f, 0.0f});
+        order.attackers.emplace(d.id, MoveOrder::SpaceAttacker{station + out, station, 2205.0f, 0.0f});
     }
     order.destination = order.attackers.at(1).point;
     SimRng rng(3);
     sys.move(order, rng, 0);
-    std::vector<float> fastest(std::size(recorded), 0.0f);
-    for (uint32_t f = 0; f < 700; ++f) {
-        sys.tick(f, rng, serial_for);
-        for (size_t i = 0; i < fastest.size(); ++i) fastest[i] = std::max(fastest[i], sys.view(order.units[i]).speed);
-    }
-    for (size_t i = 0; i < fastest.size(); ++i) CHECK(std::fabs(fastest[i] - recorded[i].speed) < 0.01f);
+    const auto fly = [&](uint32_t from, uint32_t to) {
+        std::vector<float> fastest(std::size(recorded), 0.0f);
+        for (uint32_t f = from; f < to; ++f) {
+            sys.tick(f, rng, serial_for);
+            for (size_t i = 0; i < fastest.size(); ++i) fastest[i] = std::max(fastest[i], sys.view(order.units[i]).speed);
+        }
+        return fastest;
+    };
+    const auto paced = fly(0, 300);
+    for (size_t i = 0; i < paced.size(); ++i) CHECK(std::fabs(paced[i] - recorded[i].speed) < 0.01f);
+    // #2268: retail placed the Nebulon-Bs again soon after their start (0x5d55f0); from then on they flew at full speed, the
+    // others went on as before.
+    MoveOrder again = order;
+    again.attack_again = true;
+    again.units.assign(order.units.begin() + 5, order.units.begin() + 9);
+    std::erase_if(again.attackers, [&](const auto& a) { return a.first < again.units.front() || a.first > again.units.back(); });
+    sys.move(again, rng, 300);
+    const auto after = fly(300, 500);
+    for (size_t i = 0; i < after.size(); ++i) CHECK(std::fabs(after[i] - (i >= 5 && i < 9 ? 5.1205f : recorded[i].speed)) < 0.01f);
 }
 
 // A long flight past a field with a pocket that opens toward the ship: three tries run out of nodes. The fourth is not greedy
@@ -5442,6 +5487,7 @@ int main() {
     test_space_facing_times();
     test_space_fourth_try();
     test_space_attack_arc();
+    test_space_attack_retail_places();
     test_space_attack_retail();
     test_space_order_during_flight();
     test_space_group();
