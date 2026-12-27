@@ -34,7 +34,7 @@
     DERIVED(teams_.team_pos_boxes, "scratch inside one call (bt_team_positions)") \
     DERIVED(teams_.container_by_id, "a lookup over teams_.containers, noted at each push and rebuilt in finalize_load") \
     DERIVED(teams_.containers_noted, "how many containers teams_.container_by_id covers") \
-    DERIVED(removal_trace_, "#819: test-only trace sink (null in engine runs, never read by the sim)") \
+    DERIVED(unit_trace_, "#819, #2307: test-only arrival and removal trace sinks (null in engine runs)") \
     SAVED(events_.consumed, state, "unhashed: follow-up candidate (#797): consume_events' positions in this tick's combat event lists") \
     DERIVED(deployment_.deploy_unload, "scratch inside one call or tick") \
     DERIVED(deployment_.drop_face, "scratch inside one call or tick") \

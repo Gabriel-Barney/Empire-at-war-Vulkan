@@ -629,6 +629,7 @@ objects::ObjectId TacticalBattle::hg_spawn_squadron(TacticalMode& mode, int32_t 
                 md.yaw_deg = dmath::atan2(f.y, f.x) * (180.0f / dmath::kPiF);
                 md.owner = owner;
                 mv_type_extents(md, ut);  // s78n t20
+                arrival_note(md.id, ArrivalStep::Movement, md.owner);
                 movement_->add_unit(md);
                 u->movable = true;
             }

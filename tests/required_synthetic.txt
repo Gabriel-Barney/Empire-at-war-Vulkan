@@ -83,6 +83,7 @@ alamo_game_host_reads_lint
 alamo_game_host_reads_lint_selftest
 alamo_game_host_text_tests
 alamo_game_list_flags
+alamo_game_list_video_options
 alamo_game_live_skirmish_lifecycle_tests
 alamo_game_lua_audio_tests
 alamo_game_mod_check_tests
@@ -240,6 +241,7 @@ alamo_sim_story_rewards_tests
 alamo_sim_tests
 alamo_sim_trl2_tests
 alamo_sim_tru1_tests
+alamo_sim_unit_arrival_tests
 alamo_sim_unit_removal_tests
 alamo_skills_check
 alamo_skills_selftest

@@ -681,6 +681,13 @@ private:
     std::vector<Participant> parts_;
     std::vector<ContainedUnit> contained_;  // #754: from the request; saved and hashed (#758)
     std::vector<Unit> units_;  // ascending object id
+    // #2307: registration order and owners (TacticalBattleTestAccess::set_arrival_trace).
+    enum class ArrivalStep : uint8_t { Movement, Abilities, Range, Hangar, Garrison, SpecialWeapons, DamageTracking };
+    struct ArrivalNote {
+        objects::ObjectId id;
+        ArrivalStep step;
+        int32_t owner;
+    };
     // #819: the unit-removal trace, for tests only (TacticalBattleTestAccess::set_removal_trace). Each of the seven sites a
     // unit leaves the battle through (death, retreat, silent kill, pad sale, garrison kill, hyperspace out, pad replace)
     // notes the systems it tells, in call order. Null in every engine run: nothing reads it, so it changes nothing hashed,
@@ -690,9 +697,16 @@ private:
         objects::ObjectId id;
         RemovalStep step;
     };
-    std::vector<RemovalNote>* removal_trace_ = nullptr;
+    struct UnitTrace {
+        std::vector<ArrivalNote>* arrivals = nullptr;
+        std::vector<RemovalNote>* removals = nullptr;
+    };
+    UnitTrace unit_trace_;
+    void arrival_note(objects::ObjectId id, ArrivalStep step, int32_t owner = -1) {
+        if (unit_trace_.arrivals) unit_trace_.arrivals->push_back({id, step, owner});
+    }
     void rm_note(objects::ObjectId id, RemovalStep s) {
-        if (removal_trace_) removal_trace_->push_back({id, s});
+        if (unit_trace_.removals) unit_trace_.removals->push_back({id, s});
     }
     // bt_team_positions' scratch (derived, never saved or hashed)
     using TeamBox = BattleTeams::TeamBox;

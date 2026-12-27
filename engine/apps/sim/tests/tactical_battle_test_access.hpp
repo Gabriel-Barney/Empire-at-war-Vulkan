@@ -74,21 +74,52 @@ struct TacticalBattleTestAccess {
             }
         return false;
     }
-    // #819: the unit-removal trace (TacticalBattle::removal_trace_; null detaches it), and the removal sites without a
+    // #2307: trace registration from setup onwards. Drive a hangar launch without waiting for a carrier.
+    using ArrivalStep = TacticalBattle::ArrivalStep;
+    using ArrivalNote = TacticalBattle::ArrivalNote;
+    static void set_arrival_trace(TacticalBattle& b, std::vector<ArrivalNote>* trace) { b.unit_trace_.arrivals = trace; }
+    static objects::ObjectId launch_member(TacticalBattle& b, TacticalMode& mode, uint32_t company, uint32_t type, SimRng& rng) {
+        const int32_t members[] = {static_cast<int32_t>(type)};
+        std::vector<objects::ObjectId> ordered;
+        b.hg_spawn_squadron(mode, static_cast<int32_t>(company), members, 1, {700, 1300, 0}, {1, 0, 0}, true, rng, ordered);
+        return ordered.empty() ? objects::kNoObjectId : ordered.front();
+    }
+    // As in the Wingman request: attach another object of the same type to an existing team.
+    static objects::ObjectId wingman(TacticalBattle& b, TacticalMode& mode, objects::ObjectId member, SimRng& rng) {
+        const TacticalBattle::Unit* u = b.unit_by_id(member);
+        if (!u || u->container >= b.teams_.containers.size()) return objects::kNoObjectId;
+        const uint32_t team = u->container;
+        objects::SpawnParams sp;
+        sp.type = static_cast<objects::TypeIndex>(u->type);
+        sp.owner = b.teams_.containers[team].owner;
+        sp.position = mode.primary().position(u->h);
+        sp.facing = mode.primary().facing(u->h);
+        const auto h = mode.spawn(sp, 1.0f);
+        if (!h || b.bt_adopt_built(mode, h, sp.owner, 1.0f, &rng, false, team) == 0xFFFFFFFFu)
+            return objects::kNoObjectId;
+        return mode.primary().id(h);
+    }
+    // #819: the unit-removal trace (TacticalBattle::unit_trace_.removals; null detaches it), and the removal sites without a
     // public entry: the post-retreat of `player`'s side, and a garrison Killed event for an occupant with no combat entry.
     using RemovalStep = TacticalBattle::RemovalStep;
     using RemovalNote = TacticalBattle::RemovalNote;
-    static void set_removal_trace(TacticalBattle& b, std::vector<RemovalNote>* trace) { b.removal_trace_ = trace; }
+    static void set_removal_trace(TacticalBattle& b, std::vector<RemovalNote>* trace) { b.unit_trace_.removals = trace; }
     static void complete_retreat(TacticalBattle& b, TacticalMode& mode, int32_t player) {
         const auto side = b.owner_side(player);
         b.remove_retreating(mode, side);
         b.retreat_.finish(b, b.side_player(side));
     }
-    static bool garrison_kill(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
+    static bool board(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
         const objects::ObjectStore& st = mode.primary();
         const objects::ObjectHandle hh = st.find(holder);
         if (!st.alive(hh) || !b.garrison_.board(occupant, holder, st.position(hh), b.frame_)) return false;
-        b.s4_apply(mode);                                                           // Entered
+        b.s4_apply(mode);
+        return true;
+    }
+    static bool garrison_kill(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
+        if (!board(b, mode, holder, occupant)) return false;
+        const objects::ObjectStore& st = mode.primary();
+        const objects::ObjectHandle hh = st.find(holder);
         if (b.combat_->has_unit(occupant)) (void)b.combat_->remove_unit(occupant);  // no combat entry: the direct removal
         b.garrison_.remove(holder, st.position(hh), st.facing(hh), b.frame_, true);  // the occupants die with the host
         b.s4_apply(mode);                                                           // Killed
