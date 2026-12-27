@@ -365,6 +365,14 @@ float add_text(HudDrawList& dl, uint32_t layer, HudList list, FontCache& fonts, 
     return width;
 }
 
+std::u32string without_empty_lines(std::u32string_view text) {
+    std::u32string out;
+    for (const char32_t c : text)
+        if (c != U'\n' || (!out.empty() && out.back() != U'\n')) out.push_back(c);
+    if (!out.empty() && out.back() == U'\n') out.pop_back();
+    return out;
+}
+
 std::vector<std::u32string> wrap_text(FontCache& fonts, int32_t font, std::u32string_view text, float max_width_px) {
     std::vector<std::u32string> lines;
     if (font < 0) return lines;

@@ -278,6 +278,13 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         e.unit_class.clear();
         e.abilities.clear();
     }
+    // #2254 (0x2f15d0 -> 0x371a50 [H]): an object with a name of its own (ShipNameTextFiles) shows it, quoted, in place of
+    // its class line.
+    if (screen() == Screen::Battle && shown < kEncyTypeKey)
+        if (const auto pub = bview_.latest_publication())
+            if (const auto facts = published_scene_facts(*pub))
+                if (const std::string_view name = facts->ship_name(static_cast<objects::ObjectId>(shown)); !name.empty())
+                    e.unit_class = ui::utf8_to_utf32(name);
     // #1030 (0x2e2910 [H]): a planet's pop-up only once it is revealed (planet data +0x2c9), with its state.
     if (screen() == Screen::Galactic && !weather)
         if (const auto gp = galactic_panels())
