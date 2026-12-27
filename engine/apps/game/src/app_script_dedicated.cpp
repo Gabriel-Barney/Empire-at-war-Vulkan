@@ -305,24 +305,9 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     s.push_back(step_wait_owner("skirmish save written", [written](AppProbe& a) { return a.saves_written() > *written; }, 60));
 }
 
-<<<<<<< HEAD
 // The campaign, started as the custom staging dialog's Play does.
 ScriptStep step_start_campaign() {
     return step_wait("start the campaign", [](AppProbe& a) {
-=======
-}  // namespace
-
-void add_dedicated_steps(std::vector<ScriptStep>& s) {
-    s.push_back(step_shot("game_smoke_dedicated_menu.png"));
-    // ALAMO_SMOKE_SKIRMISH_MAP=<map file>, space or land: only that skirmish's load screen and start view, by eye.
-    if (const std::string map = env_or_empty("ALAMO_SMOKE_SKIRMISH_MAP"); !map.empty()) {
-        start_skirmish(s, map);
-        s.push_back(step_shot("game_smoke_dedicated_skirmish_start.png"));
-        return;
-    }
-    // 1. the campaign, started as the custom staging dialog's Play does.
-    s.push_back(step_wait("start the campaign", [](AppProbe& a) {
->>>>>>> origin/main
         std::error_code ec;
         std::filesystem::remove(host_path(save_path(a.saves_dir(), kSaveName)), ec);  // a re-run's save
         const ui::CampaignMenu menu = ui::build_campaign_menu(a.data().db);
@@ -342,7 +327,6 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
         act.faction = pick->faction;
         a.menu_action(act);
         return true;
-<<<<<<< HEAD
     }, 10);
 }
 
@@ -418,6 +402,12 @@ void add_soak_steps(std::vector<ScriptStep>& s, int seconds, const std::string& 
 
 void add_dedicated_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_shot("game_smoke_dedicated_menu.png"));
+    // ALAMO_SMOKE_SKIRMISH_MAP=<map file>, space or land: only that skirmish's load screen and start view, by eye.
+    if (const std::string map = env_or_empty("ALAMO_SMOKE_SKIRMISH_MAP"); !map.empty()) {
+        start_skirmish(s, map);
+        s.push_back(step_shot("game_smoke_dedicated_skirmish_start.png"));
+        return;
+    }
     if (const std::string soak = env_or_empty("ALAMO_SMOKE_SOAK"); !soak.empty()) {
         const std::string saves = env_or_empty("ALAMO_SMOKE_SOAK_SAVE");
         for (size_t at = 0, end = 0; end != std::string::npos; at = end + 1) {
@@ -428,10 +418,7 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
     }
     // 1. the campaign, started as the custom staging dialog's Play does.
     s.push_back(step_start_campaign());
-=======
-    }, 10));
     if (add_story_mission_shots(s)) return;  // #2235: a story's battle, its load screen first
->>>>>>> origin/main
     s.push_back(step_wait_owner("galaxy on the dedicated sim thread", [](AppProbe& a) {
         if (a.screen() != Screen::Galactic) return false;
         if (a.session() != nullptr) return stop(a, "start", "the campaign started on the inline session");
