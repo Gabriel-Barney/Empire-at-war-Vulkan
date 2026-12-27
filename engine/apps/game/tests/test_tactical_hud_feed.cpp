@@ -388,8 +388,9 @@ void fleet_groups_and_queue() {
     CHECK(pad.size() == 3);
     // the build queue provider: queue order, index = position among the builder's orders, built fraction
     s.view.production_on = true;
+    s.view.production_price = 60;
     me.production = {{.builder = 40, .type = 2, .total_frames = 100, .frames_left = 25},
-                     {.builder = 41, .type = 3, .total_frames = 10, .frames_left = 10},
+                     {.builder = 41, .type = 3, .total_frames = 10, .frames_left = 10, .queue = 1},
                      {.builder = 40, .type = 5}};
     hf = s.frame();
     std::vector<ui::HudQueueEntry> q;
@@ -398,7 +399,7 @@ void fleet_groups_and_queue() {
     CHECK(q.size() == 3);
     if (q.size() == 3)
         CHECK(q[0].location == 40 && q[0].index == 0 && std::fabs(q[0].progress - 0.75f) < 1e-6f && q[1].index == 0 && q[2].index == 1 &&
-              q[2].type_index == 5 && q[2].progress == 0.0f);
+              q[2].type_index == 5 && q[2].progress == 0.0f && q[0].queue == 0 && q[1].queue == 1 && q[0].cost == 60);
 }
 
 // #1483 (the reinforcement list fill 0x316260 [H]): one pad entry per reserve type with the count of its reserves, so a
@@ -988,7 +989,75 @@ void hud_frame_in_overview() {
     CHECK(hud.screen_hidden());
 }
 
+// #1841: the selected builder's options reach the HUD the same way with the simulation on this thread and on its own. A
+// station fills the command bar row, wherever the camera looks; a build pad has its ring, and only in front of the camera.
+void selected_builder() {
+    namespace objects = alamo::objects;
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T.xml</File></L>");
+    files.add("Data\\XML\\T.xml", R"(<?xml version="1.0"?>
+<C><SpecialStructure Name="Pad"><Behavior>TACTICAL_BUILD_OBJECTS</Behavior></SpecialStructure><SpecialStructure Name="Station"/></C>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    const auto create = [&](const char* type) {
+        objects::SpawnParams p;
+        p.type = types.resolve_name(type);
+        p.owner = kMe;
+        return store.id(store.create(p));
+    };
+    const objects::ObjectId pad = create("Pad"), station = create("Station");
+    Scene s;
+    s.view.production_on = true;
+    s.view.unit(pad).build_options = {{.type = 0, .cost = 5}};
+    s.view.unit(station).build_options.assign(24, {.type = 1, .cost = 7});
+    struct Shown {
+        uint32_t builder;
+        size_t options;
+        bool pad, hidden;
+        bool operator==(const Shown&) const = default;
+    };
+    const auto shown = [&](const std::vector<uint32_t>& selection, bool in_front) {
+        s.v.selection = selection;
+        ui::CameraParams camera;
+        camera.eye = {0.0f, -0.001f, 1000.0f};
+        camera.target = {0.0f, 0.0f, in_front ? 0.0f : 2000.0f};
+        camera.fov_x = 0.9599311f;
+        camera.znear = 10.0f;
+        camera.zfar = 7000.0f;
+        const ui::View view = ui::make_view(camera, 1024, 768);
+        ui::TacticalHudFrame inline_frame, own_frame;
+        inline_frame.world.view = own_frame.world.view = view;
+        s.feed.fill(&s.view, nullptr, &store, s.v, s.units, inline_frame);
+        game::TacticalHudCopy copy;
+        game::TacticalHudExtra extra;
+        CHECK(copy.capture(1, s.view, &store, s.v, s.units, &extra));
+        game::TacticalHudReader reader;
+        reader.fill_full(copy, s.consts, {}, {}, own_frame);
+        const Shown a{inline_frame.builder, inline_frame.build_options.size(), inline_frame.has_build_anchor, s.feed.buy_bar_behind_camera()};
+        const Shown b{own_frame.builder, own_frame.build_options.size(), own_frame.has_build_anchor, reader.buy_bar_behind_camera()};
+        CHECK(a == b);
+        // The builder deselected on the screen, before the simulation published it.
+        ui::HudUnit deselected;
+        deselected.id = inline_frame.builder;
+        reader.fill_full(copy, s.consts, {}, std::span(&deselected, 1), own_frame);
+        CHECK(own_frame.builder == commands::kNoObject && own_frame.build_options.empty());
+        return a;
+    };
+    const auto p = static_cast<uint32_t>(pad), q = static_cast<uint32_t>(station);
+    CHECK((shown({10, q}, true) == Shown{q, 24, false, false}));
+    CHECK((shown({10, q}, false) == Shown{q, 24, false, false}));
+    CHECK((shown({p, q}, true) == Shown{q, 24, false, false}));
+    CHECK((shown({p}, true) == Shown{p, 1, true, false}));
+    CHECK((shown({p}, false) == Shown{commands::kNoObject, 0, false, true}));
+    CHECK((shown({10}, true) == Shown{commands::kNoObject, 0, false, false}));
+}
+
 int main() {
+    selected_builder();
     encyclopedia_lifetime();
     camera_lifetime();
     radar_lifetime();

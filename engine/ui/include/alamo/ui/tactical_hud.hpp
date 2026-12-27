@@ -121,18 +121,20 @@ struct HudAbility {
 };
 struct HudQueueEntry {
     uint16_t type_index = 0;
-    std::string icon;
+    std::string icon{};
     float progress = 0.0f;      // 0..1 (Build_Texture_Name dial)
     uint32_t count = 1;
     uint32_t location = commands::kNoObject;  // Production event location
     uint8_t queue = 0, index = 0;
+    int32_t cost = -1;          // the price on the entry's card, < 0 the type's
     bool land = false;          // galactic: ground queue (queue05..09, Build_Queue_Land) instead of space (queue00..04)
 };
 // #1842 (galactic 0x3e6220, tactical 0x31a940 [H]): a queue's first entry shows its dial and "%d%%". An entry that waits
 // gets a full dial, which draws nothing, and no percentage.
-void show_queue_progress(ButtonRuntime& button, const HudQueueEntry& entry);
-// One tactical buy button (Build_00..05, group "Tactical Build Buttons"): a type the selected builder (space station,
-// build pad) can produce now. Host feed per frame from the builder's Tactical_Buildable_Objects_* list.
+void show_queue_progress(ButtonRuntime& button, const HudQueueEntry& entry, bool building);
+// One option of the selected builder: a type it can produce now. A build pad's options are the ring Build_00..05 at the
+// pad, any other builder's (space station, script marker) take the unit portraits' places s_select_NN (#1841). Host feed
+// per frame from the builder's Tactical_Buildable_Objects_* list.
 struct HudBuildOption {
     enum class Block : uint8_t {
         None,           // buyable
@@ -147,7 +149,6 @@ struct HudBuildOption {
     int32_t cost = -1;          // credits (text2, gold, under the button); < 0 none
     uint32_t queued = 0;        // entries of this type in the builder's queue (text, > 1 shown)
     Block block = Block::None;  // != None: disabled
-    std::string tooltip_key;    // the type's text (Text_ID) shown as the tooltip of a buyable option
 };
 struct HudReinforcement {
     uint32_t unit = 0;          // reinforcement-pool object (Reinforce event "unit")
@@ -387,10 +388,9 @@ struct TacticalHudFrame {
     Rgba8 radar_neutral_color{100, 100, 100, 255};
     // Order feedback.
     std::span<const HudWaypointLine> waypoints;
-    // Tactical buy buttons (Build_00..05): the selected builder (kNoObject = none: no buttons) and its options (first
-    // six). Placement: the i_build_buttons.alo bone grid (Build_00..02 at y -67, Build_03..05 at y -120; x -54 / -0.5 /
-    // 52, canvas units) around build_anchor_px (the builder's projected pixel, e.g. a build pad), or, with no anchor,
-    // around the bottom-centre [port] point (0, -H/2 + 430) above the build queue.
+    // The selected builder (kNoObject = none: no buttons) and its options. A build pad has an anchor, its projected pixel:
+    // the ring Build_00..05 (first six) stands around it in the i_build_buttons.alo bone grid (Build_00..02 at y -67,
+    // Build_03..05 at y -120; x -54 / -0.5 / 52, canvas units). Without an anchor the options are the command bar row.
     uint32_t builder = commands::kNoObject;
     std::span<const HudBuildOption> build_options;
     bool has_build_anchor = false;
@@ -404,9 +404,8 @@ struct TacticalHudFrame {
     const MoveAcks* move_acks = nullptr;
     // Tooltips: cursor pixel for placement.
     Vec2f cursor_px{};
-    // #1249 the simple object tooltip of the hovered object (object_tooltip.hpp; empty: none), drawn at cursor_px.
-    std::vector<ObjectTooltipLine> object_tooltip;
-    bool object_tooltip_bar = false;
+    // #1249 the simple tooltip of the hovered hard point (object_tooltip.hpp; empty: none), drawn at cursor_px.
+    std::u32string object_tooltip;
     float object_tooltip_health = 1.0f;
     // [port: Gabriel] sim paused (the pause button's selected look; a click emits pause_event(!paused), orders.hpp) and
     // the queued orders of the units to mark (sim queued_orders(unit), hud_markers.hpp add_queue_markers).
@@ -464,7 +463,7 @@ struct TacticalHudStats {
     WorldHudStats world;
     uint32_t panel_slots = 0, radar_blips = 0, hit_boxes = 0, quads = 0;
     uint32_t ability_buttons = 0, queue_entries = 0, reinforcements = 0, buttons = 0, radar_events = 0;
-    uint32_t build_options = 0;                  // Build_NN buttons drawn
+    uint32_t build_options = 0;                  // options drawn (ring or row)
     uint32_t waypoint_dots = 0, reticles = 0, ack_dots = 0, queue_dots = 0, queue_markers = 0;
     uint32_t radar_ranges = 0;  // #1238: Radar_Range_Icon_Name discs drawn
     uint32_t radar_icons = 0, radar_models = 0;  // blips drawn with Radar_Icon_Name; pings handed out as models
@@ -556,6 +555,13 @@ public:
     // The last build left the screen HUD out (the ToggleInterface key or an overview level); its shells go with it.
     bool screen_hidden() const { return stats_.screen_hidden; }
 
+    // The type and price behind a build option or a queue entry, for its encyclopedia pop-up.
+    struct BuildSubject {
+        uint16_t type_index = 0;
+        int32_t cost = -1;
+        bool row = false;  // an option in the unit portraits' places
+    };
+    std::optional<BuildSubject> build_subject(int32_t component) const;
     // Topmost HUD component under a pixel (-1: none) - RouteHooks::hud_hit.
     using CommandBar::hit_test;
 
@@ -576,10 +582,19 @@ public:
     bool order_button_live(uint32_t button) const;
 
 private:
+    struct SlotRect {
+        Vec2f center{}, size{};
+        uint32_t layer = 0;
+    };
     void build_panel(const TacticalHudFrame& f, std::span<const HudTypeInfo> types);
-    void build_abilities(const TacticalHudFrame& f);
+    SlotRect draw_slot_pad(int32_t component, int32_t faction_alt, Rgba8 tint);
+    void draw_slot_icon(int32_t component, const SlotRect& at, const std::string& icon, Rgba8 tint);
+    void build_abilities(const TacticalHudFrame& f, std::span<const SelectedGroup> groups);
     void build_queue(const TacticalHudFrame& f);
     void build_reinforcements(const TacticalHudFrame& f);
+    void clear_options();
+    void set_option(ButtonRuntime& r, const HudBuildOption& o) const;
+    void build_option_row(const TacticalHudFrame& f);
     void build_buy_buttons(const TacticalHudFrame& f);
     void build_radar(const TacticalHudFrame& f, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     void build_skeleton(const TacticalHudFrame& f);
@@ -673,10 +688,6 @@ private:
     std::vector<std::vector<uint32_t>> fleet_tab_ids_;
     std::vector<std::pair<uint16_t, std::string>> fleet_tab_group_;  // per tab: the group id and name (UTF-8)
     std::vector<size_t> fleet_selected_;  // per feed group: its selected members (this build)
-    struct SlotRect {
-        Vec2f center{}, size{};
-        uint32_t layer = 0;
-    };
     std::vector<SlotRect> slot_rects_;
     RadarView radar_view_;
     std::vector<HudModelDraw> radar_models_;
@@ -780,6 +791,6 @@ inline bool script_disabled(int8_t script_enabled, bool feed_disabled) {
     return script_enabled >= 0 ? script_enabled == 0 : feed_disabled;
 }
 // The tactical production / reinforcement slots of the command bar (TacticalHud::init).
-inline constexpr int kTacticalBuyButtons = 6, kTacticalQueueSlots = 20, kReinforceRows = 5, kReinforceColumns = 4;
+inline constexpr int kTacticalBuyButtons = 6, kTacticalQueuePlaces = 5, kTacticalQueueSlots = 2 * kTacticalQueuePlaces, kReinforceRows = 5, kReinforceColumns = 4;
 
 }  // namespace alamo::ui

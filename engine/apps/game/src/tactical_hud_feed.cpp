@@ -54,7 +54,7 @@ ui::HudBombingRunButton bombing_run_button(bool controls_locked, bool available,
 // the local player's weapon (its Special_Weapon_Index, a station 2), < 0 = none, which draws `faction_icon`. Never
 // hidden; ready = readiness >= 1, allowed and controls not locked. With no weapon, not allowed or locked it is disabled
 // with a full dial; a weapon at readiness 0 also shows a full dial. [L] the tooltip: the icon, or 4 when not allowed
-// (retail's rule 0x2e32f0 is not traced).
+// (retail's rule, in 0x2e32f0, is not traced for this button).
 ui::HudBombingRunButton space_weapon_button(int32_t icon, int32_t faction_icon, bool allowed, bool controls_locked, float readiness) {
     ui::HudBombingRunButton b;
     b.present = true;
@@ -220,6 +220,71 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
     sorted.reserve(out.size());
     for (const size_t i : order) sorted.push_back(std::move(out[i]));
     return sorted;
+}
+
+TacticalBuildList tactical_build_list(const sim::BattleReadView& battle, const objects::ObjectStore& store, const TacticalHudView& v) {
+    TacticalBuildList list;
+    for (const uint32_t id : v.selection) {
+        if (id > 0x7FFFFFFFu) continue;
+        const objects::ObjectHandle h = store.find(static_cast<objects::ObjectId>(id));
+        const auto options = battle.station_build_options(store, v.local_player, static_cast<objects::ObjectId>(id));
+        if (options.empty()) continue;
+        const bool pad = store.has_behavior(h, objects::beh::TacticalBuildObjects);
+        if (pad && list.builder != 0) continue;
+        const Vec3 p = store.position(h);
+        list = {id, pad, {p.x, p.y, p.z}, {}};
+        for (const sim::BattleReadView::BuildOptionInfo& o : options) {
+            const auto type = static_cast<size_t>(o.type);
+            ui::HudBuildOption e;
+            e.type_index = static_cast<uint16_t>(o.type);
+            if (type < v.hud_types.size()) e.icon = v.hud_types[type].icon_name;
+            e.cost = o.cost;
+            e.queued = o.queued;
+            e.block = static_cast<ui::HudBuildOption::Block>(o.block);
+            list.options.push_back(std::move(e));
+        }
+        if (!pad) break;
+    }
+    return list;
+}
+
+std::vector<ui::HudQueueEntry> tactical_build_queue(const sim::BattleReadView& battle, int32_t player,
+                                                    std::span<const ui::HudTypeInfo> hud_types) {
+    std::vector<ui::HudQueueEntry> queue;
+    if (!battle.production_enabled()) return queue;
+    const auto orders = battle.production_queue(player);
+    for (size_t i = 0; i < orders.size(); ++i) {
+        const tactical::hangar::BuildOrder& o = orders[i];
+        if (o.type < 0) continue;
+        const auto type = static_cast<size_t>(o.type);
+        ui::HudQueueEntry& e = queue.emplace_back();
+        e.type_index = static_cast<uint16_t>(o.type);
+        if (type < hud_types.size()) e.icon = hud_types[type].icon_name;
+        e.progress = o.built_fraction();
+        e.location = static_cast<uint32_t>(o.builder);
+        e.queue = o.queue;
+        e.index = static_cast<uint8_t>(std::ranges::count(orders.first(i), o.builder, &tactical::hangar::BuildOrder::builder));
+        e.cost = battle.tactical_price(static_cast<objects::TypeIndex>(o.type));
+    }
+    return queue;
+}
+
+bool show_build_list(const TacticalBuildList& list, ui::TacticalHudFrame& frame) {
+    frame.builder = commands::kNoObject;
+    frame.build_options = {};
+    frame.has_build_anchor = false;
+    if (list.builder == 0) return true;
+    if (list.pad) {
+        // q6 [port]: the ring is the i_build_buttons model at the pad in the world, so it is not shown for a pad behind the
+        // camera.
+        float x = 0.0f, y = 0.0f;
+        if (!ui::project(frame.world.view, list.position, x, y)) return false;
+        frame.has_build_anchor = true;
+        frame.build_anchor_px = {x, y};
+    }
+    frame.builder = list.builder;
+    frame.build_options = list.options;
+    return true;
 }
 
 void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::GalacticSim* g, const objects::ObjectStore* store,
@@ -487,65 +552,12 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
         if (!b) return;
         out = reinforcement_pad(*b, view, htypes);
     };
-    // Tactical buy bar: the first selected own builder with production options (skirmish space stations), its options
-    // with price / queued count / block reason, anchored at the builder's projected pixel.
-    // q6 [port]: the buttons are the i_build_buttons model at the builder in the world (legacy docs/re/UI.md: tactical build pads), so a
-    // builder behind the camera shows none. Before, ui::TacticalHud put them at its no-anchor stand-in point near the
-    // screen centre, where they took the right clicks meant for the world (Thrawn's Revenge land smoke: a select-all
-    // holding the Rebel barracks, the camera on an enemy). A builder in front of the camera is drawn as before.
-    buy_bar_behind_camera_ = false;
-    build_opts_.clear();
-    if (b && store && b->production_enabled()) {
-        const objects::ObjectStore& st = *store;
-        for (const uint32_t id : v.selection) {
-            if (id > 0x7FFFFFFFu) continue;
-            const auto opts = b->station_build_options(st, me, static_cast<objects::ObjectId>(id));
-            if (opts.empty()) continue;
-            const Vec3 p = st.position(st.find(static_cast<objects::ObjectId>(id)));
-            float sx = 0.0f, sy = 0.0f;
-            if (!ui::project(hf.world.view, {p.x, p.y, p.z}, sx, sy)) {
-                buy_bar_behind_camera_ = true;
-                break;
-            }
-            hf.has_build_anchor = true;
-            hf.build_anchor_px = {sx, sy};
-            hf.builder = id;
-            for (const sim::BattleReadView::BuildOptionInfo& o : opts) {
-                ui::HudBuildOption e;
-                e.type_index = static_cast<uint16_t>(o.type);
-                e.icon = static_cast<size_t>(o.type) < htypes.size() ? htypes[static_cast<size_t>(o.type)].icon_name : std::string();
-                e.cost = o.cost;
-                e.queued = o.queued;
-                e.block = static_cast<ui::HudBuildOption::Block>(o.block);
-                // a buyable option's tooltip = the type's name text (Text_ID) [port: the original's unit tooltip
-                // also draws the price / icon rows of tooltip_price / tooltip_icon]
-                if (v.types && static_cast<size_t>(o.type) < v.types->size())
-                    e.tooltip_key = std::string(ascii_trim(v.types->get_string(static_cast<objects::TypeIndex>(o.type), "Text_ID")));
-                build_opts_.push_back(std::move(e));
-            }
-            break;
-        }
-    }
-    hf.build_options = build_opts_;
+    build_list_ = b && store && b->production_enabled() ? tactical_build_list(*b, *store, v) : TacticalBuildList{};
+    buy_bar_behind_camera_ = !show_build_list(build_list_, hf);
     // Build queue: the local player's skirmish station production orders (queue order); index = the order's position
     // among the player's orders at its builder (the Production cancel index).
     hf.providers.build_queue = [b, me, htypes](std::vector<ui::HudQueueEntry>& out) {
-        if (!b || !b->production_enabled()) return;
-        const auto orders = b->production_queue(me);
-        for (size_t i = 0; i < orders.size(); ++i) {
-            const tactical::hangar::BuildOrder& o = orders[i];
-            if (o.type < 0) continue;
-            uint8_t index = 0;
-            for (size_t k = 0; k < i; ++k)
-                if (orders[k].builder == o.builder) ++index;
-            ui::HudQueueEntry e;
-            e.type_index = static_cast<uint16_t>(o.type);
-            e.icon = static_cast<size_t>(o.type) < htypes.size() ? htypes[static_cast<size_t>(o.type)].icon_name : std::string();
-            e.progress = o.total_frames > 0 ? 1.0f - static_cast<float>(o.frames_left) / static_cast<float>(o.total_frames) : 0.0f;
-            e.location = static_cast<uint32_t>(o.builder);
-            e.index = index;
-            out.push_back(std::move(e));
-        }
+        if (b) out = tactical_build_queue(*b, me, htypes);
     };
     // HUD_GAPS §5: order buttons from the local player's own selected units; story / Lua Lock_Controls disables all.
     hf.order_buttons = order_buttons(b, v);

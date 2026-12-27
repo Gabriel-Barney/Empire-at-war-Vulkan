@@ -51,6 +51,22 @@ struct HudObject {
     Vec3 position{};
 };
 
+// #1841: what the selected builder can produce. 0x31b590 [H]: the first selected builder that is not a build pad fills the
+// command bar row; a build pad's options are the ring at the pad.
+struct TacticalBuildList {
+    uint32_t builder = 0;  // 0: none
+    bool pad = false;
+    ui::Vec3 position{};
+    std::vector<ui::HudBuildOption> options;
+};
+struct TacticalHudView;
+TacticalBuildList tactical_build_list(const sim::BattleReadView& battle, const objects::ObjectStore& store, const TacticalHudView& v);
+// The player's orders at every builder, in queue order.
+std::vector<ui::HudQueueEntry> tactical_build_queue(const sim::BattleReadView& battle, int32_t player,
+                                                    std::span<const ui::HudTypeInfo> hud_types);
+// Puts `list`, which must outlive the frame, into `frame`. False: a build pad behind the camera, whose ring is not shown.
+bool show_build_list(const TacticalBuildList& list, ui::TacticalHudFrame& frame);
+
 // The host's view state for one frame.
 struct TacticalHudView {
     int32_t local_player = -1;
@@ -221,7 +237,7 @@ private:
     ui::SidebarInput sidebar_;
     std::vector<ui::HudWing> wings_;
     std::vector<ui::HudFleetGroup> fleet_groups_;
-    std::vector<ui::HudBuildOption> build_opts_;
+    TacticalBuildList build_list_;
     std::vector<ui::HudWaypointLine> waypoints_;
     std::vector<ui::HudObjective> objectives_;
     std::vector<ui::Rgba8> selection_colors_;
@@ -242,13 +258,13 @@ public:
     std::span<const ui::HudWing> wings() const { return wings_; }
     const std::vector<ui::HudOrderQueue>& queues() const { return queues_; }
     const std::vector<ui::HudWaypointLine>& waypoints() const { return waypoints_; }
-    // q6: the selected builder was behind the camera this frame.
+    // q6: the selected build pad was behind the camera this frame.
     bool buy_bar_behind_camera() const { return buy_bar_behind_camera_; }
 
 private:
     std::vector<ui::HudOrderQueue> queues_;
     std::vector<ui::HudWaypointLine> waypoints_;
-    std::vector<ui::HudBuildOption> build_opts_;
+    TacticalBuildList build_list_;
     std::vector<ui::HudWing> wings_;
     std::vector<ui::HudFleetGroup> fleet_groups_;
     std::vector<ui::UnitIconLink> icons_;

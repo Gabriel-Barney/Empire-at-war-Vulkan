@@ -1,6 +1,8 @@
 #include "script_steps.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
 
 namespace alamo_game_app::script {
 
@@ -783,6 +785,88 @@ ScriptStep step_ability_pick() {
                 return true;
             },
             600};
+}
+
+namespace {
+// Holds the cursor on a HUD component until its info card has replaced the one before it, then takes a picture. The simulation
+// is held, so a queued item stays.
+ScriptStep step_card_over(std::string component, std::string file) {
+    struct State {
+        uint64_t shown = 0;
+        std::optional<std::chrono::steady_clock::time_point> since;
+    };
+    auto st = std::make_shared<State>();
+    return {"the info card over " + component, [st, component, file](AppProbe& a, ui::InputFrame& f) {
+                const int32_t ci = a.ui().components.find(component);
+                if (ci < 0) return false;
+                const ui::Vec2f at = a.ui().tactical_hud.layout().placement(static_cast<uint32_t>(ci)).center;
+                const ui::Vec2f px = a.ui().tactical_hud.canvas().canvas_to_pixel(at.x, at.y);
+                f.mouse_x = static_cast<int32_t>(px.x);
+                f.mouse_y = static_cast<int32_t>(px.y);
+                f.mouse_inside = true;
+                a.control().hold_sim = true;
+                const auto now = std::chrono::steady_clock::now();
+                if (!st->since) st->since = now, st->shown = a.encyclopedia_shown();
+                if (now - *st->since < std::chrono::seconds(3) || a.encyclopedia_shown() < st->shown + 30) return false;
+                a.control().hold_sim = false;
+                if (!a.options().png_dir.empty()) a.control().shot_path = a.options().png_dir + "/" + file;
+                return true;
+            },
+            20000};
+}
+}  // namespace
+
+void add_builder_row_steps(std::vector<ScriptStep>& s, uint32_t options) {
+    struct State {
+        std::set<objects::ObjectId> tried;
+        int waited = 0;
+        int32_t x = 0, y = 0;
+        ClickState click{4};  // idle: no unit chosen
+    };
+    auto st = std::make_shared<State>();
+    // Every local unit on the screen is tried until one shows options: which of them builds is the mod's business.
+    s.push_back({"a builder selected by a click", [st, options](AppProbe& a, ui::InputFrame& f) {
+                     if (st->click.phase <= 3) {
+                         click_at(st->click, f, st->x, st->y, ui::Button::Left);
+                         st->waited = 0;
+                         return false;
+                     }
+                     if (const ui::TacticalHudStats& shown = a.ui().tactical_hud.stats(); shown.build_options >= options) {
+                         std::printf("script: builder row - click %zu: %zu selected, %u options, %u portraits\n", st->tried.size(),
+                                     a.selection().size(), shown.build_options, shown.panel_slots);
+                         return true;
+                     }
+                     if (++st->waited < 30) return false;
+                     const ui::View v = ui::make_view(a.battle_params(), a.width(), a.height());
+                     for (const DrawnUnit& o : a.drawn_units()) {
+                         float x = 0, y = 0;
+                         if (o.owner != a.local_player() || st->tried.contains(o.id) || !ui::project(v, {o.position.x, o.position.y, o.position.z}, x, y))
+                             continue;
+                         if (x < 40 || y < 10 || x > static_cast<float>(a.width()) - 40 || y > static_cast<float>(a.height()) * 0.7f) continue;
+                         st->tried.insert(o.id);
+                         st->x = static_cast<int32_t>(x), st->y = static_cast<int32_t>(y);
+                         st->click = {};
+                         return false;
+                     }
+                     if (st->waited < 600) return false;  // the campaign's script may still create them
+                     std::printf("script: builder row - none of %zu local units on the screen shows %u options\n", st->tried.size(), options);
+                     a.control().failed = true;
+                     return true;
+                 },
+                 6000});
+    s.push_back(step_shot("game_builder_row.png"));
+    for (uint32_t i = 0; i < std::min(options, 5u); ++i) s.push_back(step_click_hud("s_select_0" + std::to_string(i)));
+    s.push_back(step_wait("the option is in production", [](AppProbe& a) {
+        if (a.ui().tactical_hud.stats().queue_entries == 0) return false;
+        for (int i = 0; i < ui::kTacticalQueueSlots; ++i) {
+            const std::string place = "tqueue0" + std::to_string(i);
+            if (const auto queued = a.ui().tactical_hud.build_subject(a.ui().components.find(place)))
+                std::printf("script: builder row - %s: %s\n", place.c_str(), a.ui().hud_types[queued->type_index].name.c_str());
+        }
+        return true;
+    }, 600));
+    s.push_back(step_card_over("s_select_00", "game_builder_card.png"));
+    s.push_back(step_card_over("tqueue05", "game_builder_queue_card.png"));
 }
 
 }  // namespace alamo_game_app::script
