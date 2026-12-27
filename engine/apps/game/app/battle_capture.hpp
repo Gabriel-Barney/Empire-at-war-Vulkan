@@ -63,6 +63,7 @@ struct BattleCaptureInput {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     const TacticalHudView* hud_view = nullptr;
     std::span<const ui::HudUnit> hud_drawn;
+    const HudFocus* hud_focus = nullptr;  // null: the battle's own selection, nothing hovered
 #endif
     std::vector<render::SnapshotEvent> events;
 };
@@ -107,7 +108,16 @@ public:
     BattleCaptureOutput capture_detached(const GameSession& session, jobs::JobSystem& sim_js,
                                          const BattleCaptureInput& input);
 
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    // The HUD copy alone, for the tick captured last and a new focus. Null before the first capture.
+    std::shared_ptr<const TacticalHudCopy> refresh_hud(const GameSession& session, const BattleCaptureInput& input);
+#endif
+
 private:
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    // Sets last_hud_; false: it still holds.
+    bool capture_hud(const GameSession& session, const render::SimSnapshot& snap, const BattleCaptureInput& input, BattleCaptureOutput& out);
+#endif
     std::vector<render::SnapshotEffect> lob_chargeup_effects(const sim::BattleReadView& rv,
                                                              const render::SnapshotTypeTable& table);
 

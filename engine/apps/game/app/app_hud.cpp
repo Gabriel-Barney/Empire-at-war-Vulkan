@@ -403,7 +403,9 @@ void App::build_tactical_hud() {
     auto& hud = session_ui_.battle.hud;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     const auto pub = bview_.latest_publication();
-    const auto hc = pub ? published_hud_copy(*pub) : nullptr;
+    auto hc = pub ? published_hud_copy(*pub) : nullptr;
+    const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if (live && live->hud_focus()) hc = live->hud_focus()->newest(std::move(hc));
     if ((bench_live_battle() || !session_) && hc && hc->has_full_data()) {
         // Decision B / #1924: Full tactical HUD built strictly from immutable PublishedSnapshot + BattleView::StartInfo
         // with zero live GameSession / TacticalBattle / GalacticSim / ObjectStore reads.
@@ -451,6 +453,8 @@ void App::build_tactical_hud() {
             }
         }
         tactical_hover(hf, nullptr);
+        send_hud_focus();
+        if (bribing()) hf.bribe_cost = static_cast<int32_t>(hc->bribe_cost(hover_ship()));
         game::TacticalHudStaticInfo sinfo;
         sinfo.standalone = si.standalone;
         sinfo.selection_colors = si.selection_colors;
@@ -488,7 +492,7 @@ void App::build_tactical_hud() {
                                  local_player(), !bview_.space(), ui_.tactical_hud.reinforce_list_open(),
                                  session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
         const auto pv = pub ? published_pick_view(*pub) : nullptr;
-        observers.fill_published(pv.get(), local_player(),
+        observers.fill_published(pv.get(), published_battle_tick(), local_player(),
                        [this](objects::TypeIndex type) { return type_label(data_, ui_.text, type); }, hf);
         hf.reticles = &ui_.tactical_config.reticles;
         hf.images = &hud_images_;
@@ -661,7 +665,7 @@ void App::build_tactical_hud() {
             });
         }
     }
-    observers.fill(view, tm ? &tm->primary() : nullptr, local_player(),
+    observers.fill(view, tm ? &tm->primary() : nullptr, published_battle_tick(), local_player(),
                    [this](objects::TypeIndex type) { return type_label(data_, ui_.text, type); }, hf);
 #ifdef ALAMO_UI_HAVE_ABILITIES
     // Command bar ability buttons (special_button_NN) of the selection: S9 read-only queries between ticks.
@@ -678,8 +682,7 @@ void App::build_tactical_hud() {
 #ifdef ALAMO_UI_HAVE_ABILITIES
     // #296 bribe_display (0x2ad280 -> 0x3e3f20 [H]): during a Tactical_Bribe pick, the cost of the object under the cursor
     // when the users' bribe accepts it.
-    if (view && tm && session_ui_.battle.targeting.picks().is(game::WorldPick::Ability) &&
-        session_ui_.battle.targeting.picks().ability().ability_type() == tactical::abilities::kTacticalBribe) {
+    if (view && tm && bribing()) {
         tactical::QueryContext qc;
         const auto hit = ui::pick_world(tm->trees().all(), hf.world.view,
                                         ui::pixel_ray(hf.world.view, controls_.world.mouse_x(), controls_.world.mouse_y()), tactical::kSkipDead,
@@ -737,6 +740,19 @@ bool App::over_tactical_ui() {
 // player sees) so the set does not flicker; nothing over the HUD or a dialog. Then the hovered ship's hard-point
 // reticles (§1.2: live targetable ones; destroyed ones get none) with their tint / texture inputs (§1.4 / §1.5) and
 // flash start (§1.3).
+bool App::bribing() const {
+    const auto& picks = session_ui_.battle.targeting.picks();
+    return picks.is(game::WorldPick::Ability) && picks.ability().ability_type() == tactical::abilities::kTacticalBribe;
+}
+
+void App::send_hud_focus() {
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if (!live || !live->hud_focus()) return;
+    game::HudFocus focus{session_ui_.orders.selection(), hover_ship()};
+    std::sort(focus.selection.begin(), focus.selection.end());
+    if (live->hud_focus()->set(std::move(focus))) live->refresh_hud();
+}
+
 void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle) {
     auto& hud = session_ui_.battle.hud;
     const auto& units = hud.units;

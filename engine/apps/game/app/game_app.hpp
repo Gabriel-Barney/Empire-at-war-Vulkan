@@ -922,6 +922,8 @@ private:
     bool over_tactical_ui();
     bool selection_can_repair() const;
     void tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
+    void send_hud_focus();  // the selection and the hovered object, to a simulation on its own thread
+    bool bribing() const;   // a Tactical_Bribe pick runs
     void hardpoint_tooltip(ui::TacticalHudFrame& hf) const;
     std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);
     bool present_settled() const override;

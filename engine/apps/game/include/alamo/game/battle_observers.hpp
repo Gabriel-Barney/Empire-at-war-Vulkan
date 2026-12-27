@@ -31,15 +31,13 @@ public:
     // legacy docs/re/AUDIO.md §9.7 (0x364b20): the intro line of a campaign battle that no story links, for the local player's
     // `faction`, once and 10 s in, and its Tactical_Intro_Command_Bar_Movie_Name. GameAudioHost::say_intro has the other waits.
     Intro intro(const sim::BattleReadView& view, const galactic::GalacticSim& galaxy, const audio::FactionAudio* faction, int32_t player);
-    std::vector<TswCue> tick_events(const sim::BattleReadView& view, const objects::ObjectStore& store, int32_t player,
-                                    const std::function<float(objects::TypeIndex)>& height);
     struct FlyText {
         Vec3 at;
-        uint32_t start;
+        uint64_t start;
         std::u32string text;
     };
-    void bounty(const sim::BattleReadView& view, Vec3 at, int32_t amount, float z);
-    std::span<const FlyText> live_texts(const sim::BattleReadView& view);
+    void bounty(uint64_t tick, Vec3 at, int32_t amount);
+    std::span<const FlyText> live_texts(uint64_t tick);
 
     ui::RadarEvents radar_events;
     void age_radar(float dt) { radar_events.update(dt); }
@@ -49,9 +47,9 @@ public:
                          const ui::RadarSettings& settings);
     void sell(uint32_t id) { sell_object_ = id; }
     void palette(uint32_t id, ui::Vec2f pixel = {}) { palette_unit_ = id; palette_px_ = pixel; }
-    void fill(const sim::BattleReadView* view, const objects::ObjectStore* store, int32_t player,
+    void fill(const sim::BattleReadView* view, const objects::ObjectStore* store, uint64_t tick, int32_t player,
               const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& frame);
-    void fill_published(const PublishedPickView* pick_view, int32_t player,
+    void fill_published(const PublishedPickView* pick_view, uint64_t tick, int32_t player,
                         const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& frame);
     void preview(const sim::BattleReadView* view, const sim::TacticalMode& mode, int32_t player,
                  std::span<const uint32_t> selection, const std::optional<ui::MoveAim>& aim);
@@ -93,6 +91,7 @@ public:
     }
 
 private:
+    void show_texts(uint64_t tick, ui::TacticalHudFrame& frame);
     size_t reserve_seen_ = 0;
     uint32_t frame_ = ~0u;
     bool victory_seen_ = false;

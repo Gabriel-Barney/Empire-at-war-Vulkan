@@ -10,6 +10,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/sim/game_modes.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/ui/orders.hpp"
@@ -57,6 +58,14 @@ struct Order {
     ui::HudQueuedStep step;
 };
 
+// One ability of a selected own unit. The state's text belongs to the battle, so it is copied beside it.
+struct UnitAbility {
+    uint32_t unit = 0;
+    uint8_t type = 0;
+    tactical::abilities::AbilityDisplay state;
+    std::string icon, name, description;
+};
+
 struct FullData {
     bool present = false;
     TacticalHudMeta meta{};
@@ -84,7 +93,22 @@ struct FullData {
     std::vector<ui::HudWaypointLine> waypoints;
     TacticalBuildList build_list;
     std::vector<ui::HudQueueEntry> build_queue;
+    std::shared_ptr<const std::vector<UnitAbility>> abilities;  // by unit, then type
+    uint32_t hovered = 0;
+    float bribe_cost = 0.0f;
 };
+
+std::shared_ptr<const std::vector<UnitAbility>> capture_abilities(const sim::BattleReadView& b, const TacticalHudView& view) {
+    auto out = std::make_shared<std::vector<UnitAbility>>();
+    for (const uint32_t id : view.selection) {
+        const HudObject* o = find_object(view.objects, id);
+        if (!o || o->owner != view.local_player) continue;
+        for (uint8_t type = 1; type <= tactical::abilities::kMaxAbilityType; ++type)
+            if (const auto state = b.ability_display(static_cast<objects::ObjectId>(id), type))
+                out->push_back({id, type, *state, std::string(state->icon), std::string(state->name), std::string(state->description)});
+    }
+    return out;
+}
 
 const HudObject* find_object(std::span<const HudObject> objects, uint32_t id) {
     const auto it = std::lower_bound(objects.begin(), objects.end(), id, [](const auto& o, uint32_t n) { return o.id < n; });
@@ -192,6 +216,7 @@ size_t full_data_bytes(const FullData& f) {
     for (const ui::HudWaypointLine& w : f.waypoints) n += sizeof(ui::HudWaypointLine) + w.points.size() * sizeof(ui::Vec3);
     for (const ui::HudBuildOption& o : f.build_list.options) n += sizeof(ui::HudBuildOption) + o.icon.size();
     for (const ui::HudQueueEntry& q : f.build_queue) n += sizeof(ui::HudQueueEntry) + q.icon.size();
+    if (f.abilities) n += f.abilities->size() * sizeof(UnitAbility);
     return n;
 }
 
@@ -259,9 +284,30 @@ uint32_t TacticalHudCopy::contained_by(uint32_t id) const {
     return it != data_->units.end() && it->id == id ? it->contained_by : 0;
 }
 
-std::span<const uint32_t> TacticalHudCopy::selection() const {
-    if (!data_) return {};
-    return data_->selection;
+float TacticalHudCopy::bribe_cost(uint32_t target) const {
+    return data_ && data_->full.present && target != 0 && target == data_->full.hovered ? std::max(0.0f, data_->full.bribe_cost) : 0.0f;
+}
+
+bool HudFocusChannel::set(HudFocus focus) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (focus == focus_) return false;
+    focus_ = std::move(focus);
+    return true;
+}
+
+HudFocus HudFocusChannel::focus() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return focus_;
+}
+
+void HudFocusChannel::post(std::shared_ptr<const TacticalHudCopy> copy) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    copy_ = std::move(copy);
+}
+
+std::shared_ptr<const TacticalHudCopy> HudFocusChannel::newest(std::shared_ptr<const TacticalHudCopy> published) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return published && copy_ && copy_->tick() == published->tick() ? copy_ : published;
 }
 
 std::span<const AutofireCandidate> TacticalHudCopy::autofire() const {
@@ -698,6 +744,9 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     f.build_list = {};
     if (store && b.production_enabled()) f.build_list = tactical_build_list(b, *store, view);
     f.build_queue = tactical_build_queue(b, d.me, view.hud_types);
+    f.abilities = capture_abilities(b, view);
+    f.hovered = extra->hovered;
+    f.bribe_cost = f.hovered != 0 ? b.bribe_cost(view.selection, static_cast<objects::ObjectId>(f.hovered)) : 0.0f;
     return true;
 }
 
@@ -909,6 +958,21 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
     if (std::ranges::any_of(live_units, [&](const ui::HudUnit& u) { return u.id == build_list_.builder && !u.selected; })) build_list_ = {};
     buy_bar_behind_camera_ = !show_build_list(build_list_, frame);
     frame.providers.build_queue = [q = f.build_queue](std::vector<ui::HudQueueEntry>& out) { out = q; };
+#ifdef ALAMO_UI_HAVE_ABILITIES
+    frame.providers.abilities = [all = f.abilities](const ui::SelectedGroup& group, std::vector<ui::HudAbility>& out) {
+        const auto query = [&all](int32_t unit, uint8_t type) -> std::optional<tactical::abilities::AbilityDisplay> {
+            const auto key = std::pair(static_cast<uint32_t>(unit), type);
+            const auto it = std::ranges::lower_bound(*all, key, {}, [](const UnitAbility& a) { return std::pair(a.unit, a.type); });
+            if (it == all->end() || it->unit != key.first || it->type != type) return std::nullopt;
+            auto state = it->state;
+            state.icon = it->icon;
+            state.name = it->name;
+            state.description = it->description;
+            return state;
+        };
+        ui::group_abilities(query, group, out);
+    };
+#endif
 
     if (!f.objectives.empty()) {
         objectives_ = f.objectives;

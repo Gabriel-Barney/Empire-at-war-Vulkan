@@ -157,6 +157,34 @@ ScriptStep step_hard_points() {
     });
 }
 
+// #2256: the command bar's ability buttons, for units selected while the battle stands still.
+void add_paused_selection(std::vector<ScriptStep>& s) {
+    s.push_back(step_hotkey("pause the battle", ui::hk::kPause));
+    s.push_back(step_wait("battle paused", [](AppProbe& a) { return a.sim_paused(); }, 300));
+    s.push_back(step_wait("nothing selected", [](AppProbe& a) {
+        a.clear_selection();
+        return a.ui().tactical_hud.stats().ability_buttons == 0;
+    }, 60));
+    auto n = std::make_shared<int>(0);
+    s.push_back({"ability buttons of units selected in a pause", [n](AppProbe& a, ui::InputFrame& f) {
+        if (*n % 30 == 1) {
+            f.keys_down.set(ui::vk::kControl);
+            f.keys_down.set(ui::vk::key('Y'));
+            f.keys_pressed.set(ui::vk::key('Y'));
+        }
+        if (const uint32_t shown = a.ui().tactical_hud.stats().ability_buttons; shown > 0) {
+            std::printf("dedicated: %u ability buttons for %zu units selected in a pause\n", shown, a.selection().size());
+            return true;
+        }
+        if (++*n < 150) return false;
+        fail(a, "ability buttons", "none for " + std::to_string(a.selection().size()) + " selected units");
+        return true;
+    }, 300});
+    s.push_back(step_shot("game_smoke_dedicated_abilities.png"));
+    s.push_back(step_hotkey("resume the battle", ui::hk::kPause));
+    s.push_back(step_wait("battle resumed", [](AppProbe& a) { return !a.sim_paused(); }, 300));
+}
+
 void add_skirmish(std::vector<ScriptStep>& s) {
     s.push_back(step_wait("start the skirmish", [](AppProbe& a) {
         const std::vector<std::string> maps = skirmish_space_maps(a.data());
@@ -190,6 +218,7 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     s.push_back(step_encyclopedia("encyclopedia over a unit"));
     s.push_back(step_hard_points());
     s.push_back(step_shot("game_smoke_dedicated_hard_points.png"));
+    add_paused_selection(s);
     s.push_back(step_wait("camera on the local units", [](AppProbe& a) {
         camera_on_local_units(a);
         return true;

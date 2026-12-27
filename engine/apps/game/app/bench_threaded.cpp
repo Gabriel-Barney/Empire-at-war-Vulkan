@@ -366,8 +366,29 @@ bool ThreadedBenchReplay::write_owner_ticks_csv(const std::string& path) const {
     return write_text_file(path, out.str());
 }
 
+namespace {
+
+// A battle tick as the dedicated sessions capture it.
+struct OwnerBattleInput {
+    HudFocus focus;
+    BattleCaptureInput in;
+    OwnerBattleInput(const HudFocusChannel& channel, bool show_path_lines) : focus(channel.focus()) {
+        in.fog_reinforce = false;
+        in.fog_master = true;
+        in.fog_distance = true;
+        in.fow_render_hidden = false;
+        in.capture_full_hud = true;
+        in.show_path_lines = show_path_lines;
+        in.hud_focus = &focus;
+    }
+    OwnerBattleInput(const OwnerBattleInput&) = delete;
+};
+
+}  // namespace
+
 bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, DedicatedSkirmishRuntime& out, std::string* err) {
     struct SharedCaptureState {
+        std::shared_ptr<HudFocusChannel> hud_focus = std::make_shared<HudFocusChannel>();
         std::unique_ptr<BattleCapture> capture;
         BattleObservers observers;
         BattleAudioCapture audio;
@@ -428,15 +449,9 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
             cap_err = "DedicatedSkirmish: BattleCapture not initialized";
             return false;
         }
-        BattleCaptureInput in;
-        in.fog_reinforce = false;
-        in.fog_master = true;
-        in.fog_distance = true;
-        in.fow_render_hidden = false;
-        in.discontinuity = (seq == 0);
-        in.capture_full_hud = true;
-        in.show_path_lines = st->show_path_lines;
-        auto res = std::make_shared<BattleCaptureOutput>(st->capture->capture_detached(s, js, in));
+        OwnerBattleInput tick(*st->hud_focus, st->show_path_lines);
+        tick.in.discontinuity = (seq == 0);
+        auto res = std::make_shared<BattleCaptureOutput>(st->capture->capture_detached(s, js, tick.in));
         if (!res->published || !res->snapshot) {
             cap_err = "DedicatedSkirmish: battle capture returned empty snapshot";
             return false;
@@ -450,6 +465,10 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
         out_bytes = res->copy_bytes;
         out_payload = std::move(res);
         return true;
+    };
+    lcfg.hud_focus = st->hud_focus;
+    lcfg.refresh_hud_fn = [st](const GameSession& s) {
+        if (st->capture) st->hud_focus->post(st->capture->refresh_hud(s, OwnerBattleInput(*st->hud_focus, st->show_path_lines).in));
     };
     if (!live->start(std::move(lcfg), err)) return false;
 
@@ -504,6 +523,7 @@ uint32_t drain_live_skirmish_into(LiveSessionHost& live, BattleView& bview) {
 namespace {
 
 struct SharedCampaignCapture {
+    std::shared_ptr<HudFocusChannel> hud_focus = std::make_shared<HudFocusChannel>();
     std::mutex palette_mu;
     std::optional<GalacticView::PaletteUpdate> palette_update;  // set on the owner, taken by drain_live_campaign_into
     std::mutex battle_mu;
@@ -732,15 +752,9 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
             out_bytes = 0;
             return true;
         }
-        BattleCaptureInput in;
-        in.fog_reinforce = false;
-        in.fog_master = true;
-        in.fog_distance = true;
-        in.fow_render_hidden = false;
-        in.discontinuity = (seq == 0);
-        in.capture_full_hud = true;
-        in.show_path_lines = st->show_path_lines;
-        auto res = std::make_shared<BattleCaptureOutput>(st->battle_capture->capture_detached(s, js, in));
+        OwnerBattleInput tick(*st->hud_focus, st->show_path_lines);
+        tick.in.discontinuity = (seq == 0);
+        auto res = std::make_shared<BattleCaptureOutput>(st->battle_capture->capture_detached(s, js, tick.in));
         if (!res->published || !res->snapshot) {
             cap_err = "DedicatedCampaign: battle capture returned empty snapshot";
             return false;
@@ -756,6 +770,12 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
         return true;
     };
 
+    lcfg.hud_focus = st->hud_focus;
+    lcfg.refresh_hud_fn = [st](const GameSession& s) {
+        std::lock_guard<std::mutex> lk(st->battle_mu);
+        if (st->battle_capture)
+            st->hud_focus->post(st->battle_capture->refresh_hud(s, OwnerBattleInput(*st->hud_focus, st->show_path_lines).in));
+    };
     const bool started = live->start(std::move(lcfg), err);
     out.different_data = live->loaded_different_data();
     if (!started) return false;
@@ -797,6 +817,7 @@ bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& b
     {
         std::lock_guard<std::mutex> lk(st->battle_mu);
         st->battle_capture = std::make_unique<BattleCapture>(std::move(cap_cfg));
+        st->hud_focus->post(nullptr);
     }
     live.publish_if_paused();
     return !resume || live.resume_after_battle_enter();
