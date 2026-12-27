@@ -954,7 +954,7 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
     frame.providers.reinforcements = [reinf = f.reinforcements](std::vector<ui::HudReinforcement>& out) { out = reinf; };
 
     build_list_ = f.build_list;
-    // The copy can be older than the selection on the screen: a paused battle publishes nothing (#1841).
+    // The copy can be a few frames older than the selection on the screen (HudFocusChannel).
     if (std::ranges::any_of(live_units, [&](const ui::HudUnit& u) { return u.id == build_list_.builder && !u.selected; })) build_list_ = {};
     buy_bar_behind_camera_ = !show_build_list(build_list_, frame);
     frame.providers.build_queue = [q = f.build_queue](std::vector<ui::HudQueueEntry>& out) { out = q; };
