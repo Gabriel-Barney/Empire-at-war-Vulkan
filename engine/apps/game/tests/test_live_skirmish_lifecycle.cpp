@@ -41,6 +41,7 @@
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/core/diagnostics.hpp"
 #include "alamo/test/heap_leak.hpp"
 #include "alamo/test/support.hpp"
 
@@ -606,6 +607,9 @@ void test_cancel_and_error_injection(const Fixture& f) {
         std::string swap_err;
         CHECK(!host.replace_from_save(auto_path, false, snap, &diff_data, &swap_err));
         CHECK(swap_err.find("injected swap failure") != std::string::npos);
+        static char storage[diagnostics::kSnapshotBytes];
+        const std::string_view report(storage, diagnostics::copy_snapshot(storage));
+        CHECK(report.starts_with("seed: 1931\nmode: space\nmap: GS_SPACE_LIVE\n"));
         CHECK(host.session_generation() == orig_gen);
         CHECK(host.mode_instance() == orig_mode);
         CHECK(host.owner() != nullptr && host.owner()->running());

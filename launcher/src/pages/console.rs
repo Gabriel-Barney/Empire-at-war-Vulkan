@@ -83,7 +83,7 @@ pub fn show(st: &mut State, cx: &Ctx, ui: &mut Ui) -> Actions {
     let pass = ui.ctx().cumulative_pass_nr();
     let running = cx.runner.is_running();
     if st.last_pass == 0 || pass > st.last_pass + 1 || (st.was_running && !running) {
-        st.logs = read_logs();
+        st.logs = read_logs(cx.runner);
     }
     st.last_pass = pass.max(1);
     st.was_running = running;
@@ -127,7 +127,7 @@ pub fn show(st: &mut State, cx: &Ctx, ui: &mut Ui) -> Actions {
     let mut logs_ui = ui.new_child(
         egui::UiBuilder::new().id_salt("console_logs").max_rect(logs_rect).layout(Layout::top_down(Align::Min)),
     );
-    logs_card(st, &mut logs_ui);
+    logs_card(st, cx.runner, &mut logs_ui);
     let measured = logs_ui.min_rect().height();
     if (measured - st.logs_height).abs() > 0.5 {
         st.logs_height = measured;
@@ -257,6 +257,9 @@ fn report_text(cx: &Ctx) -> Option<String> {
         code: e.code,
         ran_for: e.ran_for,
         ended: stamp(e.when),
+        dump: crash_dir(cx.runner).and_then(|dir| {
+            run_dump(&files_in(&dir, &["dmp"]), run.pid, run.started, e.when).map(str::to_owned)
+        }),
     });
     let total = cx.runner.lines.len();
     let input = runner::ReportInput {
@@ -832,10 +835,29 @@ fn output_card(st: &mut State, runner: &Runner, ui: &mut Ui, toast: &mut Option<
 
 // ------------------------------------------------------------------ saved logs
 
+// The game resolves a relative ALAMO_CRASHDUMP_DIR in its working directory.
+fn crash_dir(runner: &Runner) -> Option<PathBuf> {
+    let dir = launch::crash_dir()?;
+    if dir.is_absolute() {
+        return Some(dir);
+    }
+    Some(runner.last_run.as_ref()?.work_dir.join(dir))
+}
+
+// A PID can be reused. Restrict it to the lifetime of this launch.
+fn run_dump(files: &[LogFile], pid: u32, started: SystemTime, ended: SystemTime) -> Option<&str> {
+    let suffix = format!("_{pid}.dmp");
+    files.iter()
+        .filter(|f| f.name.starts_with("alamo_game_") && f.name.ends_with(&suffix))
+        .filter(|f| f.size > 0 && (started..=ended).contains(&f.modified))
+        .max_by_key(|f| f.modified)
+        .map(|f| f.name.as_str())
+}
+
 /// The session logs, crash dumps and crash reports, newest first.
-fn read_logs() -> Vec<LogFile> {
+fn read_logs(runner: &Runner) -> Vec<LogFile> {
     let mut out = files_in(&runner::logs_dir(), &["log"]);
-    if let Some(dir) = launch::crash_dir() {
+    if let Some(dir) = crash_dir(runner) {
         out.extend(files_in(&dir, &["dmp", "txt", "bin"]));
     }
     out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| b.name.cmp(&a.name)));
@@ -864,7 +886,7 @@ fn files_in(dir: &Path, extensions: &[&str]) -> Vec<LogFile> {
         .collect()
 }
 
-fn logs_card(st: &mut State, ui: &mut Ui) {
+fn logs_card(st: &mut State, runner: &Runner, ui: &mut Ui) {
     theme::card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(theme::strong("Saved logs and crash reports"));
@@ -881,13 +903,13 @@ fn logs_card(st: &mut State, ui: &mut Ui) {
                 if theme::button(ui, "Open logs folder").clicked() {
                     open_in_explorer(&runner::logs_dir());
                 }
-                if let Some(dir) = launch::crash_dir().filter(|d| d.is_dir()) {
+                if let Some(dir) = crash_dir(runner).filter(|d| d.is_dir()) {
                     if theme::button(ui, "Open crash folder").clicked() {
                         open_in_explorer(&dir);
                     }
                 }
                 if theme::icon_button(ui, icon::REFRESH, "Refresh the list").clicked() {
-                    st.logs = read_logs();
+                    st.logs = read_logs(runner);
                 }
             });
         });
@@ -925,6 +947,23 @@ fn logs_card(st: &mut State, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latest_dump_belongs_to_this_process_and_run() {
+        let at = |s| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s);
+        let file = |name: &str, s| LogFile {
+            name: name.into(), path: name.into(), modified: at(s), size: 1024,
+        };
+        let dumps = vec![
+            file("alamo_game_20260301-100004_142.dmp", 13),
+            file("alamo_game_20260301-100003_42.dmp", 12),
+            file("alamo_game_20260301-100002_42.dmp", 11),
+            file("alamo_game_20260301-100001_42.dmp", 9),
+            file("alamo_game_20260301-100005_42.dmp", 20),
+        ];
+        assert_eq!(run_dump(&dumps, 42, at(10), at(14)), Some("alamo_game_20260301-100003_42.dmp"));
+        assert_eq!(run_dump(&dumps, 42, at(15), at(19)), None);
+    }
 
     #[test]
     fn crash_reports_are_listed_with_their_dumps() {

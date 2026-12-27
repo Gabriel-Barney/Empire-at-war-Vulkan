@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -12,7 +13,9 @@
 #include <system_error>
 #include <thread>
 
+#include "alamo/core/diagnostics.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/host_handle.hpp"
 #include "alamo/core/log_file.hpp"
 
 #ifdef _WIN32
@@ -90,20 +93,9 @@ void write_dump() {
     std::swprintf(dmp, kPathMax, L"%ls.dmp", base);
     std::swprintf(txt, kPathMax, L"%ls.txt", base);
 
-    bool dumped = false;
-    const HANDLE f = CreateFileW(dmp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f != INVALID_HANDLE_VALUE) {
-        MINIDUMP_EXCEPTION_INFORMATION mei{};
-        mei.ThreadId = g_thread;
-        mei.ExceptionPointers = g_ep;
-        mei.ClientPointers = FALSE;
-        const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory |
-                                                     MiniDumpWithUnloadedModules);
-        dumped = MiniDumpWriteDump(GetCurrentProcess(), pid, f, type, g_ep ? &mei : nullptr, nullptr, nullptr) != FALSE;
-        CloseHandle(f);
-    }
-
-    char text[2048];
+    // The dump thread has a 256 KiB stack. Only this thread uses the report buffer.
+    constexpr size_t header_bytes = 8192;
+    static char text[header_bytes + diagnostics::kSnapshotBytes + 64];
     int n = std::snprintf(text, sizeof text, "reason: %s\nthread: %lu\n", g_reason, static_cast<unsigned long>(g_thread));
     if (g_ep && g_ep->ExceptionRecord && n > 0 && static_cast<size_t>(n) < sizeof text) {
         const EXCEPTION_RECORD& r = *g_ep->ExceptionRecord;
@@ -127,18 +119,46 @@ void write_dump() {
                                r.ExceptionInformation[0] == 0 ? "read" : (r.ExceptionInformation[0] == 1 ? "write" : "execute"),
                                static_cast<unsigned long long>(r.ExceptionInformation[1]));
     }
-    if (n > 0 && static_cast<size_t>(n) < sizeof text)
-        n += std::snprintf(text + n, sizeof text - static_cast<size_t>(n), "dump: %ls%s\n", dmp, dumped ? "" : " (FAILED)");
-    const size_t len = n > 0 ? (static_cast<size_t>(n) < sizeof text ? static_cast<size_t>(n) : sizeof text - 1) : 0;
-    const HANDLE tf = CreateFileW(txt, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (tf != INVALID_HANDLE_VALUE) {
-        DWORD written = 0;
-        WriteFile(tf, text, static_cast<DWORD>(len), &written, nullptr);
-        CloseHandle(tf);
+    // PE timestamp and image size identify a Windows binary in the symbol store.
+    const auto* image = reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
+    const auto* pe = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
+    char path[4 * kPathMax]{};
+    WideCharToMultiByte(CP_UTF8, 0, dmp, -1, path, sizeof path, nullptr, nullptr);
+    size_t len = n > 0 && static_cast<size_t>(n) < header_bytes ? static_cast<size_t>(n) : 0;
+    n = std::snprintf(text + len, header_bytes - len, "build: %08lX-%lX\ndump: %s\n",
+                      pe->FileHeader.TimeDateStamp, pe->OptionalHeader.SizeOfImage, path);
+    if (n > 0 && static_cast<size_t>(n) < header_bytes - len) len += static_cast<size_t>(n);
+    len += diagnostics::copy_snapshot(std::span(text).subspan(len).first<diagnostics::kSnapshotBytes>());
+    text[len] = '\0';
+    MINIDUMP_USER_STREAM stream{CommentStreamA, static_cast<ULONG>(len + 1), text};
+    MINIDUMP_USER_STREAM_INFORMATION streams{1, &stream};
+    bool dumped = false;
+    unique_handle f(CreateFileW(dmp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (f) {
+        MINIDUMP_EXCEPTION_INFORMATION mei{};
+        mei.ThreadId = g_thread;
+        mei.ExceptionPointers = g_ep;
+        mei.ClientPointers = FALSE;
+        const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory |
+                                                     MiniDumpWithUnloadedModules);
+        dumped = MiniDumpWriteDump(GetCurrentProcess(), pid, f.get(), type, g_ep ? &mei : nullptr, &streams, nullptr) != FALSE;
+        f.reset();
     }
-    char line[kPathMax + 128];
-    const int m = std::snprintf(line, sizeof line, "crash: %s; %s %ls\n", g_reason, dumped ? "dump written to" : "dump FAILED,",
-                                dumped ? dmp : txt);
+
+    if (!dumped) {
+        constexpr std::string_view failure = "dump: (FAILED)\n";
+        std::memcpy(text + len, failure.data(), failure.size());
+        len += failure.size();
+    }
+    unique_handle tf(CreateFileW(txt, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (tf) {
+        DWORD written = 0;
+        WriteFile(tf.get(), text, static_cast<DWORD>(len), &written, nullptr);
+    }
+    char line[4 * kPathMax + 128];
+    if (!dumped) WideCharToMultiByte(CP_UTF8, 0, txt, -1, path, sizeof path, nullptr, nullptr);
+    const int m = std::snprintf(line, sizeof line, "crash: %s; %s %s\n", g_reason, dumped ? "dump written to" : "dump FAILED,", path);
     if (m > 0) write_stderr(line, static_cast<size_t>(m) < sizeof line ? static_cast<size_t>(m) : sizeof line - 1);
 }
 

@@ -1,6 +1,7 @@
 add_library(alamo_core STATIC
   src/hash.cpp
   src/log.cpp
+  src/diagnostics.cpp
   src/file_provider.cpp
   src/galaxy.cpp
   # Q1 determinism harness: per-tick CRC registry, sim RNG, engine-owned math.

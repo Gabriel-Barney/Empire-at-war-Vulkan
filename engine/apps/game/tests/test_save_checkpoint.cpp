@@ -1,6 +1,7 @@
 // #1929: Synthetic unit tests for save_checkpoint core, presentation patching, detached CRC
 // snapshot/commit ordering, and inline vs checkpoint continuation determinism (data-free).
 #include "alamo/core/log.hpp"
+#include "alamo/core/diagnostics.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -237,6 +238,9 @@ void test_patch_game_chunk_preserves_sim_fields_and_round_trips(const Fixture& f
     game::GameSession restored(f.data, js, loaded_spec);
     CHECK(restored.start_from_save(loaded_sf, &err));
     CHECK(alamo::log::current_tick() == cp.save_tick);
+    std::string report(alamo::diagnostics::kSnapshotBytes, '\0');
+    report.resize(alamo::diagnostics::copy_snapshot(std::span(report).first<alamo::diagnostics::kSnapshotBytes>()));
+    CHECK(report.find("seed: 77\nmode: galactic\nmap: GC_CP\n") != std::string::npos);
     if (pause_submitted) CHECK(restored.paused());
     const auto got_pres = restored.take_loaded_presentation();
     const auto got_overlay = restored.take_loaded_overlay();

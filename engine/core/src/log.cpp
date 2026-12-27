@@ -1,5 +1,6 @@
 #include "alamo/core/log.hpp"
 
+#include "alamo/core/diagnostics.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/host_handle.hpp"
 #include "alamo/core/log_file.hpp"
@@ -254,6 +255,7 @@ void write(Level level, std::string_view channel, std::string_view message) {
             line.append(label).append(rest.substr(0, end));
             if (!session || enqueue(line, level)) {
                 if (g_recent.size() == kRecentLines) g_recent.pop_front();
+                diagnostics::record_line(line);
                 g_recent.push_back(std::move(line));
             }
             if (end == rest.npos) break;
