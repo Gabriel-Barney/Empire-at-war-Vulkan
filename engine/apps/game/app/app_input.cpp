@@ -395,6 +395,9 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
     if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency))
         plt->record_request_enqueued(accepted.id, game::present_latency_now_ns(), frames_);
     if (is_select) {
+        // The HUD draws the translator's copy, and the next order goes to this selection. A card, a wing or a hotkey does not
+        // set the copy itself, and the reconciler below reports only what differs from its own (#2279).
+        session_ui_.orders.set_selection(predicted_sel);
         session_ui_.admission.selection.on_local_select(accepted.id, std::move(predicted_sel));
         session_ui_.last_submit_frame = UINT64_MAX;
     }

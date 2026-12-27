@@ -148,6 +148,66 @@ void add_control_group_steps(std::vector<ScriptStep>& s) {
                  100});
 }
 
+void add_buy_steps(std::vector<ScriptStep>& s, std::string part) {
+    s.push_back(step_select_row(ui::dlg::kBuyUnits, "IDC_SKIRMISH_BUY_FORCES_LISTBOX", [part = std::move(part)](AppProbe& a) {
+        const std::vector<ui::BuyUnitEntry>& units = a.buy().units;
+        const auto row = std::find_if(units.begin(), units.end(), [&](const ui::BuyUnitEntry& u) {
+            return u.can_buy && u.cost <= a.buy().credits && ascii_upper(u.type).find(part) != std::string::npos;
+        });
+        return row == units.end() ? size_t{0} : static_cast<size_t>(row - units.begin());
+    }));
+    s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_BUY_BUTTON"));
+}
+
+// #2279: a click on a card of a mixed selection leaves that card's units, for the HUD as for the next order: in a pause,
+// where the simulation's own selection stands still, and while it runs. Needs group 1 (add_control_group_steps) selected.
+void add_card_click_steps(std::vector<ScriptStep>& s) {
+    struct State {
+        size_t units = 0;
+        uint32_t cards = 0;
+        int frames = 0;
+    };
+    auto st = std::make_shared<State>();
+    auto one_card = std::make_shared<bool>(false);
+    const auto cards = [](AppProbe& a) { return a.ui().tactical_hud.stats().panel_slots; };
+    const auto click = [&s, st, one_card, cards](const std::string& when) {
+        const size_t from = s.size();
+        s.push_back(step_click_hud("s_select_00"));
+        s.push_back(step_wait("only the clicked card " + when, [st, cards, when](AppProbe& a) {
+            if (cards(a) == 1 && !a.selection().empty() && a.selection().size() < st->units) {
+                std::printf("script: card click %s: %zu of %zu units, 1 of %u cards\n", when.c_str(), a.selection().size(), st->units, st->cards);
+                return true;
+            }
+            if (++st->frames < 60) return false;
+            std::fprintf(stderr, "script: card click %s: still %zu of %zu units, %u of %u cards\n", when.c_str(), a.selection().size(),
+                         st->units, cards(a), st->cards);
+            return a.control().failed = true;
+        }, 300));
+        gate_steps(s, from, one_card);
+    };
+    s.push_back(step_wait("cards of the selection", [st, one_card, cards](AppProbe& a) {
+        if (cards(a) == 0 && ++st->frames < 1200) return false;  // a battle's entry shot hides the HUD
+        *st = {a.selection().size(), cards(a)};
+        *one_card = st->cards < 2;
+        if (*one_card) a.control().notes.push_back("card click: the selection has " + std::to_string(st->cards) + " card(s), not checked");
+        return true;
+    }));
+    s.push_back(step_hotkey("pause for the card click", ui::hk::kPause));
+    s.push_back(step_wait("paused for the card click", [](AppProbe& a) { return a.sim_paused(); }, 300));
+    click("in a pause");
+    s.push_back(step_hotkey("resume after the card click", ui::hk::kPause));
+    const auto recall = [&s, st, cards](const std::string& when) {
+        s.push_back(step_key("recall group 1 " + when, ui::vk::key('1')));
+        s.push_back(step_wait("group 1 is back " + when, [st, cards](AppProbe& a) {
+            st->frames = 0;
+            return !a.sim_paused() && a.selection().size() == st->units && cards(a) == st->cards;
+        }, 600));
+    };
+    recall("after the pause");
+    click("while the game runs");
+    recall("at the end");
+}
+
 ScriptStep step_skirmish_faction() {
     return {"skirmish faction row", [](AppProbe& a, ui::InputFrame&) {
                 const std::string want = env_or_empty("ALAMO_SMOKE_SKIRMISH_FACTION");
