@@ -444,6 +444,23 @@ void queues_and_path_lines() {
     }
 }
 
+// #2274: a selected squadron's queue is marked once, a member with a queue of its own keeps its marker.
+void one_queue_per_squadron() {
+    Scene s;
+    using QK = sim::BattleReadView::QueuedOrder::Kind;
+    s.view.icons = {{.unit = 10, .squad = 10}, {.unit = 11, .squad = 10}, {.unit = 12, .squad = 10}};
+    s.view.unit(10).queued = {{.kind = QK::Move, .x = 600.0f, .y = 80.0f}};
+    s.view.unit(11).queued = {{.kind = QK::Move, .x = 600.0f, .y = 80.0f}};
+    s.view.unit(12).queued = {{.kind = QK::Move, .x = 700.0f, .y = 80.0f}};
+    const std::vector<uint32_t> all{10, 11, 12}, without_lead{11, 12};
+    CHECK(game::queue_marker_units(s.view, all) == (std::vector<uint32_t>{10, 12}));
+    CHECK(game::queue_marker_units(s.view, without_lead) == without_lead);
+    s.selection = {10, 11};
+    s.v.selection = s.selection;
+    const ui::TacticalHudFrame hf = s.frame();
+    CHECK(hf.order_queues.size() == 1 && hf.order_queues[0].unit == 10);
+}
+
 void special_weapons() {
     Scene s;
     s.v.space = false;
@@ -1211,6 +1228,7 @@ int main() {
     order_buttons();
     command_buttons();
     queues_and_path_lines();
+    one_queue_per_squadron();
     special_weapons();
     fleet_groups_and_queue();
     reinforcement_pad_by_type();
