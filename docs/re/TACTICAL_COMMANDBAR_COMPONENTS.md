@@ -368,20 +368,20 @@ of after the switch's animation and sends op 2 only (state 0 takes the refusal p
 
 ### Clicks on a selection card (`s_select_NN`, #2279) [H]
 
-`0x31b590` fills the cards. Each has the unit as user data 0, its type's row in the HUD's type lists (HUD +0x1188, 0x18 bytes
-each) as user data 1, and a count (vf +0x1e8): 1, or the units of a stack. The click function `0x346b90` takes:
+`0x31b590` fills the cards in blocks, one per first ability of the units (0 = none). Each card has the unit as user data 0, its block
+(the index into the HUD's lists at +0x1188, 0x18 bytes each) as user data 1, and a count (vf +0x1e8): 1, or the units of a stack. The click function `0x346b90` takes:
 
 - **Shift held** (`0x20e2d0`): `0x30d010` selects the selection without the card's unit (and its team), or without its whole
   type when the card is a stack.
 - **Else** `0x30da30`:
   - a stack: every selected unit of the type;
-  - one unit, and only one type is selected (HUD +0x203c == 1): this unit;
-  - one unit among several types: every selected unit of its type.
+  - one unit, and there is only one block (HUD +0x203c counts them): this unit;
+  - one unit among several blocks: every selected unit of its block.
 
 Each sends a Select event, so the rings, bars and cards follow the synced selection. There is no Ctrl case and no handler for a
 double click: the second click acts on the cards that the first one left.
 
-Port: `portrait_select_ids`. A port card always stands for all selected units of its type, so a click gives a stack's result.
+Port: `portrait_select_ids`. A port card always stands for all selected units of its type, so a click gives a stack's result. It has no blocks yet (#2282).
 [port] Ctrl selects the first unit only.
 
 ## 2. Port today and changes, ranked (smallest and most certain first)
