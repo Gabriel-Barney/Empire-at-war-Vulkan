@@ -645,6 +645,31 @@ void test_fleets() {
         CHECK(w.fl(f).planet == rB && !w.fl(f).moving);
         CHECK(w.sim.move_fleet_path(pEmpire, f, std::vector<PlanetIndex>{rB, rE}) == RejectReason::InvalidTarget);
     }
+    // #2287 (0x569980 [H]): a closed system on the way is flown past. The fleet does not enter its orbit, so nobody stops it there.
+    for (bool lock_in_flight : {false, true}) {
+        World w({{pEmpire, rA, tFrigate}, {pUnder, lock_in_flight ? rC : rD, tCorvette}});  // an enemy there: a danger the route avoids
+        w.sim.set_emit_events(true);
+        StoryGates gates;
+        gates.set(rC, StoryGates::kRestricted, true);
+        if (!lock_in_flight) w.sim.set_story_gates(gates);
+        const uint32_t f = w.fleet(rA, pEmpire);
+        const std::vector<PlanetIndex> way{rA, rB, rC, rE};
+        if (!lock_in_flight) {  // as the destination it is refused, and the route search knows no restriction (0x3ef4c0)
+            CHECK(w.sim.move_fleet_path(pEmpire, f, std::vector<PlanetIndex>{rA, rB, rC}) == RejectReason::NotAllowed);
+            CHECK(w.sim.move_fleet(pEmpire, f, rC) == RejectReason::NotAllowed);
+        }
+        const RejectReason ordered = lock_in_flight ? w.sim.move_fleet_path(pEmpire, f, way) : w.sim.move_fleet(pEmpire, f, rE);
+        CHECK(ordered == RejectReason::None && w.fl(f).path == way);
+        if (lock_in_flight) w.sim.set_story_gates(gates);
+        for (int i = 0; i < 3000 && w.fl(f).moving; ++i) w.run(1);
+        CHECK(w.fl(f).planet == rE && !w.fl(f).moving && w.fl(f).path.empty());
+        const auto& events = w.sim.events();
+        CHECK(std::none_of(events.begin(), events.end(), [&](const GalacticEvent& e) {
+            return e.fleet == f && (e.kind == GalacticEventKind::FleetBounced ||
+                                    (e.planet == rC && (e.kind == GalacticEventKind::FleetArrived || e.kind == GalacticEventKind::FleetDeparted)));
+        }));
+        CHECK(w.sim.fleets_at(rC, pEmpire).empty() && w.sim.fleets_at(rC, pUnder).size() == (lock_in_flight ? 1u : 0u));
+    }
 }
 
 // ---- 2d. ownership and capture -------------------------------------------------------------------------------------
