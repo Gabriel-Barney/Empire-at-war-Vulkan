@@ -192,8 +192,10 @@ void assign_unit_icons(std::span<HudUnit> units, std::span<const UnitIconLink> l
     for (size_t first = 0; first < members.size();) {
         size_t end = first;
         float sx = 0.0f, sy = 0.0f, sz = 0.0f, health = 0.0f;
+        bool fogged = true;
         for (; end < members.size() && members[end].squad == members[first].squad; ++end) {
             const HudUnit& m = units[members[end].unit];
+            fogged = fogged && m.fog_hidden;
             sx += m.position.x;
             sy += m.position.y;
             sz += m.position.z;
@@ -203,6 +205,7 @@ void assign_unit_icons(std::span<HudUnit> units, std::span<const UnitIconLink> l
         HudUnit& lead = units[members[first].unit];
         lead.unit_icon = true;
         lead.icon_anchored = true;
+        lead.icon_fogged = fogged;
         lead.icon_anchor = Vec3{sx * inv, sy * inv, sz * inv};
         lead.icon_health = health * inv;
         first = end;
@@ -534,6 +537,7 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
             it = teams.end() - 1;
         }
         HudUnit& t = it->u;
+        t.fog_hidden = u.fog_hidden && (it->members == 0 || t.fog_hidden);  // [port] while no member is seen
         it->health += u.health;
         ++it->members;
         t.selected = t.selected || u.selected;
@@ -602,7 +606,7 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
         // [port] world unit icon (HudUnit::unit_icon): frame + Icon_Name + health bar, centred above the bounds. #1059: in land
         // retail's only typed world icon is the grab bar of a hero inside a container (0x312b90 [H]); #1548: in space only
         // fighter squadrons and command/hero ships get a battlefield portrait icon, never ordinary ships.
-        if (u.unit_icon && !t.icon_name.empty() && !stealth_hidden &&
+        if (u.unit_icon && !t.icon_name.empty() && !stealth_hidden && !(u.icon_fogged && u.owner != ctx.local_player) &&
             (ctx.land ? land_unit_icon(u, t) : space_unit_icon(t))) {
             const float icon_health = u.icon_anchored ? u.icon_health : u.health;  // a squadron's icon: the squadron's
             Vec2f c;
@@ -633,7 +637,7 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
         // one record is drawn below.
         if (squad_member(u)) continue;
         // 0x31de70 [H]: the records are the selection's and the hovered object's.
-        if (!u.selected && !u.hovered) continue;
+        if ((!u.selected && !u.hovered) || u.fog_hidden) continue;
         const UnitScreenBounds b = unit_screen_bounds(ctx.view, u, t);
         // #1121 (0x2e7fd0 [H]): with a model box the record sits on the box anchor, bars centred, and is hidden when that
         // point is off screen; the brackets keep the bounding sphere.
@@ -674,7 +678,7 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
             add_atlas_frame(dl, 0, HudList::Additive, atlas, *state, hover.centre, {hover.size, hover.size});
     // #1057 (0x31de70 [H]): one record per squad, at its TEAM container.
     for (TeamRecord& r : teams) {
-        if (!r.u.selected && !r.u.hovered) continue;
+        if ((!r.u.selected && !r.u.hovered) || r.u.fog_hidden) continue;
         const HudTypeInfo& tt = types[r.u.type];
         r.u.health = r.health / static_cast<float>(r.members);  // 0x396df0 -> 0x405230: the members' mean
         // 0x2e7fd0: the container's position + camera-up x (Team_Healthbar_Offset x GUI_Bounds_Scale), the bar centred there.

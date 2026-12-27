@@ -93,6 +93,7 @@ void add_game_menu_steps(std::vector<ScriptStep>& s, const std::string& where, c
 
 // #2220: a click on an own fleet's map button selects the fleet, not its planet, and shows no free slot. Its drag shows
 // them until the in-game menu opens; the button released over the menu drops nothing and the fleet is off the cursor.
+// A campaign picked by ALAMO_SMOKE_CAMPAIGN_SET may start without a fleet; the suites' own must have one.
 ScriptStep step_fleet_drag_and_menu() {
     struct State {
         int phase = -3;  // below 0: the camera moved, its frame is not drawn yet
@@ -109,6 +110,10 @@ ScriptStep step_fleet_drag_and_menu() {
                 if (st->phase < 0) {
                     if (st->phase == -3) {
                         const std::vector<DrawnPlanet> planets = a.drawn_planets();
+                        if (st->planet == 0 && !a.owns_fleet() && !env_or_empty("ALAMO_SMOKE_CAMPAIGN_SET").empty()) {
+                            std::printf("dedicated: fleet drag skipped, the player owns no fleet in this campaign\n");
+                            return true;
+                        }
                         if (st->planet == planets.size()) {
                             check(false, "no own fleet button on the map");
                             return true;

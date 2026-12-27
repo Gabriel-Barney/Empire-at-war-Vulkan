@@ -595,8 +595,9 @@ ui::WorldPickTests displayed_pick_tests(std::shared_ptr<const PublishedPickView>
     return t;
 }
 
-ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, const sim::TacticalBattle* battle,
-                                       std::span<const MouseSphere> spheres, std::function<bool(objects::ObjectId)> script_hidden) {
+ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, std::shared_ptr<const sim::BattleReadView> battle,
+                                       std::span<const MouseSphere> spheres, std::function<bool(objects::ObjectId)> script_hidden,
+                                       int32_t local_player) {
     ui::WorldPickTests t;
     const sim::TacticalMode* tm = &mode;
     t.precise = [tm](uint32_t id, const tactical::Ray& ray, float& out) {
@@ -615,10 +616,16 @@ ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, const sim:
         return ty < spheres.size() ? pick_sphere(spheres[ty], st.position(h), centre) : 0.0f;
     };
     if (battle || script_hidden) {
-        t.skip = [battle, hidden = std::move(script_hidden)](uint32_t id) {
+        t.skip = [tm, battle = std::move(battle), hidden = std::move(script_hidden), local_player](uint32_t id) {
             const auto oid = static_cast<objects::ObjectId>(id);
-            if (battle && sim::LiveBattleReadView(*battle).contained_by(oid) != objects::kNoObjectId) return true;
-            return hidden && hidden(oid);  // Lua Hide(true)
+            if (hidden && hidden(oid)) return true;  // Lua Hide(true)
+            if (!battle) return false;
+            if (battle->contained_by(oid) != objects::kNoObjectId) return true;
+            const objects::ObjectStore& st = tm->primary();
+            const int32_t owner = st.owner(st.find(oid));
+            if (local_player < 0 || owner < 0 || owner == local_player || !battle->is_enemy(local_player, owner)) return false;
+            return (battle->has_fog() && battle->fog_object_hidden(local_player, oid, false)) ||
+                   battle->is_stealthed(oid, battle->frame());
         };
     }
     return t;

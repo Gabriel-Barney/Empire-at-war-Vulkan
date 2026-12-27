@@ -345,6 +345,27 @@ const char* kRadarTypes = R"(<?xml version="1.0"?>
 </Radar>
 )";
 
+// #2276: a click on a hidden enemy finds nothing, as on the dedicated thread's published view.
+void test_live_pick_skips_hidden_enemies() {
+    const auto w = make_world();
+    const auto b = make_battle(*w);
+    const auto s = static_cast<objects::ObjectId>(spawn(*b, w->station, {0.0f, 0.0f, 0.0f}));  // player 1's
+    const auto battle = std::make_shared<test::StubBattleView>();
+    battle->enemies = {{0, 1}};
+    battle->fog_on = true;
+    const auto found = [&](int32_t player) {
+        const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, battle, w->spheres, {}, player);
+        tactical::QueryContext qc;
+        return ui::pick_world(b->mode->trees().all(), make_test_view(), ray_y(0.0f, 175.0f), tactical::kSkipDead, qc, &tests).has_value();
+    };
+    CHECK(found(0));
+    battle->units[s].fog_hidden = true;
+    CHECK(!found(0) && found(1) && found(2));  // its enemy; its owner; a player it is no enemy of
+    battle->units[s].fog_hidden = false;
+    battle->units[s].stealthed = true;
+    CHECK(!found(0) && found(1));
+}
+
 void test_radar_blip_types() {
     MemoryProvider files;
     files.add("Data\\XML\\GameObjectFiles.xml", "<GameObjectFiles><File>RadarTypes.xml</File></GameObjectFiles>");
@@ -751,6 +772,7 @@ int main() {
     test_nearest_hit_order();
     test_published_pick_matches_live();
     test_published_pick_skip();
+    test_live_pick_skips_hidden_enemies();
     test_radar_blip_types();
     test_published_pick_view_and_displayed_pose_1916();  // #1916 (07)
     test_published_hardpoint_bars_1839();

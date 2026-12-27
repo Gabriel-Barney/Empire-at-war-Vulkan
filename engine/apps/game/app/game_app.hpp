@@ -371,6 +371,7 @@ private:
     std::vector<ui::PickSphere> pick_items() const override { return gview_.pick_items(); }
     bool galactic_settled() const override { return gview_.settled(); }
     std::vector<DrawnPlanet> drawn_planets() const override;
+    bool owns_fleet() const override;
     std::optional<Vec3> moving_fleet() const override;
     ui::GalacticCameraController& galactic_camera() override { return gview_.camera(); }
     ProbeDrawStats draw_stats() const override { return {draw_stats_.draws, draw_stats_.pending_pipeline, draw_stats_.translation_pending}; }

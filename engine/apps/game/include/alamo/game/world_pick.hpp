@@ -224,10 +224,11 @@ std::vector<uint32_t> box_select_displayed(const PublishedPickView& view,
 // Builds ui::WorldPickTests backed by an immutable PublishedPickView + displayed poses (zero live BattleReadView reads).
 ui::WorldPickTests displayed_pick_tests(std::shared_ptr<const PublishedPickView> view, std::span<const DisplayedPose> displayed_poses);
 
-// Legacy pick tests over `mode` (and `battle` for the garrison skip; may be null).
-ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, const sim::TacticalBattle* battle,
+// Pick tests over the live `mode`. `battle` (may be null) skips garrisoned objects and, as PublishedPickView::pickable_target
+// does, the enemies `local_player` cannot see (#2276).
+ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, std::shared_ptr<const sim::BattleReadView> battle,
                                        std::span<const MouseSphere> spheres,
-                                       std::function<bool(objects::ObjectId)> script_hidden = {});
+                                       std::function<bool(objects::ObjectId)> script_hidden = {}, int32_t local_player = -1);
 
 }  // namespace alamo::game
 #endif
