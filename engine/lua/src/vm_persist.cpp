@@ -1054,14 +1054,15 @@ struct Validator {
         const size_t nci = o.cis.size();
         if (nci < 1 || nci > o.size_ci) return fail("a bad CallInfo count");
         if (main && nci != 1) return fail("a main thread inside a call");
+        // The collector clears the stack up to and including the highest top (traversestack), so a top lies inside it.
         const PCi& b = o.cis[0];
-        if (b.state != CI_C || b.base != 1 || b.top < b.base || b.top > o.stacksize) return fail("a bad base CallInfo");
-        if (nci == 1) return o.top >= b.base || fail("a bad thread top");
+        if (b.state != CI_C || b.base != 1 || b.top < b.base || b.top >= o.stacksize) return fail("a bad base CallInfo");
+        if (nci == 1) return (o.top >= b.base && o.top < o.stacksize) || fail("a bad thread top");
         // Suspended in coroutine.yield: Lua frames (each calling the next with OP_CALL), then the C yield frame.
         const PCi& y = o.cis[nci - 1];
         if (y.state != (CI_C | CI_YIELD)) return fail("a thread suspended outside coroutine.yield");
-        if (o.top < y.base || o.top > o.stacksize) return fail("a bad thread top");
-        if (y.base < 2 || y.base > o.top || y.top < y.base || y.top > o.stacksize) return fail("a bad yield frame");
+        if (o.top < y.base || o.top >= o.stacksize) return fail("a bad thread top");
+        if (y.base < 2 || y.base > o.top || y.top < y.base || y.top >= o.stacksize) return fail("a bad yield frame");
         const PVal& yf = o.vals[static_cast<size_t>(y.base - 1)];
         if (yf.tag != vFunction || !is(yf.ref, kCClosure)) return fail("a yield frame without its C function");
         for (size_t j = 1; j + 1 < nci; ++j) {
@@ -1072,15 +1073,14 @@ struct Validator {
             const PObj* cl = lua_closure_at(o, c.base - 1);
             if (!cl) return fail("a Lua frame without its Lua closure");
             const PObj& p = im.obj[cl->proto];
-            if (c.top != c.base + p.maxstack || c.top > o.stacksize) return fail("a bad Lua frame top");
-            if (c.tailcalls < 0) return fail("a bad tail call count");
+            const int32_t top = c.base + p.maxstack;  // one higher after Lua's own OP_TAILCALL, not the varargs-free shortcut (#2241)
+            if (c.tailcalls < 0 || c.top < top || c.top > top + (c.tailcalls > 0 ? 1 : 0) || c.top >= o.stacksize) return fail("a bad Lua frame top");
             if (c.savedpc < 1 || c.savedpc > static_cast<int32_t>(p.code.size())) return fail("a bad saved pc");
             const ::Instruction ins = static_cast<::Instruction>(p.code[static_cast<size_t>(c.savedpc - 1)]);
             const OpCode op = GET_OPCODE(ins);
             if (op != OP_CALL && !(last && op == OP_TAILCALL)) return fail("a saved pc that is not after a call");
-            // The callee's function slot lies in this frame's registers.
-            const int32_t callee = o.cis[j + 1].base - 1;
-            if (callee < c.base || callee >= c.top) return fail("a callee outside its caller's frame");
+            // The callee's function slot is the call's register A: its results go there (luaG_checkcode bounds them).
+            if (o.cis[j + 1].base - 1 != c.base + GETARG_A(ins)) return fail("a callee outside its caller's call");
         }
         return true;
     }

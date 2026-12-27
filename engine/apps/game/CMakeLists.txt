@@ -25,6 +25,8 @@ add_library(alamo_game_core STATIC
   src/game_audio_host.cpp
   src/game_audio_host_battle.cpp
   src/battle_audio_batch.cpp
+  src/battle_audio_capture.cpp
+  src/battle_audio_lines.cpp
   src/battle_notice_batch.cpp
   src/game_audio_host_objects.cpp
   src/game_audio_host_intro.cpp
@@ -272,6 +274,16 @@ add_executable(alamo_game_audio_host_tests tests/test_game_audio_host.cpp)
 target_link_libraries(alamo_game_audio_host_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
 add_test(NAME alamo_game_audio_host_tests COMMAND alamo_game_audio_host_tests)
 set_tests_properties(alamo_game_audio_host_tests PROPERTIES TIMEOUT 120)
+
+# Data-free (#2212, #2213): a synthetic space battle's logs through BattleAudioCapture and BattleAudioPlayer to the null
+# audio backend (shots, hyperspace, abilities, shields). Uses the sim's battle fixture.
+if(TARGET alamo_audio AND TARGET alamo_sim_battle)
+  add_executable(alamo_game_battle_audio_tests tests/test_battle_audio.cpp)
+  target_link_libraries(alamo_game_battle_audio_tests PRIVATE alamo_core alamo_game_core alamo_sim alamo_vfs alamo_test_support)
+  target_compile_definitions(alamo_game_battle_audio_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/../sim/testdata\"")
+  add_test(NAME alamo_game_battle_audio_tests COMMAND alamo_game_battle_audio_tests)
+  set_tests_properties(alamo_game_battle_audio_tests PROPERTIES TIMEOUT 120)
+endif()
 
 # Data-free (#814, moved from engine/audio): the Lua presentation log -> audio bridge on synthetic audio trees and the
 # null backend, through AudioSystem and through GameAudio.

@@ -634,6 +634,15 @@ int32_t FrontEnd::skirmish_game_type_row(int32_t type) const {
     return skirmish_.skirmish_game_type_row(type);
 }
 
+int32_t FrontEnd::staging_faction_row() const {
+    const GuiDialog* d = gui_ ? gui_->find(kCustomStaging) : nullptr;
+    const CampaignSetInfo* s = d ? campaign_.staged_set(*this, *d) : nullptr;
+    if (!s || s->factions.empty()) return -1;
+    for (size_t i = 0; i < p_.skirmish_factions.size(); ++i)
+        if (ascii_iequals(p_.skirmish_factions[i].name, s->factions[0].faction)) return static_cast<int32_t>(i);
+    return -1;
+}
+
 int32_t FrontEnd::skirmish_colour(int32_t slot) const {
     return skirmish_.skirmish_colour(slot);
 }

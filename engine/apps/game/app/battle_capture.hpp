@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "alamo/game/battle_audio_batch.hpp"
+#include "alamo/game/battle_audio_capture.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_scene_facts.hpp"
@@ -156,9 +157,14 @@ struct BattleStreamsCaptureResult {
     double notice_copy_ms = 0.0;
 };
 
+// The running battle's sounds of the tick just run (`audio`: this battle's capture). `session_events`: with the tick's
+// presentation events and the music clock, which inline play feeds the audio host itself (App::post_tick).
+BattleAudioTickBatch capture_battle_audio_for_session(const GameSession& session, const objects::GameObjectTypes& types,
+                                                      int32_t local_player, BattleAudioCapture& audio, bool session_events);
+
 BattleStreamsCaptureResult capture_battle_streams_for_session(
     const GameSession& session, const objects::GameObjectTypes& types, int32_t local_player,
-    BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust);
+    BattleAudioCapture& audio, BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust);
 
 // Deterministic 64-bit digest of immutable snapshot state (excludes wall-clock timestamps and pointers).
 uint64_t deterministic_snapshot_digest(const render::SimSnapshot& snap);

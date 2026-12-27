@@ -119,6 +119,7 @@ bool App::bench_start() {
         tcfg.show_path_lines = menu_.options.camera.show_path_lines;
         tcfg.record_event_log = !opt_.bench_ctrl.event_log.empty();
         tcfg.shot_z_adjust = [this](objects::TypeIndex type) { return shot_z_adjust(type); };
+        tcfg.audio_rules = audio_.battle_rules();
         tcfg.audio_stream = session_ui_.battle.audio_stream.get();
         tcfg.notice_stream = session_ui_.battle.notice_stream.get();
         std::string err;
@@ -154,7 +155,7 @@ bool App::bench_start() {
             if (const uint32_t fi = data_.rules.find_faction(si.local_faction); fi < data_.rules.factions.size())
                 prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
             ui_.atlas.set_alternate_prefix(prefix);
-            audio_.set_player_factions(si.player_factions);
+            audio_.begin_battle(si.player_factions);
             audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
         }
         if (!tb->attach_view_and_capture_initial(bview_, data_, &err)) {

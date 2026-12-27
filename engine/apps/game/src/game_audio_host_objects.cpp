@@ -4,8 +4,6 @@
 #include <algorithm>
 
 #include "alamo/core/ascii.hpp"
-#include "alamo/sim/battle_read_view.hpp"
-#include "alamo/sim/battle_records.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
 #include "alamo/audio/audio_system.hpp"
@@ -221,19 +219,6 @@ std::string_view GameAudioHost::ability_record_line(const objects::GameObjectTyp
     return {};
 }
 
-bool GameAudioHost::special_ability_loop_user(uint8_t ability_type) {
-    namespace ta = tactical::abilities;
-    switch (ability_type) {
-        case ta::kTractorBeam:
-        case ta::kEnergyWeapon:
-        case ta::kRadioactiveContaminate:
-        case ta::kForceSight:
-        case ta::kSuperLaser:
-        case ta::kLeechShields: return true;
-        default: return false;
-    }
-}
-
 bool GameAudioHost::special_ability_loop_on_target(uint8_t ability_type) {
     return ability_type == tactical::abilities::kEnergyWeapon || ability_type == tactical::abilities::kSuperLaser;
 }
@@ -375,34 +360,14 @@ int GameAudioHost::shield_transition(int was_up, float fraction) {
     return 0;
 }
 
-void GameAudioHost::object_events_reset() {
-    hyperspace_seen_ = 0;
-    activation_seen_ = 0;
-    shield_up_.clear();
-}
-
 #ifdef ALAMO_GAME_HAVE_AUDIO
-
-void GameAudioHost::ability_effect(const objects::GameObjectTypes& types, objects::TypeIndex t, uint8_t ability_type, uint64_t user,
-                                   const Vec3& user_position, uint64_t target, const Vec3& target_position) {
-    if (!game_) return;
-    const auto key = std::make_pair(t, ability_type);
-    auto it = ability_sfx_cache_.find(key);
-    if (it == ability_sfx_cache_.end()) it = ability_sfx_cache_.emplace(key, ability_sfx(types, t, ability_type)).first;
-    // [port] An Is_2D event plays 2D attached to the object (GameAudio::object_sfx) where retail plays it 2D unattached
-    // (0x2d5290): the same sound, only stopped with the object.
-    if (!it->second.activate.empty() && game_->object_sfx(user, it->second.activate, user_position) != 0) ++ability_sfx_played_;
-    if (target != 0 && !it->second.target_affected.empty() &&
-        game_->object_sfx(target, it->second.target_affected, target_position) != 0)
-        ++ability_sfx_played_;
-}
 
 uint32_t GameAudioHost::hyperspace_arrival(uint64_t object, std::string_view owner_faction, const Vec3& position) {
     if (!game_ || owner_faction.empty()) return 0;
     const audio::FactionAudio* f = game_data_->find_faction(owner_faction);
     const std::string_view ev = f ? f->get("SFXEvent_Arrive_From_Hyperspace") : std::string_view{};
     const uint32_t id = ev.empty() ? 0u : game_->object_sfx(object, ev, position);
-    if (id != 0) ++hyperspace_sfx_played_;
+    if (id != 0) ++stats_.object_sfx;
     return id;
 }
 
@@ -421,7 +386,7 @@ uint32_t GameAudioHost::galactic_ability_effect(const objects::GameObjectTypes& 
     uint32_t n = 0;
     if (!s.activate.empty() && play(user, s.activate, position) != 0) ++n;
     if (planet != 0 && !s.target_affected.empty() && play(planet, s.target_affected, position) != 0) ++n;
-    ability_sfx_played_ += n;
+    stats_.object_sfx += n;
     return n;
 }
 
@@ -457,32 +422,6 @@ uint32_t GameAudioHost::cinematic_engine_loop(const objects::GameObjectTypes& ty
     return id;
 }
 
-void GameAudioHost::ability_activations(std::span<const tactical::abilities::AbilityActivation> log, const objects::ObjectStore& store,
-                                        const objects::GameObjectTypes& types) {
-    if (!log.empty() && log.back().serial < activation_seen_) activation_seen_ = 0;
-    for (const tactical::abilities::AbilityActivation& e : log) {
-        if (e.serial <= activation_seen_) continue;
-        activation_seen_ = e.serial;
-        const objects::ObjectHandle h = store.find(static_cast<objects::ObjectId>(e.id));
-        if (!store.alive(h)) continue;
-        uint64_t target = 0;
-        Vec3 tp{};
-        if (e.target != tactical::abilities::kNoObject) {
-            const objects::ObjectHandle th = store.find(static_cast<objects::ObjectId>(e.target));
-            if (store.alive(th)) {
-                target = static_cast<uint64_t>(e.target);
-                tp = store.position(th);
-            }
-        }
-        ability_effect(types, store.type(h), e.type, static_cast<uint64_t>(e.id), store.position(h), target, tp);
-        // mcx4 t13 (MCX4_T13_RE_ANSWERS "Unit_Ability.SFXEvent_Target_Ability", 0x3a3e20): attached to the unit, any owner.
-        if (plays_target_ability_line(e.type))
-            // ledger: consumes Unit_Ability.SFXEvent_Target_Ability
-            if (const std::string_view ev = unit_ability_line(types, store.type(h), e.type, "SFXEvent_Target_Ability"); !ev.empty())
-                if (game_->object_sfx(static_cast<uint64_t>(e.id), ev, store.position(h)) != 0) ++stats_.ability_lines;
-    }
-}
-
 void GameAudioHost::ability_button_line(const objects::GameObjectTypes& types, objects::TypeIndex t, uint8_t ability_type, bool activate) {
     if (!game_) return;
     // ledger: consumes Unit_Ability.SFXEvent_GUI_Unit_Ability_Activated
@@ -492,97 +431,9 @@ void GameAudioHost::ability_button_line(const objects::GameObjectTypes& types, o
     if (!ev.empty() && game_->gui_sfx(ev) != 0) ++stats_.ability_lines;
 }
 
-void GameAudioHost::object_events(const sim::TacticalBattle& battle, const objects::ObjectStore& store,
-                                  const objects::GameObjectTypes& types, std::span<const std::string> player_factions) {
-    if (!game_) return;
-    auto faction_tag = [&](int32_t owner, std::string_view tag) -> std::string_view {
-        if (owner < 0 || static_cast<size_t>(owner) >= player_factions.size() || player_factions[static_cast<size_t>(owner)].empty())
-            return {};
-        const audio::FactionAudio* f = game_data_->find_faction(player_factions[static_cast<size_t>(owner)]);
-        return f ? f->get(tag) : std::string_view{};
-    };
-    // Abilities: EffectOn = the activation presentation (light, particle, sound), event order (the kept copy).
-    const sim::LiveBattleReadView rv(battle);  // #811: the battle subsystems through the read view
-    ability_activations(rv.ability_activations(), store, types);
-    // mcx4 t13 (MCX4_T13_RE_ANSWERS "Laser_Defense_Ability.Zap_SFXEvent", "Tactical_Bribe_Ability.SFXEvent_Success
-    // family"): a laser-defense zap, a refused bribe and a paid bribe play the ability's line attached to the user; any owner.
-    for (const tactical::abilities::AbilityEvent& e : rv.ability_events()) {
-        using K = tactical::abilities::AbilityEventKind;
-        if (e.kind == K::StealthRevealed) {  // #67 t02: by name, 2D, any owner (0x592ae0 -> 0x2d5010)
-            stealth_reveal();
-            continue;
-        }
-        std::string_view element, field;
-        if (e.kind == K::Zap) {
-            element = "Laser_Defense_Ability";
-            field = "Zap_SFXEvent";  // ledger: consumes Laser_Defense_Ability.Zap_SFXEvent
-        } else if (e.kind == K::BribeRefused) {
-            element = "Tactical_Bribe_Ability";
-            field = "SFXEvent_Fail";  // ledger: consumes Tactical_Bribe_Ability.SFXEvent_Fail
-        } else if (e.kind == K::BribeApplied) {
-            element = "Tactical_Bribe_Ability";
-            field = "SFXEvent_Success";  // ledger: consumes Tactical_Bribe_Ability.SFXEvent_Success
-        } else {
-            continue;
-        }
-        const objects::ObjectHandle h = store.find(static_cast<objects::ObjectId>(e.id));
-        if (!store.alive(h)) continue;
-        const std::string_view ev = special_line(types, store.type(h), element, field);
-        if (!ev.empty() && game_->object_sfx(static_cast<uint64_t>(e.id), ev, store.position(h)) != 0) ++stats_.ability_lines;
-    }
-    // Hyperspace: the battle's append-only log from our cursor (a shorter log = a new battle or a load). An Arrive of a
-    // reinforcement held in hyperspace (LINK_TACTICAL Param9 = 2) is logged only after the script's Resume_Hyperspace_In
-    // clears the hold (TacticalBattle::arrival_held; L1_S4_REMAINING §3.4, 0x543570):
-    // binding-consumer: Resume_Hyperspace_In (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §6)
-    const std::span<const sim::BattleRecords::HyperspaceSfx> log = rv.tick_records()->hyperspace_sfx();
-    if (log.size() < hyperspace_seen_) hyperspace_seen_ = 0;
-    for (; hyperspace_seen_ < log.size(); ++hyperspace_seen_) {
-        const sim::BattleRecords::HyperspaceSfx& r = log[hyperspace_seen_];
-        if (r.kind == sim::BattleRecords::HyperspaceSfx::Kind::Arrive) {
-            const std::string_view fac = r.owner >= 0 && static_cast<size_t>(r.owner) < player_factions.size()
-                                             ? std::string_view(player_factions[static_cast<size_t>(r.owner)]) : std::string_view();
-            hyperspace_arrival(static_cast<uint64_t>(r.id), fac, r.position);
-        } else {
-            const std::string_view type_ev =
-                r.type < types.size() ? ascii_trim(types.get_string(r.type, "SFXEvent_Retreat_Engines_Jump")) : std::string_view{};
-            const std::string_view ev = departure_sfx(type_ev, type_ev.empty() ? faction_tag(r.owner, "SFXEvent_Exit_Into_Hyperspace")
-                                                                                : std::string_view{});
-            if (!ev.empty() && game_->world_sfx(ev, r.position) != 0) ++hyperspace_sfx_played_;
-        }
-    }
-    // Shields (0x549810): down on the fall to 0 points, back up on the first regen above 0; only types with a tag.
-    for (size_t i = 0; i < rv.combat_unit_count(); ++i) {
-        const tactical::combat::ObjectId cid = rv.combat_unit_at(i);
-        const objects::ObjectHandle h = store.find(static_cast<objects::ObjectId>(cid));
-        if (!store.alive(h)) continue;
-        const objects::TypeIndex t = store.type(h);
-        auto st = shield_tags_.find(t);
-        if (st == shield_tags_.end())
-            st = shield_tags_
-                     .emplace(t, std::make_pair(std::string(ascii_trim(types.get_string(t, "SFXEvent_Shields_Go_Down"))),
-                                                std::string(ascii_trim(types.get_string(t, "SFXEvent_Shields_Go_Back_Up")))))
-                     .first;
-        if (st->second.first.empty() && st->second.second.empty()) continue;
-        const float fraction = rv.shield_fraction(cid);
-        const objects::ObjectId id = static_cast<objects::ObjectId>(cid);
-        auto su = shield_up_.find(id);
-        const int was = su == shield_up_.end() ? -1 : su->second;
-        const int tr = shield_transition(was, fraction);
-        shield_up_[id] = fraction > 0.0f ? 1 : 0;
-        const std::string& ev = tr == 1 ? st->second.first : tr == 2 ? st->second.second : std::string();
-        if (!ev.empty() && game_->object_sfx(static_cast<uint64_t>(id), ev, store.position(h)) != 0) ++shield_sfx_played_;
-    }
-}
-
 #else  // no engine/audio: inactive host
 
-void GameAudioHost::ability_effect(const objects::GameObjectTypes&, objects::TypeIndex, uint8_t, uint64_t, const Vec3&, uint64_t,
-                                   const Vec3&) {}
-void GameAudioHost::ability_activations(std::span<const tactical::abilities::AbilityActivation>, const objects::ObjectStore&,
-                                        const objects::GameObjectTypes&) {}
 void GameAudioHost::ability_button_line(const objects::GameObjectTypes&, objects::TypeIndex, uint8_t, bool) {}
-void GameAudioHost::object_events(const sim::TacticalBattle&, const objects::ObjectStore&, const objects::GameObjectTypes&,
-                                  std::span<const std::string>) {}
 uint32_t GameAudioHost::hyperspace_arrival(uint64_t, std::string_view, const Vec3&) { return 0; }
 uint32_t GameAudioHost::stealth_reveal() { return 0; }
 uint32_t GameAudioHost::galactic_ability_effect(const objects::GameObjectTypes&, objects::TypeIndex, std::string_view, uint64_t,

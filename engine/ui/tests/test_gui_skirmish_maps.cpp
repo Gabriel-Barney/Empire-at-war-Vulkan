@@ -516,6 +516,36 @@ void test_skirmish_default_teams() {
     std::printf("\n");
 }
 
+// #2176 (0x103a40, 0x102320 [H]): start i of the map picture shows the preview icon of team i's faction under its number.
+void test_skirmish_start_icons() {
+    Rig rig({map_row("_MP_LAND_X", "", 3, false, false)}, true, true, [](MenuProviders& p) {
+        p.skirmish_factions = {{"Rebel", "", "rebel.tga"}, {"Empire", "", "empire.tga"}};
+    });
+    rig.open_staging();
+    const auto icons = [&] {
+        std::vector<std::string> out;
+        for (const GuiMarker& m : rig.control("IDC_IMAGE")->markers) out.push_back(m.icon);
+        return out;
+    };
+    const auto pick = [&](const char* id, int32_t row) {
+        rig.env.gui.find(kStaging)->set_selected(id, row);
+        rig.fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kStaging, id, row)}, InputFrame{}, rig.acts);
+    };
+    using Icons = std::vector<std::string>;
+    CHECK((icons() == Icons{"rebel.tga", "empire.tga", ""}));  // team 3 has no players
+    CHECK(rig.control("IDC_IMAGE")->markers[0].label == U"1" && rig.control("IDC_IMAGE")->markers[2].label == U"3");
+    pick("IDC_PLAYER_FACTION_0", 1);
+    CHECK((icons() == Icons{"empire.tga", "empire.tga", ""}));
+    pick("IDC_PLAYER_TEAM_1", 2);  // the start follows the team, not the slot
+    CHECK((icons() == Icons{"empire.tga", "", "empire.tga"}));
+    pick("IDC_PLAYER_NAME_2", 1);  // slot 2 opens on team 1 as Rebel: two factions on one team
+    CHECK((icons() == Icons{"", "", "empire.tga"}));
+    pick("IDC_PLAYER_FACTION_2", 1);
+    CHECK((icons() == Icons{"empire.tga", "", "empire.tga"}));
+    rig.select(0);
+    CHECK((icons() == Icons{"empire.tga", "", "empire.tga"}));
+}
+
 // modc t47 (SKIRMISH_SETUP §2.8): the staging dialog opens slot 0 on the profile's faction (by name; row 0 when none is
 // stored or the list lacks it) and colour; the AI slot takes that row XOR 1 (0 when the list has no such row) and colour 1,
 // or 2 when the local colour is 1.
@@ -717,6 +747,7 @@ END
     menu.custom.push_back(set);
     MenuProviders p;
     p.tech_adjustment = [](std::string_view f) { return f == "Rebel" ? 1 : 0; };  // FoC: Rebel +1
+    p.skirmish_factions = {{"Empire", ""}, {"Rebel", ""}};
     p.game_option_defaults.start_tech = 1;
     p.game_option_defaults.max_tech = 5;
     FrontEnd fe;
@@ -736,13 +767,18 @@ END
     CHECK(staging->get("IDC_SELECT_CUSTOM_MAPS")->visible && !staging->get("IDC_SELECT_CUSTOM_MAPS")->enabled);
     const auto slider = [&](const char* id) { return env.gui.find(kOptions) ? env.gui.find(kOptions)->get(id) : nullptr; };
     // Empire (adjustment 0): 1..5, the defaults as they are.
+    const auto pick_faction = [&](int32_t row) {
+        staging->set_selected("IDC_FACTION_COMBO", row);
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_FACTION_COMBO", row)}, InputFrame{}, acts);
+    };
+    pick_faction(0);
     click(kCustom, "IDC_SELECT_OPTIONS");
     const GuiControl* st = slider("IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER");
     const GuiControl* mx = slider("IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER");
     CHECK(st && mx && st->range_min == 1 && st->range_max == 5 && st->value == 1 && mx->value == 5);
     click(kOptions, "IDC_CANCEL_BUTTON");
     // Rebel (adjustment +1): 0..4; the default max 5 is clamped to 4; the label shows the displayed level (value + 1).
-    staging->set_selected("IDC_FACTION_COMBO", 1);
+    pick_faction(1);
     click(kCustom, "IDC_SELECT_OPTIONS");
     st = slider("IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER");
     mx = slider("IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER");
@@ -792,7 +828,15 @@ END
 
     staging->set_selected("IDC_STAGING_MAP_LIST", 1);
     fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 1)}, InputFrame{}, acts);
-    staging->set_selected("IDC_FACTION_COMBO", -1);
+    // #2176: the short set has no Rebel campaign, so nothing can be started until Empire is picked.
+    CHECK(!staging->get("IDC_PLAY_BUTTON")->enabled && !staging->get("IDC_SELECT_OPTIONS")->enabled &&
+          staging->get("IDC_SELECT_OPTIONS")->visible);
+    acts.clear();
+    click(kCustom, "IDC_PLAY_BUTTON");
+    click(kCustom, "IDC_SELECT_OPTIONS");
+    CHECK(acts.empty() && !env.gui.find(kOptions));
+    pick_faction(0);
+    CHECK(staging->get("IDC_PLAY_BUTTON")->enabled && staging->get("IDC_SELECT_OPTIONS")->enabled);
     click(kCustom, "IDC_SELECT_OPTIONS");
     st = slider("IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER");
     CHECK(st && st->range_min == 2 && st->range_max == 3);
@@ -819,12 +863,8 @@ END
     staging->set_selected("IDC_STAGING_MAP_LIST", 1);
     fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 1)}, InputFrame{}, acts);
     CHECK(staging->get("IDC_SELECT_OPTIONS")->visible);
-    // A stale second faction from the larger set is invalid, unlike no selection.
-    staging->set_items("IDC_FACTION_COMBO", {U"Empire", U"Rebel"}, 1);
-    click(kCustom, "IDC_SELECT_OPTIONS");
-    mx = slider("IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER");
-    CHECK(mx && mx->range_min == 1 && mx->range_max == 5);
-    click(kOptions, "IDC_CANCEL_BUTTON");
+    pick_faction(-1);
+    CHECK(!staging->get("IDC_PLAY_BUTTON")->enabled);
     acts.clear();
     click(kCustom, "IDC_PLAY_BUTTON");
     CHECK(acts.empty());
@@ -832,6 +872,71 @@ END
     staging->set_selected("IDC_FACTION_COMBO", 0);
     click(kCustom, "IDC_PLAY_BUTTON");
     CHECK(acts.empty());
+}
+
+// #2176 (0x943c0, 0x95ca0 [H]): the faction combo lists every playable faction in data order, not the set's own, and opens on
+// the last one; the pick stays when another set is selected.
+void test_custom_faction_list() {
+    constexpr const char* kFactionRc = R"RC(
+IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG DIALOGEX 0, 0, 1000, 625
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP
+CAPTION "Dialog"
+FONT 8, "Arial", 400, 0, 0x0
+BEGIN
+    PUSHBUTTON      "x",IDC_PLAY_BUTTON,24,571,111,24
+    PUSHBUTTON      "x",IDC_SELECT_OPTIONS,24,530,186,24
+    LISTBOX         IDC_STAGING_MAP_LIST,25,85,300,440,LBS_SORT | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        IDC_FACTION_COMBO,25,50,196,200,CBS_DROPDOWN | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+END
+)RC";
+    constexpr const char* kCustom = "IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG";
+    Env env;
+    env.script.merge(kFactionRc);
+    CampaignMenu menu;
+    CampaignSetInfo set;
+    set.set = "Loader";
+    set.factions = {{"L_Corporate", "Corporate"}, {"L_Empire", "Empire"}};
+    menu.custom.push_back(set);
+    set.set = "Other";
+    set.factions = {{"O_League", "LEAGUE"}};
+    menu.custom.push_back(set);
+    MenuProviders p;
+    p.skirmish_factions = {{"Rebel", ""}, {"Empire", ""}, {"Corporate", ""}, {"Warlords", ""}, {"League", ""}};
+    FrontEnd fe;
+    fe.init(env.gui, menu, p);
+    std::vector<MenuAction> acts;
+    const auto send = [&](GuiEvent::Kind kind, const char* dialog, const char* control, int32_t row = 0) {
+        fe.update(std::vector<GuiEvent>{event(kind, dialog, control, row)}, InputFrame{}, acts);
+    };
+    send(GuiEvent::Kind::Clicked, kSingle, "IDC_CUSTOM_CAMPAIGN_BUTTON");
+    GuiDialog* d = env.gui.find(kCustom);
+    CHECK(d != nullptr);
+    if (!d) return;
+    const GuiControl* fc = d->get("IDC_FACTION_COMBO");
+    const GuiControl* play = d->get("IDC_PLAY_BUTTON");
+    const GuiControl* options = d->get("IDC_SELECT_OPTIONS");
+    CHECK((fc->items == std::vector<std::u32string>{U"Rebel", U"Empire", U"Corporate", U"Warlords", U"League"}));
+    CHECK(fc->selected == 4 && !play->enabled && !options->enabled && options->visible);
+    CHECK(fe.staging_faction_row() == 2);
+    acts.clear();
+    send(GuiEvent::Kind::Clicked, kCustom, "IDC_PLAY_BUTTON");
+    CHECK(acts.empty());
+    // The other set has the selected faction (names compare without case).
+    d->set_selected("IDC_STAGING_MAP_LIST", 1);
+    send(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 1);
+    CHECK(fc->items.size() == 5 && fc->selected == 4 && play->enabled && !options->visible);
+    send(GuiEvent::Kind::Clicked, kCustom, "IDC_PLAY_BUTTON");
+    CHECK(acts.size() == 1 && acts[0].campaign == "O_League");
+    // Back on the first set, the campaign follows the faction's name, not its row.
+    d->set_selected("IDC_STAGING_MAP_LIST", 0);
+    send(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 0);
+    CHECK(!play->enabled);
+    d->set_selected("IDC_FACTION_COMBO", 1);
+    send(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_FACTION_COMBO", 1);
+    CHECK(play->enabled);
+    acts.clear();
+    send(GuiEvent::Kind::Clicked, kCustom, "IDC_PLAY_BUTTON");
+    CHECK(acts.size() == 1 && acts[0].campaign == "L_Empire" && acts[0].faction == "Empire");
 }
 
 // #1032 (the map preview 0xfacb0 and its planet pass 0x102c50 [H]): the GC setup dialog's IDC_IMAGE is Galactic_Back.tga
