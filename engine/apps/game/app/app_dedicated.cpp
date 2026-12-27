@@ -391,11 +391,8 @@ void App::dedicated_battle_left(bool skipped_dialog) {
 void App::reconcile_published_battle_selection() {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     const auto pub = bview_.latest_publication();
-    const auto hc = pub ? published_hud_copy(*pub) : nullptr;
-    if (!hc) return;
-    std::vector<uint32_t> auth(hc->selection().begin(), hc->selection().end());
-    std::sort(auth.begin(), auth.end());
-    if (session_ui_.admission.selection.on_published_tick(pub->timing.tick, auth))
+    const auto facts = pub ? published_order_facts(*pub) : nullptr;
+    if (facts && session_ui_.admission.selection.on_published_tick(pub->timing.tick, facts->synced_selection))
         session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
 #endif
 }

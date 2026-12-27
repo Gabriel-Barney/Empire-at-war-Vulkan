@@ -89,30 +89,32 @@ BattleObservers::Intro BattleObservers::intro(const sim::BattleReadView& view, c
     return line;
 }
 
-std::vector<TswCue> BattleObservers::tick_events(const sim::BattleReadView& view, const objects::ObjectStore& store,
-                                                  int32_t player, const std::function<float(objects::TypeIndex)>& height) {
-    const auto* records = view.tick_records();
-    if (!records) return {};
-    for (const auto& e : records->bounties_paid()) {
-        if (e.player != player) continue;
-        bounty(view, e.at, e.amount, e.type >= 0 ? height(static_cast<objects::TypeIndex>(e.type)) : 0.0f);
-    }
-    return tsw_cues(records->special_weapon_events(), store);
-}
-
-void BattleObservers::bounty(const sim::BattleReadView& view, Vec3 at, int32_t amount, float z) {
+void BattleObservers::bounty(uint64_t tick, Vec3 at, int32_t amount) {
     char n[16];
     std::snprintf(n, sizeof n, "%+d", amount);  // DAT_14085ceb0 L"%+d"
-    at.z += z;
-    texts_.push_back({at, view.frame(), std::u32string(n, n + std::strlen(n))});
+    texts_.push_back({at, tick, std::u32string(n, n + std::strlen(n))});
 }
 
-std::span<const BattleObservers::FlyText> BattleObservers::live_texts(const sim::BattleReadView& view) {
-    const int64_t now = view.frame();
-    std::erase_if(texts_, [now](const FlyText& r) {
-        return !ui::fly_text_look(static_cast<int32_t>(std::clamp<int64_t>(now - r.start, -1, ui::kFlyTextFrames + 1))).alive;
-    });
+namespace {
+// A notice can be read before the tick it came with is on the screen: its text waits at age 0.
+int32_t text_age(uint64_t tick, uint64_t start) {
+    return tick > start ? static_cast<int32_t>(std::min<uint64_t>(tick - start, ui::kFlyTextFrames + 1)) : 0;
+}
+}  // namespace
+
+std::span<const BattleObservers::FlyText> BattleObservers::live_texts(uint64_t tick) {
+    std::erase_if(texts_, [tick](const FlyText& r) { return !ui::fly_text_look(text_age(tick, r.start)).alive; });
     return texts_;
+}
+
+void BattleObservers::show_texts(uint64_t tick, ui::TacticalHudFrame& hf) {
+    projected_.clear();
+    for (const FlyText& r : live_texts(tick)) {
+        const ui::FlyTextLook l = ui::fly_text_look(text_age(tick, r.start));
+        float sx = 0.0f, sy = 0.0f;
+        if (ui::project(hf.world.view, {r.at.x, r.at.y, r.at.z}, sx, sy)) projected_.push_back({{sx, sy}, l.rise, l.alpha, r.text});
+    }
+    hf.fly_texts = projected_;
 }
 
 // End_Control_Transition_Radar_Event: friendly to either owner. The first sighting only seeds the detector.
@@ -148,7 +150,7 @@ void BattleObservers::capture_changes(const PublishedRadarTickBatch& batch, cons
     }
 }
 
-void BattleObservers::fill(const sim::BattleReadView* view, const objects::ObjectStore* store, int32_t me,
+void BattleObservers::fill(const sim::BattleReadView* view, const objects::ObjectStore* store, uint64_t tick, int32_t me,
                            const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& hf) {
     hf.radar_events = &radar_events;
     hf.fleet_preview = goals_;
@@ -172,19 +174,8 @@ void BattleObservers::fill(const sim::BattleReadView* view, const objects::Objec
             }
         }
     }
-    projected_.clear();
-    if (view) {
-        const int64_t now = view->frame();
-        for (const FlyText& r : live_texts(*view)) {
-            const ui::FlyTextLook l = ui::fly_text_look(static_cast<int32_t>(now - r.start));
-            float sx = 0.0f, sy = 0.0f;
-            if (!ui::project(hf.world.view, {r.at.x, r.at.y, r.at.z}, sx, sy)) continue;
-            projected_.push_back({{sx, sy}, l.rise, l.alpha, r.text});
-        }
-        hf.fly_texts = projected_;
-    } else {
-        texts_.clear();
-    }
+    if (view) show_texts(tick, hf);
+    else texts_.clear();
     if (palette_unit_ != 0) {
         const auto h = store ? store->find(static_cast<objects::ObjectId>(palette_unit_)) : objects::ObjectHandle{};
         if (view && store && store->alive(h) && store->owner(h) == me) {
@@ -196,7 +187,7 @@ void BattleObservers::fill(const sim::BattleReadView* view, const objects::Objec
     }
 }
 
-void BattleObservers::fill_published(const PublishedPickView* pv, int32_t me,
+void BattleObservers::fill_published(const PublishedPickView* pv, uint64_t tick, int32_t me,
                                      const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& hf) {
     hf.radar_events = &radar_events;
     hf.fleet_preview = goals_;
@@ -214,8 +205,7 @@ void BattleObservers::fill_published(const PublishedPickView* pv, int32_t me,
             }
         }
     }
-    projected_.clear();
-    texts_.clear();
+    show_texts(tick, hf);
     if (palette_unit_ != 0) {
         const PublishedPickObject* po = pv ? pv->find(palette_unit_) : nullptr;
         if (po && po->alive && po->owner == me) {

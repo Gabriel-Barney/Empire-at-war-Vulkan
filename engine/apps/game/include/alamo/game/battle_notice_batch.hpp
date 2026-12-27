@@ -27,6 +27,7 @@ enum class BattleNoticeKind : uint8_t {
     RadarPing = 3,
     SuperweaponCamera = 4,
     IntroCue = 5,
+    Bounty = 6,
 };
 
 struct BattleNotice {
@@ -40,6 +41,7 @@ struct BattleNotice {
     float intensity = 0.0f;
     float seconds = 0.0f;
     int32_t player = -1;
+    int32_t amount = 0;  // Bounty
     bool won = false;
     bool corruption_mission = false;
     TswCue tsw_cue{};
@@ -54,7 +56,7 @@ struct BattleNotice {
         return tick == o.tick && kind == o.kind &&
                position.x == o.position.x && position.y == o.position.y && position.z == o.position.z &&
                color.x == o.color.x && color.y == o.color.y && color.z == o.color.z &&
-               intensity == o.intensity && seconds == o.seconds && player == o.player &&
+               intensity == o.intensity && seconds == o.seconds && player == o.player && amount == o.amount &&
                won == o.won && corruption_mission == o.corruption_mission &&
                tsw_cue.object == o.tsw_cue.object && tsw_cue.kind == o.tsw_cue.kind && tsw_cue.frame == o.tsw_cue.frame &&
                speech_event == o.speech_event && advisor_movie == o.advisor_movie;
