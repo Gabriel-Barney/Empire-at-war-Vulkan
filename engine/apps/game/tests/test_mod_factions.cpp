@@ -898,15 +898,11 @@ void test_companies_in_space_battle(const game::GameData& m) {
                              tank = m.types.resolve_name("Freerunner");
     CHECK(company != objects::kNone && transport != objects::kNone && tank != objects::kNone);
     if (at == kInvalidPlanet || company == objects::kNone) return;
-    (void)g.spawn_unit(me, home, own_type(g, me, galactic::UnitKind::SpaceUnit));
+    const objects::ObjectHandle ship = g.spawn_unit(me, home, own_type(g, me, galactic::UnitKind::SpaceUnit));
     const std::vector<objects::ObjectHandle> companies = {g.spawn_unit(me, home, company), g.spawn_unit(me, home, company)};
-    CHECK(g.launch_units(me, home, companies) == commands::RejectReason::None);
-    const auto fleet = std::find_if(g.fleets().begin(), g.fleets().end(), [&](const galactic::FleetState& f) {
-        return f.alive && std::find(f.contents.begin(), f.contents.end(), companies[0]) != f.contents.end();
-    });
-    CHECK(fleet != g.fleets().end() && std::find(fleet->contents.begin(), fleet->contents.end(), companies[1]) != fleet->contents.end());
-    if (fleet == g.fleets().end()) return;
-    CHECK(g.move_fleet_direct(me, static_cast<uint32_t>(fleet - g.fleets().begin()), at) == commands::RejectReason::None);
+    CHECK(ship && companies[0] && companies[1]);
+    const uint32_t fleet = g.lift_into_new_fleet(me, home, std::vector<objects::ObjectHandle>{ship, companies[0], companies[1]});
+    CHECK(g.move_fleet_direct(me, fleet, at) == commands::RejectReason::None);
     CHECK(fight_at(s, at));
     if (!s.in_battle()) return;
     s.tick();
