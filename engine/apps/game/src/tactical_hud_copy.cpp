@@ -98,6 +98,11 @@ struct FullData {
     float bribe_cost = 0.0f;
 };
 
+const HudObject* find_object(std::span<const HudObject> objects, uint32_t id) {
+    const auto it = std::lower_bound(objects.begin(), objects.end(), id, [](const auto& o, uint32_t n) { return o.id < n; });
+    return it != objects.end() && it->id == id ? &*it : nullptr;
+}
+
 std::shared_ptr<const std::vector<UnitAbility>> capture_abilities(const sim::BattleReadView& b, const TacticalHudView& view) {
     auto out = std::make_shared<std::vector<UnitAbility>>();
     for (const uint32_t id : view.selection) {
@@ -108,11 +113,6 @@ std::shared_ptr<const std::vector<UnitAbility>> capture_abilities(const sim::Bat
                 out->push_back({id, type, *state, std::string(state->icon), std::string(state->name), std::string(state->description)});
     }
     return out;
-}
-
-const HudObject* find_object(std::span<const HudObject> objects, uint32_t id) {
-    const auto it = std::lower_bound(objects.begin(), objects.end(), id, [](const auto& o, uint32_t n) { return o.id < n; });
-    return it != objects.end() && it->id == id ? &*it : nullptr;
 }
 
 bool same_position(ui::Vec3 a, ui::Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }

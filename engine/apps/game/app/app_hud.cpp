@@ -404,8 +404,8 @@ void App::build_tactical_hud() {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     const auto pub = bview_.latest_publication();
     auto hc = pub ? published_hud_copy(*pub) : nullptr;
-    const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    if (live && live->hud_focus()) hc = live->hud_focus()->newest(std::move(hc));
+    if (const auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && live->hud_focus())
+        hc = live->hud_focus()->newest(std::move(hc));
     if ((bench_live_battle() || !session_) && hc && hc->has_full_data()) {
         // Decision B / #1924: Full tactical HUD built strictly from immutable PublishedSnapshot + BattleView::StartInfo
         // with zero live GameSession / TacticalBattle / GalacticSim / ObjectStore reads.

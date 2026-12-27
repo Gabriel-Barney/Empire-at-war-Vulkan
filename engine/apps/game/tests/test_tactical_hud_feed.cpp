@@ -276,7 +276,7 @@ void battle_observers() {
     draw(0.1f);
     CHECK(state.radar_events.items().size() == 1);
     ui::TacticalHudFrame frame;
-    state.fill(&s.view, nullptr, kMe, {}, frame);
+    state.fill(&s.view, nullptr, 50, kMe, {}, frame);
     CHECK(frame.radar_events == &state.radar_events);
     CHECK(frame.radar_events->items().front().x == 100.0f);
     state.age_radar(2.0f);  // no HUD assembly
