@@ -325,9 +325,16 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
             setup_.leaning.clear();
         }
     }
+    local_player_ = 0;
+    for (size_t p = 0; p < setup_.players.size(); ++p)
+        if (setup_.players[p].human) {
+            local_player_ = static_cast<int32_t>(p);
+            break;
+        }
     // A2: every non-human playable faction with an AIPlayerType becomes an AI player (difficulty from the menu).
     bool use_ai = false;
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
+    bool human_has_ai = false;  // an AI object that gives no orders: battle scripts evaluate the galaxy's perceptions with it
     ai::GalacticAiConfig gcfg;
     if (spec_.galactic_ai && d.ai && !spec_.attract) {  // OI host: the attract demo's galaxy only stages the battle
         gcfg.difficulties = d.ai->difficulties;
@@ -354,7 +361,12 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         if (spec_.kind == SessionKind::Campaign && !control) control = &no_pairs;
         for (size_t p = 0; p < setup_.players.size(); ++p) {
             galactic::PlayerSetup& ps = setup_.players[p];
-            if (ps.human || ps.faction >= d.rules.factions.size() || d.rules.factions[ps.faction].is_neutral) continue;
+            if (ps.faction >= d.rules.factions.size() || d.rules.factions[ps.faction].is_neutral) continue;
+            if (ps.human) {  // 0x291d80 -> 0x2886d0 [H]: every type but "Human" gives its player an AI, the human too
+                if (static_cast<int32_t>(p) == local_player_)
+                    human_has_ai = control && d.ai->defs.find_player(ai::campaign_ai_type(*control, {}, d.rules.factions[ps.faction].name, false));
+                continue;
+            }
             if (spec_.kind == SessionKind::Skirmish && !ps.ai) continue;
             const std::string type = resolve_ai_type(d.rules.factions[ps.faction].name, d.basic_ai, control, &d.ai->defs);
             if (type.empty()) continue;
@@ -374,12 +386,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         use_ai = !gcfg.players.empty();
     }
 #endif
-    local_player_ = 0;
-    for (size_t p = 0; p < setup_.players.size(); ++p)
-        if (setup_.players[p].human) {
-            local_player_ = static_cast<int32_t>(p);
-            break;
-        }
     // 2.-6. The session (sim::assemble_session, the order alamo_headless's runners share): the host, the galaxy, the
     // battles glue, the story, the galactic AI. A replay rebuilds the pipeline and takes the recorded seed before the
     // session starts.
@@ -480,6 +486,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     // (CampaignAggressor / AI data missing) they do nothing. 6. AI players: A2's galactic AI (T7, player index order),
     // started last; without it the S10 stand-in (campaign only).
     so.galactic_resolver = true;
+    bo.has_galactic_ai = [this, human_has_ai](int32_t p) { return p == local_player_ ? human_has_ai : galactic_ai_->is_ai_player(p); };
     so.galactic_ai = use_ai;
     if (use_ai) {
         sim::GalacticAiStart& ga = so.galactic_ai_start;

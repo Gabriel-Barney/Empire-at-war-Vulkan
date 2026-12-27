@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -117,8 +118,8 @@ struct BudgetFlushRequest {
     std::string category;
 };
 
-// a1j t07 (legacy docs/re/A1_READINGS.md §38): the parent galaxy of a tactical mode, as its AI scripts see it. The battle host
-// sets it on the tactical AI's world (LuaPlayerWorld::set_tactical_galactic); not saved (the host sets it again when a
+// a1j t07 (legacy docs/re/A1_READINGS.md §38): the parent galaxy of a tactical mode, as its scripts see it. The battle host
+// sets it on the player worlds of the battle's scripts (LuaPlayerWorld::set_tactical_galactic); not saved (the host sets it again when a
 // loaded battle is rebuilt). With it:
 //   * Evaluate_In_Galactic_Context (0x69e1b0): the perception is evaluated with `source` (the galactic equations and a
 //     galactic resolver), Self = the player, Target = `target`, Human = the local player; errors (script errors, as the
@@ -160,9 +161,11 @@ public:
     const PerceptionSource& galactic_perception() const { return galactic_ctx_; }
     void set_tactical_galactic(TacticalGalacticContext c) {
         tactical_galactic_ = std::move(c);
-        has_tactical_galactic_ = true;
     }
-    const TacticalGalacticContext* tactical_galactic() const { return has_tactical_galactic_ ? &tactical_galactic_ : nullptr; }
+    void clear_tactical_galactic() {
+        tactical_galactic_.reset();
+    }
+    const TacticalGalacticContext* tactical_galactic() const { return tactical_galactic_ ? &*tactical_galactic_ : nullptr; }
 
     // ---- facts (sim when attached, else setup) ----
     std::string faction_name(int32_t p) const;  // as written
@@ -223,8 +226,7 @@ private:
     int32_t local_ = -1;
     bool ai_suspended_ = false;
     PerceptionSource current_, galactic_ctx_;
-    TacticalGalacticContext tactical_galactic_;
-    bool has_tactical_galactic_ = false;
+    std::optional<TacticalGalacticContext> tactical_galactic_;
 };
 
 // Makes `world` reachable from `vm`'s bindings (nullptr detaches). Owner thread only.

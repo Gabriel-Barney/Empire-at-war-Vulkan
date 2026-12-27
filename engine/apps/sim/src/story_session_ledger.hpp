@@ -50,7 +50,7 @@
     SAVED(retreat_off_, hashed) \
     DERIVED(load_campaign_, "a LOAD_CAMPAIGN request the host takes in the frame it was made (read() clears it)") \
     REBUILT(tactical_reward_, "host callback") \
-    DERIVED(reward_firing_planet_, "inside one reward") \
+    DERIVED(reward_, "inside one reward") \
     SAVED(def_edits_, hashed) \
     DERIVED(def_undo_, "the undo records of def_edits_, made again when read() applies them") \
     DERIVED(tactical_applied_, "how many tactical edits read() applied to the attached set") \

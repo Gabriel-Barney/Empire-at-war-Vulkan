@@ -91,7 +91,7 @@ namespace {
 
 // 2 (stage 2): + the attached tactical story; 3: + the holocron list (GALACTIC_DIALOGS §2.8). Only the current version
 // loads (docs/DECISIONS.md "Save versions: only the current one until 1.0").
-constexpr uint32_t kStorySaveVersion = 11;  // 11 (#1214): the tactical set's sandbox plot name after the sandbox spawner
+constexpr uint32_t kStorySaveVersion = 12;  // 12 (#2179): the tactical set's list of plots files at the end; 11 (#1214): the tactical set's sandbox plot name after the sandbox spawner
 // objectives; 10 (#330): a trigger with no galactic event writes kNoEventKind, not
 // GalacticEventKind::Count (a version 9 save holds the Count of its day, the value of SpecialPresented now); 9: the tactical story's sandbox spawner objectives after its bridge; 8 (mcx6 review): each definition edit's tactical flag, the RANDOM_STORY stream after the edits; 7: the battle snapshot without its CategoryMask list / base flag, + the orbit record's Ship_Class lists after the STY1 block; 6 (mcx6): + the definition edits after the clock, the mcx6 story gates at the end of the STY1 block; 5: + the DISABLE_RETREAT switches at the end of the STY1 block; 4 (STY1 lane B): + the story rule gates / tutorial state / reinforcement switches
 // "story.lua" (write_scripts): 1 galactic sets, 2 + the tactical set, 3 = 2 (it followed kStorySaveVersion), 4:
@@ -278,6 +278,9 @@ void StorySession::write(ByteWriter& w) const {
     for (size_t i = 0; i < t.sandbox_types.size(); ++i)
         w.u32(static_cast<uint32_t>(t.sandbox_types[i])).u8(i < t.sandbox_paid.size() ? t.sandbox_paid[i] : uint8_t{0});
     w.str(t.set ? t.set->sandbox_plot : std::string());  // v11 (#1214): the tactical set's sandbox plot
+    const std::span<const TacticalPlots> files = tactical_plots();  // v12 (#2179)
+    w.u32(static_cast<uint32_t>(files.size()));
+    for (const TacticalPlots& f : files) w.i32(f.player).str(f.file);
 }
 
 bool StorySession::read(ByteReader& r) {
@@ -426,10 +429,9 @@ bool StorySession::read(ByteReader& r) {
             if (!read_plot_set(r, tac_set)) return false;
             tac_id.player = tac_set.player;
             tac_id.number = tac_set.number;
-            tac_id.file = tac_set.file;
             if (tactical_) {  // pass 2: the rebuilt battle's tactical set must be the saved one
                 const Set* s = tactical_->set.get();
-                if (!s || s->player != tac_id.player || s->number != tac_id.number || s->file != tac_id.file ||
+                if (!s || s->player != tac_id.player || s->number != tac_id.number ||
                     static_cast<int64_t>(tac_set.plot_count) != static_cast<int64_t>(s->model.plot_count()) + tac_delta ||
                     tac_set.script_count != s->scripts.size())
                     return false;
@@ -462,11 +464,17 @@ bool StorySession::read(ByteReader& r) {
             tac_id.sandbox_paid.push_back(r.u8());
         }
         tac_id.sandbox_plot = r.str();  // v11 (#1214)
+        tac_id.files.resize(read_count(r));  // v12 (#2179)
+        for (TacticalPlots& f : tac_id.files) {
+            f.player = r.i32();
+            f.file = r.str();
+        }
     }
     if (!r.ok() || !r.done()) return false;
     if (tactical_ && (!has_tac || has_set != (tactical_->set != nullptr) || has_own != (tactical_->own_bridge != nullptr)))
         return false;  // a battle the save does not have, or another tactical story
-    if (tactical_ && tactical_->set && tactical_->set->sandbox_plot != tac_id.sandbox_plot) return false;  // pass 2 (#1214)
+    if (tactical_ && tactical_->set && (tactical_->set->sandbox_plot != tac_id.sandbox_plot || tactical_->set->files != tac_id.files))
+        return false;  // pass 2 (#1214, #2179)
     // every check passed - the session's definition edits become the save's (the differing ones undone newest first,
     // then the save's applied in order), before the models read their state.
     {

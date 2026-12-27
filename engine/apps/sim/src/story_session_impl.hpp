@@ -60,8 +60,9 @@ struct StorySession::Families {
 struct StorySession::Set {
     int32_t player = -1;
     uint32_t number = 0;  // plot set number in the log (galactic: index; tactical: after the galactic ones)
-    std::string file;
-    std::string sandbox_plot;  // #1214: the sandbox plot this tactical set holds after `file`'s plots ("" = none)
+    std::string file;                  // galactic: the plots file
+    std::vector<TacticalPlots> files;  // tactical: the plots files, load order
+    std::string sandbox_plot;  // #1214: the sandbox plot this tactical set holds after `files`' plots ("" = none)
     lua::StoryModel model;
     std::vector<Script> scripts;
     size_t fired_seen = 0;
