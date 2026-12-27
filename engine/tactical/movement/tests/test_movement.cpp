@@ -3445,6 +3445,35 @@ static void test_space_attack_arc() {
                 static_cast<double>(closest(rings)));
 }
 
+// #2268: four boosted Nebulon-Bs of Thrawn's Revenge ordered onto one hard point of a Golan-I, recorded in retail (r7). They
+// stop 2218 from its bone, 0.9 x (range 2450 + radius 14).
+static void test_space_attack_retail_places() {
+    const V2 bone{-1618.0f, -1288.0f};
+    const V2 from[] = {{6245.3f, 924.4f}, {6129.7f, 751.5f}, {6126.5f, -194.5f}, {6963.7f, -277.0f}};
+    const V2 stop[] = {{453.4f, -493.7f}, {541.8f, -781.3f}, {590.4f, -1078.1f}, {596.3f, -1421.8f}};
+    SpaceOccupancy occ;
+    occ.set_box({-16000.0f, -16000.0f}, {16000.0f, 16000.0f});
+    std::vector<SpaceAttackShip> ships;
+    for (const V2 at : from) {
+        SpaceAttackShip s;
+        s.ship.id = static_cast<ObjectId>(ships.size() + 1);
+        s.ship.pos = at;
+        s.ship.radius = 77.0f;
+        s.ship.footprint = 0.64f;
+        s.ship.speed = 5.1205f;
+        s.ship.turn_rate = 0.4f;
+        s.ship.layer = kLayerCorvette;
+        s.yaw_deg = 180.0f;
+        s.stand_off = 2218.5f;
+        ships.push_back(s);
+    }
+    std::vector<ReservedSpot> taken;
+    const auto arc = place_space_attack(occ, MovementConstants{}, bone, {}, ships, 0, taken);
+    // The last one stands 44 further along the same circle in retail; why is not known.
+    const float within[] = {2.0f, 2.0f, 2.0f, 50.0f};
+    for (size_t i = 0; i < arc.size(); ++i) CHECK(arc[i] && distance(*arc[i], stop[i]) < within[i]);
+}
+
 // #2217: a fleet of Thrawn's Revenge attacks a station, recorded in retail.
 static void test_space_attack_retail() {
     const V2 station{-3495.7f, -1693.3f};
@@ -5457,6 +5486,7 @@ int main() {
     test_space_facing_times();
     test_space_fourth_try();
     test_space_attack_arc();
+    test_space_attack_retail_places();
     test_space_attack_retail();
     test_space_order_during_flight();
     test_space_group();
