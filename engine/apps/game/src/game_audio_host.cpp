@@ -947,8 +947,6 @@ void GameAudioHost::battle_reset() {
     enemy_spotted_done_ = false;
     spun_.clear();  // mcx4 t13 batch Q
     self_destructs_.clear();
-    intro_decided_ = false;  // a new battle decides its intro again
-    intro_frame_ = 0;
     spawned_.clear();
     inaudible_.clear();
     hidden_.clear();

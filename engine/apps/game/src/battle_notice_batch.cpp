@@ -39,6 +39,8 @@ uint64_t BattleNoticeTickBatch::deterministic_digest() const {
         h = mix(h, static_cast<uint64_t>(x.tsw_cue.object));
         h = mix(h, static_cast<uint64_t>(x.tsw_cue.kind));
         h = mix(h, x.tsw_cue.frame);
+        for (const auto& at : {x.tsw_cue.target_position, x.tsw_cue.station_position})
+            for (const float f : {at ? at->x : 0.0f, at ? at->y : 0.0f, at ? at->z : 0.0f}) h = mix_f(h, f);
         h = mix_s(h, x.speech_event);
         h = mix_s(h, x.advisor_movie);
     }
@@ -49,6 +51,7 @@ BattleNoticeTickBatch capture_battle_notices_tick(const sim::BattleReadView& rv,
                                                   BattleObservers& observers, const BattleNoticeCaptureInput& input) {
     BattleNoticeTickBatch batch;
     batch.tick = input.tick ? input.tick : rv.frame();
+    if (!observers.new_frame(rv)) return batch;  // the dedicated thread captures while paused too
 
     // 1. Reserve growth notice.
     if (observers.reserves_grew(rv, input.local_player)) {
@@ -106,13 +109,14 @@ BattleNoticeTickBatch capture_battle_notices_tick(const sim::BattleReadView& rv,
     }
 
     // 6. Tactical intro speech + advisor movie cue.
-    if (!input.intro_speech.empty() || !input.intro_advisor_movie.empty()) {
+    if (const auto intro = input.galaxy ? observers.intro(rv, *input.galaxy, input.faction, input.local_player) : BattleObservers::Intro{};
+        !intro.speech.empty()) {
         BattleNotice n;
         n.tick = batch.tick;
         n.kind = BattleNoticeKind::IntroCue;
         n.player = input.local_player;
-        n.speech_event = input.intro_speech;
-        n.advisor_movie = input.intro_advisor_movie;
+        n.speech_event = intro.speech;
+        n.advisor_movie = intro.movie;
         batch.notices.push_back(std::move(n));
     }
 
@@ -216,13 +220,6 @@ uint32_t BattleNoticeCursor::consume(OrderedBattleNoticeStream& stream, uint64_t
     consumed_cursor_ = acquired_cursor;
     if (acknowledge) stream.acknowledge(acquired_cursor);
     return delivered;
-}
-
-uint32_t BattleNoticeCursor::pump_while_minimized(OrderedBattleNoticeStream& stream, const Sink& sink,
-                                                  bool acknowledge) {
-    const uint64_t cur = stream.committed_cursor();
-    if (cur <= consumed_cursor_) return 0;
-    return consume(stream, cur, sink, acknowledge);
 }
 
 }  // namespace alamo::game

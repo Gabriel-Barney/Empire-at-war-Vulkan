@@ -100,7 +100,7 @@ void App::post_tick() {
         if (const sim::TacticalBattle* b = session_->battle()) {
             const objects::ObjectStore& st = session_->host().modes().top_tactical()->primary();
             auto& observers = session_ui_.battle.observers;
-            pump_battle_post_tick(*b, st);
+            pump_battle_post_tick(*b);
             {  // radar pings (deaths, capture-point transitions) and the story's blips: read-only presentation
                 const lua::StoryModel* tac_story = nullptr;
 #ifdef ALAMO_SIM_HAVE_STORY

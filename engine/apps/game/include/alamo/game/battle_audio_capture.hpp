@@ -45,6 +45,8 @@ public:
     BattleAudioTickBatch tick(const sim::BattleReadView& rv, const objects::ObjectStore& store, const objects::GameObjectTypes& types,
                               const BattleAudioCaptureInput& input);
 
+    const audio::FactionAudio* faction(int32_t player) const;  // null: no such player or no Factions.xml entry
+
 private:
     struct Tick {
         const sim::BattleReadView& rv;
@@ -107,7 +109,6 @@ private:
     void retreat_lines(const Tick& tick);
     void hardpoint_losses(const Tick& tick);
 
-    const audio::FactionAudio* faction(int32_t player) const;  // null: no such player or no Factions.xml entry
     // MCX4_PRES_RE_ANSWERS_2 Q3: the abilities that run their record's SFXEvent_Special_Ability_Loop while active (types 30,
     // 31, 50, 52, 55, 58).
     static constexpr std::array<uint8_t, 6> kLoopAbilities{tactical::abilities::kTractorBeam, tactical::abilities::kEnergyWeapon,

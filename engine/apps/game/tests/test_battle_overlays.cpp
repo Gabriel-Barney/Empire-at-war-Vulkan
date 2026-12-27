@@ -129,7 +129,7 @@ static void test_ordered_battle_notices_05b() {
         CHECK(s.saturation_count() == 1 && s.pending_count() == 2);
     }
 
-    // 3. Minimized pumping: pump_while_minimized delivers & acknowledges, resume draw does not replay!
+    // 3. A minimized window takes what is committed; the draw after it does not replay.
     {
         game::OrderedBattleNoticeStream s(8);
         game::BattleNoticeCursor cur;
@@ -137,7 +137,7 @@ static void test_ordered_battle_notices_05b() {
         CHECK(s.publish(make_tick(1)) == game::NoticePublishStatus::Ok);
         CHECK(s.publish(make_tick(2), &c2) == game::NoticePublishStatus::Ok);
         std::vector<game::BattleNotice> pumped;
-        CHECK(cur.pump_while_minimized(s, [&](const game::BattleNotice& n) { pumped.push_back(n); }) == 3);
+        CHECK(cur.consume(s, s.committed_cursor(), [&](const game::BattleNotice& n) { pumped.push_back(n); }) == 3);
         CHECK(s.pending_count() == 0);
         // Resume draw at c2: zero replay!
         CHECK(cur.consume(s, c2, [&](const game::BattleNotice& n) { pumped.push_back(n); }) == 0);

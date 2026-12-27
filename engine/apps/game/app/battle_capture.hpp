@@ -162,6 +162,11 @@ struct BattleStreamsCaptureResult {
 BattleAudioTickBatch capture_battle_audio_for_session(const GameSession& session, const objects::GameObjectTypes& types,
                                                       int32_t local_player, BattleAudioCapture& audio, bool session_events);
 
+// The same for its notices (`observers`: this battle's). A campaign battle has an intro line.
+BattleNoticeTickBatch capture_battle_notices_for_session(const GameSession& session, int32_t local_player, const BattleAudioCapture& audio,
+                                                         BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust,
+                                                         std::span<const Vec3> base_attack_pings = {});
+
 BattleStreamsCaptureResult capture_battle_streams_for_session(
     const GameSession& session, const objects::GameObjectTypes& types, int32_t local_player,
     BattleAudioCapture& audio, BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust);
