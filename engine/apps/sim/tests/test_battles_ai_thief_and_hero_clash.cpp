@@ -497,7 +497,7 @@ void test_reserve_drop_facing(bool attacker_marker) {
                             [attacker_marker](const std::string& name, terrain::MapData& m) {
                                 if (name != "S10_Land_B") return false;
                                 m = land_map();
-                                // Entry markers (yaw 180 = facing +y): the attacker has start units, so its entry-facing
+                                // Entry markers (yaw 90 = facing +y): the attacker has start units, so its entry-facing
                                 // record is the marker's (TACTICAL_GAPS §4.2.2 item 1), not the yaw-0 default.
                                 auto place = [&m](const char* type, float x, float y, float yaw) {
                                     terrain::ObjectPlacement p;
@@ -508,8 +508,8 @@ void test_reserve_drop_facing(bool attacker_marker) {
                                     p.rotation_deg[2] = yaw;
                                     m.objects.push_back(p);
                                 };
-                                place("Defending Forces Position", 900.0f, 900.0f, 0.0f);
-                                if (attacker_marker) place("Attacker Entry Position", 300.0f, 300.0f, 180.0f);
+                                place("Defending Forces Position", 900.0f, 900.0f, 270.0f);
+                                if (attacker_marker) place("Attacker Entry Position", 300.0f, 300.0f, 90.0f);
                                 return true;
                             },
                             opt);

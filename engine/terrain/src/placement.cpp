@@ -15,7 +15,7 @@ assets::Mat3x4 placement_transform(const float (&p)[3], const float (&r)[3], flo
     const float cx = std::cos(r[0] * k), sx = std::sin(r[0] * k);
     const float cy = std::cos(r[1] * k), sy = std::sin(r[1] * k);
     const float cz = std::cos(r[2] * k), sz = std::sin(r[2] * k);
-    // R = Rz * Ry * Rx (column vectors).
+    // M = Rz * Ry * Rx (column vectors). The model's columns are M Rz(90): its X is M's Y, its Y is minus M's X.
     const float m[3][3] = {
         {cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx},
         {sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx},
@@ -23,7 +23,9 @@ assets::Mat3x4 placement_transform(const float (&p)[3], const float (&r)[3], flo
     };
     assets::Mat3x4 out;
     for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) out.m[i][j] = m[i][j] * s;
+        out.m[i][0] = m[i][1] * s;
+        out.m[i][1] = -m[i][0] * s;
+        out.m[i][2] = m[i][2] * s;
         out.m[i][3] = p[i];
     }
     return out;

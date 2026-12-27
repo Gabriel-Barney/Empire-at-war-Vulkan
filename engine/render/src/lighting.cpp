@@ -1,6 +1,7 @@
 #include "alamo/render/lighting.hpp"
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/terrain/placement.hpp"
 #include "alamo/terrain/ted.hpp"
 
 #include <algorithm>
@@ -227,22 +228,9 @@ void fill_frame_lights(const Lighting& l, materials::FrameCB& cb) {
 
 assets::Mat3x4 skydome_transform(const Lighting& l, int k) {
     const int i = k ? 1 : 0;
-    // Second angle (TEE 1F / 20) = yaw about Z, first (1D / 1E) = tilt about X: the only angle set in vanilla
-    // maps is the second one of Kuat's backdrop ("rotated by 210 degrees"), read as a yaw. [assumption]
-    const float a = l.skydome_angle[i][1] * kDeg, b = l.skydome_angle[i][0] * kDeg, s = l.skydome_scale[i] > 0 ? l.skydome_scale[i] : 1.0f;
-    const float ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
-    // R = Rz(a) * Rx(b), then scale.
-    assets::Mat3x4 m;
-    m.m[0][0] = ca * s;
-    m.m[0][1] = -sa * cb * s;
-    m.m[0][2] = sa * sb * s;
-    m.m[1][0] = sa * s;
-    m.m[1][1] = ca * cb * s;
-    m.m[1][2] = -ca * sb * s;
-    m.m[2][0] = 0.0f;
-    m.m[2][1] = sb * s;
-    m.m[2][2] = cb * s;
-    return m;
+    // 0x3bc1c0 / 0x4d98c0 [H]: a dome is an object at the rotation (first angle, 0, second angle); TEE 1D / 1E and 1F / 20.
+    const float at[3] = {0.0f, 0.0f, 0.0f}, angles[3] = {l.skydome_angle[i][0], 0.0f, l.skydome_angle[i][1]};
+    return terrain::placement_transform(at, angles, l.skydome_scale[i] > 0 ? l.skydome_scale[i] : 1.0f);
 }
 
 bool scene_fog_vals(const Lighting& l, float& x, float& y) {

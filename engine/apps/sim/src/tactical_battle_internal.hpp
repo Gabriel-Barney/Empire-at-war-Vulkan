@@ -40,8 +40,6 @@ inline constexpr objects::BehaviorTypeId kWallBehavior = 0x17;            // WAL
 inline constexpr uint32_t kDamageTrackingInterval = 30;
 #endif
 inline constexpr uint32_t kNoContainer = 0xFFFFFFFFu;
-Vec3 facing_of_yaw(float yaw_deg);
-float yaw_of(Vec3 f);
 Vec3 offset_facing(float ox, float oy);
 
 inline tactical::Vec3 tv(Vec3 v) { return tactical::Vec3{v.x, v.y, v.z}; }
@@ -54,7 +52,7 @@ Vec3 sv(tactical::Vec3 v);
 // model); a model that loads -> Model, even without collision meshes (then no sample is hit: retail's ray query
 // hits only collision-flagged meshes); a named model that does not load -> Unknown [port]. The ray (vf +0x80 mode
 // 0 mask 1: mv::avoid_ray_any) is the segment (x, y, -1000) -> (x, y, +1000) against the collision-flagged meshes whose bone
-// is visible, through the model placed by space_avoid's transform (position, facing Rz(yaw) (0, -1), scale). Const data.
+// is visible, through the model placed by space_avoid's transform (position, yaw, scale). Const data.
 inline mv::MapStampHooks land_stamp_hooks(const BattleCatalog* cat) {
     mv::MapStampHooks hooks;
     hooks.model_half_extents = [cat](uint32_t ty, float& hx, float& hy, float& hz) { return cat->model_half_extents(ty, hx, hy, hz); };
@@ -73,8 +71,7 @@ inline mv::MapStampHooks land_stamp_hooks(const BattleCatalog* cat) {
         if (!m) return true;
         mv::AvoidObstacle o;
         o.pos = {pose.position.x, pose.position.y, pose.z};
-        const mv::V2 d = mv::dir_from_deg(pose.yaw_deg);
-        o.facing = {d.y, -d.x};
+        o.facing = mv::dir_from_deg(pose.yaw_deg);
         o.scale = pose.scale;
         o.model = m;
         mv::avoid_place(o);

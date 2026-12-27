@@ -12,8 +12,8 @@ namespace alamo::sim {
 
 // #335 (map4 t04 / t05): the drawing state a map placement gives its object, read by render::apply_battle_state.
 //   * tilt: the placement rotation's x / y (radians) on top of the store facing's yaw. Retail's object matrix 0x3ac530 is
-//     Rz(+0x98) Ry(+0x94) Rx(+0x90) Rz(90 deg) [H]; the trailing Rz(90) is the model-side frame the port's yaw already
-//     takes (object_transform of the yaw facing = Rz(yaw)), so the port draws Rz(yaw) Ry(tilt_y) Rx(tilt_x). +0x90 is
+//     Rz(+0x98) Ry(+0x94) Rx(+0x90) Rz(90 deg) [H]: the tilt turns the object about its own axes (x = the nose), and the
+//     trailing Rz(90) puts the model's nose (-Y) on x (render::object_transform). +0x90 is
 //     mini 05 (0x39ce40 copies +0x84 there), overwritten by mini 0x12 when the placement stores it. Only objects without
 //     a LOCOMOTOR: retail hands the locomotor body yaw alone, so a mover's next matrix drops the tilt [M: when].
 //   * alt: mini 0x2B, the value retail stores at obj +0x300 at load (0x39ce40 case 0x2b, a 4-byte int) [H]; -1 = no

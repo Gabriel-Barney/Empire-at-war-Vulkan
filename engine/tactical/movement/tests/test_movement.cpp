@@ -4462,8 +4462,8 @@ static void test_space_obstacle_footprint() {
         map.objects.push_back(o);
     };
     place(pod, 0.0f, 0.0f, 0.0f);         // id -1, r 96.25 at (0, 0)
-    place(rock, 1000.0f, 0.0f, 90.0f);    // id -2, facing (1, 0): centre (1100, 0)
-    place(rock, -1000.0f, 0.0f, 0.0f);    // id -3, facing (0, -1): centre (-1000, -100)
+    place(rock, 1000.0f, 0.0f, 0.0f);     // id -2, facing (1, 0): centre (1100, 0)
+    place(rock, -1000.0f, 0.0f, 270.0f);  // id -3, facing (0, -1): centre (-1000, -100)
     place(ship, 0.0f, 2000.0f, 0.0f);     // not an obstacle
     SpaceOccupancy plain;
     CHECK(space_from_map(plain, map, &types) == 2);  // the pod needs model data
@@ -4549,7 +4549,8 @@ static void test_land_obstacle_footprint() {
           fp.yaw_deg == 90.0f && fp.terrain_z == 3.0f && fp.obstacle_height == 1.0e6f && !fp.fine_tune);
     CHECK(!land_obstacle_footprint(types, modelled, {0.0f, 0.0f}, 0.0f, 0.0f, nullptr, fp));  // no XML size, no model data
     CHECK(land_obstacle_footprint(types, modelled, {300.0f, 100.0f}, 0.0f, 0.0f, &hooks, fp));
-    CHECK(fp.width == 60.0f && fp.height == 40.0f && fp.x_offset == -30.0f && fp.y_offset == -20.0f && fp.bits == kPassObstacle &&
+    // The model's y is the rectangle's x (nose -Y along the yaw).
+    CHECK(fp.width == 40.0f && fp.height == 60.0f && fp.x_offset == -20.0f && fp.y_offset == -30.0f && fp.bits == kPassObstacle &&
           fp.obstacle_height == 16.0f);
     CHECK(!land_obstacle_footprint(types, bare, {0.0f, 0.0f}, 0.0f, 0.0f, &hooks, fp));
     CHECK(!land_obstacle_footprint(types, static_cast<uint32_t>(types.size()), {0.0f, 0.0f}, 0.0f, 0.0f, &hooks, fp));
@@ -4681,9 +4682,9 @@ static void test_land_obstacle_footprint() {
     CHECK(ng.stamp(71, fp) == 0 && ng.stamped(71) && ng.stamp_cells(71).empty());
     // Without model data in the run (Unknown) one size is still no footprint [port].
     CHECK(!land_obstacle_footprint(types, off_one, {300.0f, 300.0f}, 0.0f, 0.0f, nullptr, fp));
-    // Each size getter separately: XML width 80, model height 2 x 10, offsets from the model box (-15, -10).
+    // Each size getter separately: XML width 80, model height 2 x 15 (its x), offsets from the model box (-10, -15).
     CHECK(land_obstacle_footprint(types, width_only, {300.0f, 300.0f}, 0.0f, 0.0f, &nm, fp) && fp.width == 80.0f &&
-          fp.height == 20.0f && fp.x_offset == -15.0f && fp.y_offset == -10.0f && fp.obstacle_height == 4.0f && !fp.fine_tune);
+          fp.height == 30.0f && fp.x_offset == -10.0f && fp.y_offset == -15.0f && fp.obstacle_height == 4.0f && !fp.fine_tune);
     // Bits: the object's own behaviours (WALL adds EmpireWall), never the proxy's OverridePassability.
     CHECK(land_obstacle_footprint(types, wall_seg, {300.0f, 300.0f}, 0.0f, 0.0f, nullptr, fp) &&
           fp.bits == (kPassObstacle | kPassEmpireWall));

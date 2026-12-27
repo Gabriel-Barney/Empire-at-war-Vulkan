@@ -534,7 +534,7 @@ void test_placements() {
         const ResolvedPlacement& p = r.placements[1];
         CHECK(p.object_index == 2 && p.model_name == "PowerGen.alo" && p.scale == 2.0f);
         CHECK(p.initial_health_fraction == 0.5f && r.placements[0].initial_health_fraction == 1.0f);
-        const auto o = p.transform.transform_point({1, 0, 0});
+        const auto o = p.transform.transform_point({0, -1, 0});  // the nose
         CHECK(approx(o.x, 300.0f + 2.0f * 0.5f, 1e-3f) && approx(o.y, 150.0f + 2.0f * std::sqrt(3.0f) / 2.0f, 1e-3f) &&
               approx(o.z, 12.5f, 1e-4f));
     }

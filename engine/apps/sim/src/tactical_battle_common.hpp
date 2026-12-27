@@ -11,4 +11,9 @@ namespace ta = alamo::tactical::abilities;
 namespace mv = alamo::tactical::movement;
 namespace cmd = alamo::commands;
 
+namespace bo3split {
+Vec3 facing_of_yaw(float yaw_deg);  // (cos, sin, 0)
+float yaw_of(Vec3 f);
+}  // namespace bo3split
+
 }  // namespace alamo::sim

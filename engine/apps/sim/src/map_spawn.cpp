@@ -44,7 +44,7 @@ SpawnReport spawn_map(TacticalMode& mode, const terrain::MapData& map, const Typ
         sp.position = {p.position[0], p.position[1], p.position[2]};
         float s = 0.0f, c = 1.0f;
         dmath::sincos(p.rotation_deg[2] * (dmath::kPiF / 180.0f), s, c);
-        sp.facing = {s, -c, 0.0f};  // Rz(yaw) x the model's nose (-Y, ALO convention): the placement as authored
+        sp.facing = {c, s, 0.0f};  // 0x3ac530 [H]: an object at yaw z has its nose along (cos z, sin z)
         const ObjectHandle h = mode.spawn(sp, p.health_fraction);
         ++r.spawned;
         ++r.per_owner[sp.owner];
