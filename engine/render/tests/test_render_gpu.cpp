@@ -31,6 +31,70 @@ void test_pass_init(Gpu& g) {
     CHECK(pass.init(g.ctx, g.alloc, cache));
 }
 
+// Where the pixels of an alpha-tested, depth-writing draw end up is not repeatable on every GPU: on an RX 9070 XT
+// (driver 26.11.2) a farther triangle of one draw call covers a nearer one in about 1 of 100 frames of the same tree, with
+// equal draw lists, constants and textures. No barrier applies inside a draw, and the triangles are drawn in the same order
+// with the depth test off (#2297). A test of equal pixels leaves these objects out.
+std::vector<render::Instance> repeatable_instances(std::span<const render::Instance> all) {
+    std::vector<render::Instance> out;
+    for (const render::Instance& in : all) {
+        const auto unrepeatable = [](const materials::PsoKey& k) { return k.depth_write && k.alpha_test != materials::CompareOp::Always; };
+        bool keep = true;
+        for (const render::GpuSubmesh& s : in.model->submeshes)
+            for (const render::GpuPass& p : s.passes) keep = keep && !unrepeatable(p.pass->pso[0]) && !unrepeatable(p.pass->pso[1]);
+        if (keep) out.push_back(in);
+    }
+    return out;
+}
+
+struct NamedFrame {
+    const char* name;
+    std::vector<uint8_t> px;  // RGBA8
+};
+
+// Bytes that differ between two frames of `view`. When there are any: how many pixels, their rectangle, and the first few
+// with the objects whose bounding sphere covers them.
+size_t compare_frames(const NamedFrame& a, const NamedFrame& b, const render::ViewMatrices& view, std::span<const render::Instance> instances) {
+    CHECK(a.px.size() == b.px.size() && a.px.size() == size_t{view.width} * view.height * 4);
+    if (a.px.size() != b.px.size()) return std::max(a.px.size(), b.px.size());
+    size_t bytes = 0;
+    std::vector<uint32_t> pixels;
+    uint32_t x0 = view.width, y0 = view.height, x1 = 0, y1 = 0;
+    for (uint32_t i = 0; i < a.px.size() / 4; ++i) {
+        size_t here = 0;
+        for (size_t c = 0; c < 4; ++c) here += a.px[i * 4 + c] != b.px[i * 4 + c];
+        if (!here) continue;
+        bytes += here;
+        pixels.push_back(i);
+        x0 = std::min(x0, i % view.width), x1 = std::max(x1, i % view.width);
+        y0 = std::min(y0, i / view.width), y1 = std::max(y1, i / view.width);
+    }
+    if (pixels.empty()) return 0;
+    std::printf("  %s vs %s: %zu pixels (%zu bytes) differ inside (%u,%u)-(%u,%u)\n", a.name, b.name, pixels.size(), bytes, x0, y0, x1, y1);
+    for (size_t n = 0; n < std::min<size_t>(pixels.size(), 4); ++n) {
+        const uint32_t x = pixels[n] % view.width, y = pixels[n] / view.width;
+        const uint8_t *pa = &a.px[size_t{pixels[n]} * 4], *pb = &b.px[size_t{pixels[n]} * 4];
+        std::printf("    (%u,%u) %u,%u,%u,%u -> %u,%u,%u,%u under", x, y, pa[0], pa[1], pa[2], pa[3], pb[0], pb[1], pb[2], pb[3]);
+        size_t covering = 0;
+        for (const render::Instance& in : instances) {
+            const assets::Sphere& s = in.model->asset->sphere;
+            const Float3 centre = in.transform.transform_point(s.center);
+            const Float3 rim = in.transform.transform_dir({s.radius, 0, 0});
+            const float radius = std::hypot(rim.x, rim.y, rim.z);
+            const render::Float4 c = project(view.view_proj, centre);
+            if (c.w <= radius) continue;
+            const float w = static_cast<float>(view.width), h = static_cast<float>(view.height);
+            const float dx = (c.x * 0.5f + 0.5f) * w - static_cast<float>(x), dy = (0.5f - c.y * 0.5f) * h - static_cast<float>(y);
+            if (std::hypot(dx, dy) > radius / c.w * view.proj.m[0][0] * 0.5f * w) continue;
+            if (++covering > 4) continue;
+            std::printf(" %s", in.model->asset->name.c_str());
+            for (const render::GpuSubmesh& g : in.model->submeshes) std::printf("/%s", g.effect_name.c_str());
+        }
+        std::printf(" (%zu objects%s)\n", covering, covering ? "" : ": sky, terrain, decorations, water or post");
+    }
+    return bytes;
+}
+
 int run_gpu(const std::string& src_dir) {
     const bool strict = render::setup_validation_env(src_dir);
     {
@@ -3271,16 +3335,25 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(ws.water_draws > 0 && ws.reflection && ws.refraction);
                         CHECK(ws.reflection_baked_draws > 0 && ws.refraction_baked_draws > 0);
                     }
-                    // Thread-count identity on Endor: 1 vs N recording threads, pixel-identical.
+                    const std::vector<render::Instance> repeatable = repeatable_instances(scene.instances());
+                    std::printf("  %zu of %zu instances in the comparisons of equal pixels\n", repeatable.size(), scene.instances().size());
+                    const auto shoot = [&](const char* name, const render::RecordOptions& opts) {
+                        CHECK(render_frame(g, rr, o2, v, repeatable, nullptr, &st, render::DrawMode::Lit, opts, nullptr, scene.sky()));
+                        const auto* p = static_cast<const uint8_t*>(o2.readback.mapped());
+                        return NamedFrame{name, {p, p + size_t{v.width} * v.height * 4}};
+                    };
+                    // Thread-count identity on Endor: 1 vs N recording threads, pixel-identical, and the same draw list with
+                    // every instance.
                     if (std::string(ms.name) == "_MP_LAND_ENDOR") {
                         render::RecordOptions r1 = ro;
                         r1.threads = 1;
-                        CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, r1, nullptr, scene.sky()));
-                        const uint8_t* p1 = static_cast<const uint8_t*>(o2.readback.mapped());
-                        size_t diff = 0;
-                        for (size_t i = 0; i < shot.size(); ++i) diff += p1[i] != shot[i];
+                        const size_t diff = compare_frames(shoot("N threads", ro), shoot("1 thread", r1), v, repeatable);
                         std::printf("  Endor thread identity: 1 vs %u recording threads differ in %zu bytes\n", ro.threads, diff);
                         CHECK(diff == 0);
+                        CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, ro, nullptr, scene.sky()));
+                        const auto list = render::renderer_core(rr).last_draw_list();
+                        CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, r1, nullptr, scene.sky()));
+                        CHECK(render::renderer_core(rr).last_draw_list() == list);
                         // D.1: inside every non-sorted bucket the (non-translated) lit draws follow the effect
                         // creation order (GpuSubmesh::effect_order), names outside the list last.
                         uint32_t groups_seen = 0, inversions = 0;
@@ -3306,16 +3379,16 @@ int run_gpu(const std::string& src_dir) {
                     // Batched terrain / water draws vs the reference path (one post_translated call per draw):
                     // pixel-identical, with one pipeline / buffer bind per call and no per-draw descriptor work.
                     {
+                        const NamedFrame before = shoot("batched", ro);
                         const render::WorldBindStats bb = ws.binds;
                         scene.world().set_batch_draws(false);
-                        CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, ro, nullptr, scene.sky()));
-                        const render::WorldBindStats ub = scene.world().stats().binds;
-                        const uint8_t* pu = static_cast<const uint8_t*>(o2.readback.mapped());
-                        size_t diff = 0;
-                        for (size_t i = 0; i < shot.size(); ++i) diff += pu[i] != shot[i];
+                        const NamedFrame unbatched = shoot("unbatched", ro);
+                        const render::WorldBindStats ub = ws.binds;
                         scene.world().set_batch_draws(true);
-                        CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, ro, nullptr, scene.sky()));
-                        const render::WorldBindStats b2 = scene.world().stats().binds;
+                        const NamedFrame after = shoot("batched again", ro);
+                        const render::WorldBindStats b2 = ws.binds;
+                        const size_t diff = compare_frames(before, unbatched, v, repeatable) + compare_frames(unbatched, after, v, repeatable);
+                        const size_t repeat_diff = compare_frames(before, after, v, repeatable);
                         std::printf("  batched vs unbatched world draws: %zu bytes differ; batched %u draws / %u pipeline binds / %u set binds / "
                                     "%u buffer binds / %u set allocs / %u uniform allocs, unbatched %u / %u / %u / %u / %u / %u; "
                                     "cloud texture bindless slot %u\n",
@@ -3327,6 +3400,7 @@ int run_gpu(const std::string& src_dir) {
                                     static_cast<double>(b2.constant_bytes) / std::max(b2.draws, 1u));
                         CHECK(b2.constant_bytes > 0 && b2.constant_bytes < uint64_t{b2.draws} * 4608 / 4);
                         CHECK(diff == 0);
+                        CHECK(repeat_diff == 0);
                         CHECK(bb.draws == ub.draws && b2.draws == ub.draws && ub.draws > 0);
                         CHECK(b2.pipeline_binds <= 4 && b2.buffer_binds <= 8 && b2.uniform_allocs == 0 && b2.set_allocs <= 1);
                         CHECK(ub.pipeline_binds == ub.draws && ub.uniform_allocs >= 2 * ub.draws);
@@ -3350,24 +3424,16 @@ int run_gpu(const std::string& src_dir) {
                             render::RecordOptions wo = ro;
                             wo.water_detail = detail;
                             const render::ViewMatrices cv = render::make_view(c, 1280, 720, render::MapScene::kNear, render::MapScene::kFar);
-                            auto shoot = [&](bool crop, std::vector<uint8_t>& out) {
+                            auto shoot_settled = [&](bool crop, NamedFrame& out) {
                                 scene.world().set_crop_water_views(crop);
-                                CHECK(settle_world(scene.world(), o2, cv, scene.instances(), nullptr, st, wo, scene.sky()));
+                                CHECK(settle_world(scene.world(), o2, cv, repeatable, nullptr, st, wo, scene.sky()));
                                 const auto* p = static_cast<const uint8_t*>(o2.readback.mapped());
-                                out.assign(p, p + static_cast<size_t>(1280) * 720 * 4);
+                                out.px.assign(p, p + static_cast<size_t>(1280) * 720 * 4);
                                 return scene.world().stats();
                             };
-                            std::vector<uint8_t> whole_px, crop_px;
-                            render::WorldStats whole, cropped;
-                            size_t diff = 0;
-                            // An Endor pixel flips in about 1 of 200 shots of the same view, cropped or not; a crop fault is
-                            // in every pair.
-                            for (int pair = 0; pair < 3 && (pair == 0 || diff != 0); ++pair) {
-                                whole = shoot(false, whole_px);
-                                cropped = shoot(true, crop_px);
-                                diff = 0;
-                                for (size_t i = 0; i < whole_px.size(); ++i) diff += whole_px[i] != crop_px[i];
-                            }
+                            NamedFrame whole_px{"whole water views", {}}, crop_px{"cropped water views", {}};
+                            const render::WorldStats whole = shoot_settled(false, whole_px), cropped = shoot_settled(true, crop_px);
+                            const size_t diff = compare_frames(whole_px, crop_px, cv, repeatable);
                             std::printf("  water views %s, Water Detail %d: reflection %u -> %u draws, refraction %u -> %u, %zu bytes differ\n", what,
                                         detail, whole.reflection_draws, cropped.reflection_draws, whole.refraction_draws,
                                         cropped.refraction_draws, diff);
