@@ -15,6 +15,7 @@ struct FnEngagement final : tactical::EngagementQueries {
     std::function<float(int32_t)> attack_range_fn, min_attack_distance_fn;
     std::function<bool(int32_t mover, float px, float py, int32_t target, bool los_only, float gx, float gy, float gz)> fire_fn;
     std::function<bool(int32_t id, tactical::Vec3& at)> turret_aim_fn;
+    std::function<bool(int32_t id)> asteroid_damage_fn;
     std::function<bool(int32_t key)> locked_fn;
     std::function<uint8_t(int32_t unit, int32_t candidate, float range, float& rr)> scan_range_fn;
     std::function<bool(tactical::Vec3 from, tactical::Vec3 to, bool shield_damage)> shield_sides_fn;
@@ -27,6 +28,7 @@ struct FnEngagement final : tactical::EngagementQueries {
         return fire_fn ? fire_fn(mover, px, py, target, los_only, gx, gy, gz) : true;
     }
     bool turret_aim(int32_t id, tactical::Vec3& at) const override { return turret_aim_fn && turret_aim_fn(id, at); }
+    bool takes_asteroid_damage(int32_t id) const override { return !asteroid_damage_fn || asteroid_damage_fn(id); }
     bool movement_locked(int32_t key) const override { return locked_fn && locked_fn(key); }
     bool has_scan_range() const override { return static_cast<bool>(scan_range_fn); }
     uint8_t scan_range(int32_t unit, int32_t candidate, float range, float& rr) const override {

@@ -654,6 +654,7 @@ private:
         bool has_fire_test() const override;
         bool can_fire_from(int32_t mover, float px, float py, int32_t target, bool los_only, float gx, float gy, float gz) const override;
         bool turret_aim(int32_t id, tactical::Vec3& at) const override;
+        bool takes_asteroid_damage(int32_t id) const override;
         bool movement_locked(int32_t key) const override;
         bool has_scan_range() const override { return true; }
         uint8_t scan_range(int32_t unit, int32_t candidate, float range, float& rr) const override;

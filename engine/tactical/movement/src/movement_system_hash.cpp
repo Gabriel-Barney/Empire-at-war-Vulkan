@@ -24,6 +24,12 @@ void MovementSystem::hash_units(StateHasher& h) const {
             }
             bh.boolean(u.has_goal);
             bh.boolean(u.need_path);
+            if (u.space_plan.tries.done != 0) {  // #2217: a retry chain spread over ticks
+                bh.u32(u.space_plan.tries.done);
+                bh.f32(u.space_plan.tries.weight_dist);
+                bh.f32(u.space_plan.tries.farthest);
+            }
+            if (u.space_plan.avoid != kSpaceDefaultMask) bh.u32(u.space_plan.avoid);
             bh.boolean(u.arrived);
             bh.f32(u.goal.x);
             bh.f32(u.goal.y);

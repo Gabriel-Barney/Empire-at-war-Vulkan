@@ -232,6 +232,8 @@ QueueRun run_orders(const Data& d, int32_t workers, uint64_t ticks) {
             }
             CHECK(fid != objects::kNoObjectId && cid != objects::kNoObjectId && eid != objects::kNoObjectId);
             if (fid == objects::kNoObjectId || cid == objects::kNoObjectId || eid == objects::kNoObjectId) break;
+            // the test is about the queue: F has to outlive its orders
+            alamo::sim::TacticalBattleTestAccess::combat(*b).make_invulnerable(fid, 1000000, b->frame());
             SimRng& rng = host.random().synced();
             const Vec3 p0 = st.position(st.find(fid));
             const Vec3 e0 = st.position(st.find(eid));

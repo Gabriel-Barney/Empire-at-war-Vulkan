@@ -572,7 +572,7 @@ void MovementSystem::attack_slots(const MoveOrder& order, const std::vector<uint
 // [port] at most 256 passes (retail loops until it settles; each pass lowers v by >= 0.001, so a real type settles long
 // before: parity tier 1, the same request speed). [L] not modelled: the block byte +0x5c (R x 3, the block's
 // +0x44 in the request), +0x5d (the request's own speed instead of F +0x20c) and the +0x54 speed fallback when nothing fits.
-float air_speed_fit(const AirSpeedFit& in) {
+float speed_fit(const SpeedFit& in) {
     constexpr float kRad = kDegToRad;
     const float v0 = in.cruise;
     // [port] a cruise or turn rate <= 0 gets no fit (retail's R = v / 0 is infinite there; no type reaches it)
@@ -582,8 +582,9 @@ float air_speed_fit(const AirSpeedFit& in) {
     float v = v0;
     for (int pass = 0; pass < 256; ++pass) {
         float r = v / (kRad * in.turn_rate);
+        const float room = in.facing ? 3.0f : 1.0f;
         float s = v;
-        if (!in.team) {
+        if (!in.team && !in.facing) {
             V2 st = in.pos;
             if (in.speed < v && in.accel > 0.0f) st = st + fwd * (std::fabs(in.speed * in.speed - v * v) / (in.accel * 2.0f));
             const float d1 = distance(in.goal, st + left * r);
@@ -600,12 +601,12 @@ float air_speed_fit(const AirSpeedFit& in) {
         if (in.accel > 0.0f) {
             const float d = distance(in.pos, in.goal);
             float w = v;
-            if (d < v * v / in.accel + r) {
+            if (d < v * v / in.accel + r * room) {
                 do {
                     w *= 0.9f;
                     if (w < v * 0.1f) break;
                     r = w / (kRad * in.turn_rate);
-                } while (d < r + w * w / in.accel);
+                } while (d < r * room + w * w / in.accel);
             }
             s = std::min(s, w);
         }
@@ -627,7 +628,7 @@ float air_speed_fit(const AirSpeedFit& in) {
 // - every member re-plans on the land air path (need_path: plan_space_path on air_). Members kept by a re-path keep theirs.
 // [L] not modelled: the block flag 0x10 skip (T +0x48 bit 4), the non-object (0x59caa0) branch (a land attack order
 // always tops an object block), the goal height (type
-// +0x16dc), the retry ladder (#650: the §2.4 chain) and the request byte +0x284. The speed fit (#649): air_speed_fit.
+// +0x16dc), the retry ladder (#650: the §2.4 chain) and the request byte +0x284. The speed fit (#649): speed_fit.
 void MovementSystem::air_formation_goal(const MoveOrder& order, const std::vector<uint32_t>& idx, const LandForm& f,
                                         const std::vector<uint8_t>& kept) {
     const Unit& lead = units_[idx[f.members[0]]];
@@ -644,7 +645,7 @@ void MovementSystem::air_formation_goal(const MoveOrder& order, const std::vecto
     }
     ++stats_.air_formation_goals;
     // #649: the speed fit of the request, from the lead toward P at the formation's plan speed
-    AirSpeedFit in;
+    SpeedFit in;
     in.pos = lead.m.pos;
     in.goal = p;
     in.yaw_deg = lead.m.yaw;
@@ -653,7 +654,7 @@ void MovementSystem::air_formation_goal(const MoveOrder& order, const std::vecto
     in.turn_rate = loco_turn_rate(lead);
     in.accel = lead.lp.accel;
     in.team = lead.d.team_container;
-    const float fit = air_speed_fit(in);
+    const float fit = speed_fit(in);
     const float cap = fit < in.cruise ? fit : 3.0e38f;
     if (fit < in.cruise) ++stats_.air_speed_fits;
     for (const uint32_t m : f.members) {
