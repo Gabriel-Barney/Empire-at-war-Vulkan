@@ -44,8 +44,9 @@ Port:
   version 31). An object with a locomotor gets no tilt: retail hands the locomotor body the yaw alone **[M]**.
 - `render::apply_battle_placements` copies the angles to `SnapshotObject::tilt_x / tilt_y` (corpses keep 0), and
   `render::object_transform` turns the object about its own axes by `Ry(tilt_y) Rx(tilt_x)` before the model's nose is put on x.
-- Visual check (2026-12-04, `_MP_LAND_MANDALORE`): the tunnel pieces placed with roll 90 draw as horizontal tubes, and
-  those with pitch 90 / 270 draw as upright pillars. This check was made before #2240 and cannot tell the two axes apart.
+- Tilt axes (#2240): `Prop_Urban_Tunnel_B` pieces with an x or y angle, stock land maps, each against its nearest piece of the
+  same type and angles. 84 pieces continue along the long axis (model x) that this matrix gives, none along the axis that
+  `Rz Ry Rx` gives; the other 224 have no neighbour in line with either.
 
 ## t05: mini 0x2B and `obj +0x300` [H]
 
