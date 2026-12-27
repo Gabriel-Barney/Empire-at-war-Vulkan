@@ -915,6 +915,22 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
         dest.x = std::clamp(dest.x, space_.box_min().x, space_.box_max().x);
         dest.y = std::clamp(dest.y, space_.box_min().y, space_.box_max().y);
     }
+    // 0x5d4730, 0x5d58f0: the ships of an order arrive together. Each flies at the share of its speed that its way (0x5d05c0)
+    // has of the longest one.
+    const auto way = [&](const Unit& u) {
+        const V2 to = dest - u.m.pos;
+        const float turn = length_sq(to) > 0.0f ? std::fabs(wrap_deg(heading_deg(to) - u.m.yaw)) : 0.0f;
+        return length(to) / u.lp.max_speed + (u.lp.turn_rate > 0.0f ? turn * 0.5f / u.lp.turn_rate : 0.0f);
+    };
+    const auto paced = [](const Unit& u) { return u.d.locomotor != LocomotorKind::Fighter && u.lp.max_speed > 0.0f; };
+    float longest = 0.0f;
+    for (uint32_t i : idx)
+        if (paced(units_[i])) longest = std::max(longest, way(units_[i]));
+    for (uint32_t i : idx) {
+        Unit& u = units_[i];
+        if (!paced(u) || !(way(u) < longest)) continue;
+        u.cohesion_speed = std::min(u.cohesion_speed, std::max(u.lp.max_speed * way(u) / longest, k.space_idle_movement_speed));
+    }
     const auto submit = [&](uint32_t member, V2 target, uint32_t delay, uint32_t avoid) {
         Unit& u = units_[idx[member]];
         u.goal = target;
