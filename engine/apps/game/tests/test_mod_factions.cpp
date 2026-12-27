@@ -936,6 +936,34 @@ void test_ship_names(const game::GameData& m) {
     }
 }
 
+// #1841: through the setup, in which the mod's script has allied every faction, an AI player's ship stays where it arrived
+// (retail, two runs: the Imperial I does not move). The mod's battle start button makes the factions enemies: then it attacks.
+void test_setup_ai_waits(const game::GameData& m) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, fleet_builder());
+    if (!start_fleet_builder(s)) return;
+    CHECK(run_battle_script(s, "Spawn_Unit(Find_Object_Type('MC80B'), Find_First_Object('Attacker Entry Position'), Find_Player('Rebel')) "
+                               "Spawn_Unit(Find_Object_Type('Imperial_I_Star_Destroyer'), Find_Hint('STORY_TRIGGER_ZONE_00', "
+                               "'instantaction-faction-switcher'), Find_Player('Empire'))"));
+    const objects::ObjectStore& battle = s.host().modes().top_tactical()->primary();
+    const objects::ObjectHandle ship = battle_object(battle, m, "Imperial_I_Star_Destroyer");
+    CHECK(static_cast<bool>(ship));
+    if (!ship) return;
+    const auto travelled = [&](int ticks) {
+        const auto from = battle.position(ship);
+        for (int i = 0; i < ticks && s.in_battle(); ++i) s.tick();
+        const auto to = battle.position(ship);
+        return s.in_battle() && battle.alive(ship) ? std::hypot(to.x - from.x, to.y - from.y) : 0.0f;
+    };
+    travelled(300);  // it arrives
+    const float setup = travelled(1500);
+    s.host().story()->notify_ui({sim::StoryUiEvent::ClickGui, s.local_player(), 0, "b_camera_t", true});
+    const float fight = travelled(1500);
+    std::printf("TR Fleet Builder: the AI's Imperial I moved %.0f in the setup, %.0f in the fight\n", static_cast<double>(setup),
+                static_cast<double>(fight));
+    CHECK(setup < 1.0f && fight > 100.0f);
+}
+
 void test_ai_planets(const game::GameData& m) {
     test_ai_planet_structures(m);
     for (const char* planet : {"Bakura", "Duro"})
@@ -1038,6 +1066,7 @@ void test_shipped_data_and_tr() {
     for (const bool in_orbit : {true, false}) test_orbit_hero_brings_company(m, in_orbit);
     test_space_battle_plots(m);
     test_ship_names(m);
+    test_setup_ai_waits(m);
     test_menu_flybys(m);
 #ifdef ALAMO_GAME_HAVE_AUDIO
     test_fire_audio(m);

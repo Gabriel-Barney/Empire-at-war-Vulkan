@@ -329,6 +329,7 @@ private:
     };
     std::vector<TypeFacts> type_facts_;
     void ensure_type_facts();
+    void fill_relations(ai::tactical::PerceptionWorld& w);
     const TypeFacts& type_facts(objects::TypeIndex t) const {
         return t < type_facts_.size() - 1 ? type_facts_[t] : type_facts_.back();
     }
