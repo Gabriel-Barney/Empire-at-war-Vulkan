@@ -71,7 +71,8 @@ void BattleAi::follow_service() {
             continue;
         }
         if (b_->frame() < f.next) continue;
-        f.next = b_->frame() + 30;
+        const bool ships = f.kind == FollowKind::SpaceAttack && b_->is_space();
+        f.next = b_->frame() + (ships ? std::max(1u, b_->movement().constants().movement_reevaluation_frame_count) : 30u);
         // cmb1 t01 (FIGHTER_FLYING §4.11 B 3 [H]): while an auto attack block is on top of the object block, the follow
         // (0x4192b0 step 3) is skipped; the block's own checks run (TacticalBattle::land_engage_service)
         if (!b_->is_space() && b_->land_auto_pushed(f.units.front())) continue;
@@ -79,7 +80,7 @@ void BattleAi::follow_service() {
         // is the same re-path.
         const Vec3 tp = st.position(th);
         const float dx = tp.x - f.gx, dy = tp.y - f.gy;
-        if (f.kind == FollowKind::SpaceAttack && b_->is_space()) {
+        if (ships) {
             b_->plan_space_attack(*mode_, f.units, f.target, host_->random().synced(), TacticalBattle::SpaceAttackPlan::Follow);
             continue;
         } else if (dx * dx + dy * dy <= f.r * f.r) {

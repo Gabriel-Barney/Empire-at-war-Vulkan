@@ -1097,7 +1097,7 @@ CrcLog run_space_attack_ranges(uint32_t workers, bool group, bool moving, Attack
                 fb.host->tick_once();
                 if (fb.battles->battle() != b || !st.alive(st.find(enemy)) || !st.alive(st.find(ship))) break;
                 if (!pursued && b->movement().view(ship).has_goal && !b->movement().turning_in_place(ship)) {
-                    CHECK(tick <= 10 && b->frame() % 10 == static_cast<uint32_t>(ship) % 10);
+                    CHECK(tick <= 10 && b->frame() % 10 == static_cast<uint32_t>(enemy) % 10);
                     pursued = true;
                 }
                 if (group) {
@@ -1139,6 +1139,130 @@ void test_space_attack_ranges() {
             CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
         }
     }
+}
+
+// #2268: a group attacks a frigate that flies across its course. It aims at where the target will be (0x5cff60, 0x583930). When a
+// ship would end out of range, here at the latest because the target turns back, the whole layer gets a new arc in one tick
+// (0x5d55f0). The pace of the first order is gone then: retail hands 0x5d4730 the ships' speed where a first order hands it
+// their time. A retail recording shows it: four Nebulon-Bs start paced and are at full speed 30 frames later.
+CrcLog run_space_attack_moving(uint32_t workers) {
+    namespace mv = tactical::movement;
+    FighterBattle fb;
+    const auto hyperspace = [](std::string t) {  // the locomotor that flies a reinforcement in
+        const std::string from = "STARSHIP_LOCOMOTOR";
+        for (size_t p = t.find(from); p != std::string::npos; p = t.find(from, p)) t.replace(p, from.size(), "SIMPLE_SPACE_LOCOMOTOR");
+        return t;
+    };
+    if (!start_fighter_battle(fb, false, true, workers, 0, {}, {.types = hyperspace})) return {};
+    for (int i = 0; i < 600; ++i) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 200) continue;
+        const auto& st = tm->primary();
+        const auto& move = b->movement();
+        auto& combat = const_cast<tactical::combat::CombatSystem&>(b->combat());
+        auto& rng = fb.host->random().synced();
+        const auto type = [&](const char* name) { return type_of(*fb.d, name); };
+        const std::vector<objects::ObjectId> ships{live_ship(st, 0, type("S10_Frigate")), live_ship(st, 0, type("S10_Corvette")),
+                                                   live_ship(st, 0, type("S10_Carrier"))};
+        const objects::ObjectId target = live_ship(st, 1, type("S10_Frigate"));
+        CHECK(std::count(ships.begin(), ships.end(), objects::kNoObjectId) == 0 && target != objects::kNoObjectId);
+        const auto& box = tm->bounds();
+        const float x = box.min.x + 300.0f, y = box.min.y + 300.0f;
+        for (const auto id : ships) combat.make_invulnerable(id, 10000, b->frame());
+        combat.make_invulnerable(target, 10000, b->frame());
+        const auto target_to = [&](float to) {
+            CHECK(b->order_move(*tm, 1, std::span{&target, 1}, x + 3500.0f, to, rng) == commands::RejectReason::None);
+        };
+        const auto attack = [&] {
+            for (size_t n = 0; n < ships.size(); ++n)
+                CHECK(b->teleport(*tm, ships[n], {x + 100.0f * static_cast<float>(n), y + 500.0f * static_cast<float>(n), 0.0f}, {1, 0, 0}));
+            CHECK(b->teleport(*tm, target, {x + 3500.0f, y, 0.0f}, {0, 1, 0}));
+            target_to(box.max.y - 300.0f);
+            for (int n = 0; n < 30; ++n) fb.host->tick_once();
+            CHECK(b->order_attack(*tm, 0, ships, target, rng) == commands::RejectReason::None);
+            CHECK(move.view(ships[1]).cohesion_speed < move.view(ships[1]).max_speed);
+        };
+        const auto goals = [&] {
+            std::vector<mv::V2> at;
+            for (const auto id : ships) at.push_back(move.view(id).goal);
+            return at;
+        };
+        const auto position = [&] { return st.position(st.find(target)); };
+
+        // The arc of the first order lies around the place the target reaches later.
+        attack();
+        const auto first = goals();
+        const Vec3 start = position();
+        float stand_off = 1.0e9f;
+        for (const auto id : ships) stand_off = std::min(stand_off, combat.space_attack_offset(id, target, combat.attack_range(id), -1));
+        const auto off_arc = [&] {
+            float worst = 0.0f;
+            for (const mv::V2 g : first) worst = std::max(worst, std::fabs(std::hypot(g.x - position().x, g.y - position().y) - stand_off));
+            return worst;
+        };
+        const float at_order = off_arc();
+        float nearest = at_order, ahead = 0.0f;
+        for (int n = 0; n < 600; ++n) {
+            fb.host->tick_once();
+            if (off_arc() >= nearest) continue;
+            nearest = off_arc();
+            ahead = std::hypot(position().x - start.x, position().y - start.y);
+        }
+        CHECK(at_order > 200.0f && nearest < 10.0f && ahead > 500.0f);
+
+        // A ship that still flies in from hyperspace takes no path, so it is no reason to place the others again (0x624dc0: it
+        // joins a coordinator when it is there). The first ship flies straight at a target that stays where it is.
+        CHECK(b->order_stop(*tm, 0, std::span{ships}.subspan(1)) == commands::RejectReason::None);
+        CHECK(b->teleport(*tm, ships[0], {x, y, 0.0f}, {1, 0, 0}) && b->teleport(*tm, target, {x + 3500.0f, y, 0.0f}, {0, 1, 0}));
+        CHECK(b->script_reinforce(*tm, type("S10_Corvette"), 0, true, {x, y + 2200.0f, 0.0f}, false, 1, rng));
+        CHECK(!b->arrivals().empty());
+        if (b->arrivals().empty()) return {};
+        const objects::ObjectId late = b->arrivals().back().id, both[] = {ships[0], late};
+        CHECK(b->order_attack(*tm, 0, both, target, rng) == commands::RejectReason::None);
+        for (int n = 0; n < 60; ++n) fb.host->tick_once();
+        CHECK(!b->arrivals().empty() && move.view(ships[0]).cohesion_speed < move.view(ships[0]).max_speed);
+        for (int n = 0; n < 200; ++n) fb.host->tick_once();
+        CHECK(b->arrivals().empty() && move.view(late).has_goal);
+
+        // The target turns back on their way. Every new place is one of the whole group's, without a pace.
+        attack();
+        for (int n = 0; n < 100; ++n) fb.host->tick_once();
+        target_to(box.min.y + 100.0f);
+        bool in_range = false;
+        int placed = 0;
+        for (int n = 0; n < 200 && !in_range; ++n) {
+            const auto before = goals();
+            fb.host->tick_once();
+            for (const auto id : ships) in_range |= combat.can_hit(id, target) == tactical::combat::CanHit::Yes;
+            const auto after = goals();
+            if (in_range || after == before) continue;
+            ++placed;
+            for (size_t k = 0; k < ships.size(); ++k) {
+                CHECK(!(after[k] == before[k]) && move.view(ships[k]).cohesion_speed > move.view(ships[k]).max_speed);
+                if (k > 0) CHECK(after[k].y > after[k - 1].y);
+            }
+        }
+        CHECK(placed > 0);
+        bool fired[3] = {};
+        for (int n = 0; n < 900; ++n) {
+            fb.host->tick_once();
+            for (const auto& shot : combat.shot_events())
+                for (size_t k = 0; k < ships.size(); ++k) fired[k] |= shot.shooter == ships[k] && shot.target == target;
+        }
+        CHECK(fired[0] && fired[1] && fired[2]);
+        std::printf("  #2268 workers %u: aimed %.0f ahead (arc off by %.1f), placed again %d times\n", workers,
+                    static_cast<double>(ahead), static_cast<double>(nearest), placed);
+        return fb.host->crc_log();
+    }
+    CHECK(false);
+    return {};
+}
+
+void test_space_attack_moving() {
+    const auto serial = run_space_attack_moving(0), parallel = run_space_attack_moving(2);
+    CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
 }
 
 // #1820: the toggle 0x3a4070 holds the unit (0x3a9880) before it returns, so the order that ends the ability, or that follows
@@ -2929,6 +3053,7 @@ int main(int argc, char** argv) {
     test_escort_attack_in_range();
     test_space_attack_closes_1407();
     test_space_attack_ranges();
+    test_space_attack_moving();
     test_hardpoint_order();
     test_hardpoint_approach();
     test_space_attack_hull_clear_1480();

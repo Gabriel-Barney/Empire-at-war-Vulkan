@@ -210,7 +210,9 @@ void test_space_defender_attack_follow(const Data& d) {
             const float old_goal_err = std::hypot(ep.x - init_goal.x, ep.y - init_goal.y);
             const float new_goal_err = v.has_goal ? std::hypot(ep.x - v.goal.x, ep.y - v.goal.y) : old_goal_err;
             if (moved_away && !repathed && b->frame() >= 120 && disp > 40.0f && goal_shift > 100.0f && new_goal_err < old_goal_err) {
-                CHECK(new_goal_err > 1000.0f);
+                // #2268: room to fire at the place the enemy flies to, not at the one it is passing now
+                const auto to = b->movement().view(enemy).goal;
+                CHECK(std::hypot(to.x - v.goal.x, to.y - v.goal.y) > 1000.0f);
                 repathed = true;
                 // Intentional hold: AI Stop drops the attack follow and halts the defender.
                 std::vector<uint8_t> stop_payload(lua::kLuaOrderPayloadBytes, 0);

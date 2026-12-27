@@ -110,16 +110,20 @@ struct MoveOrder {
     bool skip_destination_check = false;
     // #1407: start the free-spot search at radius zero (0x59caa0).
     bool search_from_goal = false;
-    // #1776, #2217: the ships of a space attack. They stop side by side around `attack_target` (place_space_attack); one
-    // without a place on an arc flies to its own point.
+    // #1776, #2217: the ships of a space attack. The ships of a layer stop side by side around their `aim`
+    // (place_space_attack); one without a place on an arc flies to its own point. `attack_target` = where the target is now.
     struct SpaceAttacker {
         V2 point;
+        V2 aim;                  // where the target will be: the same for a layer's ships
         float stand_off = 0.0f;  // the distance it attacks from
         float nearest = 0.0f;    // its minimum attack distance
     };
     std::map<ObjectId, SpaceAttacker> attackers;
     V2 attack_target;
-    std::vector<ObjectId> holding;  // ships of the attack that keep their place or their path
+    std::vector<ObjectId> holding;  // ships of the attack that keep their place
+    // #2268: a running attack is planned again (0x5d55f0). Its ships are not paced: retail hands 0x5d4730 a speed where a
+    // first order hands it the longest way's time.
+    bool attack_again = false;
     // s78n t25.2 (MOVEMENT §4.3.2): the land attack block. With attack.target >= 0 (land) the order is an object goal:
     // no destination check and no single-member shortcut (as skip_destination_check), the attack slots 0x438c10 at a new
     // order and the attack plan (item 6 stop, slot leg, fire trim) per formation. Space ignores it.

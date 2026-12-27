@@ -314,6 +314,11 @@ at twice that lead. So a speed factor on one ship (an ability, disabled engines)
 while a slow-turning ship comes about. An immobilised ship (speed factor 0) does not hold the group, and an arrived or
 stopped ship leaves it.
 
+An attack on a moving target follows retail (0x5d51e0, 0x5d55f0): when one ship of a layer would end out of range, the
+whole layer gets a new arc, and from then on its ships fly at their own speed. `[port]` A player's ships that attack
+one target count as one group, also when they got their orders apart; retail keeps each order's ships together. Taking
+the recommended option in the TR parity run, 2026-12-26 (#2268): it needs no lasting group in the battle save.
+
 ## Fleet groups
 
 Gabriel, 2026-11-13.

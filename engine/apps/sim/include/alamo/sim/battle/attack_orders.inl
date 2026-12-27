@@ -103,7 +103,20 @@ private:
 public:  // #817 BattleAi host interface
     objects::ObjectId attack_lead(objects::ObjectId mover);
 private:
+    // A ship of a space attack and what it attacks: `tp` = the target, or the hard point it goes for.
+    struct SpaceAttacker {
+        const Unit* u = nullptr;
+        const Unit* t = nullptr;
+        int32_t hardpoint = -1;
+        Vec3 tp;
+        float reach = 0.0f;
+        uint32_t layer = 0;
+    };
     void space_attack_service(TacticalMode& mode, SimRng& rng);
+    std::optional<SpaceAttacker> space_attacker(const TacticalMode& mode, objects::ObjectId id, objects::ObjectId block) const;
+    tactical::combat::CanHit space_attack_coverage(const SpaceAttacker& a, Vec3 from) const;
+    tactical::movement::V2 space_attack_lead(const TacticalMode& mode, std::span<const SpaceAttacker> layer, float reach) const;
+    bool space_attack_lost(const TacticalMode& mode, std::span<const SpaceAttacker> layer, float reach);
     tactical::movement::V2 space_attack_point(TacticalMode& mode, const Unit& u, Vec3 tp, float stand_off);
     // Ships hold in range or approach a firing position. Fighters keep their
     // object formation. Land team re-picks retain the existing attack slot.

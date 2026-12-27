@@ -2,6 +2,10 @@
     // ---- orders
     void move(const MoveOrder& order, SimRng& rng, uint32_t frame);
     void stop(std::span<const ObjectId> ids);
+    // #2268, 0x538830: where a ship's path ends (where it stands without one); none while it waits for its path. And where
+    // it will be `ahead` frames after `frame`; a steered ship's route has no times: straight on, as a fighter (0x583930).
+    std::optional<V2> space_path_end(ObjectId id) const;
+    V2 space_position_ahead(ObjectId id, uint32_t frame, uint32_t ahead) const;
     // s78n t20 review follow-ups (MOVEMENT §4.3.2 item 6, FIGHTER_FLYING §4.11 E): the attack plan's "every member can
     // fire" gate and the land stop clear the path stack as stop() does, but the speed is not zeroed - a land Walk unit or
     // squad container brakes through End Move (brake_to_stop; a Walk unit keeps its speed and state and its walk

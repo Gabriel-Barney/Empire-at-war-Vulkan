@@ -3476,15 +3476,17 @@ static void test_space_attack_retail() {
         if (i > 0 && arc[i] && arc[i - 1]) CHECK(arc[i]->y < arc[i - 1]->y);
     }
 
-    // The larger ships of the same order arrive together at the station (0x5d05c0). The last ship here stands for the one
-    // that sets their time, which the recording does not show.
+    // The ships of the order arrive together at the station (0x5d05c0). The last ship here stands for the one that sets their
+    // time, which the recording does not show.
     struct Ship {
         V2 pos;
         float z, max_speed, speed;
     };
     const Ship recorded[] = {{{6622.38f, 1090.59f}, -200.0f, 5.6f, 2.6072f},  {{5767.75f, 297.41f}, -220.0f, 3.5f, 2.3422f},
                              {{6622.38f, 4.27f}, -320.0f, 5.6f, 2.5377f},     {{7477.00f, 797.45f}, -160.0f, 3.5f, 2.7766f},
-                             {{7477.00f, 1297.48f}, -280.0f, 3.5f, 2.8099f}, {{10745.0f, -1693.3f}, 0.0f, 3.5f, 3.5f}};
+                             {{7477.00f, 1297.48f}, -280.0f, 3.5f, 2.8099f}, {{6148.78f, 526.62f}, -220.0f, 5.1205f, 2.4501f},
+                             {{6077.09f, 546.32f}, -400.0f, 5.1205f, 2.4355f}, {{5890.65f, -14.04f}, -340.0f, 5.1205f, 2.3581f},
+                             {{6975.34f, -304.69f}, -280.0f, 5.1205f, 2.6035f}, {{10745.0f, -1693.3f}, 0.0f, 3.5f, 3.5f}};
     MovementConfig cfg;
     cfg.mode = MoveMode::Space;
     cfg.constants.space_speed_multiplier = 1.0f;
@@ -3501,25 +3503,39 @@ static void test_space_attack_retail() {
         d.z = s.z;
         d.yaw_deg = 180.0f;
         d.max_speed = s.max_speed;
-        d.turn_rate = 0.45f;
+        const bool nebulon = s.max_speed == 5.1205f;
+        d.turn_rate = nebulon ? 0.4f : 0.45f;
         d.accel = 0.25f;
         d.decel = 0.5f;
         d.radius = 60.0f;
-        d.space_layer = s.max_speed > 5.0f ? kLayerFrigate : kLayerCapital;
+        d.space_layer = nebulon ? kLayerCorvette : s.max_speed > 5.0f ? kLayerFrigate : kLayerCapital;
         CHECK(sys.add_unit(d));
         order.units.push_back(d.id);
         const V2 out = normalize_retail(s.pos - station) * 2205.0f;
-        order.attackers.emplace(d.id, MoveOrder::SpaceAttacker{station + out, 2205.0f, 0.0f});
+        order.attackers.emplace(d.id, MoveOrder::SpaceAttacker{station + out, station, 2205.0f, 0.0f});
     }
     order.destination = order.attackers.at(1).point;
     SimRng rng(3);
     sys.move(order, rng, 0);
-    std::vector<float> fastest(std::size(recorded), 0.0f);
-    for (uint32_t f = 0; f < 700; ++f) {
-        sys.tick(f, rng, serial_for);
-        for (size_t i = 0; i < fastest.size(); ++i) fastest[i] = std::max(fastest[i], sys.view(order.units[i]).speed);
-    }
-    for (size_t i = 0; i < fastest.size(); ++i) CHECK(std::fabs(fastest[i] - recorded[i].speed) < 0.01f);
+    const auto fly = [&](uint32_t from, uint32_t to) {
+        std::vector<float> fastest(std::size(recorded), 0.0f);
+        for (uint32_t f = from; f < to; ++f) {
+            sys.tick(f, rng, serial_for);
+            for (size_t i = 0; i < fastest.size(); ++i) fastest[i] = std::max(fastest[i], sys.view(order.units[i]).speed);
+        }
+        return fastest;
+    };
+    const auto paced = fly(0, 300);
+    for (size_t i = 0; i < paced.size(); ++i) CHECK(std::fabs(paced[i] - recorded[i].speed) < 0.01f);
+    // #2268: retail placed the Nebulon-Bs again soon after their start (0x5d55f0); from then on they flew at full speed, the
+    // others went on as before.
+    MoveOrder again = order;
+    again.attack_again = true;
+    again.units.assign(order.units.begin() + 5, order.units.begin() + 9);
+    std::erase_if(again.attackers, [&](const auto& a) { return a.first < again.units.front() || a.first > again.units.back(); });
+    sys.move(again, rng, 300);
+    const auto after = fly(300, 500);
+    for (size_t i = 0; i < after.size(); ++i) CHECK(std::fabs(after[i] - (i >= 5 && i < 9 ? 5.1205f : recorded[i].speed)) < 0.01f);
 }
 
 // The times of a path never go back, also when a ship reaches a slow circle at speed: one that need not slow down first
