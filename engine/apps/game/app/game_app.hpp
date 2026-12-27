@@ -853,8 +853,7 @@ private:
     std::optional<bool> save_game_dedicated(const std::string& typed);
     void poll_dedicated_save();
     GamePresentationSaveData presentation_save_data();  // the presentation sections of a dedicated save
-    // #1961 / #1963 (app_session.cpp): the GPU device is lost. Writes the recovery save and the report, tells the
-    // player and ends the process with kGpuLostExitCode.
+    // #1961 / #1963: the GPU device is lost. Writes the recovery save and the report, tells the player, exits (kGpuLostExitCode).
     [[noreturn]] void end_on_device_loss();
     std::optional<RecoverySave> save_on_device_loss();  // nullopt: no game was running
     std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);
@@ -879,8 +878,7 @@ private:
     bool reveal_battle() override { return flow_.on(ScreenEvent::LoadScreenDone); }
     void end_battle();
     void leave_skirmish();
-    // #2066: what inline begin_battle / end_battle do for the App, for a dedicated campaign battle; and the per-tick
-    // selection reconcile of a dedicated battle (from the published tactical HUD copy).
+    // #2066: begin_battle / end_battle and the per-tick selection reconcile (published order facts) of a dedicated battle.
     void dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter);
     // #2235 / #2245: a dedicated battle's load screen, then its view (start_battle_view); reveal lets the owner tick.
     void begin_dedicated_battle(game::BattlePresentation::DedicatedStart start, PlanetIndex planet, const BattleTransition::Start& entry);
