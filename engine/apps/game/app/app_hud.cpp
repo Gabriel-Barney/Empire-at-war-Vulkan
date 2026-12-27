@@ -782,18 +782,16 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
             // backdrops (Forest_Backdrop_Large: a huge bounding sphere owned by the neutral player) are never hovered.
             // [port] The candidates are those HUD units (owned, with an icon) among the world pick's tree candidates.
             // `units` is already sorted in ascending id order, so binary-search it directly with zero heap allocation.
+            const auto pickable = [&units, &hud_types = ui_.hud_types](uint32_t id) {
+                const auto it = std::lower_bound(units.begin(), units.end(), id, [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
+                return it != units.end() && it->id == id && it->owner >= 0 && it->type < hud_types.size() && !hud_types[it->type].icon_name.empty();
+            };
             if (bench_live_battle() || !session_) {
                 if (published) {
                     const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-                    const auto hit = game::pick_displayed_world(*published, poses, hf.world.view, ui::pixel_ray(hf.world.view, mx, my));
-                    if (hit) {
-                        const auto it = std::lower_bound(units.begin(), units.end(), hit->id,
-                                                         [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
-                        if (it != units.end() && it->id == hit->id && it->owner >= 0 &&
-                            it->type < ui_.hud_types.size() && !ui_.hud_types[it->type].icon_name.empty()) {
-                            hover = hit->id;
-                        }
-                    }
+                    if (const auto hit = game::pick_displayed_world(*published, poses, hf.world.view, ui::pixel_ray(hf.world.view, mx, my),
+                                                                    [&](const game::PublishedPickObject& o) { return !pickable(o.id); }))
+                        hover = hit->id;
                 }
             } else {
                 const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
@@ -808,15 +806,8 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
                 if (same_ray) {
                     hover = hc.hover;
                 } else if (tm) if (const ui::WorldPickTests* base = world_pick_tests()) {
-                    const auto& hud_types = ui_.hud_types;
                     ui::WorldPickTests tests = *base;
-                    tests.skip = [&units, &hud_types, inner = base->skip](uint32_t id) {
-                        const auto it = std::lower_bound(units.begin(), units.end(), id,
-                                                         [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
-                        const bool pickable = it != units.end() && it->id == id && it->owner >= 0 &&
-                                              it->type < hud_types.size() && !hud_types[it->type].icon_name.empty();
-                        return !pickable || (inner && inner(id));
-                    };
+                    tests.skip = [&pickable, inner = base->skip](uint32_t id) { return !pickable(id) || (inner && inner(id)); };
                     tactical::QueryContext qc;
                     if (const auto hit = ui::pick_world(tm->trees().all(), hf.world.view, ui::pixel_ray(hf.world.view, mx, my),
                                                         tactical::kSkipDead, qc, &tests))

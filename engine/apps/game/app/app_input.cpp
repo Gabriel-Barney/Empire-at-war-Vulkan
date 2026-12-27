@@ -868,19 +868,18 @@ void App::galactic_input() {
 const ui::WorldPickTests* App::world_pick_tests() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     // #1916 (07): pick against immutable PublishedPickView using the displayed interpolated poses when available
-    // (#2043: before the live-mode test, so dedicated play, without a tactical mode here, picks too; precise mesh
-    // tests need the mode and are skipped without it).
+    // (#2043: before the live-mode test, so dedicated play, without a tactical mode here, picks too).
     if (const auto pub = bview_.latest_publication()) {
         if (const auto pv = published_pick_view(*pub)) {
             const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-            session_ui_.battle.pick_tests = game::displayed_pick_tests(pv, poses, tm);
+            session_ui_.battle.pick_tests = game::displayed_pick_tests(pv, poses);
             return &session_ui_.battle.pick_tests;
         }
     }
     if (!tm) return nullptr;
-    if (controls_.pick_radii.size() != data_.types.size()) controls_.pick_radii = game::mouse_sphere_radii(data_.types);
+    if (controls_.pick_spheres.size() != data_.types.size()) controls_.pick_spheres = game::mouse_spheres(data_.types);
     const game::GameSession* gs = session_.get();
-    session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_radii,
+    session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_spheres,
                                             [gs](objects::ObjectId id) { return gs->script_hidden(id); });  // q6 t19 §10.3
     return &session_ui_.battle.pick_tests;
 }

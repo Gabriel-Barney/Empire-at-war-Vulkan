@@ -17,7 +17,7 @@ struct GameInput {
     ui::CursorTable cursor_table;
     ui::MouseCursor cursor;
     bool cursor_ok = false;
-    std::vector<float> pick_radii;  // Mouse_Collide_Override_Sphere_Radius per type
+    std::vector<MouseSphere> pick_spheres;  // per type
 
     void route(const ui::InputFrame& raw, const ui::RouteHooks& hooks);
     void update_world(bool locked);  // after dialogs have handled their input

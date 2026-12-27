@@ -241,14 +241,14 @@ public:
     // (the model did not load); known with a null model: the type has no model.
     struct ModelRef {
         bool known = false;
-        const tactical::movement::AvoidModel* model = nullptr;
+        std::shared_ptr<const tactical::movement::AvoidModel> model;
     };
     using ModelSource = std::function<ModelRef(objects::TypeIndex)>;
     void set_model_source(ModelSource src);
     bool has_model_source() const { return static_cast<bool>(model_source_); }
     // The cached entry; resolves it first when `resolve` (thread-safe first-use synchronization).
-    // Unresolved without `resolve`: unknown.
-    ModelRef model_ref(objects::TypeIndex t, bool resolve) const;
+    // Unresolved without `resolve`: unknown. Valid until the next set_model_source.
+    const ModelRef& model_ref(objects::TypeIndex t, bool resolve) const;
     // Resolves the types of every live object after set_model_source / a load (serial; no-op otherwise), so that
     // read-only callers (the parallel projectile sweeps) find every tree member's type resolved.
     void resolve_models();

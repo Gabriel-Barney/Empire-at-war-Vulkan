@@ -245,17 +245,17 @@ size_t PublishedPickView::retained_bytes() const {
     return n;
 }
 
-std::vector<float> mouse_sphere_radii(const objects::GameObjectTypes& types) {
-    std::vector<float> r(types.size(), 0.0f);
+std::vector<MouseSphere> mouse_spheres(const objects::GameObjectTypes& types) {
+    std::vector<MouseSphere> r(types.size());
     for (objects::TypeIndex t = 0; t < types.size(); ++t) {
         const float v = types.get_float(t, "Mouse_Collide_Override_Sphere_Radius");
-        r[t] = (v > 0.0f && std::isfinite(v)) ? v : 0.0f;
+        if (v > 0.0f && std::isfinite(v)) r[t] = {v, types.get(t, objects::tags::Ranged_Target_Z_Adjust)};
     }
     return r;
 }
 
 PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::BattleReadView* battle,
-                                    const objects::GameObjectTypes& types, std::span<const float> radii,
+                                    const objects::GameObjectTypes& types, std::span<const MouseSphere> spheres,
                                     int32_t local_player,
                                     const std::function<bool(objects::ObjectId)>& script_hidden,
                                     uint64_t tick, uint64_t generation, uint64_t mode_instance,
@@ -372,7 +372,12 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
             po.half_extents = {0.5f * (box->max.x - box->min.x), 0.5f * (box->max.y - box->min.y),
                                0.5f * (box->max.z - box->min.z)};
         }
-        if (ty < radii.size()) po.pick_radius = radii[ty];
+        if (ty < spheres.size()) po.sphere = spheres[ty];
+        if (mv::AvoidObstacle o; mode.obstacle_of(h, o, false)) {
+            po.model = mode.model_ref(ty, false).model;
+            po.scale = o.scale;
+            po.skip_shield = o.skip_shield;
+        }
         po.selectable = st.has_behavior(h, objects::beh::Selectable);
         po.is_death_clone = (st.flags(h) & objects::kFlagDeathClone) != 0;
         po.is_corpse = !po.alive;
@@ -487,52 +492,55 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
     return out;
 }
 
-std::optional<ui::PickHit> pick_displayed_world(
-    const PublishedPickView& view, std::span<const DisplayedPose> displayed_poses, const ui::View& camera_view,
-    const tactical::Ray& ray, uint32_t ignore,
-    const std::function<ui::PreciseOutcome(const PublishedPickObject&, const Vec3& displayed_pos,
-                                           const tactical::Ray&, float& t)>& precise) {
+namespace {
+
+// 0x38f900: the mesh at `o` against the ray. [port] query mask 1 (hull meshes); a shielded type's SHIELD mesh gets mask 0
+// (never part of the pick).
+ui::PreciseOutcome pick_mesh(const mv::AvoidObstacle& o, const tactical::Ray& ray, float& t) {
+    const tactical::Vec3 e = ray.origin + ray.dir * ray.max_t;
+    mv::AvoidSegmentHit hit;
+    if (!mv::avoid_precise_segment(o, {ray.origin.x, ray.origin.y, ray.origin.z}, {e.x, e.y, e.z}, 1u, 0u, hit)) return ui::PreciseOutcome::Miss;
+    t = hit.t * ray.max_t;
+    return ui::PreciseOutcome::Hit;
+}
+
+DisplayedPose capture_pose(const PublishedPickObject& o) { return {o.id, o.position, std::atan2(o.facing.y, o.facing.x), true}; }
+
+ui::PreciseOutcome pick_published_mesh(const PublishedPickObject& o, const DisplayedPose& pose, const tactical::Ray& ray, float& t) {
+    if (!o.model) return ray_aabb(ray, pose.position, o.half_extents, t) ? ui::PreciseOutcome::Hit : ui::PreciseOutcome::Miss;
+    mv::AvoidObstacle at;
+    at.pos = {pose.position.x, pose.position.y, pose.position.z};
+    at.facing = {std::cos(pose.yaw), std::sin(pose.yaw)};
+    at.scale = o.scale;
+    at.model = o.model.get();
+    at.skip_shield = o.skip_shield;
+    return pick_mesh(at, ray, t);
+}
+
+float pick_sphere(const MouseSphere& s, const Vec3& position, tactical::Vec3& centre) {
+    centre = {position.x, position.y, position.z + s.raise};
+    return s.radius;
+}
+
+}  // namespace
+
+std::optional<ui::PickHit> pick_displayed_world(const PublishedPickView& view, std::span<const DisplayedPose> displayed_poses,
+                                                const ui::View& camera_view, const tactical::Ray& ray,
+                                                const std::function<bool(const PublishedPickObject&)>& skip) {
     (void)camera_view;
     std::optional<ui::PickHit> best;
     for (const PublishedPickObject& o : view.objects) {
-        if (o.id == ignore || !view.pickable_target(o)) continue;
-        Vec3 pos = o.position;
-        if (const DisplayedPose* dp = find_pose(displayed_poses, o.id)) {
-            if (!dp->visible) continue;
-            pos = dp->position;
+        if (!view.pickable_target(o) || (skip && skip(o))) continue;
+        const DisplayedPose* shown = find_pose(displayed_poses, o.id);
+        if (shown && !shown->visible) continue;
+        const DisplayedPose pose = shown ? *shown : capture_pose(o);
+        float t = 0.0f;
+        bool hit = pick_published_mesh(o, pose, ray, t) == ui::PreciseOutcome::Hit;
+        if (tactical::Vec3 centre; !hit && o.sphere.radius > 0.0f) {
+            const float radius = pick_sphere(o.sphere, pose.position, centre);
+            hit = ui::ray_sphere(ray, centre, radius, t);
         }
-        float hit_t = std::numeric_limits<float>::infinity();
-        bool hit = false;
-        if (precise) {
-            float pt = 0.0f;
-            const ui::PreciseOutcome outcome = precise(o, pos, ray, pt);
-            if (outcome == ui::PreciseOutcome::Hit) {
-                hit = true;
-                hit_t = pt;
-            } else if (outcome == ui::PreciseOutcome::NotModelled) {
-                float bt = 0.0f;
-                if (ray_aabb(ray, pos, o.half_extents, bt)) {
-                    hit = true;
-                    hit_t = bt;
-                }
-            }
-        } else {
-            float bt = 0.0f;
-            if (ray_aabb(ray, pos, o.half_extents, bt)) {
-                hit = true;
-                hit_t = bt;
-            }
-        }
-        if (!hit && o.pick_radius > 0.0f) {
-            float st = 0.0f;
-            if (ui::ray_sphere(ray, {pos.x, pos.y, pos.z}, o.pick_radius, st)) {
-                hit = true;
-                hit_t = st;
-            }
-        }
-        if (hit && (!best || hit_t < best->t || (hit_t == best->t && o.id < best->id))) {
-            best = ui::PickHit{o.id, hit_t};
-        }
+        if (hit && (!best || t < best->t || (t == best->t && o.id < best->id))) best = ui::PickHit{o.id, t};
     }
     return best;
 }
@@ -561,62 +569,34 @@ std::vector<uint32_t> box_select_displayed(const PublishedPickView& view,
     return out;
 }
 
-ui::WorldPickTests displayed_pick_tests(std::shared_ptr<const PublishedPickView> pv, std::span<const DisplayedPose> displayed_poses,
-                                        const sim::TacticalMode* precise_mode) {
+ui::WorldPickTests displayed_pick_tests(std::shared_ptr<const PublishedPickView> pv, std::span<const DisplayedPose> displayed_poses) {
     if (!pv) return {};
     ui::WorldPickTests t;
     std::unordered_map<uint32_t, DisplayedPose> pose_map;
     pose_map.reserve(displayed_poses.size());
     for (const DisplayedPose& p : displayed_poses) pose_map.emplace(p.id, p);
-
-    t.precise = [pv, pose_map, precise_mode](uint32_t id, const tactical::Ray& ray, float& out) {
-        const PublishedPickObject* po = pv->find(id);
-        if (!po) return ui::PreciseOutcome::NotModelled;
-        Vec3 pos = po->position;
-        if (const auto it = pose_map.find(id); it != pose_map.end()) pos = it->second.position;
-        if (precise_mode) {
-            const objects::ObjectStore& st = precise_mode->primary();
-            const objects::ObjectHandle h = st.find(static_cast<objects::ObjectId>(id));
-            mv::AvoidObstacle o;
-            if (st.exists(h) && precise_mode->obstacle_of(h, o, false)) {
-                // Shift obstacle center from capture pose to displayed interpolated pose!
-                const Vec3 delta{pos.x - po->position.x, pos.y - po->position.y, pos.z - po->position.z};
-                const tactical::Ray shifted{{ray.origin.x - delta.x, ray.origin.y - delta.y, ray.origin.z - delta.z},
-                                            ray.dir, ray.max_t};
-                const tactical::Vec3 e = shifted.origin + shifted.dir * shifted.max_t;
-                const mv::F3 a{shifted.origin.x, shifted.origin.y, shifted.origin.z}, b{e.x, e.y, e.z};
-                mv::AvoidSegmentHit hit;
-                if (!mv::avoid_precise_segment(o, a, b, 1u, 0u, hit)) return ui::PreciseOutcome::Miss;
-                out = hit.t * ray.max_t;
-                return ui::PreciseOutcome::Hit;
-            }
-        }
-        return ray_aabb(ray, pos, po->half_extents, out) ? ui::PreciseOutcome::Hit : ui::PreciseOutcome::Miss;
+    const auto pose_of = [pose_map = std::make_shared<const std::unordered_map<uint32_t, DisplayedPose>>(std::move(pose_map))](
+                             const PublishedPickObject& o) {
+        const auto it = pose_map->find(o.id);
+        return it != pose_map->end() ? it->second : capture_pose(o);
     };
-    t.sphere = [pv, pose_map](uint32_t id, tactical::Vec3& centre) {
+    t.precise = [pv, pose_of](uint32_t id, const tactical::Ray& ray, float& out) {
         const PublishedPickObject* po = pv->find(id);
-        if (!po || !(po->pick_radius > 0.0f)) return 0.0f;
-        Vec3 pos = po->position;
-        if (const auto it = pose_map.find(id); it != pose_map.end()) pos = it->second.position;
-        centre = {pos.x, pos.y, pos.z};
-        return po->pick_radius;
+        return po ? pick_published_mesh(*po, pose_of(*po), ray, out) : ui::PreciseOutcome::NotModelled;
     };
-    t.skip = [pv, pose_map](uint32_t id) {
+    t.sphere = [pv, pose_of](uint32_t id, tactical::Vec3& centre) {
         const PublishedPickObject* po = pv->find(id);
-        if (!po) return false;
-        if (const auto it = pose_map.find(id); it != pose_map.end() && !it->second.visible) return true;
-        return !pv->pickable_target(*po);
+        return po ? pick_sphere(po->sphere, pose_of(*po).position, centre) : 0.0f;
+    };
+    t.skip = [pv, pose_of](uint32_t id) {
+        const PublishedPickObject* po = pv->find(id);
+        return po && (!pose_of(*po).visible || !pv->pickable_target(*po));
     };
     return t;
 }
 
-ui::WorldPickTests displayed_pick_tests(const PublishedPickView& view, std::span<const DisplayedPose> displayed_poses,
-                                        const sim::TacticalMode* precise_mode) {
-    return displayed_pick_tests(std::make_shared<const PublishedPickView>(view), displayed_poses, precise_mode);
-}
-
 ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, const sim::TacticalBattle* battle,
-                                       std::span<const float> radii, std::function<bool(objects::ObjectId)> script_hidden) {
+                                       std::span<const MouseSphere> spheres, std::function<bool(objects::ObjectId)> script_hidden) {
     ui::WorldPickTests t;
     const sim::TacticalMode* tm = &mode;
     t.precise = [tm](uint32_t id, const tactical::Ray& ray, float& out) {
@@ -625,23 +605,14 @@ ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, const sim:
         if (!st.exists(h)) return ui::PreciseOutcome::NotModelled;
         mv::AvoidObstacle o;
         if (!tm->obstacle_of(h, o, false)) return ui::PreciseOutcome::NotModelled;  // const read: no cache fill
-        const tactical::Vec3 e = ray.origin + ray.dir * ray.max_t;
-        const mv::F3 a{ray.origin.x, ray.origin.y, ray.origin.z}, b{e.x, e.y, e.z};
-        mv::AvoidSegmentHit hit;
-        // [port] query mask 1 (hull meshes); a shielded type's SHIELD mesh gets mask 0 here (never part of the pick).
-        if (!mv::avoid_precise_segment(o, a, b, 1u, 0u, hit)) return ui::PreciseOutcome::Miss;
-        out = hit.t * ray.max_t;
-        return ui::PreciseOutcome::Hit;
+        return pick_mesh(o, ray, out);
     };
-    t.sphere = [tm, radii](uint32_t id, tactical::Vec3& centre) {
+    t.sphere = [tm, spheres](uint32_t id, tactical::Vec3& centre) {
         const objects::ObjectStore& st = tm->primary();
         const objects::ObjectHandle h = st.find(static_cast<objects::ObjectId>(id));
         if (!st.exists(h)) return 0.0f;
         const objects::TypeIndex ty = st.type(h);
-        if (ty >= radii.size() || !(radii[ty] > 0.0f)) return 0.0f;
-        const auto p = st.position(h);
-        centre = {p.x, p.y, p.z};
-        return radii[ty];
+        return ty < spheres.size() ? pick_sphere(spheres[ty], st.position(h), centre) : 0.0f;
     };
     if (battle || script_hidden) {
         t.skip = [battle, hidden = std::move(script_hidden)](uint32_t id) {

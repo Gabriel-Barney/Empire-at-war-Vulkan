@@ -1225,11 +1225,11 @@ struct BattleCatalog::ModelCache {
         return s;
     }
     template <class T, class Build>
-    const T* get_or_build(std::map<Key, std::shared_ptr<Slot<T>>>& map, Key key, Build&& build) {
+    const std::shared_ptr<T>& get_or_build(std::map<Key, std::shared_ptr<Slot<T>>>& map, Key key, Build&& build) {
         std::shared_ptr<Slot<T>> s;
         { std::lock_guard<std::mutex> lock(mutex); auto& r = map[key]; if (!r) r = std::make_shared<Slot<T>>(); s = r; }
         std::call_once(s->once, [&] { s->value = build(); });
-        return s->value.get();
+        return s->value;  // the map keeps the slot
     }
 };
 
@@ -1349,6 +1349,10 @@ std::string BattleCatalog::info_path(uint32_t type, bool space, bool fallback) c
 #endif
 
 const tactical::movement::AvoidModel* BattleCatalog::avoid_model(uint32_t type, bool space) const {
+    return shared_avoid_model(type, space).get();  // the cache keeps it
+}
+
+std::shared_ptr<const tactical::movement::AvoidModel> BattleCatalog::shared_avoid_model(uint32_t type, bool space) const {
 #ifdef ALAMO_SIM_HAVE_ASSETS
     if (!files_ || type >= types_->size()) return nullptr;
     return model_cache_->get_or_build(model_cache_->avoid, {type, space ? 1u : 0u}, [&]() -> std::shared_ptr<tactical::movement::AvoidModel> {
@@ -1369,7 +1373,7 @@ const BattleCatalog::ModelInfo* BattleCatalog::model_info(uint32_t type, bool sp
         const std::string path = info_path(type, space, fallback);
         assets::SimModel m;
         return (!path.empty() && assets::load_sim_model(*files_, path, m)) ? info_from_sim_model(m) : nullptr;
-    });
+    }).get();
 #else
     (void)type, (void)space, (void)fallback; return nullptr;
 #endif
