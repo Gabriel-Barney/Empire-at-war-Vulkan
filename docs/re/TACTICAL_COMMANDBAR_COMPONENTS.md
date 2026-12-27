@@ -366,23 +366,32 @@ Port: `TacticalBattle::tsw_planet_ok`, `SpecialWeaponSystem::first_tsw`, the Tac
 `ui::HudTswSwitch` (`TacticalHud::apply_tsw_switch`), `game::tsw_switch` and `App::tsw_press`, which acts at once instead
 of after the switch's animation and sends op 2 only (state 0 takes the refusal path, for the reason above).
 
-### Clicks on a selection card (`s_select_NN`, #2279) [H]
+### Selection cards (`s_select_NN`, #2282) [H]
 
-`0x31b590` fills the cards in blocks, one per first ability of the units (0 = none). Each card has the unit as user data 0, its block
-(the index into the HUD's lists at +0x1188, 0x18 bytes each) as user data 1, and a count (vf +0x1e8): 1, or the units of a stack. The click function `0x346b90` takes:
+`0x31b590` fills the cards, `0x30e660` places the ability buttons. The port is `selection_cards` (engine/ui/src/selection_cards.cpp).
 
-- **Shift held** (`0x20e2d0`): `0x30d010` selects the selection without the card's unit (and its team), or without its whole
-  type when the card is a stack.
-- **Else** `0x30da30`:
-  - a stack: every selected unit of the type;
-  - one unit, and there is only one block (HUD +0x203c counts them): this unit;
-  - one unit among several blocks: every selected unit of its block.
+- **One card per selected unit.** A member of a TEAM container whose type has Is_Homogeneous (+0x28, default Yes) has none; the
+  container has one: its type's Icon_Name, its members' mean health (`0x405230`) and no shield bar. Its type (`0x3973b0`) is the
+  company's Create_Team_Type, else the company (set at `0x2a5a60`); in Thrawn's Revenge every such type has an icon.
+- **Blocks.** Units with the same first Unit_Abilities_Data entry (`0x374b50(type, 0)`) stand together. The block without a usable
+  first ability comes first, then the blocks by ability number. A column has two cards, and a block starts a new column.
+- **Stacks.** While the blocks need more than the 24 slots, the largest group of one type in the same ability state (`0x2de9f0`:
+  ready, on, recharging, not usable) becomes one card with "x%d" and no bars.
+- **Buttons.** A block's first ability is at `special_button` number first column + last column, which is over the block's middle. The
+  second ability is at the next number, and both then move 14 canvas units to the left. `special_border` pieces frame each block.
+- **Clicks** (`0x346b90`). The card carries the unit, its block and its count.
+  - Shift held (`0x20e2d0`), `0x30d010`: the selection without the card's unit (and its team), or without its type for a stack.
+  - Else `0x30da30`. A stack: every selected unit of the type. One unit, one block (HUD +0x203c counts them): this unit. One unit,
+    several blocks: every selected unit of its block.
+  - Each sends a Select event, so the rings, bars and cards follow the synced selection (#2279). There is no Ctrl case and no handler
+    for a double click: the second click acts on the cards that the first one left.
 
-Each sends a Select event, so the rings, bars and cards follow the synced selection. There is no Ctrl case and no handler for a
-double click: the second click acts on the cards that the first one left.
+In space the squadron's icon carries the group's digit as the grab bar's text (`st_grab_bar` Text_Offset). A single fighter has no bar:
+`0x31de70` skips a unit whose parent is a team.
 
-Port: `portrait_select_ids`. A port card always stands for all selected units of its type, so a click gives a stack's result. It has no blocks yet (#2282).
-[port] Ctrl selects the first unit only.
+[port] A named ship does not stack with others of its type (#157). Ctrl on a card selects its first unit. The fleet-group panel
+(`fleet_selection_cards`) keeps one entry per type and group. Not done: the small icon that retail puts on a card while the unit's
+ability is on or recharging (`0x3108b0`).
 
 ## 2. Port today and changes, ranked (smallest and most certain first)
 

@@ -159,7 +159,7 @@ void add_buy_steps(std::vector<ScriptStep>& s, std::string part) {
     s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_BUY_BUTTON"));
 }
 
-// #2279: a click on a card of a mixed selection leaves that card's units, for the HUD as for the next order: in a pause,
+// #2279: a click on a card leaves that card's unit, or its block when there are several (#2282), for the HUD as for the next order: in a pause,
 // where the simulation's own selection stands still, and while it runs. Needs group 1 (add_control_group_steps) selected.
 void add_card_click_steps(std::vector<ScriptStep>& s) {
     struct State {
@@ -174,8 +174,9 @@ void add_card_click_steps(std::vector<ScriptStep>& s) {
         const size_t from = s.size();
         s.push_back(step_click_hud("s_select_00"));
         s.push_back(step_wait("only the clicked card " + when, [st, cards, when](AppProbe& a) {
-            if (cards(a) == 1 && !a.selection().empty() && a.selection().size() < st->units) {
-                std::printf("script: card click %s: %zu of %zu units, 1 of %u cards\n", when.c_str(), a.selection().size(), st->units, st->cards);
+            if (cards(a) > 0 && cards(a) < st->cards && !a.selection().empty() && a.selection().size() < st->units) {
+                std::printf("script: card click %s: %zu of %zu units, %u of %u cards\n", when.c_str(), a.selection().size(), st->units, cards(a),
+                            st->cards);
                 return true;
             }
             if (++st->frames < 60) return false;

@@ -71,14 +71,13 @@ std::vector<Entry> selected_entries(std::span<const HudUnit> units, std::span<co
             }
         }
         SelectedGroup& g = out.emplace_back().group;
-        // A team without its own picture keeps the member's [port].
+        // A team without its own picture has the member's picture and abilities [port].
         g.type = team && !types[u.team_type].icon_name.empty() ? u.team_type : u.type;
         g.ids = {u.id};
         g.health = u.health;
         g.shield = team ? -1.0f : u.shield;  // 0x31b590 [H]: a team's card has no shield bar
         g.name = u.name;
-        const uint32_t ability_type = team ? u.team_type : u.type;
-        for (size_t k = 0; k < 2 && ability_type < types.size(); ++k) out.back().ability[k] = types[ability_type].ability_slots[k];
+        for (size_t k = 0; k < 2 && g.type < types.size(); ++k) out.back().ability[k] = types[g.type].ability_slots[k];
     }
     for (Entry& e : out) {
         e.group.health /= static_cast<float>(e.group.ids.size());
@@ -130,6 +129,7 @@ SelectionCards selection_cards(std::span<const HudUnit> units, std::span<const H
     }
 
     for (const auto& [ability, count] : blocks) {
+        if (out.slots.size() % 2 != 0) out.slots.push_back({.health = -1.0f, .cards = 0});  // a new column
         if (out.slots.size() >= slots) break;
         CardBlock block;
         block.first_column = out.slots.size() / 2;
@@ -166,7 +166,6 @@ SelectionCards selection_cards(std::span<const HudUnit> units, std::span<const H
                 out.buttons.push_back({std::move(b), block.first_column + block.last_column + k, second != 0 ? kPairShift : 0.0f});
         }
         out.blocks.push_back(std::move(block));
-        if (out.slots.size() % 2 != 0 && out.slots.size() < slots) out.slots.push_back({.health = -1.0f, .cards = 0});
     }
     return out;
 }

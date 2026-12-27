@@ -2681,7 +2681,7 @@ void test_selection_cards() {
     CHECK(c.buttons.size() == 3 && c.buttons[1].place == 6 && c.buttons[2].place == 7 && c.buttons[2].ability.ability_type == 12 &&
           c.buttons[1].shift == -14.0f && c.buttons[2].shift == -14.0f && c.buttons[2].users.size() == 6);
     // The third ability has no button, but the hotkeys know it.
-    CHECK(c.abilities.size() == 4 && c.abilities.back().ability.ability_type == 30 && c.abilities.back().users.size() == 6);
+    CHECK(c.abilities.size() == 4 && c.abilities[2].ability.ability_type == 30 && c.abilities[2].users.size() == 6);
     // Clicks: a card among several blocks takes its block; Shift takes its unit out; with one block it is the unit alone.
     CHECK(card_select_ids(c, 2, false, false) == (Ids{27, 28, 29}));
     CHECK(card_select_ids(c, 6, true, false) == (Ids{20, 24, 25, 26, 27, 28, 29}));
