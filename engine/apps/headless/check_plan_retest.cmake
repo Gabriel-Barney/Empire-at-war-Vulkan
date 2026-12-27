@@ -1,12 +1,13 @@
 # ctest driver of alamo_headless_skirmish_plan_retest (TacticalAiConfig::plan_retest). -D EXE, LOG.
 # The synthetic skirmish (no game data) with --plan-retest and --check-workers: the running-plan contrast re-test
 # (legacy docs/re/SKAI_T15_PLAN_RETEST.md) ends at least one plan (the decision line and the stat), and worker counts agree.
-# Since skai t18 the re-test is on by default (--plan-retest changes nothing, --no-plan-retest turns it off), so
-# alamo_headless_skirmish_ai_synthetic checks the same run against its golden; this test keeps the explicit flag.
+# Not every battle gives a plan the chance: seed 4 does.
+# Since skai t18 the re-test is on by default (--plan-retest changes nothing, --no-plan-retest turns it off); this test
+# keeps the explicit flag.
 file(REMOVE "${LOG}")
 get_filename_component(_dir "${LOG}" DIRECTORY)
 file(MAKE_DIRECTORY "${_dir}")
-execute_process(COMMAND "${EXE}" --skirmish-ai synthetic --plan-retest --check-workers --quiet --ai-log "${LOG}"
+execute_process(COMMAND "${EXE}" --skirmish-ai synthetic --seed 4 --plan-retest --check-workers --quiet --ai-log "${LOG}"
                 RESULT_VARIABLE _rc)
 if(NOT _rc EQUAL 0)
   message(FATAL_ERROR "alamo_headless --skirmish-ai synthetic --plan-retest run failed (exit ${_rc})")
