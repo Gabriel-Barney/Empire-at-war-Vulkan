@@ -49,10 +49,9 @@ _BROAD_HEADERS = {
     "engine/apps/game/include/alamo/game/tactical_hud_feed.hpp",
 }
 # The Command Center launcher (launcher/, Rust) has its own job, never the engine build (docs/DECISIONS.md "Command
-# Center launcher"). The engine's tests read the files in _LAUNCHER_SHARED, so those are code too: the alamo_game flag
-# list the launcher reads (engine/apps/game/list_flags_check.cmake, tools/package_smoke.py).
+# Center launcher"). Both jobs check the documents shared with alamo_game (engine/apps/game/list_check.cmake).
 LAUNCHER = "launcher/"
-_LAUNCHER_SHARED = frozenset({"launcher/src/testdata/game_flags.json"})
+_LAUNCHER_SHARED = frozenset({"launcher/src/testdata/game_flags.json", "launcher/src/testdata/video_options.json"})
 
 
 class GateError(Exception):
@@ -411,8 +410,8 @@ class _Tests(_RunsMain, unittest.TestCase):
         self.assertFalse(needs_launcher(["engine/apps/game/launcher/play_main.cpp", "README.md"]))
 
     def test_launcher_file_the_engine_tests_read_needs_both_jobs(self):
-        shared = ["launcher/src/testdata/game_flags.json"]
-        self.assertEqual((path_class(shared[0]), needs_code(shared), needs_launcher(shared)), ("code", True, True))
+        for path in ("launcher/src/testdata/game_flags.json", "launcher/src/testdata/video_options.json"):
+            self.assertEqual((path_class(path), needs_code([path]), needs_launcher([path])), ("code", True, True))
 
     def test_empty_change_list_fails(self):
         with self.assertRaises(GateError):

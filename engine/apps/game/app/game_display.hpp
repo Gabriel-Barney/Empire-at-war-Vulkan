@@ -58,6 +58,7 @@ bool apply_display_mode(void* hwnd, const DisplayMode& m, std::string* log = nul
                         std::wstring_view preferred_device = {});
 std::wstring display_device_name(void* hwnd);  // name to keep across a fullscreen focus loss
 // The profile / log name of a window mode ("fullscreen", "borderless", "windowed") and back (unknown text: nullopt).
+inline constexpr ui::WindowMode kWindowModes[] = {ui::WindowMode::Fullscreen, ui::WindowMode::Borderless, ui::WindowMode::Windowed};
 const char* window_mode_name(ui::WindowMode m);
 std::optional<ui::WindowMode> parse_window_mode(std::string_view s);
 // Puts back the monitor mode apply_display_mode changed (no-op when it changed nothing).
@@ -129,6 +130,8 @@ void sync_detail(VideoProfile& p);
 std::string default_video_profile_path();  // "" when %LOCALAPPDATA% is unset
 // Missing keys keep `p`'s values; false when the file cannot be read.
 bool load_video_profile(const std::string& path, VideoProfile& p);
+inline constexpr char kOverlayAnchorKey[] = "overlay_anchor";
+std::string video_options_json();  // --list-video-options --json, alamo.video_options v1
 bool save_video_profile(const std::string& path, const VideoProfile& p);
 // The original's advanced detail options that map onto the renderer's frame options, applied on top of the view's own
 // options: Mesh detail -> RecordOptions::lod_detail (slider / 100, legacy docs/re/RENDER.md §5), Shadow detail level 0 (Off) -> no

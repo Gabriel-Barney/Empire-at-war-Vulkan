@@ -171,7 +171,7 @@ const char* window_mode_name(ui::WindowMode m) {
 }
 
 std::optional<ui::WindowMode> parse_window_mode(std::string_view s) {
-    for (const ui::WindowMode m : {ui::WindowMode::Fullscreen, ui::WindowMode::Borderless, ui::WindowMode::Windowed})
+    for (const ui::WindowMode m : kWindowModes)
         if (s == window_mode_name(m)) return m;
     return std::nullopt;
 }
@@ -482,7 +482,6 @@ std::string default_video_profile_path() {
 }
 
 using Display = VideoFields<VideoProfile>;
-constexpr const char* kOverlayAnchorKey = "overlay_anchor";
 
 GameViewRect game_view_rect(uint32_t win_w, uint32_t win_h, bool widescreen) {
     GameViewRect r{0, 0, win_w, win_h};
@@ -596,37 +595,6 @@ bool load_video_profile(const std::string& path, VideoProfile& p) {
     if (auto it = kv.find(kOverlayAnchorKey); it != kv.end())
         if (const std::optional<OverlayAnchor> a = parse_overlay_anchor(it->second)) p.overlay_anchor = *a;
     return true;
-}
-
-bool save_video_profile(const std::string& path, const VideoProfile& p) {
-    if (path.empty()) return false;
-    std::error_code ec;
-    std::filesystem::create_directories(game::host_path(path).parent_path(), ec);
-    std::ofstream f(game::host_path(path), std::ios::trunc);  // #137: a UTF-8 path
-    if (!f) return false;
-    f << "# alamo_game video options (written by the Video / Advanced video dialogs)\n";
-    const auto write = [&](const char* key, const auto& value) { f << key << "=" << value << "\n"; };
-    write(kResolution.width, p.mode.width);
-    write(kResolution.height, p.mode.height);
-    write(kResolution.hz, p.mode.hz);
-    write(Display::sync.key, Display::sync(p) ? 1 : 0);
-    write(Display::syncMode.key, Display::syncMode(p) == ui::VsyncMode::Mailbox ? "mailbox" : "fifo");
-    write(Display::window.key, window_mode_name(Display::window(p)));
-    write(Display::scale.key, Display::scale(p));
-    write(Display::wide.key, Display::wide(p) ? 1 : 0);
-    for (const auto& row : Display::integers) write(row.key, row(p));
-    write(Display::aa.key, aa_mode_name(Display::aa(p)));
-    write(Display::upscaler.key, upscaler_name(Display::upscaler(p)));
-    write(Display::quality.key, upscale_quality_name(Display::quality(p)));
-    write(kOverlayAnchorKey, overlay_anchor_name(p.overlay_anchor));
-    const auto integer = [&](const auto& row) { write(row.key, p.advanced.*row.field); };
-    const auto check = [&](const auto& row) { write(row.key, row(p.advanced) ? 1 : 0); };
-    for (const auto& row : kAdvLevels) integer(row);
-    integer(kAnisotropy);
-    integer(kRenderScale);
-    for (const auto& row : kAdvChecks) check(row);
-    check(kAmbient);
-    return static_cast<bool>(f);
 }
 
 // ---- ui1 t02 [port] other options file --------------------------------------------------------------------------

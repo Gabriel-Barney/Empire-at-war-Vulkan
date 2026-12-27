@@ -1019,6 +1019,10 @@ int main(int argc, char** argv) {
     // before anything that could print.
     if (argc > 1 && std::string_view(argv[1]) == "--list-flags")
         return print_flag_list(argc > 2 && std::string_view(argv[2]) == "--json");
+    if (argc > 1 && std::string_view(argv[1]) == "--list-video-options") {
+        std::fputs(video_options_json().c_str(), stdout);
+        return 0;
+    }
     {  // [port] crash minidumps (%LOCALAPPDATA%\alamo\crashes; ALAMO_CRASHDUMP=0 turns them off, ALAMO_CRASH_TEST=<kind> checks them)
         alamo::crash::Options crash_opt;
         crash_opt.app_name = "alamo_game";
