@@ -4770,7 +4770,7 @@ static void test_real_data() {
     }
     const auto maps = fs->list("Data\\Art\\Maps\\*.ted");
     uint32_t land_maps = 0, space_maps = 0, land_units = 0, land_arrived = 0, off_ground = 0, stamped_total = 0, land_stopped = 0;
-    uint32_t space_units = 0, space_arrived = 0, space_hits = 0, space_obstacles = 0, plan_fail = 0, plan_invalid = 0, plans = 0;
+    uint32_t space_units = 0, space_arrived = 0, space_hits = 0, space_crossings = 0, space_obstacles = 0, plan_fail = 0, plan_invalid = 0, plans = 0;
     uint32_t group_units = 0, group_arrived = 0, space_fallbacks = 0;
     struct NotArrived {
         std::string map;
@@ -4974,7 +4974,7 @@ static void test_real_data() {
                 o.destination = g;
                 sys.move(o, r, 0);
             }
-            const auto solid = [&](V2 p) { return (occ.query_static(p, p, 0.0f) & (kSpaceStatic | kSpaceImpassableAsteroid)) != 0; };
+            const auto solid = [&](V2 p) { return occ.query_static(p, p, 0.0f) & (kSpaceStatic | kSpaceImpassableAsteroid); };
             SimRng tick_rng(2);
             std::vector<V2> start(ids.size());
             for (size_t i = 0; i < ids.size(); ++i) start[i] = sys.view(ids[i]).pos;
@@ -4985,8 +4985,8 @@ static void test_real_data() {
                     const UnitView v = sys.view(ids[i]);
                     any = any || v.has_goal;
                     // The ship's centre never enters a solid obstacle (unless it started inside one).
-                    if (solid(v.pos) && !solid(start[i])) {
-                        ++space_hits;
+                    if (const uint32_t bits = solid(v.pos); bits != 0 && !solid(start[i])) {
+                        ++(bits & kSpaceStatic ? space_hits : space_crossings);
                         if (std::getenv("MOVEMENT_DEBUG"))
                             std::printf("  %s ship %d frame %u at (%.0f,%.0f) %.0f from start, fallbacks %u, wps %zu\n", path.c_str(),
                                         ids[i], f, static_cast<double>(v.pos.x), static_cast<double>(v.pos.y),
@@ -5007,9 +5007,9 @@ static void test_real_data() {
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::printf("real maps: %u land maps (%u obstacle stamps), %u plans (%u failed, %u invalid), %u / %u units arrived, "
                 "group %u / %u, %u maps left passable ground; %u space maps (%u static obstacles), %u / %u ships arrived, "
-                "%u obstacle-centre frames, %u planner fallbacks; %.1f s\n",
+                "%u obstacle-centre frames, %u in impassable asteroids, %u planner fallbacks; %.1f s\n",
                 land_maps, stamped_total, plans, plan_fail, plan_invalid, land_arrived, land_units, group_arrived, group_units,
-                off_ground, space_maps, space_obstacles, space_arrived, space_units, space_hits, space_fallbacks, secs);
+                off_ground, space_maps, space_obstacles, space_arrived, space_units, space_hits, space_crossings, space_fallbacks, secs);
     CHECK(land_maps >= 40 && space_maps >= 20);
     CHECK(plan_fail == 0 && plan_invalid == 0 && off_ground == 0);
     // s78n t26.4 (MOVEMENT 5.4.7 item 3): a unit whose blocked step gets no TerrainCollision detour is stopped where it
@@ -5043,6 +5043,9 @@ static void test_real_data() {
         CHECK(not_arrived[2].map == "_LAND_PLANET_SALEUCAMI_INTIMIDATION.TED" && not_arrived[2].id == 17 && not_arrived[2].kind == "f");
     }
     CHECK(space_arrived == space_units && space_hits == 0);
+    // Exact, as measured (#2185): one ship on _SPACE_PLANET_VERGESSOASTEROIDS_01 stands enclosed by impassable asteroids. Its
+    // first four tries end without a way out; from the fifth on no asteroid is an obstacle (0x417520), and it cuts a corner.
+    CHECK(space_crossings == 23);
 }
 #endif
 
