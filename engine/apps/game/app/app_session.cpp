@@ -744,7 +744,8 @@ void App::step_dedicated_live_session() {
     game::SimGateInput gate = sim_gate_input();  // #2063: inline sim_tick_plan's holds stop the owner's battle ticks too
     gate.session = true;
     live->set_gate_hold(live->in_battle() && game::sim_tick_plan(gate).hold != game::SimHold::None);
-    poll_dedicated_save();  // #2041
+    // #2041, #2292: before the drain below, which then has every story reward the save counts as shown
+    if (!menu_.saves.dedicated_checkpoint) menu_.saves.dedicated_checkpoint = live->poll_save_checkpoint();
     if (!live->campaign_poll()) {
         const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
         note_owner_tick_time(*live, drained);
@@ -1043,6 +1044,7 @@ void App::end_session() {
     }
     story_.cancel_load();  // #1014: a loaded game's fade / bars not yet restored go with it
     if (menu_.saves.async_ops) menu_.saves.async_ops->cancel_all();
+    menu_.saves.dedicated_checkpoint.reset();
     if (const std::string lost = std::exchange(menu_.saves.dedicated_pending, {}); !lost.empty())
         std::printf("saves: %s was not written, its session ended first\n", lost.c_str());
     session_.reset();
@@ -1280,7 +1282,8 @@ std::optional<RecoverySave> App::save_on_device_loss() {
     // The dedicated owner has one save in hand at a time, and one the player asked for goes first.
     const auto deadline = Clock::now() + std::chrono::seconds(10);
     while (!menu_.saves.dedicated_pending.empty() && !live->owner_stopped() && Clock::now() < deadline) {
-        poll_dedicated_save();
+        if (!menu_.saves.dedicated_checkpoint) menu_.saves.dedicated_checkpoint = live->poll_save_checkpoint();
+        write_dedicated_save();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     return write_recovery_save(*live, presentation_save_data(), dir, session_title(), unix_now(), std::chrono::seconds(10));

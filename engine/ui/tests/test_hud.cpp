@@ -2178,7 +2178,7 @@ void test_tactical_hud() {
         hud.build(fr, units, types);
         const auto& g = hud.panel_groups();
         CHECK(g.size() == 2 && g[0].type == 1 && g[0].ids == (std::vector<uint32_t>{10, 11}) && g[1].ids == (std::vector<uint32_t>{13}));
-        CHECK(g.size() == 2 && near(g[0].health, 0.375f));
+        CHECK(g.size() == 2 && g[0].cards == 2 && g[0].health < 0.0f && near(g[1].health, 1.0f));  // two slots: the pair is one "x2" card
         CHECK(hud.stats().panel_slots == 2 && hud.stats().world.brackets == 3 && hud.stats().radar_blips == 4);
         CHECK(hud.stats().radar_grid_lines == 50);  // #1021: the backdrop grid, 25 + 25 lines
         // Hit test at the first portrait -> s_select_00; a click there selects that group.
@@ -2650,6 +2650,90 @@ void test_tactical_cohesion_line() {
     CHECK(acts.empty() && hud.draw_list().digest() == plain);
 }
 
+// #2282 (0x31b590 / 0x30e660 / 0x30da30 [H], retail pictures F0 / X0): the command bar has one card per selected unit, and a squadron
+// is one unit. The cards stand in blocks by first ability, two to a column, with the ability's button over the block's middle.
+void test_selection_cards() {
+    // Types: 0 corvette (ability 5), 1 fighter, 2 its squadron (ability 9, then 12), 3 plain ship, 4 a team of single cards.
+    std::vector<HudTypeInfo> types(5);
+    types[0].ability_slots[0] = 5;
+    types[2].ability_slots[0] = 9;
+    types[2].ability_slots[1] = 12;
+    types[2].icon_name = "i_squadron.tga";
+    types[4].homogeneous = false;
+    std::vector<HudUnit> units;
+    const auto add = [&](uint32_t id, uint32_t type, uint32_t team = 0, uint32_t team_type = 0) {
+        HudUnit& u = units.emplace_back();
+        u.id = id;
+        u.type = type;
+        u.owner = 0;
+        u.selected = true;
+        u.shield = 0.5f;
+        u.team = team;
+        u.team_type = team_type;
+        return &u;
+    };
+    add(20, 3);
+    for (uint32_t i = 0; i < 3; ++i) add(21 + i, 1, 90, 2)->health = 1.0f - 0.5f * static_cast<float>(i);
+    for (uint32_t i = 0; i < 3; ++i) add(24 + i, 1, 91, 2);
+    add(27, 0);
+    add(28, 0);
+    add(29, 0);
+    std::vector<uint32_t> recharging;
+    HudProviders providers;
+    providers.abilities = [&](const SelectedGroup& g, std::vector<HudAbility>& out) {
+        const auto give = [&](uint8_t type) {
+            HudAbility a;
+            a.ability_type = type;
+            a.recharge = std::find(recharging.begin(), recharging.end(), g.ids.front()) != recharging.end() ? 0.5f : 1.0f;
+            out.push_back(a);
+        };
+        const uint32_t id = g.ids.front();
+        if (id >= 27) give(5);
+        else if (id >= 21) for (const uint8_t type : {uint8_t{9}, uint8_t{12}, uint8_t{30}}) give(type);
+    };
+    using Ids = std::vector<uint32_t>;
+    SelectionCards c = selection_cards(units, types, providers, 24);
+    // Block 0 (no ability): the plain ship. Block 5: three corvettes in two columns. Block 9: the two squadrons.
+    CHECK(c.slots.size() == 8 && c.blocks.size() == 3 && c.ids.size() == 10);
+    if (c.slots.size() != 8 || c.blocks.size() != 3) return;
+    CHECK(c.slots[0].ids == Ids{20} && c.slots[1].ids.empty() && c.slots[2].ids == Ids{27} && c.slots[4].ids == Ids{29} &&
+          c.slots[5].ids.empty());
+    CHECK(c.slots[6].type == 2 && c.slots[6].ids == (Ids{21, 22, 23}) && c.slots[7].ids == (Ids{24, 25, 26}));
+    CHECK(c.slots[6].health == 0.5f && c.slots[6].shield < 0.0f && c.slots[2].shield == 0.5f);  // the mean; no shield for a team
+    CHECK(c.blocks[1].first_column == 1 && c.blocks[1].last_column == 2 && c.blocks[2].first_column == 3 && c.blocks[2].last_column == 3);
+    // Buttons: ability 5 over columns 1..2 (place 3); 9 and 12 as a pair over column 3 (places 6, 7), moved left.
+    CHECK(c.buttons.size() == 3 && c.buttons[0].ability.ability_type == 5 && c.buttons[0].place == 3 && c.buttons[0].shift == 0.0f &&
+          c.buttons[0].users == (Ids{27, 28, 29}));
+    CHECK(c.buttons.size() == 3 && c.buttons[1].place == 6 && c.buttons[2].place == 7 && c.buttons[2].ability.ability_type == 12 &&
+          c.buttons[1].shift == -14.0f && c.buttons[2].shift == -14.0f && c.buttons[2].users.size() == 6);
+    // The third ability has no button, but the hotkeys know it.
+    CHECK(c.abilities.size() == 4 && c.abilities[2].ability.ability_type == 30 && c.abilities[2].users.size() == 6);
+    // Clicks: a card among several blocks takes its block; Shift takes its unit out; with one block it is the unit alone.
+    CHECK(card_select_ids(c, 2, false, false) == (Ids{27, 28, 29}));
+    CHECK(card_select_ids(c, 6, true, false) == (Ids{20, 24, 25, 26, 27, 28, 29}));
+    const std::vector<HudUnit> all = units;
+    units.erase(units.begin(), units.begin() + 7);
+    CHECK(card_select_ids(selection_cards(units, types, providers, 24), 1, false, false) == Ids{28});
+    units = all;
+
+    // Too few slots (8 needed): the largest group folds into one "x3" card without bars, then the next.
+    c = selection_cards(units, types, providers, 6);
+    CHECK(c.slots.size() == 6 && c.slots[2].cards == 3 && c.slots[2].ids == (Ids{27, 28, 29}) && c.slots[2].health < 0.0f &&
+          c.slots[2].shield < 0.0f && c.slots[4].cards == 1);
+    // A recharging unit does not share a card with the ready ones of its type.
+    recharging = {27};
+    units.erase(units.begin(), units.begin() + 7);
+    add(30, 0);
+    c = selection_cards(units, types, providers, 2);
+    CHECK(c.slots.size() == 2 && c.slots[0].cards == 1 && c.slots[0].ids == Ids{27} && c.slots[1].cards == 3);
+    // Is_Homogeneous No: every member has its own card.
+    units.clear();
+    add(40, 3, 95, 4);
+    add(41, 3, 95, 4);
+    c = selection_cards(units, types, providers, 24);
+    CHECK(c.slots.size() == 2 && c.slots[0].type == 3 && c.slots[0].shield == 0.5f);
+}
+
 // #157 (docs/DECISIONS.md "Fleet and ship names"): a named ship has its own selection portrait, and that portrait's
 // tooltip is its name; unnamed ships of its type share one portrait without a tooltip. Without names the panel is as before.
 void test_tactical_named_portraits() {
@@ -2841,6 +2925,33 @@ void test_world_unit_icon_markers() {
             CHECK(r.frame_own && !r.bar && !r.flag && wh.stats().unit_icons == 1);
         }
     }
+    {  // #2282 (0x31de70 [H], retail picture X0): a selected squadron in space has its icon and no bar per fighter; its control
+       // group's digit is the grab bar's text, at Text_Offset from the icon's centre.
+        const auto doc2 = data::XmlDocument::parse(R"(<CommandBarComponents><CommandBarComponent Name="st_grab_bar"><Type>TextButton</Type>
+          <Text_Offset>-10 -6</Text_Offset></CommandBarComponent></CommandBarComponents>)", "digit.xml");
+        ComponentTable digit;
+        digit.parse(doc2.root());
+        WorldHud space;
+        space.bind(digit);
+        HudUnit squad[3] = {u, u, u};
+        for (uint32_t i = 0; i < 3; ++i) {
+            squad[i].id = 7 + i;
+            squad[i].selected = true;
+            squad[i].unit_icon = i == 0;
+            squad[i].control_group = 1;
+            squad[i].team = 90;
+        }
+        HudDrawList dl;
+        space.build(ctx, squad, types, atlas, fonts, dl, nullptr);
+        CHECK(space.stats().unit_icons == 1 && space.stats().bars == 0 && space.stats().brackets == 0 && space.stats().group_numbers == 1);
+        const auto text = dl.items(0, HudList::Text);
+        CHECK(!text.empty());
+        if (!text.empty()) CHECK(0.5f * (text[0].min.x + text[0].max.x) < at.x);
+        types[0].hide_health_bar = false;  // whatever the fighter's type says
+        space.build(ctx, squad, types, atlas, fonts, dl, nullptr);
+        CHECK(space.stats().bars == 0);
+        types[0].hide_health_bar = true;
+    }
     // #1781: the authored grab bar is tinted by owner, with an independent hover or selected frame.
     const auto frame_doc = data::XmlDocument::parse(R"(<CommandBarComponents>
       <CommandBarComponent Name="st_grab_bar"><Type>TextButton</Type>
@@ -2998,6 +3109,7 @@ int main() {
     test_tactical_panels();
     test_tactical_cohesion_line();  // #597
     test_tactical_named_portraits();  // #157
+    test_selection_cards();  // #2282
     g_fail += run_stage2_tests();
     if (g_fail) {
         std::printf("alamo_ui_hud_tests: %d failure(s)\n", g_fail);

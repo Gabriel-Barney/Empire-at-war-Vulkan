@@ -57,7 +57,7 @@ void ShellDrawer::wait_uploads(rhi::Uploader& up) const {
 void ShellDrawer::instances(const ShellSet& set, const HudLayout& layout, std::vector<render::Instance>& out, int32_t half) const {
     for (const Entry& e : models_) {
         const ShellSet::Shell* s = set.find(e.component);
-        if (!s || !s->visible) continue;
+        if (!s || !s->visible || !layout.shell_active(e.component)) continue;  // two open panels share this set
         if (half >= 0 && s->dialog_scene != (half == 2)) continue;
         const Vec2f off = layout.shell_offset(e.component);
         render::Instance in;

@@ -635,6 +635,40 @@ void test_panels() {
     CHECK(heroes.active_shell() == env.table.find("evil_hero_frame") && heroes.hit_boxes().size() == 1);  // only evil00 exists
     env.click(heroes, "hero_slot_evil00", acts, Button::Left, 20.0);
     env.click(heroes, "hero_slot_evil00", acts, Button::Left, 20.1);
+    // #2282: the frame's width follows the count, and the glow lies behind the portrait it belongs to.
+    CHECK(heroes.frame_alt() == 1);
+    {
+        const auto additive = [&] {
+            std::vector<std::pair<uint32_t, HudQuad>> out;
+            for (uint32_t layer = 0; layer < kHudLayers; ++layer)
+                for (const HudQuad& q : heroes.draw_list().items(layer, HudList::Additive)) out.emplace_back(layer, q);
+            return out;
+        };
+        HudQuad ring;
+        ring.min = {-30.0f, -30.0f};
+        ring.max = {30.0f, 30.0f};
+        hf.glow = {&ring, 1};
+        heroes.build(hf);
+        CHECK(additive().empty());
+        hs[0].glow = true;
+        heroes.build(hf);
+        const auto glow = additive();
+        const auto slot = static_cast<uint32_t>(env.table.find("hero_slot_evil00"));
+        const ComponentPlacement& p = heroes.layout().placement(slot);
+        CHECK(glow.size() == 1 && glow[0].first + 1 == layer_of(env.table[slot], p) && glow[0].second.min.x == p.center.x - 30.0f &&
+              glow[0].second.max.y == p.center.y + 30.0f);
+        hf.heroes = std::span(hs, 1);
+        heroes.build(hf);
+        CHECK(heroes.frame_alt() == 0);
+        const std::vector<HeroEntry> many(9);
+        hf.heroes = many;
+        heroes.build(hf);
+        CHECK(heroes.frame_alt() == 5);
+        hs[0].glow = false;
+        hf.heroes = hs;
+        hf.glow = {};
+        heroes.build(hf);
+    }
     CHECK(acts.empty() && heroes.hover_hero() == 0);  // Â§2.1: enemy slots have no callbacks
     hf.open = false;
     heroes.build(hf);

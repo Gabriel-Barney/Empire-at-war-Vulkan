@@ -394,6 +394,7 @@ void test_gpu_real(Gpu& g, [[maybe_unused]] const std::string& src_dir, bool str
     types[0].gui_bracket_size = 0;
     types[1].icon_name = "I_BUTTON_TIE_FIGHTER.TGA";
     types[1].gui_bracket_size = 2;
+    types[0].ability_slots[0] = types[1].ability_slots[0] = 5;
     std::vector<ui::HudUnit> units;
     std::vector<render::Instance> inst;
     for (uint32_t i = 0; i < 6; ++i) {
@@ -506,7 +507,7 @@ void test_gpu_real(Gpu& g, [[maybe_unused]] const std::string& src_dir, bool str
         hud.build(hf, units, types);
         CHECK(hud.stats().pause_banner && !hud.stats().tooltip);
         CHECK(hud.stats().queue_markers == 4 && hud.stats().queue_dots > 20);
-        CHECK(hud.stats().panel_slots == 2 && hud.stats().ability_buttons == 1 && hud.stats().queue_entries == 1 &&
+        CHECK(hud.stats().panel_slots == 5 && hud.stats().ability_buttons == 1 && hud.stats().queue_entries == 1 &&
               hud.stats().buttons > 5 && hud.stats().waypoint_dots > 10);
         const ui::HudCanvas& cv = hud.canvas();
         std::vector<uint8_t> rgba;

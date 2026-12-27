@@ -105,17 +105,23 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
     s.push_back(step_shot(prefix + "_fleet_ungrouped.png"));
 }
 
+namespace {
+// Ctrl + the group's digit. The counter is per step: a run with a second battle (ALAMO_SMOKE_INVADE) adds the steps again.
+ScriptStep step_assign_group(char digit) {
+    return {std::string("assign control group ") + digit, [n = std::make_shared<int>(0), digit](AppProbe&, ui::InputFrame& f) {
+                if (++*n == 2) {
+                    f.keys_down.set(ui::vk::kControl);
+                    f.keys_down.set(ui::vk::key(digit));
+                    f.keys_pressed.set(ui::vk::key(digit));
+                }
+                return *n > 4;
+            },
+            100};
+}
+}  // namespace
+
 void add_control_group_steps(std::vector<ScriptStep>& s) {
-    // per-step counters: a run with a second battle (ALAMO_SMOKE_INVADE) adds these steps again
-    s.push_back({"assign control group 1 (Ctrl+1)", [n = std::make_shared<int>(0)](AppProbe&, ui::InputFrame& f) {
-                     if (++*n == 2) {
-                         f.keys_down.set(ui::vk::kControl);
-                         f.keys_down.set(ui::vk::key('1'));
-                         f.keys_pressed.set(ui::vk::key('1'));
-                     }
-                     return *n > 4;
-                 },
-                 100});
+    s.push_back(step_assign_group('1'));
     s.push_back(step_wait("group 1 assigned", [](AppProbe& a) {
         return !a.control_group(1).empty();
     }, 300));
@@ -146,6 +152,91 @@ void add_control_group_steps(std::vector<ScriptStep>& s) {
                      return true;
                  },
                  100});
+}
+
+void add_buy_steps(std::vector<ScriptStep>& s, std::string part) {
+    s.push_back(step_select_row(ui::dlg::kBuyUnits, "IDC_SKIRMISH_BUY_FORCES_LISTBOX", [part = std::move(part)](AppProbe& a) {
+        const std::vector<ui::BuyUnitEntry>& units = a.buy().units;
+        const auto row = std::find_if(units.begin(), units.end(), [&](const ui::BuyUnitEntry& u) {
+            return u.can_buy && u.cost <= a.buy().credits && ascii_upper(u.type).find(part) != std::string::npos;
+        });
+        return row == units.end() ? size_t{0} : static_cast<size_t>(row - units.begin());
+    }));
+    s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_BUY_BUTTON"));
+}
+
+// #2279: a click on a card leaves that card's unit, or its block when there are several (#2282), for the HUD as for the next order: in a pause,
+// where the simulation's own selection stands still, and while it runs. In the pause the control groups and Select All answer at once
+// too, also a group assigned in that pause (#2284). Needs group 1 (add_control_group_steps) selected.
+void add_card_click_steps(std::vector<ScriptStep>& s) {
+    struct State {
+        size_t units = 0;
+        uint32_t cards = 0;
+        int frames = 0;
+        size_t clicked = 0;  // units left by the last click
+    };
+    auto st = std::make_shared<State>();
+    auto one_card = std::make_shared<bool>(false);
+    const auto cards = [](AppProbe& a) { return a.ui().tactical_hud.stats().panel_slots; };
+    const auto click = [&s, st, one_card, cards](const std::string& when) {
+        const size_t from = s.size();
+        s.push_back(step_click_hud("s_select_00"));
+        s.push_back(step_wait("only the clicked card " + when, [st, cards, when](AppProbe& a) {
+            if (cards(a) > 0 && cards(a) < st->cards && !a.selection().empty() && a.selection().size() < st->units) {
+                std::printf("script: card click %s: %zu of %zu units, %u of %u cards\n", when.c_str(), a.selection().size(), st->units, cards(a),
+                            st->cards);
+                st->clicked = a.selection().size();
+                return true;
+            }
+            if (++st->frames < 60) return false;
+            std::fprintf(stderr, "script: card click %s: still %zu of %zu units, %u of %u cards\n", when.c_str(), a.selection().size(),
+                         st->units, cards(a), st->cards);
+            return a.control().failed = true;
+        }, 300));
+        gate_steps(s, from, one_card);
+    };
+    s.push_back(step_wait("cards of the selection", [st, one_card, cards](AppProbe& a) {
+        if (cards(a) == 0 && ++st->frames < 1200) return false;  // a battle's entry shot hides the HUD
+        *st = {a.selection().size(), cards(a)};
+        *one_card = st->cards < 2;
+        if (*one_card) a.control().notes.push_back("card click: the selection has " + std::to_string(st->cards) + " card(s), not checked");
+        return true;
+    }));
+    s.push_back(step_hotkey("pause for the card click", ui::hk::kPause));
+    s.push_back(step_wait("paused for the card click", [](AppProbe& a) { return a.sim_paused(); }, 300));
+    click("in a pause");
+    const auto shown = [&s, st, cards](const std::string& what, std::function<bool(AppProbe&)> want) {
+        s.push_back(step_wait(what + " in a pause", [st, cards, what, want = std::move(want), frames = std::make_shared<int>(0)](AppProbe& a) {
+            if (a.sim_paused() && want(a)) {
+                std::printf("script: %s in a pause: %zu units, %u cards\n", what.c_str(), a.selection().size(), cards(a));
+                return true;
+            }
+            if (++*frames < 60) return false;
+            std::fprintf(stderr, "script: %s in a pause: still %zu units, %u cards\n", what.c_str(), a.selection().size(), cards(a));
+            return a.control().failed = true;
+        }, 300));
+    };
+    const auto whole = [st, cards](AppProbe& a) { return a.selection().size() == st->units && cards(a) == st->cards; };
+    s.push_back(step_assign_group('2'));
+    s.push_back(step_key("recall group 1 in a pause", ui::vk::key('1')));
+    shown("group 1", whole);
+    const size_t second = s.size();
+    s.push_back(step_key("recall group 2 in a pause", ui::vk::key('2')));
+    shown("the new group 2", [st](AppProbe& a) { return a.selection().size() == st->clicked; });
+    gate_steps(s, second, one_card);
+    s.push_back(step_hotkey("select all in a pause", ui::hk::kSelectAll));
+    shown("select all", [st, cards](AppProbe& a) { return a.selection().size() >= st->units && cards(a) >= st->cards; });
+    s.push_back(step_hotkey("resume after the card click", ui::hk::kPause));
+    const auto recall = [&s, st, whole](const std::string& when) {
+        s.push_back(step_key("recall group 1 " + when, ui::vk::key('1')));
+        s.push_back(step_wait("group 1 is back " + when, [st, whole](AppProbe& a) {
+            st->frames = 0;
+            return !a.sim_paused() && whole(a);
+        }, 600));
+    };
+    recall("after the pause");
+    click("while the game runs");
+    recall("at the end");
 }
 
 ScriptStep step_skirmish_faction() {

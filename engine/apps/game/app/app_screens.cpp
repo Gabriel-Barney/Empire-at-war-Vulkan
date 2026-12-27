@@ -1355,41 +1355,22 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     hf.time = now_s_;
     hf.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
     hf.dialog_has_focus = ui_.gui.has_focus();
-    // Hero roster (battle): the local player's named heroes on the map, and the types with Show_Hero_Head.
-    std::vector<ui::HeroEntry> heroes;
+    std::vector<ui::HeroEntry> heroes, enemy_heroes;
+    std::vector<ui::HudQuad> glow;
     panels.hero_types.clear();
-    if (screen() == Screen::Battle && bview_.active())
-        for (const render::SnapshotObject& o : bview_.frame().objects)
-            if (o.owner == local_player() && o.type < data_.types.size() && heroes.size() < 11 &&
-                game::shows_hero_head(data_.types.get_bool(o.type, "Is_Named_Hero"),
-                                      data_.types.get_bool(o.type, "Show_Hero_Head"))) {  // ledger: consumes GameObjectType.Show_Hero_Head
-                ui::HeroEntry e;
-                e.object = static_cast<uint32_t>(o.id);
-                e.icon = type_icon(o.type);
-                e.health = o.health_fraction;
-                e.selected = std::binary_search(session_ui_.orders.selection().begin(), session_ui_.orders.selection().end(), static_cast<uint32_t>(o.id));
-                // FIXPASS_GALACTIC §2.3: container = the hero's team container (AbilitySystem team membership); none ->
-                // kNoObject (a double click then selects every object of the hero's type).
-                e.container = commands::kNoObject;
-                bool container_resolved = false;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
-                if (const auto pub = bview_.latest_publication()) {
-                    if (const auto hc = published_hud_copy(*pub)) {
-                        if (const uint32_t c = hc->container_of(static_cast<uint32_t>(o.id)); c != 0) e.container = c;
-                        container_resolved = true;
-                    }
-                }
+    if (screen() == Screen::Battle && bview_.active()) {
+        const std::vector<game::HudHero>& roster = session_ui_.battle.hud.heroes;
+        const auto entries = [&](bool ally) {
+            return game::battle_hero_entries(roster, ally, bview_.space(), ui_.hud_types, session_ui_.orders.selection(),
+                                             [this](uint32_t t) { return type_label(data_, ui_.text, t); });
+        };
+        heroes = entries(true);
+        enemy_heroes = entries(false);
+        for (const game::HudHero& h : roster) panels.hero_types.emplace_back(h.object, h.type);
+        if (!roster.empty()) glow = ui_.hero_glow(*data_.files, now_s_);
+    }
 #endif
-                if (!container_resolved) {
-                    if (const sim::TacticalBattle* b = battle())
-                        if (const tactical::combat::ObjectId c = sim::LiveBattleReadView(*b).container_of(static_cast<tactical::combat::ObjectId>(o.id));
-                            c != tactical::combat::kNoObject)
-                            e.container = static_cast<uint32_t>(c);
-                }
-                e.tooltip = type_label(data_, ui_.text, o.type);
-                panels.hero_types.emplace_back(e.object, o.type);
-                heroes.push_back(e);
-            }
     // HUD_GAPS §3.2: the galactic roster (good set) every frame - the local player's named heroes on the map, then the
     // ones being built / awaiting respawn, max 11.
     const bool galactic = screen() == Screen::Galactic;
@@ -1408,7 +1389,15 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     hf.good = true;
     hf.tactical = screen() == Screen::Battle;
     hf.heroes = heroes;
+    hf.glow = glow;
     panels.heroes.build(hf);
+    ui::HeroPanelFrame ef = hf;
+    ef.open = !enemy_heroes.empty();
+    ef.good = false;
+    ef.heroes = enemy_heroes;
+    panels.enemy_heroes.build(ef);
+    for (const ui::HeroPanel* bar : {&panels.heroes, &panels.enemy_heroes})
+        if (const int32_t frame = bar->active_shell(); frame >= 0) ui_.panel_shells.set_alt(static_cast<uint32_t>(frame), bar->frame_alt());
     // P4 host: the open special dialog (captured into GalacticPanelSnapshot) feeds its panel from the immutable snapshot.
     const uint32_t kind = panel_kind();
     const auto* sd = gp && gp->actions.special_dialog.open ? &gp->actions.special_dialog : nullptr;

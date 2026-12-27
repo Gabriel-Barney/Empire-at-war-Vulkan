@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "alamo/commands/events.hpp"
+#include "alamo/game/command_admission.hpp"
 #include "alamo/objects/game_object_types_fwd.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/sim/reinforcement.hpp"
@@ -75,6 +76,7 @@ struct PublishedPickObject {
     bool alive = false;
     bool active = false;
     bool selectable = false;
+    bool select_all = false;  // the local player's: sim::SimHost::select_all_candidate
     bool not_really_selectable = false;
     bool enemy_to_local = false;
     bool ally_to_local = false;
@@ -186,6 +188,8 @@ struct PublishedPickView {
     bool selectable_by_local(const PublishedPickObject& o) const;
     void squad_members(uint32_t id, std::vector<uint32_t>& out) const;
     std::span<const uint32_t> control_group(uint8_t slot) const;
+    // The units Select All takes, ascending; the squad or squadron decides for its members.
+    std::vector<uint32_t> select_all_ids() const;
     bool can_garrison(uint32_t unit, uint32_t holder) const;
     bool setup_drop_clear(uint32_t unit, float x, float y) const;
     bool bombardment_target_valid(Vec3 target, const std::function<bool(float, float)>& fog_visible) const;
@@ -230,6 +234,11 @@ ui::WorldPickTests displayed_pick_tests(std::shared_ptr<const PublishedPickView>
 ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, std::shared_ptr<const sim::BattleReadView> battle,
                                        std::span<const MouseSphere> spheres,
                                        std::function<bool(objects::ObjectId)> script_hidden = {}, int32_t local_player = -1);
+
+// #2284: the selection that `ev` will make, without waiting for the simulation's tick: a Select's ids, the living members of a
+// recalled control group, or everything Select All takes. Nothing for other events. Retail shows it at once, in a pause too.
+std::optional<std::vector<uint32_t>> predicted_selection(const commands::EventData& ev, const PublishedPickView* view,
+                                                         const SelectionReconciler& local);
 
 }  // namespace alamo::game
 #endif

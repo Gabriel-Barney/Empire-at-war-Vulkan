@@ -186,6 +186,7 @@ public:
     Player& player(int32_t p) { return players[p]; }
     Unit& unit(ObjectId id) { return units[id]; }
 
+    bool is_ally(int32_t a, int32_t b) const override { return a == b || !is_enemy(a, b); }
     bool is_enemy(int32_t a, int32_t b) const override {
         if (combat) return combat->is_enemy(a, b);
         for (const auto& [x, y] : enemies)

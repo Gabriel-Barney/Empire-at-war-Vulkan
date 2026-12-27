@@ -48,8 +48,8 @@ struct LiveBattleEnterSnapshot {
     PlanetIndex planet = kInvalidPlanet;
     std::string map;
     std::string battle_plots;
-    bool autosave_written = false;
-    std::string autosave_path;
+    // #2292: the battle-entry [AutoSave] still to be written, by write_battle_autosave. Null: none, or already written.
+    std::shared_ptr<SaveCheckpointResult> autosave;
     std::shared_ptr<const void> start_info;
 };
 
@@ -255,7 +255,7 @@ struct LiveSessionConfig {
     const commands::CommandRecording* replay = nullptr;
     // Runs on the owner thread right after hidden-galaxy fast-run / campaign setup and battle-entry [AutoSave].
     std::function<bool(GameSession&, std::string&)> on_battle_ready;
-    // Runs on the owner thread on every campaign Galaxy -> Battle transition (after battle-entry [AutoSave]).
+    // Runs on the owner thread on every campaign Galaxy -> Battle transition (after battle-entry [AutoSave]'s capture).
     std::function<bool(GameSession&, std::shared_ptr<const void>& out_start_info, std::string& out_err)> on_battle_enter;
     // Runs on the owner thread on every campaign Battle -> Galaxy transition to drain final outgoing battle streams.
     std::function<void(const GameSession&)> on_battle_exit;
@@ -307,6 +307,9 @@ public:
     bool request_save(SaveCheckpointRequest req);
     std::optional<SaveCheckpointResult> poll_save_checkpoint();
     bool commit_saved_crc(CrcRecord rec, uint64_t session_generation = 0);
+    // #2292: writes the battle-entry [AutoSave] the owner captured, with the host's display as it is now (the owner has none
+    // of its own, only what the game was loaded with). Main thread; the result is autosave_written / _path / _error.
+    bool write_battle_autosave(SaveCheckpointResult& checkpoint, const GamePresentationSaveData& pres);
 
     // #1930 (14c): Park active owner, restore candidate save on a fresh SimOwner beside it; on failure/cancel
     // destroy candidate on its owner and resume parked owner intact; on success join outgoing owner before

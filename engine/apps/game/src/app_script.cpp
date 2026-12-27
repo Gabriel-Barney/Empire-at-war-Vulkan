@@ -278,6 +278,7 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         const size_t unit_steps = s.size();
         s.push_back(step_ticks("selection drained", 3));
         add_control_group_steps(s);
+        add_card_click_steps(s);
         if (opt.fleet_groups) add_fleet_group_steps(s, prefix);
         s.push_back(step_encyclopedia("encyclopedia over a unit"));
         s.push_back(step_shot(prefix + "_encyclopedia.png"));
@@ -431,6 +432,7 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         s.push_back(step_shot(prefix + "_buy_units.png"));
         if (prefix == "game_skirmish") {
             for (int i = 0; i < kSmokeSkirmishBuys - 1; ++i) s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_BUY_BUTTON"));
+            add_buy_steps(s, "_SQUADRON");  // a second type for the cards of the selection (add_card_click_steps)
         } else {
             s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_SELL_ALL_BUTTON"));
         }

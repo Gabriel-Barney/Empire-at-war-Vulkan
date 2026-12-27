@@ -786,8 +786,9 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
         CHECK(space_enter->planet != kInvalidPlanet && !space_enter->map.empty());
         CHECK(!space_enter->linked && !space_enter->presentation_a && !space_enter->presentation_b);
         CHECK(space_enter->battle_frame < 4);
-        CHECK(space_enter->autosave_written);
-        CHECK(!space_enter->autosave_path.empty() && fs::exists(space_enter->autosave_path));
+        CHECK(space_enter->autosave && !host.autosave_written() && !host.battle_enter()->autosave);
+        if (space_enter->autosave) CHECK(host.write_battle_autosave(*space_enter->autosave, {}));
+        CHECK(host.autosave_written() && fs::exists(host.autosave_path()));
         CHECK(space_battle_mode > galaxy_mode_before_space);
     }
 
@@ -915,7 +916,9 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
     if (land_enter) {
         land_battle_mode = land_enter->mode_instance;
         CHECK(!land_enter->space);
-        CHECK(land_enter->autosave_written && fs::exists(land_enter->autosave_path));
+        CHECK(land_enter->autosave && !host.autosave_written());
+        if (land_enter->autosave) CHECK(host.write_battle_autosave(*land_enter->autosave, {}));
+        CHECK(host.autosave_written() && fs::exists(host.autosave_path()));
         CHECK(land_battle_mode > galaxy_mode_before_land);
     }
 
@@ -2280,6 +2283,133 @@ void test_dedicated_recovery_save(const CampaignFixture& f) {
     std::printf("[ok] test_dedicated_recovery_save\n");
 }
 
+// #2292: a game loaded from a save, its story display changed, then a battle: the dedicated [AutoSave] holds the display as
+// it is now, byte for byte what the inline one holds at the same tick, and nothing of the save the game came from.
+void test_dedicated_autosave_holds_the_current_display_2292(const CampaignFixture& f) {
+    constexpr double kNow = 50.0;
+    const fs::path dir = f.saves_dir / "t_display";
+    std::error_code ec;
+    for (const char* sub : {"inline", "dedicated"}) fs::create_directories(dir / sub, ec);
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    const auto show = [](game::StoryPresenter& p, const char* line, const char* locked) {
+        p.remove_all_text();
+        p.on_reward("SCREEN_TEXT", {line, "-1", "", "", "", "", "HINT"}, kNow, 0);
+        p.on_reward("LOCK_CONTROLS", {locked}, kNow, 0);
+        p.on_reward("ENABLE_OBJECTIVE_DISPLAY", {locked}, kNow, 0);
+    };
+    const auto bytes_of = [](const game::StoryPresenter& p) {
+        ByteWriter w;
+        p.write(w, kNow);
+        return w.bytes();
+    };
+    const auto read = [](const std::optional<std::vector<uint8_t>>& bytes) {
+        game::StoryPresenter p;
+        CHECK(bytes.has_value());
+        if (bytes) {
+            ByteReader r(*bytes);
+            CHECK(p.read(r, kNow));
+        }
+        return p;
+    };
+    const auto shows = [](const game::StoryPresenter& p, std::string_view id) {
+        return std::any_of(p.lines().begin(), p.lines().end(), [id](const game::StoryTextLine& l) { return l.id == id; });
+    };
+    const std::vector<uint8_t> old_overlay{1, 2, 3}, new_overlay{4, 5, 6, 7};
+    const auto give = [&](game::GameSession& s, const std::vector<uint8_t>& display, const std::vector<uint8_t>& overlay, bool space_tab) {
+        s.set_presentation_writer([display](ByteWriter& w) { w.raw(display); });
+        s.set_overlay_writer([overlay](ByteWriter& w) { w.raw(overlay); });
+        s.set_build_tab_source([space_tab] { return space_tab; });
+    };
+
+    // the earlier save, at the battle's prompt
+    std::string err, earlier;
+    {
+        game::GameSession s(f.data, js, f.make_campaign_spec(2292));
+        CHECK(s.start());
+        if (!s.galaxy()) return;
+        const galactic::GalacticSim& g = *s.galaxy();
+        const auto id = [&g](objects::ObjectHandle h) { return static_cast<uint32_t>(g.store().id(h)); };
+        PlanetIndex target = 0;
+        while (target < g.planets().size() && g.map().planets.name[target] != "P_Auto") ++target;
+        CHECK(s.submit(commands::ev::move_object_to_object(id(g.fleets().front().object), id(g.planets()[target].object))).ok());
+        for (int i = 0; i < 2000 && !s.battle_choice_pending(); ++i) CHECK(s.tick());
+        CHECK(s.battle_choice_pending());
+        game::StoryPresenter old;
+        show(old, "OLD_LINE", "0");
+        give(s, bytes_of(old), old_overlay, false);
+        CHECK(game::save_game(s, path_to_utf8(dir), "earlier", "", 0, &earlier, &err));
+    }
+
+    std::string inline_path, dedicated_path;
+    {
+        const auto s = game::load_game(f.data, js, earlier, &err);
+        CHECK(s != nullptr);
+        if (!s) return;
+        game::StoryPresenter p = read(s->take_loaded_presentation());
+        CHECK(shows(p, "OLD_LINE"));
+        show(p, "NEW_LINE", "1");
+        give(*s, bytes_of(p), new_overlay, true);
+        CHECK(s->choose_battle(galactic::BattleChoice::Fight));
+        for (int i = 0; i < 60 && !s->in_battle(); ++i) CHECK(s->tick());
+        CHECK(s->in_battle());
+        CHECK(game::save_game(*s, path_to_utf8(dir / "inline"), game::kAutoSaveName, "", 0, &inline_path, &err));
+    }
+    {
+        game::CommandAdmissionQueue q;
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.from_save = true;
+        cfg.save_path = earlier;
+        cfg.saves_dir = path_to_utf8(dir / "dedicated");
+        cfg.start_paused = false;
+        cfg.realtime_pacing = false;
+        cfg.enable_campaign_poll = true;
+        cfg.hold_on_battle_enter = true;
+        cfg.admission_queue = &q;
+        game::LiveSessionHost host;
+        CHECK(host.start(std::move(cfg), &err));
+        game::StoryPresenter p = read(host.take_loaded_presentation());
+        show(p, "NEW_LINE", "1");
+        const auto panels = host.latest_galactic_panels();
+        CHECK(panels != nullptr);
+        if (!panels) return;
+        auto req = game::build_galactic_special_request(*panels, game::GalacticSpecialAction::choose_battle(galactic::BattleChoice::Fight),
+                                                        host.session_generation(), host.mode_instance());
+        CHECK(req && q.enqueue(std::move(*req)).accepted() && host.wake_controls());
+        CHECK(wait_replies(q, 1).size() == 1);
+        uint64_t fid = 0;
+        uint32_t clock_ms = 1000;
+        std::optional<game::LiveBattleEnterSnapshot> enter;
+        for (int i = 0; i < 60 && !enter; ++i) {
+            (void)step_galactic_poll(host, fid, clock_ms);
+            enter = host.take_battle_enter();
+        }
+        CHECK(enter.has_value());
+        if (!enter) return;
+        game::GamePresentationSaveData now;
+        now.presentation = bytes_of(p);
+        now.overlay = new_overlay;
+        now.has_presentation = now.has_overlay = true;
+        now.build_tab_space = true;
+        CHECK(enter->autosave && host.write_battle_autosave(*enter->autosave, now));
+        dedicated_path = host.autosave_path();
+    }
+
+    const auto a = game::load_game(f.data, js, inline_path, &err), b = game::load_game(f.data, js, dedicated_path, &err);
+    CHECK(a && b);
+    if (!a || !b) return;
+    CHECK(a->host().frame() == b->host().frame() && a->in_battle() && b->in_battle());
+    const auto want = a->take_loaded_presentation(), got = b->take_loaded_presentation();
+    const game::StoryPresenter shown = read(got);
+    CHECK(shows(shown, "NEW_LINE") && !shows(shown, "OLD_LINE"));
+    CHECK(shown.controls_locked() && shown.objectives_shown());
+    CHECK(got == want);
+    CHECK(b->take_loaded_overlay() == new_overlay && a->take_loaded_overlay() == new_overlay);
+    CHECK(b->loaded_build_tab_space() && a->loaded_build_tab_space());
+    std::printf("[ok] test_dedicated_autosave_holds_the_current_display_2292\n");
+}
+
 int main() {
     test_pending_live_controls_2061();
     CampaignFixture f;
@@ -2295,5 +2425,6 @@ int main() {
     test_dedicated_app_entry_points_2046(f);
     test_dedicated_campaign_keeps_ticking_under_profiler(f);
     test_dedicated_recovery_save(f);
+    test_dedicated_autosave_holds_the_current_display_2292(f);
     return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");
 }

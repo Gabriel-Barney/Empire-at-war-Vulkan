@@ -19,6 +19,7 @@
 
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/core/file_provider.hpp"
+#include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
 #include "alamo/game/battle_observers.hpp"
@@ -1209,7 +1210,81 @@ void selected_builder() {
     CHECK((shown({10}, true) == Shown{commands::kNoObject, 0, false, false}));
 }
 
+// #2282: both hero bars of a battle, the same in both thread modes.
+void hero_bars() {
+    namespace objects = alamo::objects;
+    namespace galactic = alamo::galactic;
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T.xml</File></L>");
+    files.add("Data\\XML\\T.xml", R"(<?xml version="1.0"?>
+<C><SpaceUnit Name="Cruiser"/>
+<UniqueUnit Name="Flagship"><Is_Named_Hero>Yes</Is_Named_Hero><Icon_Name>flag.tga</Icon_Name>
+ <Abilities SubObjectList="Yes"><Combat_Bonus_Ability Name="A"><Activation_Style>Space_Automatic</Activation_Style></Combat_Bonus_Ability></Abilities></UniqueUnit>
+<UniqueUnit Name="Off"><Is_Named_Hero>Yes</Is_Named_Hero>
+ <Abilities SubObjectList="Yes"><Combat_Bonus_Ability Name="B"><Activation_Style>Combat_Automatic</Activation_Style><Initially_Enabled>No</Initially_Enabled></Combat_Bonus_Ability></Abilities></UniqueUnit>
+<SpaceUnit Name="Yacht"/><HeroUnit Name="Smuggler"><Is_Named_Hero>Yes</Is_Named_Hero></HeroUnit><HeroCompany Name="Smuggler_Team"/>
+<SpaceUnit Name="Command"><Show_Hero_Head>Yes</Show_Hero_Head></SpaceUnit></C>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    const auto type = [&](const char* name) { return static_cast<uint32_t>(types.resolve_name(name)); };
+    const std::vector<ui::HudTypeInfo> hud = ui::build_hud_type_table(types);
+    CHECK(hud[type("Flagship")].space_glow && !hud[type("Flagship")].land_glow);
+    CHECK(!hud[type("Off")].space_glow && !hud[type("Off")].land_glow && !hud[type("Smuggler")].space_glow);
+
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    Scene s;
+    const auto create = [&](const char* name, int32_t owner, float health) {
+        objects::SpawnParams p;
+        p.type = types.resolve_name(name);
+        p.owner = owner;
+        const objects::ObjectId id = store.id(store.create(p));
+        auto& u = s.view.unit(id);
+        u.combat = true;
+        u.owner = owner;
+        u.health = health;
+        u.max_health = 100.0f;
+        return static_cast<uint32_t>(id);
+    };
+    create("Cruiser", kMe, 100.0f);
+    const uint32_t yacht = create("Yacht", kMe, 50.0f), mine = create("Flagship", kMe, 25.0f), ally = create("Command", kAlly, 100.0f);
+    const uint32_t enemy = create("Off", kEnemy, 100.0f);
+    create("Flagship", kEnemy, 0.0f);  // destroyed
+    std::vector<galactic::TypeInfo> rules(types.size());
+    rules[type("Smuggler_Team")].company_transport = type("Yacht");
+    rules[type("Smuggler_Team")].company_units = {type("Smuggler")};
+    const auto heroes = game::tactical_heroes(s.view, store, kMe, hud, rules,
+                                              [&](uint32_t id) { return id == yacht ? type("Smuggler_Team") : galactic::kNoIndex; });
+    CHECK(heroes.size() == 4);
+    if (heroes.size() != 4) return;
+    CHECK(heroes[0].object == yacht && heroes[0].type == type("Smuggler") && heroes[0].health == 1.0f);
+    CHECK(heroes[1].object == mine && heroes[1].health == 0.25f && heroes[2].object == ally && heroes[3].object == enemy);
+
+    const std::vector<uint32_t> selection{mine};
+    const auto own = game::battle_hero_entries(heroes, true, true, hud, selection, {});
+    CHECK(own.size() == 3 && own[1].object == mine && own[1].selected && own[1].glow && own[1].icon == "flag.tga" && !own[0].glow);
+    const auto land = game::battle_hero_entries(heroes, true, false, hud, selection, {});
+    CHECK(land.size() == 3 && !land[1].glow);
+    const auto other = game::battle_hero_entries(heroes, false, true, hud, selection, {});
+    CHECK(other.size() == 1 && other[0].object == enemy);
+
+    // The owner thread's copy has the same list, also of heroes that are not drawn.
+    s.v.hud_types = hud;
+    game::TacticalHudCopy copy;
+    game::TacticalHudExtra extra;
+    CHECK(copy.capture(1, s.view, &store, s.v, s.units, &extra));
+    CHECK(copy.heroes().size() == 3);  // no campaign: the yacht carries nobody
+    CHECK(copy.clone_immutable()->heroes().size() == 3);
+    game::TacticalHudState inline_hud;
+    ui::TacticalHudFrame frame;
+    inline_hud.step(&s.view, nullptr, &store, s.v, frame);
+    CHECK(std::ranges::equal(inline_hud.heroes, copy.heroes(), {}, &game::HudHero::object, &game::HudHero::object));
+}
+
 int main() {
+    hero_bars();
     selected_builder();
     encyclopedia_lifetime();
     camera_lifetime();

@@ -384,6 +384,64 @@ of after the switch's animation and sends op 2 only (state 0 takes the refusal p
 `Space Station Position`), whose type names a station model for the editor. The port does not draw it and its picks refuse it.
 Retail attacks a Golan-I on such a spot (live, 2026-12-27). How retail hides the marker is not traced [M].
 
+### Selection cards (`s_select_NN`, #2282) [H]
+
+`0x31b590` fills the cards, `0x30e660` places the ability buttons. The port is `selection_cards` (engine/ui/src/selection_cards.cpp).
+
+- **One card per selected unit.** A member of a TEAM container whose type has Is_Homogeneous (+0x28, default Yes) has none; the
+  container has one: its type's Icon_Name, its members' mean health (`0x405230`) and no shield bar. Its type (`0x3973b0`) is the
+  company's Create_Team_Type, else the company (set at `0x2a5a60`); in Thrawn's Revenge every such type has an icon.
+- **Blocks.** Units with the same first Unit_Abilities_Data entry (`0x374b50(type, 0)`) stand together. The block without a usable
+  first ability comes first, then the blocks by ability number. A column has two cards, and a block starts a new column.
+- **Stacks.** While the blocks need more than the 24 slots, the largest group of one type in the same ability state (`0x2de9f0`:
+  ready, on, recharging, not usable) becomes one card with "x%d" and no bars.
+- **Buttons.** A block's first ability is at `special_button` number first column + last column, which is over the block's middle. The
+  second ability is at the next number, and both then move 14 canvas units to the left. `special_border` pieces frame each block.
+- **Clicks** (`0x346b90`). The card carries the unit, its block and its count.
+  - Shift held (`0x20e2d0`), `0x30d010`: the selection without the card's unit (and its team), or without its type for a stack.
+  - Else `0x30da30`. A stack: every selected unit of the type. One unit, one block (HUD +0x203c counts them): this unit. One unit,
+    several blocks: every selected unit of its block.
+  - Each sends a Select event, so the rings, bars and cards follow the synced selection (#2279). There is no Ctrl case and no handler
+    for a double click: the second click acts on the cards that the first one left.
+
+In space the squadron's icon carries the group's digit as the grab bar's text (`st_grab_bar` Text_Offset). A single fighter has no bar:
+`0x31de70` skips a unit whose parent is a team.
+
+[port] A named ship does not stack with others of its type (#157). Ctrl on a card selects its first unit. The fleet-group panel
+(`fleet_selection_cards`) keeps one entry per type and group. Not done: the small icon that retail puts on a card while the unit's
+ability is on or recharging (`0x3108b0`).
+
+### Selecting in a pause (#2284) [H]
+
+Select, SelectAll and ControlGroup are scheduled events. In single player the main loop `0x5d990` runs `0x3b08c0` on every pass, which
+gives the waiting events the current frame's number, and `0x2c0c70`, which executes them. Only then `0x27c5f0` asks whether a frame is
+due, and a battle's pause (`0x140b153d0`, byte 0xb0b0 of the frame timer `0x140b0a320`) stops there. So a selection, a recalled group and
+a group assigned in the pause show at once.
+
+Port: the simulation runs commands on its ticks, so `game::predicted_selection` gives the shown selection until the tick has run.
+
+## Hero bars of a battle (`good_hero_frame` 0x27d, `evil_hero_frame` 0x294, #2282) [H]
+
+`0x318720` walks every object of the mode each frame and collects the heroes, `0x31af30` puts them into the slots.
+
+- **Who.** A type with Is_Named_Hero (+0x13) or Show_Hero_Head (+0x17). One of:
+  - a unit whose container (+0x2b0) has no TRANSPORT slot (+0x337). A hero's container is its team, so a hero on board a company's
+    transport ship qualifies too: Lando in the Lady Luck, whose own type has Is_Named_Hero No (seen in Thrawn's Revenge);
+  - a transport with the flag itself; the cargo of one with Display_Contained_Hero_Grab_Bars (+0x96);
+  - a garrisoned hero (+0xf8), shown with the object that holds it.
+  There is no test of fog or stealth. An enemy hero has its portrait from the start of the battle.
+- **Which bar.** Allied to the local player (`0x39a2c0`, the player's own too): slots 0x27e..0x288. Everybody else: 0x295..0x29f.
+  11 slots each, in the order of the walk, with no sort.
+- **Health.** The container's (`0x396df0`) when there is one [M: the argument is not in the decompile], the unit's otherwise. A team's
+  is the mean of its members (`0x405230`).
+- **Frame.** Alternate mesh `min(count, 6) - 1`: `_ALT0`..`_ALT5` are six widths.
+- **Glow.** One instance of the particle system `p_hero_empire_fx.alo` per slot, for both bars (`0x2fa890`). It shows on a hero with an
+  enabled `<Abilities>` entry of Activation_Style 2 (Combat_Automatic) in a battle, 4 (Space_Automatic) in space or 5 (Ground_Automatic)
+  on land. On the galactic map it never shows. The file has one emitter: a ring every 0.75 s, 2 s of life, 45 to 75 units, additive.
+
+[port] A hero aboard a ship that has a portrait itself gets none (Han Solo in the Millennium Falcon). By the walk above retail shows both
+[M], but no picture of it exists yet. Heroes that ride inside a flagship (Attach_To_Flagship_During_Space_Battle) have none either.
+
 ## 2. Port today and changes, ranked (smallest and most certain first)
 
 1. **garrison_respawn_counter** [H rule]. sim: TacticalBattle `std::optional<std::pair<float,bool>> garrison_respawn(player)`
