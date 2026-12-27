@@ -71,6 +71,8 @@ struct BattleNoticeTickBatch {
     uint64_t deterministic_digest() const;
 };
 
+inline constexpr float kBaseAttackPingSeconds = 4.0f;  // #479 0x2de700(HUD, pos, 4.0)
+
 struct BattleNoticeCaptureInput {
     uint64_t tick = 0;
     int32_t local_player = 0;

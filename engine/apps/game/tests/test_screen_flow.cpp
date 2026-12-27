@@ -70,13 +70,14 @@ using Transition = alamo::game::BattleTransition;
 
 struct FakeBattleHost : Transition::View, Transition::Dolly {
     int starts = 0, stops = 0, loads = 0;
-    bool arrived = false, loading = false, mission = false;
+    bool arrived = false, loading = false;
+    std::string mission;
     bool start_battle_dolly(alamo::PlanetIndex) override { return true; }
     bool dolly_done() override { return arrived; }
     void end_battle_dolly() override {}
-    bool open_battle_load(alamo::PlanetIndex, bool, bool story) override {
+    bool open_battle_load(alamo::PlanetIndex, bool, std::string_view mission_map) override {
         ++loads;
-        mission = story;
+        mission = mission_map;
         loading = true;
         return true;
     }
@@ -97,7 +98,7 @@ void transitions() {
     CHECK(!t.zooming() && host.loads == 1);
     t.load_opened(4);
     CHECK(t.intro() && !t.stale(34) && t.stale(35));
-    CHECK(t.begin(host, 3, true, {}, host.loading));
+    CHECK(t.begin(host, 3, true, {}, host.loading) && host.loads == 1);
     CHECK(!t.load_begin(host));
     t.present(true);
     t.start_pending(host);
@@ -119,9 +120,10 @@ void transitions() {
     CHECK(t.answer(true) == Transition::Choice::Linked);
     Transition::Start linked;
     linked.linked = linked.presentation_a = linked.presentation_b = true;
+    linked.map = "linked.ted";
     CHECK(t.story_start(linked, 7).input_block);
     CHECK(!t.take_story(7, false));
-    CHECK(t.begin(host, 4, false, linked, false));
+    CHECK(t.begin(host, 4, false, linked, false) && host.mission == "linked.ted");  // 0x28f590 -> 0x8dc40
     t.load_opened(9);
     t.present(false);
     CHECK(t.intro());
@@ -134,7 +136,9 @@ void transitions() {
 
     Transition::Start scripted;
     scripted.story_map = true;
-    CHECK(t.begin(host, 4, false, scripted, false) && host.mission);
+    scripted.map = "scripted.ted";
+    host.open_battle_load(4, false, {});  // the Fight answer's, before the story named the map
+    CHECK(t.begin(host, 4, false, scripted, host.loading) && host.mission == "scripted.ted");
     t.load_opened(10);
     t.present(false);
     t.present(false);
@@ -145,7 +149,7 @@ void transitions() {
     linked.from_save = true;
     linked.map = "example.ted";
     CHECK(!t.story_start(linked, 8).input_block);
-    CHECK(t.begin(host, 4, false, linked, false) && host.mission);
+    CHECK(t.begin(host, 4, false, linked, false) && host.mission == "example.ted");
     t.load_opened(11);
     for (int i = 0; i < 30; ++i) t.present(true);
     t.start_pending(host);

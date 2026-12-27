@@ -320,8 +320,7 @@ std::string_view GameAudioHost::corruption_bink(std::span<const CorruptionSlot> 
     return {};
 }
 
-GameAudioHost::ObjectMute GameAudioHost::object_mute(bool stealthed, bool script_hidden, bool fogged) {
-    (void)stealthed;  // retail tests the hide bit, the model's hide bit and fog, never stealth (a tint / alpha effect)
+GameAudioHost::ObjectMute GameAudioHost::object_mute(bool script_hidden, bool fogged) {
     ObjectMute m;
     m.hidden = script_hidden;
     m.inaudible = script_hidden || fogged;
@@ -360,8 +359,8 @@ bool GameAudioHost::init(const GameData& data, AudioBackendKind kind, uint32_t s
     game_data_ = std::make_unique<audio::GameAudioData>();
     game_data_->load(*data.files);
     // the health warning thresholds (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Health_Low_Warning family").
-    health_low_ = data.db.constants().shared.health_low_percent_threshold.value_or(health_low_);  // GameConstants::shared
-    health_critical_ = data.db.constants().get_float("Health_Critical_Percent_Threshold", health_critical_);
+    battle_rules_.health_low = data.db.constants().shared.health_low_percent_threshold.value_or(battle_rules_.health_low);  // GameConstants::shared
+    battle_rules_.health_critical = data.db.constants().get_float("Health_Critical_Percent_Threshold", battle_rules_.health_critical);
     audio::GameSampleConfig sc;
     if (data.vfs) sc.sfx_megs = audio::GameSampleSource::default_sfx_megs(*data.vfs, sc.language);
     samples_ = std::make_unique<audio::GameSampleSource>(*data.files, sc);
@@ -391,6 +390,7 @@ bool GameAudioHost::init(const GameData& data, AudioBackendKind kind, uint32_t s
         a.hidden = hidden_.find(owner) != hidden_.end();          // legacy docs/re/AUDIO.md §1.6: a cinematic unmutes fog only
         return a;
     });
+    battle_rules_.audio = game_data_.get();
     return true;
 }
 
@@ -838,8 +838,6 @@ void GameAudioHost::movie_cue(std::string_view) {}
 void GameAudioHost::movie_ended() { movie_music_on_ = movie_halted_ = false; }
 void GameAudioHost::unit_response(const objects::GameObjectTypes&, objects::TypeIndex, uint64_t, UnitResponse, bool, int32_t, uint32_t,
                                   int32_t, bool, std::span<const AssistCandidate>, const ResponseResolve&) {}
-void GameAudioHost::battle_tick(const sim::TacticalBattle&, const objects::ObjectStore&, const objects::GameObjectTypes&, int32_t,
-                                const std::function<bool(objects::ObjectId)>&) {}
 void GameAudioHost::battle_end(bool, std::string_view) {}
 void GameAudioHost::tsw_audio(std::span<const TswCue>, const objects::GameObjectTypes&) {}
 void GameAudioHost::sim_tick() {}
@@ -850,9 +848,7 @@ uint32_t GameAudioHost::unit_died(const objects::GameObjectTypes&, objects::Obje
     return 0;
 }
 bool GameAudioHost::unit_sighted(const objects::GameObjectTypes&, objects::TypeIndex, bool) { return false; }
-uint32_t GameAudioHost::death_clone_ends(const objects::ObjectStore&, const objects::GameObjectTypes&, bool) { return 0; }
 uint32_t GameAudioHost::self_destruct_lines(std::span<const SelfDestructCue>) { return 0; }
-uint32_t GameAudioHost::weapon_fired(uint64_t, std::string_view, std::string_view, const Vec3&) { return 0; }
 void GameAudioHost::weather(std::string_view, float, bool) {}
 bool GameAudioHost::combat(bool, bool, const Vec3&) { return false; }
 void GameAudioHost::super_weapon_report(bool) { battle_reported_ = true; }
@@ -947,38 +943,16 @@ std::string_view GameAudioHost::production_tag(Production kind) {
 
 // Shared by both builds: the same bookkeeping with and without engine/audio (nothing reads it without).
 void GameAudioHost::battle_reset() {
-    last_serial_ = 0;
-    delayed_shots_.clear();   // trl2 t08
-    victory_seen_ = false;    // mcx4 t13 batch D
-    last_retreater_ = -1;     // mcx4 t13 batch E
-    base_shield_state_.clear();  // mcx4 t13 batch I
-    unit_room_ = true;           // mcx4 t13 batch J
-    strike_avail_.clear();       // mcx4 t13 batch M
-    sighted_.clear();            // mcx4 t13 batch N
     spotted_types_.clear();
     enemy_spotted_done_ = false;
-    land_damage_stage_.clear();  // mcx4 t13 batch O
-    pad_loops_.clear();          // mcx4 t13 batch P
-    spun_.clear();               // mcx4 t13 batch Q
-    death_clones_.clear();       // #61
-    death_clones_ended_.clear();
+    spun_.clear();  // mcx4 t13 batch Q
     self_destructs_.clear();
-    tsw_approach_.clear();       // mcx4 t13 batch S
-    point_progress_.clear();     // mcx4 t13 batch U
-    turret_turn_.clear();        // mcx4 t13
-    ability_loop_.clear();       // mcx4 t13 (the battle's objects and their sounds go with it)
-    intro_decided_ = false;   // a new battle decides its intro again
-    object_events_reset();    // aud1 t05
+    intro_decided_ = false;  // a new battle decides its intro again
     intro_frame_ = 0;
-    have_serial_ = false;
     spawned_.clear();
     inaudible_.clear();
     hidden_.clear();
     battle_reported_ = false;
-    clash_ends_seen_ = 0;
-    clash_lines_seen_ = 0;
-    upgrades_seen_ = 0;
-    cp_timer_ = -1;
     retreating_player_ = -1;
 }
 

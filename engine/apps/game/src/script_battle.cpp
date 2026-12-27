@@ -162,6 +162,15 @@ ScriptStep step_skirmish_faction() {
             },
             120};
 }
+ScriptStep step_staging_faction() {
+    return {"campaign staging faction row", [](AppProbe& a, ui::InputFrame&) {
+                const char* const dialog = "IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG";
+                if (!a.ui().gui.find(dialog)) return false;
+                const int32_t row = a.ui().front.staging_faction_row();
+                return row >= 0 && a.set_selected_row(dialog, "IDC_FACTION_COMBO", row);
+            },
+            120};
+}
 // Ctrl+Y (the SelectAll hotkey slot's default). a mod's start forces can arrive later than the base game's (they
 // hyperspace in): while the press selected nothing, it is pressed again every 30 frames until a unit is selected.
 // with `none`, a press that still selects nothing after 1500 frames sets *none (a mod start without local units,

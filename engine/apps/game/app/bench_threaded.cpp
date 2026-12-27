@@ -45,6 +45,7 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
     show_path_lines_ = cfg.show_path_lines;
     record_event_log_ = cfg.record_event_log;
     shot_z_adjust_ = cfg.shot_z_adjust;
+    audio_rules_ = cfg.audio_rules;
     audio_stream_ = cfg.audio_stream;
     notice_stream_ = cfg.notice_stream;
     owner_observers_ = BattleObservers{};
@@ -218,7 +219,7 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
 
         if (seq > 0 && !reduced_ && data_) {
             BattleStreamsCaptureResult sc_res = capture_battle_streams_for_session(
-                s, data_->types, start_info_.local_player, owner_observers_, shot_z_adjust_);
+                s, data_->types, start_info_.local_player, owner_audio_, owner_observers_, shot_z_adjust_);
             audio_ms = sc_res.audio_copy_ms;
             notice_ms = sc_res.notice_copy_ms;
             if (audio_stream_) {
@@ -276,6 +277,7 @@ bool ThreadedBenchReplay::attach_view_and_capture_initial(const BattleView& bvie
     cap_cfg.hud_consts = hud_consts_;
 #endif
     capture_ = std::make_unique<BattleCapture>(std::move(cap_cfg));
+    owner_audio_.begin(audio_rules_, start_info_.player_factions);
     return owner_.trigger_initial_capture(err);
 }
 
@@ -368,6 +370,8 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
     struct SharedCaptureState {
         std::unique_ptr<BattleCapture> capture;
         BattleObservers observers;
+        BattleAudioCapture audio;
+        BattleAudioRules audio_rules;
         const GameData* data = nullptr;
         const ui::HudConstants* hud_consts = nullptr;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
@@ -387,6 +391,7 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
 #endif
     st->show_path_lines = cfg.show_path_lines;
     st->shot_z_adjust = cfg.shot_z_adjust;
+    st->audio_rules = cfg.audio_rules;
     st->audio_stream = cfg.audio_stream;
     st->notice_stream = cfg.notice_stream;
 
@@ -411,6 +416,7 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
     lcfg.media_gate = cfg.media_gate;
     lcfg.on_battle_ready = [st](GameSession& session, std::string& ready_err) -> bool {
         if (!BattleView::capture_start_info(session, st->start_info, &ready_err)) return false;
+        st->audio.begin(st->audio_rules, st->start_info.player_factions);
         if (const auto view = sim::live_battle_view(session.battle()))
             st->observers.seed_reserves(*view, st->start_info.local_player);
         return true;
@@ -437,7 +443,7 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
         }
         if (seq > 0 && st->data) {
             BattleStreamsCaptureResult sc_res = capture_battle_streams_for_session(
-                s, st->data->types, st->start_info.local_player, st->observers, st->shot_z_adjust);
+                s, st->data->types, st->start_info.local_player, st->audio, st->observers, st->shot_z_adjust);
             if (st->audio_stream) (void)st->audio_stream->publish(std::move(sc_res.audio));
             if (st->notice_stream) (void)st->notice_stream->publish(std::move(sc_res.notices));
         }
@@ -503,6 +509,8 @@ struct SharedCampaignCapture {
     std::mutex battle_mu;
     std::unique_ptr<BattleCapture> battle_capture;
     BattleObservers observers;
+    BattleAudioCapture audio;
+    BattleAudioRules audio_rules;
     int32_t battle_local_player = 0;
     const GameData* data = nullptr;
     const ui::HudConstants* hud_consts = nullptr;
@@ -631,6 +639,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
     st->corruption_path = cfg.corruption_path;
     st->default_start = cfg.default_galactic_start;
     st->shot_z_adjust = cfg.shot_z_adjust;
+    st->audio_rules = cfg.audio_rules;
     st->audio_stream = cfg.audio_stream;
     st->notice_stream = cfg.notice_stream;
 
@@ -671,6 +680,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
         auto info = std::make_shared<BattleView::StartInfo>();
         if (!BattleView::capture_start_info(session, *info, &enter_err)) return false;
         st->battle_local_player = info->local_player;
+        st->audio.begin(st->audio_rules, info->player_factions);
         st->observers = BattleObservers{};  // #2044: each battle's own (victory declared, capture owners)
         if (const auto view = sim::live_battle_view(session.battle()))
             st->observers.seed_reserves(*view, info->local_player);
@@ -680,7 +690,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
     lcfg.on_battle_exit = [st](const GameSession& session) {
         if (st->data && (st->audio_stream || st->notice_stream)) {
             BattleStreamsCaptureResult sc_res = capture_battle_streams_for_session(
-                session, st->data->types, st->battle_local_player, st->observers, st->shot_z_adjust);
+                session, st->data->types, st->battle_local_player, st->audio, st->observers, st->shot_z_adjust);
             if (st->audio_stream) (void)st->audio_stream->publish(std::move(sc_res.audio));
             if (st->notice_stream) (void)st->notice_stream->publish(std::move(sc_res.notices));
         }
@@ -737,7 +747,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
         }
         if (seq > 0 && st->data) {
             BattleStreamsCaptureResult sc_res = capture_battle_streams_for_session(
-                s, st->data->types, st->battle_local_player, st->observers, st->shot_z_adjust);
+                s, st->data->types, st->battle_local_player, st->audio, st->observers, st->shot_z_adjust);
             if (st->audio_stream) (void)st->audio_stream->publish(std::move(sc_res.audio));
             if (st->notice_stream) (void)st->notice_stream->publish(std::move(sc_res.notices));
         }

@@ -274,7 +274,6 @@ OUT_OF_SCOPE = {
     ("GameObjectType", "Cinematic_Anim_Blend_Seconds"): _MP,
     ("GameObjectType", "Cinematic_Anim_Speed"): _MP,
     ("GameObjectType", "Pause_During_Cinematic_Anim"): _MP,
-    ("Faction", "Multiplayer_Map_Preview_Icon"): _MP,
     ("Faction", "SFXEvent_Player_Taunt"): _MP,
     ("GameConstants", "Battle_Pending_Timeout_Seconds"): _MP,  # GALACTIC_DIALOGS §1.1: MP banner countdown only
     ("GameConstants", "Debug_Hot_Key_Load_Campaign"): _DBG,

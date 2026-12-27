@@ -104,7 +104,7 @@
 {BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "LuaRemoveAllText", "Remove_All_Text", 26, BindingEffect::Recorded, "engine/apps/game/app/app_story_present.cpp", ""},
 {BindingKind::Global, {1, 1}, 1, false, true, {1, 1}, true, 0, "RemovePlanetHighlightClass", "Remove_Planet_Highlight", 1, BindingEffect::Full, "", ""},
 {BindingKind::Global, {1, 1}, 1, false, true, {1, 1}, true, 0, "RemoveRadarBlipClass", "Remove_Radar_Blip", 116, BindingEffect::Full, "", ""},
-{BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "LuaResumeHyperspaceIn", "Resume_Hyperspace_In", 6, BindingEffect::Recorded, "engine/apps/game/src/game_audio_host_objects.cpp", "ScriptMovementHooks.resume_hyperspace_in"},
+{BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "LuaResumeHyperspaceIn", "Resume_Hyperspace_In", 6, BindingEffect::Recorded, "engine/apps/game/src/battle_audio_capture.cpp", "ScriptMovementHooks.resume_hyperspace_in"},
 {BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "LuaResumeModeBasedMusicClass", "Resume_Mode_Based_Music", 18, BindingEffect::Recorded, "engine/apps/game/src/lua_audio.cpp", ""},
 {BindingKind::Global, {2, 255}, 255, false, true, {0, 255}, false, 0, "LuaRotateCameraBy", "Rotate_Camera_By", 1, BindingEffect::Recorded, "engine/apps/game/src/story_overlay.cpp", ""},
 {BindingKind::Global, {2, 255}, 255, false, true, {0, 255}, false, 0, "LuaRotateCameraTo", "Rotate_Camera_To", 0, BindingEffect::Recorded, "engine/apps/game/src/story_overlay.cpp", ""},
