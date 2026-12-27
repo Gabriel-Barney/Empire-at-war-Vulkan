@@ -60,6 +60,9 @@ struct TacticalBuildList {
     ui::Vec3 position{};
     std::vector<ui::HudBuildOption> options;
 };
+// The selected units whose queued orders the HUD marks: one per squadron or company (#2274). A member is left out when the
+// unit that stands for its icon (icon_links) is selected too and has the same queue.
+std::vector<uint32_t> queue_marker_units(const sim::BattleReadView& battle, std::span<const uint32_t> selection);
 struct TacticalHudView;
 TacticalBuildList tactical_build_list(const sim::BattleReadView& battle, const objects::ObjectStore& store, const TacticalHudView& v);
 // The player's orders at every builder, in queue order.
