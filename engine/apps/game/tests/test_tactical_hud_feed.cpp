@@ -184,15 +184,22 @@ void published_hud_hover() {
     const game::TacticalHudExtra extra;
     CHECK(copy.capture(1, s.view, nullptr, s.v, hud.units, &extra));  // the owner does not know what the cursor is on
     const game::BattleObservers observers;
-    game::TacticalHudReader reader;
+    const std::array<uint32_t, 2> factions{1, 7};
+    game::TacticalHudStaticInfo info;
+    info.owner_factions = factions;
+    info.neutral_faction = 7;
     const auto drawn = [&](uint32_t hovered) {
         ui::TacticalHudFrame frame;
         hud.hover(published, hovered, -1, observers, frame);
-        reader.fill_full(copy, s.consts, {}, hud.units, frame);
+        hud.assemble(copy, s.consts, info, frame);
+        CHECK(frame.radar_neutral && frame.radar_neutral(-1) && !frame.radar_neutral(0));
+        CHECK(frame.radar_neutral && frame.radar_neutral(1) && frame.radar_neutral(2));
+        CHECK(frame.objectives_hidden == hud.objectives_hidden());
         return ui::filter_hardpoints(frame.hardpoints, hud.units);
     };
     const auto points = drawn(20);
     CHECK(points.size() == 2 && points.front().parent == 20 && hud.units[1].shield == 0.4f);
+    hud.toggle_objectives();  // same published tick
     CHECK(drawn(10).size() == 2);
     CHECK(drawn(0).empty());  // retail: a selected ship away from the cursor shows none
 }
@@ -227,9 +234,14 @@ void published_hud_abilities() {
     copy.reset();
 
     ui::TacticalHudFrame frame;
-    game::TacticalHudReader reader;
-    reader.fill_full(*published, s.consts, {}, s.units, frame);
-    CHECK(s.units[1].bomb);
+    game::TacticalHudState hud;
+    hud.units = s.units;
+    game::TacticalHudStaticInfo info;
+    info.bribing = true;
+    hud.hover(game::PublishedPickView{}, 20, -1, game::BattleObservers{}, frame);
+    hud.assemble(*published, s.consts, info, frame);
+    CHECK(frame.bribe_cost == 125);
+    CHECK(hud.units[1].bomb);
     CHECK(published->bribe_cost(20) == 125.0f && published->bribe_cost(10) == 0.0f);
     CHECK(static_cast<bool>(frame.providers.abilities));
     if (!frame.providers.abilities) return;

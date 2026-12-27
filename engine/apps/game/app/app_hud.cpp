@@ -461,7 +461,6 @@ void App::build_tactical_hud() {
         }
         tactical_hover(hf, nullptr);
         send_hud_focus();
-        if (bribing()) hf.bribe_cost = static_cast<int32_t>(hc->bribe_cost(hover_ship()));
         game::TacticalHudStaticInfo sinfo;
         sinfo.standalone = si.standalone;
         sinfo.selection_colors = si.selection_colors;
@@ -471,15 +470,17 @@ void App::build_tactical_hud() {
         sinfo.types = &data_.types;
         sinfo.hud_types = ui_.hud_types;
         sinfo.interface_hidden = session_ui_.battle.interface_hidden;
-        sinfo.objectives_hidden = hud.objectives_hidden();  // #2045: the O key / ENABLE_OBJECTIVE_DISPLAY state
+        sinfo.owner_factions = si.owner_factions;
+        sinfo.neutral_faction = si.neutral_faction;
+        sinfo.radar_neutral_color = si.radar_neutral_color;
+        sinfo.bribing = bribing();
         sinfo.reinforce_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
         sinfo.beacon_ready = session_ui_.battle.targeting.beacon_ready(hud.since_beacon(now_s_), ui_.tactical_config.beacon_delay_s);
         sinfo.beacon_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Beacon);
         sinfo.movie_mode = cine().cam.state() == BattleCam::State::Movie;
         sinfo.tsw_pressed = session_ui_.battle.tsw_pressed;
-        ui_.published_hud_reader.fill_full(*hc, hud_consts_, sinfo, units, hf);
-        hud.heroes.assign(hc->heroes().begin(), hc->heroes().end());
-        if (ui_.published_hud_reader.buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
+        hud.assemble(*hc, hud_consts_, sinfo, hf);
+        if (hud.reader().buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
         battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
         hf.paused = pause_requested_now();  // #2045
         hf.dialog_has_focus = ui_.gui.has_focus();
@@ -488,11 +489,6 @@ void App::build_tactical_hud() {
         hf.radar_settings = &radar_.settings;
         hf.has_radar_pivot = true;
         hf.radar_pivot = bview_.camera().look_at();
-        hf.radar_neutral = [factions = si.owner_factions, neutral = si.neutral_faction](int32_t owner) {
-            if (owner < 0 || static_cast<size_t>(owner) >= factions.size()) return true;
-            return factions[static_cast<size_t>(owner)] == neutral;
-        };
-        hf.radar_neutral_color = si.radar_neutral_color;
         hf.radar_event_models = ui_.radar_models_ok;
         auto& observers = session_ui_.battle.observers;
         observers.age_radar(dt_);

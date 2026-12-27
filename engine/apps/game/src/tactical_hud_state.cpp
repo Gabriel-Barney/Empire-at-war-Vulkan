@@ -85,6 +85,18 @@ void TacticalHudState::show_reticles(std::span<const ReticleHardpoint> points, u
     frame.hardpoints = hardpoints_;
 }
 
+void TacticalHudState::assemble(const TacticalHudCopy& copy, const ui::HudConstants& constants, const TacticalHudStaticInfo& info,
+                                ui::TacticalHudFrame& frame) {
+    reader_.fill_full(copy, constants, info, units, frame);
+    frame.objectives_hidden = objectives_hidden_;
+    if (info.bribing) frame.bribe_cost = static_cast<int32_t>(copy.bribe_cost(hover_ship_));
+    heroes.assign(copy.heroes().begin(), copy.heroes().end());
+    frame.radar_neutral = [factions = info.owner_factions, neutral = info.neutral_faction](int32_t owner) {
+        return owner < 0 || static_cast<size_t>(owner) >= factions.size() || factions[static_cast<size_t>(owner)] == neutral;
+    };
+    frame.radar_neutral_color = info.radar_neutral_color;
+}
+
 void TacticalHudState::step(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy,
                             const objects::ObjectStore* store, TacticalHudView view, ui::TacticalHudFrame& frame,
                             std::vector<ui::HudObjective> objectives, const HudControlGroups& groups, HudCopySample* sample) {

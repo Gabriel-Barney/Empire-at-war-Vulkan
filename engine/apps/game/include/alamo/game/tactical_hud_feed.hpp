@@ -218,7 +218,10 @@ struct TacticalHudStaticInfo {
     const objects::GameObjectTypes* types = nullptr;
     std::span<const ui::HudTypeInfo> hud_types;
     bool interface_hidden = false;
-    bool objectives_hidden = false;
+    std::span<const uint32_t> owner_factions;
+    uint32_t neutral_faction = UINT32_MAX;
+    ui::Rgba8 radar_neutral_color{128, 128, 128, 255};
+    bool bribing = false;
     bool reinforce_selected = false;
     bool beacon_ready = false;
     bool beacon_selected = false;

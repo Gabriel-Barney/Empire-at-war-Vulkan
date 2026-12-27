@@ -903,7 +903,6 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
         queues_.back().steps.push_back(entry.step);
     }
     frame.order_queues = queues_;
-    frame.objectives_hidden = info.objectives_hidden;
     frame.icons_per_column = constants.icons_per_column;
 
     if (!d.full.present) return;

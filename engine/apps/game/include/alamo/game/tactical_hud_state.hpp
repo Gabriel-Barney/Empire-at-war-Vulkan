@@ -72,6 +72,10 @@ public:
     void toggle_objectives() { objectives_hidden_ = !objectives_hidden_; }
     void show_objectives(bool show) { objectives_hidden_ = !show; }
     bool objectives_hidden() const { return objectives_hidden_; }
+    // The frame borrows the copy, faction table and reader until the HUD is drawn.
+    void assemble(const TacticalHudCopy& copy, const ui::HudConstants& constants, const TacticalHudStaticInfo& info,
+                  ui::TacticalHudFrame& frame);
+    const TacticalHudReader& reader() const { return reader_; }
     void step(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy, const objects::ObjectStore* store,
               TacticalHudView view, ui::TacticalHudFrame& frame, std::vector<ui::HudObjective> objectives = {},
               const HudControlGroups& groups = {}, HudCopySample* sample = nullptr);
