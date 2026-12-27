@@ -2727,9 +2727,12 @@ static void test_blob_shadows() {
         const objects::TypeIndex lancet = real.find("Lancet_Air_Artillery");
         CHECK(lancet != objects::kNone);
         if (lancet != objects::kNone)
-            CHECK(real[lancet].wind_disturbance && real[lancet].wind_radius == 100.0f && real[lancet].wind_strength == 5.0f &&
-                  real[lancet].wind_alpha == 0.1f && real[scout].wind_disturbance &&
-                  real[scout].wind_radius == 50.0f && real[scout].wind_strength == 10.0f && real[scout].wind_alpha == 0.4f);
+            CHECK(real[lancet].wind.on && real[lancet].wind.radius == 100.0f && real[lancet].wind.strength == 5.0f &&
+                  real[lancet].wind.alpha == 0.1f && real[scout].wind.on &&
+                  real[scout].wind.radius == 50.0f && real[scout].wind.strength == 10.0f && real[scout].wind.alpha == 0.4f);
+        CHECK(real[scout].selectable);
+        const objects::TypeIndex lander = real.find("Imperial_Landing_Craft_Landing");  // LandBehavior HIDE_WHEN_FOGGED
+        CHECK(lander != objects::kNone && !real[lander].selectable);
     }
     {  // mcx4 t15 (legacy docs/re/MCX4_T15_RE_ANSWERS.md): Exclude_From_Distance_Fade (Prop_Rock_Cluster_02 true) -> no fade cull
         // ledger: verifies GameObjectType.Exclude_From_Distance_Fade
@@ -2796,6 +2799,34 @@ static void test_blob_shadows() {
     }
     CHECK(with_blob >= 250 && blob_at_on >= 20 && blob_at_on < with_blob);
     std::printf("blob shadows: %u types with Blob_Shadow_Material_Name, %u draw a blob at Shadow detail On\n", with_blob, blob_at_on);
+}
+
+// #2258 the object under the cursor is brightened only when its type is SELECTABLE (0x3a0c20).
+static void test_hover_highlight() {
+    const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
+    std::string err;
+    const auto w = render::make_synthetic_sim_world(dir, &err);
+    CHECK(w != nullptr);
+    if (!w) return;
+    render::SnapshotTypeTable table;
+    table.build(w->types, objects::ModeKind::Land);
+    render::GpuModel gm;
+    gm.asset = three_bone_model();
+    gm.mesh_hidden.assign(3, 0);
+    FakeModels models;
+    models.model = &gm;
+    render::SimInstanceBuilder b(table);
+    b.set_hover(9, 1.5f);
+    render::InterpolatedFrame f;
+    f.tick = 1;
+    f.objects = {sobj(9, 0), sobj(10, 10)};
+    std::vector<render::Instance> main, bg;
+    render::SimInstanceStats st;
+    for (const bool selectable : {false, true}) {
+        table.set_selectable(f.objects[0].type, selectable);
+        b.build(f, models, main, bg, &st);
+        CHECK(main.size() == 2 && main[0].light_scale.x == (selectable ? 1.5f : 1.0f) && main[1].light_scale.x == 1.0f);
+    }
 }
 
 // #733 DYNAMIC_TRANSFORM (0x638050 / 0x638100): the pack starts at the start colour / scale, waits (int)(30 x delay) ticks,
@@ -2894,7 +2925,7 @@ static void test_wind_disturbance() {
         if (!w) return;
         render::SnapshotTypeTable table;
         table.build(w->types, objects::ModeKind::Land);
-        CHECK(table.size() >= 1 && !table[0].wind_disturbance);
+        CHECK(table.size() >= 1 && !table[0].wind.on);
         render::SimSnapshot a, b;
         a.tick = 10;
         b.tick = 12;
@@ -3195,6 +3226,7 @@ int main() {
     test_oi_snapshot();
     test_builder();
     test_script_emitters();
+    test_hover_highlight();
     test_dynamic_transform();
     test_shield_look();
     test_tread_scroll();

@@ -459,6 +459,11 @@ GalacticPauseClock load_galactic_pause_clock(const data::XmlNode& game_constants
 // still in a pause and under a battle (#2257).
 class GalacticParticleLifetimes {
 public:
+    // Whether a particle started on `start_frame` still lives. A loaded save holds the requests of every earlier cycle, and
+    // retail restores only the live particles, with their end frames (0x39cca0 [H], #2266).
+    static bool alive(int32_t start_frame, int32_t lifetime_frames, int32_t mode_frame) {
+        return mode_frame < start_frame + lifetime_frames;
+    }
     void start(uint64_t system, int32_t mode_frame, int32_t lifetime_frames) { running_.push_back({system, mode_frame + lifetime_frames}); }
     // Calls release(system) for every particle whose lifetime ran out and forgets it.
     template <class Release>

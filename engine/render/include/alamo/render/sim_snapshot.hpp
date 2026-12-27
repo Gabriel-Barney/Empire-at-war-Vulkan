@@ -65,6 +65,11 @@ inline constexpr uint8_t kNeutralTeam = 0xFF;  // SnapshotObject::team_index of 
 // owner itself past the list (empty: a campaign's one player per faction); -1 for no owner (< 0).
 int64_t snapshot_owner_faction(int32_t owner, std::span<const uint32_t> owner_factions);
 
+struct SnapshotTypeWind {  // SnapshotTypeInfo::wind
+    bool on = false;
+    float radius = 0.0f, strength = 0.0f, alpha = 0.0f;
+};
+
 // Render-relevant data of one GameObjectType, resolved once per session.
 struct SnapshotTypeInfo {
     uint32_t name_crc = 0;           // alamo::name_crc of the type name (map placements / GameTypeResolver key)
@@ -150,8 +155,10 @@ struct SnapshotTypeInfo {
     float dt_start_color[4] = {1.0f, 1.0f, 1.0f, 1.0f}, dt_end_color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     // #733 WIND_DISTURBANCE (0x6247e0 [H], wind_disturbance.hpp): the type has the behaviour in the table's mode, and its
     // Wind_Disturbance_Radius (+0x448), _Strength (+0x44c) and _Sphere_Alpha (+0x450) (0 when unset).
-    bool wind_disturbance = false;
-    float wind_radius = 0.0f, wind_strength = 0.0f, wind_alpha = 0.0f;
+    SnapshotTypeWind wind;
+    // SELECTABLE in the Behavior list or the list of the table's mode: only such an object is brightened under the
+    // cursor (SimInstanceBuilder::set_hover).
+    bool selectable = false;
 };
 
 // Current _ALT index for a health fraction (SnapshotObject::alt), TACTICAL_GAPS §6.3 (0x3ac290) [H]: walk EVERY
@@ -281,12 +288,10 @@ public:
             i.dt_end_color[k] = end_color[k];
         }
     }
+    void set_selectable(objects::TypeIndex t, bool on) { info_[t].selectable = on; }  // tests / tools
     // Tests / tools: a type's #733 wind disturbance (behaviour present, radius, strength, sphere alpha).
     void set_wind_disturbance(objects::TypeIndex t, bool on, float radius, float strength, float alpha) {
-        info_[t].wind_disturbance = on;
-        info_[t].wind_radius = radius;
-        info_[t].wind_strength = strength;
-        info_[t].wind_alpha = alpha;
+        info_[t].wind = {on, radius, strength, alpha};
     }
     const std::array<materials::float4, 9>& palette() const { return palette_; }
     // Type by name (case-insensitive), objects::kNone when unknown.

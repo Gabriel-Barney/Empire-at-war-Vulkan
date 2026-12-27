@@ -687,8 +687,10 @@ int m_attach_particle_effect(Call& c) {
         }
 #if ALAMO_LUA_PLAYERS
         else if (LuaPlayerWorld* world = c.vm->owner ? player_world(*c.vm->owner) : nullptr) {
-            if (auto* sim = world->galactic(); sim && &sim->store() == st)
+            if (auto* sim = world->galactic(); sim && &sim->store() == st) {
                 sim->attach_particle(parent, types->get(type, objects::tags::Particle_Lifetime_Frames));
+                r.frame = static_cast<uint32_t>(sim->frame());
+            }
         }
 #endif
     }

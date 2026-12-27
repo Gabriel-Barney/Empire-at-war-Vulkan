@@ -776,6 +776,34 @@ void test_voices() {
         a.update(0.0);
         CHECK(voice_of(a, l4) != 0 && last_op(a, LogOp::SfxSteal)->handle == l2);
     }
+    {  // #2260: a loop without a voice asks for one once per update and is logged once.
+        MemoryProvider tree = make_tree();
+        AudioDatabase db;
+        db.load(tree);
+        int loads = 0;
+        NullBackend nb{[&loads](const SampleRef& r) {
+            ++loads;
+            return test_duration(r);
+        }};
+        SimRng rng{1};
+        AudioConfig cfg;
+        cfg.max_voices_3d = 1;
+        AudioSystem a(db, nb, rng, cfg);
+        const uint32_t heard = a.play_sfx("Engine_Loop", at(10.0f));
+        const uint32_t waiting = a.play_sfx("Engine_Loop", at(500.0f));
+        a.update(0.0);
+        CHECK(heard && waiting && voice_of(a, heard) != 0 && voice_of(a, waiting) == 0);
+        CHECK(count_op(a, LogOp::SfxNoVoice) == 1);
+        const size_t entries = a.log().size();
+        loads = 0;
+        for (int i = 0; i < 100; ++i) a.update(0.001);
+        CHECK(loads == 100);
+        CHECK(a.log().size() == entries);
+        a.stop_sfx(heard);
+        a.update(0.001);
+        a.update(0.001);
+        CHECK(voice_of(a, waiting) != 0 && a.sfx_live(waiting));  // the voice is free: taken by the next try
+    }
     {  // Distance model (§1.7), listener (§1.8), pan.
         Rig rig;
         AudioSystem& a = *rig.a;

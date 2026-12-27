@@ -238,11 +238,11 @@ inline constexpr uint32_t kLightningNeverEnds = 0xFFFFFFFFu;
 uint32_t lightning_block_frames(int32_t bolts, float interval_min, float interval_max, float fade_max, bool replace_faded);
 
 // OI lua (L1 -> R4 hand-off): GameObjectWrapper.Attach_Particle_Effect(type [, bone]) resolved for a host. Recorded
-// next to its ObjectAttachParticleEffect event (same frame / seq); the render host maps it to a particle system on
+// next to its ObjectAttachParticleEffect event (same seq); the render host maps it to a particle system on
 // the object (the type's particle model) at the bone (ProxyAttachments::sync_effect). Derived from the event, so not
 // hashed separately by digest().
 struct ParticleEffectRequest {
-    uint32_t frame = 0;      // sim frame of the call
+    uint32_t frame = 0;      // sim frame of the call; a PARTICLE type on the galactic map: the galactic frame (#2266)
     uint32_t seq = 0;        // seq of the ObjectAttachParticleEffect event
     int32_t object = 0;      // object id of the receiver
     int32_t type = -1;       // type index; -1 = the name is not in the VM's type database (or no database)

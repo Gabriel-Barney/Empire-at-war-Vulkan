@@ -21,6 +21,7 @@
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/sim/battle_records.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/ship_names.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/sim_host.hpp"
 #if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_UI_HAVE_LUA)
@@ -258,6 +259,7 @@ void BattleCapture::reset(uint64_t generation, uint64_t mode_instance) {
     lob_chargeups_.clear();
     ability_fx_.reset();
     prev_snapshot_.reset();
+    ship_names_.reset();
     prior_completed_ns_ = 0;
     overlay_pulse_serial_seen_ = 0;
     radar_gravity_synced_ = false;
@@ -648,6 +650,9 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                 scene->stats = view->stats();
                 scene->orders = session.order_stats();
                 scene->selection.assign(sel.begin(), sel.end());
+                if (const sim::ShipNames* sn = host.ship_names(); sn && (!ship_names_ || ship_names_->size() != sn->names().size()))
+                    ship_names_ = std::make_shared<const std::map<objects::ObjectId, std::string>>(sn->names());  // it only grows
+                scene->ship_names = ship_names_;
                 scene_facts_bytes = scene->retained_bytes();
                 scene_facts = std::move(scene);
                 auto orb = std::make_shared<PublishedOverlayRadarBatch>();

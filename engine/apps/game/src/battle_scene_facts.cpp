@@ -28,6 +28,12 @@ bool BattleSceneFacts::hostile(int32_t a, int32_t b) const {
     return (enemies[static_cast<size_t>(a)] >> b & 1u) != 0;
 }
 
+std::string_view BattleSceneFacts::ship_name(objects::ObjectId id) const {
+    if (!ship_names) return {};
+    const auto it = ship_names->find(id);
+    return it != ship_names->end() ? std::string_view(it->second) : std::string_view();
+}
+
 size_t BattleSceneFacts::retained_bytes() const {
     size_t n = sizeof(*this) + units.capacity() * sizeof(Unit) + hardpoints.capacity() * sizeof(Hardpoint) +
                clashes.capacity() * sizeof(Clash) + enemies.capacity() * sizeof(uint32_t) +

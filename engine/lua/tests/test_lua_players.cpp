@@ -887,6 +887,9 @@ void test_galactic_particle_count() {
     auto& sim = *g.sim;
     LuaVm vm(g.host());
     attach_player_world(vm, &g.world);
+    PresentationLog log;
+    attach_presentation(vm, &log);
+    vm.set_frame(500);  // the session's frame, which runs on under a pause and a battle
     CHECK(sim.planets()[0].owner == 0);
     vm.set_object_global("P", g.planet(0));
     StateHasher before, after;
@@ -902,6 +905,9 @@ void test_galactic_particle_count() {
     CHECK(sim.attached_particle_count(0) == 1);
     CHECK(run(vm, "P.Attach_Particle_Effect(Find_Object_Type('Influence_T'), 'Bone_A')") == "");
     CHECK(sim.attached_particle_count(0) == 2);
+    // The saved request holds the galactic frame it was made on, so a load can tell how much of its life is left.
+    CHECK(log.particle_effects().size() == 2 && log.particle_effects()[0].frame == 0 && log.particle_effects()[1].frame == 1 &&
+          log.events()[1].frame == 500);
     sim.update();
     CHECK(sim.attached_particle_count(0) == 1);
     sim.update();

@@ -800,6 +800,12 @@ void battle_scene_facts() {
     view.player(kMe).run_in_progress = true;
     view.player(kMe).camera = sim::presentation::BombingRunCamera{.bomber = mine, .marker = enemy};
 
+    game::BattleSceneFacts named;  // #2254
+    CHECK(named.ship_name(mine).empty());
+    named.ship_names = std::make_shared<const std::map<objects::ObjectId, std::string>>(
+        std::map<objects::ObjectId, std::string>{{mine, "\"Tumblebasker\""}, {enemy, ""}});
+    CHECK(named.ship_name(mine) == "\"Tumblebasker\"" && named.ship_name(enemy).empty() && named.ship_name(rock).empty());
+
     game::BattleSceneCapture capture;
     const game::BattleSceneFacts f = capture.capture(view, store, types, kMe, 3);
     CHECK(f.frame == 77 && f.units.size() == 2);

@@ -824,6 +824,27 @@ void test_static_whole_words() {
     CHECK(rows.size() == 2);  // "Barracks" / "Hangar"
 }
 
+// #2254 (0x26e460 [H]): an empty line in a static takes no room (TR's Fleet Builder description has one per faction).
+void test_static_empty_lines() {
+    Env env;
+    GuiDialog* d = env.gui.open("IDD_TEST_WIDGETS");
+    CHECK(d != nullptr);
+    if (!d) return;
+    const auto drawn = [&](std::u32string text, int32_t fit_lines) {
+        d->set_text("IDC_CAMPAIGN_DESCRIPTION", std::move(text));
+        d->get("IDC_CAMPAIGN_DESCRIPTION")->fit_lines = fit_lines;
+        HudDrawList dl;
+        env.gui.build(dl, env.now);
+        std::vector<std::pair<float, float>> at;
+        for (const HudQuad& q : dl.items(0, HudList::Text)) at.emplace_back(q.min.x, q.min.y);
+        return at;
+    };
+    for (const int32_t fit : {0, 3}) {
+        const auto plain = drawn(U"First\nSecond", fit);
+        CHECK(plain.size() >= 11 && drawn(U"\nFirst\n\n\nSecond\n\n", fit) == plain);
+    }
+}
+
 void test_widgets_ui5() {
     Env env;
     GuiDialog* d = env.gui.open("IDD_TEST_WIDGETS");
@@ -3973,6 +3994,7 @@ int main() {
     test_placement();
     test_routing_and_controls();
     test_static_whole_words();
+    test_static_empty_lines();
     test_widgets_ui5();
     test_campaign_menu_is_listed();
     test_campaign_menu_fields();

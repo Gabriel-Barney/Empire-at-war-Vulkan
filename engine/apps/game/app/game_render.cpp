@@ -405,10 +405,14 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
 }
 
 bool GalacticView::spawn_planet_particle(std::string_view type, uint32_t planet, std::span<const std::string> bones,
-                                         int32_t lifetime_frames, bool lua) {
+                                         int32_t lifetime_frames, std::optional<int32_t> start_frame, bool lua) {
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     const auto snap = buffer_.latest().curr;
     if (!snap || !pworld_ || !plib_ || !builder_ || !models_ || type.empty() || planet == 0) return false;
+    if (lifetime_frames <= 0) lifetime_frames = 30;
+    // A request can arrive before the snapshot of its tick.
+    const int32_t start = std::min(start_frame.value_or(snap->mode_frame), snap->mode_frame);
+    if (!render::GalacticParticleLifetimes::alive(start, lifetime_frames, snap->mode_frame)) return false;
     const render::GalacticPlanetSnap* p = nullptr;
     for (const render::GalacticPlanetSnap& s : frame_.planets)
         if (s.id == static_cast<objects::ObjectId>(planet)) {
@@ -425,10 +429,10 @@ bool GalacticView::spawn_planet_particle(std::string_view type, uint32_t planet,
                                                   : builder_->planet_attach_transform(*p, *models_, bones, types_[t].scale);
     const render::particles::ParticleWorld::Handle h = pworld_->create(std::move(def), m);
     if (h == 0) return false;
-    timed_fx_.start(h, snap->mode_frame, lifetime_frames > 0 ? lifetime_frames : 30);
+    timed_fx_.start(h, start, lifetime_frames);
     return true;
 #else
-    (void)type, (void)planet, (void)bones, (void)lifetime_frames, (void)lua;
+    (void)type, (void)planet, (void)bones, (void)lifetime_frames, (void)start_frame, (void)lua;
     return false;
 #endif
 }

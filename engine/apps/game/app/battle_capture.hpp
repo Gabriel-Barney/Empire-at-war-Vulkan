@@ -143,6 +143,7 @@ private:
     // Producer-owned incremental state (never read directly by presentation).
     std::vector<TswCue> lob_chargeups_;
     BattleSceneCapture scene_capture_;
+    std::shared_ptr<const std::map<objects::ObjectId, std::string>> ship_names_;  // #2254: the last copy published
     render::AbilityFxTracker ability_fx_;
     std::shared_ptr<const render::SimSnapshot> prev_snapshot_;
     uint64_t prior_completed_ns_ = 0;
