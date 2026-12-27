@@ -856,12 +856,22 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
     const MovementConstants& k = cfg_.constants;
     // cu8j t01 (MOVEMENT §4.6.4): the order's units wait for the space composition at the next coordinator update, which
     // draws the formations' ctor int(1, FPS) and starts each unit at the update frame + its offset below. [port] The
-    // port's k-means / slot layout still picks the destinations, here at the order.
+    // destinations are picked here, at the order.
     PendingComposition* pc = serial != 0 ? &pending_.back() : nullptr;
     if (pc) pc->forms.assign(1, {});
+    std::vector<ObjectId> ordered;
+    for (uint32_t i : idx) ordered.push_back(units_[i].d.id);
+    std::sort(ordered.begin(), ordered.end());
+    std::vector<uint32_t> squadrons;                   // indices into `idx`
+    std::map<uint32_t, std::vector<uint32_t>> groups;  // the other ships, by layer
+    for (uint32_t m = 0; m < idx.size(); ++m) {
+        const Unit& u = units_[idx[m]];
+        if (u.d.locomotor == LocomotorKind::Fighter) squadrons.push_back(m);
+        else groups[u.d.space_layer].push_back(m);
+    }
     std::vector<FormationMember> mem;
-    for (uint32_t i : idx) {
-        const Unit& u = units_[i];
+    for (uint32_t m : squadrons) {
+        const Unit& u = units_[idx[m]];
         FormationMember f;
         f.id = u.d.id;
         f.pos = u.m.pos;
@@ -900,15 +910,96 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
         u.cohesion_speed = fighter ? kInf : cohesion;
         u.cohesion_group = fighter ? 0u : group;
     }
-    std::vector<ReservedSpot> reserved;
-    for (const auto id : order.retained_goals)
-        if (const Unit* held = unit_ptr(id); held && held->has_goal)
-            reserved.push_back({held->goal, held->d.radius * k.occupation_radius_coefficient_space});
     V2 dest = order.destination;
     if (space_.has_box()) {
         dest.x = std::clamp(dest.x, space_.box_min().x, space_.box_max().x);
         dest.y = std::clamp(dest.y, space_.box_min().y, space_.box_max().y);
     }
+    // 0x5d4730, 0x5d58f0: the ships of an order arrive together. Each flies at the share of its speed that its way (0x5d05c0)
+    // has of the longest one. A way counts the ship's height above or below the ordered point, which lies at height 0. A
+    // tight order has its own common speed.
+    const auto way = [&](const Unit& u) {
+        const V2 to = dest - u.m.pos;
+        const float turn = length_sq(to) > 0.0f ? std::fabs(wrap_deg(heading_deg(to) - u.m.yaw)) : 0.0f;
+        return std::sqrt(length_sq(to) + u.z * u.z) / u.lp.max_speed + (u.lp.turn_rate > 0.0f ? turn * 0.5f / u.lp.turn_rate : 0.0f);
+    };
+    const auto paced = [](const Unit& u) { return u.d.locomotor != LocomotorKind::Fighter && u.lp.max_speed > 0.0f; };
+    float longest = 0.0f;
+    for (uint32_t i : idx)
+        if (group == 0 && paced(units_[i])) longest = std::max(longest, way(units_[i]));
+    for (uint32_t i : idx) {
+        Unit& u = units_[i];
+        if (paced(u) && way(u) > 0.0f && way(u) < longest) u.cohesion_speed = std::max(u.lp.max_speed * way(u) / longest, k.space_idle_movement_speed);
+    }
+    const auto submit = [&](uint32_t member, V2 target, uint32_t delay, uint32_t avoid) {
+        Unit& u = units_[idx[member]];
+        u.goal = target;
+        u.has_goal = true;
+        u.need_path = true;
+        u.space_plan = {{}, avoid};
+        u.arrived = false;
+        u.failed = false;
+        u.turning = false;
+        u.facing = order.facing_deg;
+        const uint32_t offset = delays[member] + delay;
+        u.start_frame = pc ? kStartPending : frame + offset;
+        if (pc) {
+            pc->forms[0].push_back(u.d.id);
+            pc->offsets.push_back(offset);
+            u.pend = serial;
+            u.adopted = false;
+        }
+        u.threat = order.threat_threshold;  // §4.2
+        if (u.d.locomotor == LocomotorKind::Fighter) fighter_order(u);  // FIGHTER_FLYING §2 step 6
+    };
+    const bool validate = !(order.flags & kMoveFlagSkipValidation);
+    // The spots given out on these layers: the retained goals, and those of the ships that have not submitted their path yet
+    // (in retail an order's ships submit theirs before the next order is placed).
+    std::vector<ReservedSpot> reserved;
+    const auto reserve_goals = [&](uint32_t layers) {
+        reserved.clear();
+        for (const Unit& u : units_) {
+            if (!u.has_goal || (u.d.space_layer & layers) == 0) continue;
+            const auto& kept = order.retained_goals;
+            const bool retained = std::find(kept.begin(), kept.end(), u.d.id) != kept.end();
+            if (!retained && (!u.need_path || std::binary_search(ordered.begin(), ordered.end(), u.d.id))) continue;
+            reserved.push_back({u.goal, u.d.radius * k.occupation_radius_coefficient_space});
+        }
+    };
+    const auto near = [&](const Unit& u, V2 target, float start_radius, uint32_t avoid) {
+        if (validate)
+            target = find_space_destination(space_, k, target, u.m.pos, u.d.radius, u.d.space_layer, u.d.id, frame, reserved,
+                                            start_radius, {}, avoid);
+        reserved.push_back({target, u.d.radius * k.occupation_radius_coefficient_space});
+        return target;
+    };
+    // MOVEMENT §4.6.4: each ship is a formation of its own; those of one layer are placed and started as a group.
+    for (auto& [layer, members] : groups) {
+        reserve_goals(layer);
+        std::vector<uint32_t> placed;  // without a point of their own
+        std::vector<SpaceGroupShip> ships;
+        // attackers start the nearest to the target first, as 0x5d4730 orders them along the way
+        std::stable_sort(members.begin(), members.end(), [&](uint32_t a, uint32_t b) {
+            return length_sq(units_[idx[a]].m.pos - dest) < length_sq(units_[idx[b]].m.pos - dest);
+        });
+        uint32_t n = 0;
+        for (uint32_t m : members) {
+            const Unit& u = units_[idx[m]];
+            if (const auto point = order.attack_points.find(u.d.id); point != order.attack_points.end()) {
+                const uint32_t avoid = space_avoid_mask(u, point->second);
+                submit(m, near(u, point->second, 0.0f, avoid), n++ * k.space_pathfind_frame_delay_delta, avoid);  // #1407
+            } else {
+                placed.push_back(m);
+                ships.push_back({u.d.id, u.m.pos, u.z, u.d.radius, u.lp.max_speed, u.lp.turn_rate, length(type_half(u)),
+                                 u.d.space_layer, space_avoid_mask(u, dest)});
+            }
+        }
+        const std::vector<SpaceGroupMove> moves = place_space_group(space_, k, dest, ships, frame, reserved, validate);
+        for (size_t i = 0; i < placed.size(); ++i) submit(placed[i], moves[i].destination, moves[i].delay, ships[i].mask);
+    }
+    uint32_t squadron_layers = 0;
+    for (uint32_t m : squadrons) squadron_layers |= units_[idx[m]].d.space_layer;
+    if (squadron_layers != 0) reserve_goals(squadron_layers);
     for (const std::vector<uint32_t>& bucket : kmeans_buckets(mem, k.max_formation_area)) {
         for (const std::vector<uint32_t>& f : split_into_formations(mem, bucket, k)) {
             V2 c{};
@@ -918,31 +1009,13 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
             if (length_sq(fwd) == 0.0f) fwd = {1.0f, 0.0f};
             uint32_t n = 0;
             for (const Slot& s : layout_formation(mem, f, fwd, k)) {  // the attack-range key
-                Unit& u = units_[idx[s.member]];
+                const uint32_t member = squadrons[s.member];
+                const Unit& u = units_[idx[member]];
                 const auto point = order.attack_points.find(u.d.id);
-                V2 target = point == order.attack_points.end() ? slot_world(dest, fwd, s) : point->second;
-                if (!(order.flags & kMoveFlagSkipValidation))
-                    target = find_space_destination(space_, k, target, u.m.pos, u.d.radius, u.d.space_layer, u.d.id, frame, reserved,
-                                                    order.search_from_goal || point != order.attack_points.end() ? 0.0f : -1.0f);  // #1407
-                reserved.push_back({target, u.d.radius * k.occupation_radius_coefficient_space});
-                u.goal = target;
-                u.has_goal = true;
-                u.need_path = true;
-                u.arrived = false;
-                u.failed = false;
-                u.turning = false;
-                u.facing = order.facing_deg;
-                const uint32_t offset = delays[s.member] + n * k.space_pathfind_frame_delay_delta;
-                u.start_frame = pc ? kStartPending : frame + offset;
-                if (pc) {
-                    pc->forms[0].push_back(u.d.id);
-                    pc->offsets.push_back(offset);
-                    u.pend = serial;
-                    u.adopted = false;
-                }
-                u.threat = order.threat_threshold;  // §4.2
-                if (u.d.locomotor == LocomotorKind::Fighter) fighter_order(u);  // FIGHTER_FLYING §2 step 6
-                ++n;
+                const bool pointed = point != order.attack_points.end();
+                const V2 target = near(u, pointed ? point->second : slot_world(dest, fwd, s),
+                                       order.search_from_goal || pointed ? 0.0f : -1.0f, kSpaceDefaultMask);  // #1407
+                submit(member, target, n++ * k.space_pathfind_frame_delay_delta, kSpaceDefaultMask);
             }
         }
     }

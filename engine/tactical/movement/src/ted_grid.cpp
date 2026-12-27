@@ -172,8 +172,12 @@ bool space_obstacle_footprint(const objects::GameObjectTypes& types, uint32_t t,
     const float r = space_type_radius(types, t, hooks);
     if (!(r > 0.0f)) return false;
     radius = r;
-    bits = kSpaceStatic;
-    if (types.get(t, objects::tags::Is_Impassable_Asteroid)) bits |= kSpaceImpassableAsteroid;
+    // 0x6b3b00: an entry has one bit. A field or a storm is not solid, so a ship that does not avoid it flies through.
+    if (types.get(t, objects::tags::Is_Asteroid_Field)) bits = kSpaceAsteroid;
+    else if (types.get(t, objects::tags::Is_Ion_Storm)) bits = kSpaceIonStorm;
+    else if (types.get(t, objects::tags::Is_Nebula)) bits = kSpaceNebula;
+    else if (types.get(t, objects::tags::Is_Impassable_Asteroid)) bits = kSpaceImpassableAsteroid;
+    else bits = kSpaceStatic;
     return true;
 }
 

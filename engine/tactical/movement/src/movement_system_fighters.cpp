@@ -809,7 +809,6 @@ bool MovementSystem::fighter_copy_path(ObjectId squad, ObjectId from, uint32_t f
         u->need_path = false;
         u->arrived = false;
         u->failed = false;
-        u->fallback = false;
         u->following = true;
         u->path_start = frame;
         u->path_lag = 0.0f;

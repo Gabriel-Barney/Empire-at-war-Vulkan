@@ -34,6 +34,8 @@ public:
     }
     // A Deploys unit's turret aim point (its live combat target's position); false: none.
     virtual bool turret_aim(int32_t /*id*/, Vec3& /*at*/) const { return false; }
+    // Whether asteroid fields hurt ship `id` (behaviour ASTEROID_FIELD_DAMAGE): its paths avoid them (0x5cfba0).
+    virtual bool takes_asteroid_damage(int32_t /*id*/) const { return true; }
     // The movement lock of formation key `key` (a hyperspace arrival in progress).
     virtual bool movement_locked(int32_t /*key*/) const { return false; }
 

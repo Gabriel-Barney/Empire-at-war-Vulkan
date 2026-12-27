@@ -19,13 +19,6 @@ struct MovementConfig {
     // keeps its speed) flying formations re-path at their updates, so retail reaches it. Off: an air lead keeps the plain
     // move the slot loop gave (the behaviour before #648; unit tests compare the two).
     bool air_formation_approach = true;
-    // [port] Space plan spread (Performance goal, tier 3, CHANGES per-seed outcomes): a tick with more than 256 space path
-    // requests (a fleet-wide re-order) plans only the units whose index % spread == frame % spread; the others keep
-    // need_path and their current route, so each waits at most spread - 1 ticks and the burst is split about spread ways.
-    // 0 or 1 = every request in its tick (retail); battles default to 8 (sim::BattleSettings). Set per
-    // run, the same for a save and its load (headless --space-plan-spread); stateless (the pick depends only on the
-    // frame and the waiting units): no save state.
-    uint32_t space_plan_spread = 0;
     // [port] Space steering mode (--space-steering, tier 3, CHANGES per-seed outcomes): replaces retail's space-time
     // A* retry chain with 2D static/threat navgrid routing + parallel turn-clamped, layer-filtered ORCA/RVO avoidance.
     bool space_steering = false;
@@ -36,12 +29,13 @@ struct MovementConfig {
 // #649 (#482 slice 2): 0x417520's speed fit for the type-2 plan request (read 2026-11-26 [H] structure). The lead at `pos`
 // heading `yaw_deg`, moving at `speed`, plans to `goal` at `cruise` (units / frame) with turn rate `turn_rate` (degrees /
 // frame) and acceleration `accel` (units / frame^2). Returns the plan speed: `cruise` when nothing fits, else lower.
-struct AirSpeedFit {
+struct SpeedFit {
     V2 pos, goal;
     float yaw_deg = 0.0f, speed = 0.0f, cruise = 0.0f, turn_rate = 0.0f, accel = 0.0f;
     bool team = false;  // the lead has a TEAM behaviour (0x16): no turn-circle test
+    bool facing = false;  // a final facing is required: no turn-circle test, three times the room to turn
 };
-float air_speed_fit(const AirSpeedFit& in);
+float speed_fit(const SpeedFit& in);
 
 // s78n t25.2 (MOVEMENT §4.3.2 items 1, 2, 6 and 7): one unit of a land attack order. range = its raw attack range
 // (0x3749d0); engage = item 1's engagement range (range + min(hx, hy) of the target's extents; guard: min(that, 150));
