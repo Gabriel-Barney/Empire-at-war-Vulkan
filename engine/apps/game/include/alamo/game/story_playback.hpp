@@ -49,11 +49,7 @@ public:
     // Sequence numbers can have gaps when Lua drops old events. Count-based logs can instead shrink on reset.
     bool next_event(uint32_t sequence);
     bool next_effect(uint32_t sequence);
-    bool gui_changed(size_t events);
-    size_t first_gui_call(size_t count);
-    size_t first_message(size_t count);
     uint32_t& audio_cursor() { return audio_; }
-    size_t& dialog_cursor() { return dialogs_; }
 
 private:
     Screen screen_ = Screen::Menu;
@@ -64,7 +60,6 @@ private:
     const lua::StoryModel* tactical_ = nullptr;
     uint64_t tactical_battle_ = 0;
     size_t tactical_cursor_ = 0;
-    size_t dialogs_ = 0, messages_ = 0, gui_events_ = 0, gui_calls_ = 0;
     uint32_t events_ = 0, audio_ = 0, effects_ = 0;
 };
 

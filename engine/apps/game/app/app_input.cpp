@@ -59,6 +59,8 @@ void App::post_tick() {
     }
     const bool live_battle_bench = bench_live_battle();
     if (!live_battle_bench) {
+        auto& story = session_ui_.live_story;
+        story.batch.append(session_ui_.story_capture.capture(*session_, ui_.story_text_lookup(), story.state));
         if (session_->in_battle())  // a battle's events (the galactic tick's travel in the feedback batch)
             audio_.on_events(session_->presentation_events(), data_.types, local_player());
         galactic_feedback(game::capture_galactic_feedback(*session_, local_player(), session_ui_.corruption_speech_seen));
@@ -112,6 +114,7 @@ void App::post_tick() {
         // Selection mirror <- the synced selection once the local orders were drained.
         if (session_->host().frame() > session_ui_.last_submit_frame) session_ui_.orders.set_selection(synced_selection());
         if (live_battle_bench) {
+            session_ui_.story_capture.append_messages(*session_, session_ui_.live_story.batch);
             story_lua_log();
         } else {
             sync_audio_positions();

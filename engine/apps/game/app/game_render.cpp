@@ -641,21 +641,8 @@ bool BattleView::capture_start_info(const GameSession& session, StartInfo& out, 
     return true;
 }
 
-bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& session, uint32_t width, uint32_t height, std::string* err,
-                       std::span<const ui::HudTypeInfo> hud_types, const ui::HudConstants* hud_consts) {
-    StartInfo info;
-    if (!capture_start_info(session, info, err)) return false;
-    std::span<const uint8_t> land_mat;
-    if (!info.space && session.battle()) {
-        const sim::LiveBattleReadView view(*session.battle());
-        land_mat = view.map().terrain.material;
-    }
-    return start_from_info(gpu, data, info, width, height, err, land_mat, hud_types, hud_consts);
-}
-
 bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const StartInfo& info, uint32_t width, uint32_t height,
-                                 std::string* err, std::span<const uint8_t> land_material,
-                                 std::span<const ui::HudTypeInfo> hud_types, const ui::HudConstants* hud_consts) {
+                                 std::string* err, std::span<const ui::HudTypeInfo> hud_types, const ui::HudConstants* hud_consts) {
     gpu_ = &gpu;
     types_ = &data.types;
     start_info_ = info;
@@ -678,8 +665,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     bool ok = scene_->load(*data.files, map, gpu.resolver.get(), jobs::make_parallel_for(*gpu.js), &e);
     // #1344: the battle's map load repainted its terrain copy (TERRAIN_TEXTURE_MODIFICATION, 0x1341e0); the scene takes
     // those bytes before start() uploads the terrain, so the patches show the repaint from the first frame.
-    const std::span<const uint8_t> effective_land_material =
-        !land_material.empty() ? land_material : std::span<const uint8_t>(info.land_terrain_material);
+    const auto& effective_land_material = info.land_terrain_material;
     if (ok && !start_info_.space && !effective_land_material.empty() &&
         !scene_->apply_terrain_material(effective_land_material, jobs::make_parallel_for(*gpu.js), &e) && !e.empty())
         ok = false;

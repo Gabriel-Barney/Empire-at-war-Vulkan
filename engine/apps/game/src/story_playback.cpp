@@ -5,7 +5,6 @@
 #endif
 
 #include <algorithm>
-#include <utility>
 
 namespace alamo::game {
 
@@ -35,7 +34,6 @@ void StoryPlayback::reset_rewards() {
 void StoryPlayback::reset_session() {
     reset_rewards();
     session_ = nullptr;
-    dialogs_ = messages_ = gui_events_ = gui_calls_ = 0;
     events_ = audio_ = effects_ = 0;
 }
 
@@ -81,17 +79,9 @@ bool advance(uint32_t sequence, uint32_t& cursor) {
     cursor = sequence + 1;
     return true;
 }
-
-size_t first_unread(size_t count, size_t& cursor) {
-    const size_t old = std::exchange(cursor, count);
-    return old > count ? 0 : old;
-}
 }  // namespace
 
 bool StoryPlayback::next_event(uint32_t sequence) { return advance(sequence, events_); }
 bool StoryPlayback::next_effect(uint32_t sequence) { return advance(sequence, effects_); }
-bool StoryPlayback::gui_changed(size_t events) { return std::exchange(gui_events_, events) != events; }
-size_t StoryPlayback::first_gui_call(size_t count) { return first_unread(count, gui_calls_); }
-size_t StoryPlayback::first_message(size_t count) { return first_unread(count, messages_); }
 
 }  // namespace alamo::game

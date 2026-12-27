@@ -90,10 +90,7 @@ bool App::bench_start() {
     if (!bench_scenario_start()) return true;  // the scenario's orders and the GPU timer (a failure is in the report)
     ui_.bench_rt.reset();
     if (bench_dedicated()) {
-        session_ui_.battle.audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
-        session_ui_.battle.audio_cursor.reset();
-        session_ui_.battle.notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
-        session_ui_.battle.notice_cursor.reset();
+        session_ui_.battle.reset_streams();
         battle_overlays_.reset(data_);
         auto tb = std::make_shared<ThreadedBenchReplay>();
         ThreadedBenchConfig tcfg;
@@ -140,27 +137,16 @@ bool App::bench_start() {
                     bench_live_label(), tb->seed(), bench_live_land() ? "land AI 1" : "AI 1+2, steering on",
                     tb->ai_lane() ? "on" : "off", js_->worker_count() + render_workers,
                     gpu_.js->background_worker_count(), tb->crc_cadence(), opt_.profile);
-        if (!bview_.start_from_info(gpu_, data_, tb->start_info(), targets_.width, targets_.height, &err, {},
-                                    ui_.hud_types, &hud_consts_)) {
+        if (!opt_.bench_reduced) set_session_faction(tb->start_info().local_faction);
+        using Start = game::BattlePresentation::Start;
+        const auto kind = opt_.bench_reduced ? Start::ReducedBenchmark : Start::Benchmark;
+        const auto capture = [&] {
+            if (!opt_.bench_reduced) audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
+            return tb->attach_view_and_capture_initial(bview_, data_, &err);
+        };
+        if (!enter_battle_view(kind, tb->start_info(), capture, err)) {
             tb->owner().join();
-            bench_fail("dedicated BattleView start failed: " + err);
-            return true;
-        }
-        if (!bview_.space()) build_radar_terrain();
-        if (!opt_.bench_reduced) {
-            preload_battle_assets();
-            const auto& si = tb->start_info();
-            ui_.set_faction(si.local_faction, data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
-            std::string_view prefix;
-            if (const uint32_t fi = data_.rules.find_faction(si.local_faction); fi < data_.rules.factions.size())
-                prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
-            ui_.atlas.set_alternate_prefix(prefix);
-            audio_.begin_battle(si.player_factions);
-            audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
-        }
-        if (!tb->attach_view_and_capture_initial(bview_, data_, &err)) {
-            tb->owner().join();
-            bench_fail("dedicated initial capture failed: " + err);
+            bench_fail("dedicated battle entry failed: " + err);
             return true;
         }
         tb->drain_into(bview_);

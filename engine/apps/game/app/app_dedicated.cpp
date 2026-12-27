@@ -218,16 +218,7 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
     if (rt.battle_galaxy) gview_.accept_published(rt.battle_galaxy);
     bool disc = false;
     (void)drain_live_campaign_into(*rt.host, gview_, bview_, disc);
-    session_ui_.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
-    session_ui_.encyclopedia.panel.set_config(info_ui_.config);
-    auto& panels = session_ui_.panels;
-    panels.feed = std::make_unique<game::GalacticHudFeed>(data_, ui_.hud_types, ui_.text, hud_consts_);
-    for (ui::HudPanel* p : panels.all()) {
-        p->init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
-        p->set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
-        p->set_tooltip_config(info_ui_.config);
-    }
-    resize_panels();
+    init_session_panels();
     dedicated_game_entered(*rt.host, rt.galactic_start.local_faction);
     flow_.on(ScreenEvent::CampaignStarted);
     if (!start.save_path.empty()) {
@@ -249,16 +240,7 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
 
 // What inline session_started sets for the local faction and the screen, and the owner's first story state.
 void App::dedicated_game_entered(game::LiveSessionHost& live, const std::string& local_faction) {
-    ui_.set_faction(local_faction, data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
-    std::string_view prefix;
-    if (const uint32_t fi = data_.rules.find_faction(local_faction); fi < data_.rules.factions.size())
-        prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
-    ui_.atlas.set_alternate_prefix(prefix);
-    ui_.galactic_hud.buttons().reset_script_state();
-    ui_.tactical_hud.buttons().reset_script_state();
-    ui_.gui.close_all();
-    ui_.gui.set_backdrop({});
-    ui_.front.set_in_game(true);
+    enter_game_ui(local_faction);
     session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, live.mode_instance(), false);
     drain_live_story(live);
 }
@@ -360,14 +342,7 @@ void App::start_dedicated_battle_view() {
     auto& live = *game::live_session_host_ptr(session_ui_.live_sim);
     const auto& info = *std::static_pointer_cast<const BattleView::StartInfo>(start.info);
     std::string err;
-    if (bview_.start_from_info(gpu_, data_, info, targets_.width, targets_.height, &err, {}, ui_.hud_types, &hud_consts_)) {
-        sync_simplified_colors();  // before the owner's capture takes the view's type table
-        preload_battle_assets();
-        if (!bview_.space()) build_radar_terrain();
-        audio_.begin_battle(info.player_factions);
-        if (start.attach(live, &err)) return;
-        bview_.stop(gpu_);
-    }
+    if (enter_battle_view(game::BattlePresentation::Start::Dedicated, info, [&] { return start.attach(live, &err); }, err)) return;
     if (live.campaign_poll()) {
         std::fprintf(stderr, "sim_thread: campaign battle view start failed: %s\n", err.c_str());
         if (ui_.load.is_open()) ui_.load.close();  // its progress would never fill

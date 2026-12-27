@@ -48,6 +48,7 @@ add_library(alamo_game_core STATIC
   src/battle_summary.cpp
   src/story_ui.cpp
   src/story_present.cpp
+  src/story_capture.cpp
   src/story_playback.cpp
   src/story_camera.cpp
   src/story_overlay.cpp
