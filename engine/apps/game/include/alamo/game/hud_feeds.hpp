@@ -256,6 +256,12 @@ bool start_movie_plays(bool movies_disabled, bool play_mode_switch_movies);
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.Show_Hero_Head family", tactical HUD 0x318720): an object qualifies for
 // the battle hero roster (hero head) when its type is a named hero or has Show_Hero_Head.
 constexpr bool shows_hero_head(bool named_hero, bool show_hero_head) { return named_hero || show_hero_head; }
+struct HudHero;
+// #2282: the entries of one battle hero bar: the `ally` bar's (own and allied heroes) or the enemy's, in battle order, at most
+// 11. `selection` is ascending.
+std::vector<ui::HeroEntry> battle_hero_entries(std::span<const HudHero> heroes, bool ally, bool space,
+                                               std::span<const ui::HudTypeInfo> hud_types, std::span<const uint32_t> selection,
+                                               const std::function<std::u32string(uint32_t type)>& label);
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "Faction.Victory_Text family", game over screen 0x92bb0): the local faction's text key
 // (Victory_Text on a win, Defeat_Text on a loss) and image (Land_ / Space_Win_Image on a win, _Lose_Image on a loss; land
 // or space picked 50 / 50 by the UI random, `pick_land`). A missing land / space image falls back to the other one [port].

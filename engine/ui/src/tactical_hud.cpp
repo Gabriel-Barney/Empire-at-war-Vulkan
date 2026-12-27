@@ -58,91 +58,6 @@ std::vector<uint32_t> capped(std::vector<uint32_t> ids, size_t n = 127) {
 }
 }  // namespace
 
-std::vector<SelectedGroup> group_selection(std::span<const HudUnit> units, size_t max_groups) {
-    std::vector<SelectedGroup> groups;
-    std::map<std::pair<uint32_t, std::u32string>, size_t> by_type;  // lookup only: (type, name)
-    std::vector<double> hsum, ssum;
-    std::vector<uint32_t> scount;
-    for (const HudUnit& u : units) {  // ascending id: first occurrence = lowest id
-        if (!u.selected) continue;
-        auto it = by_type.find({u.type, u.name});
-        if (it == by_type.end()) {
-            if (groups.size() >= max_groups) continue;
-            it = by_type.emplace(std::pair{u.type, u.name}, groups.size()).first;
-            groups.push_back(SelectedGroup{u.type, {}, 1.0f, -1.0f});
-            groups.back().name = u.name;
-            hsum.push_back(0.0);
-            ssum.push_back(0.0);
-            scount.push_back(0);
-        }
-        const size_t g = it->second;
-        groups[g].ids.push_back(u.id);
-        hsum[g] += u.health;
-        if (u.shield >= 0.0f) {
-            ssum[g] += u.shield;
-            ++scount[g];
-        }
-    }
-    for (size_t g = 0; g < groups.size(); ++g) {
-        std::sort(groups[g].ids.begin(), groups[g].ids.end());
-        groups[g].health = static_cast<float>(hsum[g] / static_cast<double>(groups[g].ids.size()));
-        if (scount[g]) groups[g].shield = static_cast<float>(ssum[g] / static_cast<double>(scount[g]));
-    }
-    return groups;
-}
-
-std::vector<SelectedGroup> group_selection_fleets(std::span<const HudUnit> units, std::span<const HudFleetGroup> fleets,
-                                                  size_t slots) {
-    std::vector<SelectedGroup> out;
-    std::vector<bool> taken(units.size(), false);
-    std::vector<HudUnit> part;
-    const auto add = [&out](std::vector<SelectedGroup> gs, uint16_t fleet) {
-        for (SelectedGroup& g : gs) {
-            g.fleet = fleet;
-            out.push_back(std::move(g));
-        }
-    };
-    for (const HudFleetGroup& f : fleets) {  // each group's selected members, by type
-        part.clear();
-        for (size_t i = 0; i < units.size(); ++i)
-            if (units[i].selected && !taken[i] && std::binary_search(f.members.begin(), f.members.end(), units[i].id)) {
-                part.push_back(units[i]);
-                taken[i] = true;
-            }
-        add(group_selection(part), f.id);
-    }
-    part.clear();
-    for (size_t i = 0; i < units.size(); ++i)
-        if (units[i].selected && !taken[i]) part.push_back(units[i]);
-    add(group_selection(part), 0);
-    fold_selection_overflow(out, slots);
-    return out;
-}
-
-void fold_selection_overflow(std::vector<SelectedGroup>& groups, size_t slots) {
-    if (slots == 0 || groups.size() <= slots) return;
-    SelectedGroup rest;  // "+N": every unit from the last slot on
-    rest.overflow = true;
-    rest.health = -1.0f;
-    for (size_t k = slots - 1; k < groups.size(); ++k) rest.ids.insert(rest.ids.end(), groups[k].ids.begin(), groups[k].ids.end());
-    std::sort(rest.ids.begin(), rest.ids.end());
-    groups.resize(slots - 1);
-    groups.push_back(std::move(rest));
-}
-
-std::vector<uint32_t> portrait_select_ids(const SelectedGroup& group, std::span<const uint32_t> selection, bool shift, bool ctrl) {
-    std::vector<uint32_t> ids;
-    if (shift) {  // [port] shift: remove the group from the selection
-        for (uint32_t id : selection)
-            if (!std::binary_search(group.ids.begin(), group.ids.end(), id)) ids.push_back(id);
-    } else if (ctrl) {  // [port] ctrl: the group's first unit only
-        if (!group.ids.empty()) ids.push_back(group.ids.front());
-    } else {
-        ids = group.ids;
-    }
-    return capped(std::move(ids));
-}
-
 HudAction wing_select_action(int32_t wing, std::span<const uint32_t> ids, bool shift, bool ctrl) {
     return HudAction(hud_act::WingSelect{wing, std::vector<uint32_t>(ids.begin(), ids.end()), shift, ctrl}, kWingHitBase + wing);
 }
@@ -321,40 +236,6 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     resize(canvas_.screen_width, canvas_.screen_height);
 }
 
-std::vector<uint32_t> TacticalHud::selection_ids() const {
-    std::vector<uint32_t> ids;
-    for (const SelectedGroup& g : groups_) ids.insert(ids.end(), g.ids.begin(), g.ids.end());
-    std::sort(ids.begin(), ids.end());
-    return ids;
-}
-
-std::vector<HudAbilityButton> selection_ability_buttons(std::span<const SelectedGroup> groups, const HudProviders& providers,
-                                                        size_t max) {
-    std::vector<HudAbilityButton> buttons;
-    if (!providers.abilities) return buttons;
-    std::vector<HudAbility> list;
-    for (const SelectedGroup& g : groups) {
-        list.clear();
-        providers.abilities(g, list);
-        for (const HudAbility& a : list) {
-            auto it = std::find_if(buttons.begin(), buttons.end(),
-                                   [&](const HudAbilityButton& s) { return s.ability.ability_type == a.ability_type; });
-            if (it == buttons.end()) {
-                if (buttons.size() >= max) continue;
-                buttons.push_back({a, {}});
-                it = buttons.end() - 1;
-            } else {  // merged: ready when any group is; active when any is
-                it->ability.recharge = std::max(it->ability.recharge, a.recharge);
-                it->ability.active = it->ability.active || a.active;
-                it->ability.enabled = it->ability.enabled || a.enabled;
-            }
-            it->users.insert(it->users.end(), g.ids.begin(), g.ids.end());
-        }
-    }
-    for (HudAbilityButton& b : buttons) std::sort(b.users.begin(), b.users.end());
-    return buttons;
-}
-
 // An ability button's click: right = autofire toggle; left = targeting mode (targeted) or the mode toggle.
 void ability_button_click(const HudAbilityButton& a, int32_t component, const std::string& name, Button button, bool queued,
                           std::vector<commands::EventData>& out, std::vector<HudAction>* actions) {
@@ -498,12 +379,11 @@ HudAction tactical_buy_action(int32_t component, const std::string& name, uint32
 bool TacticalHud::activate_ability(uint8_t ability_type, bool queued, std::vector<commands::EventData>& out,
                                    std::vector<HudAction>* actions) const {
     if (!table_ || ability_type == 0) return false;
-    for (const AbilitySlot& a : ability_slots_) {
+    for (const HudAbilityButton& a : cards_.abilities) {
         if (a.ability.ability_type != ability_type) continue;
         if (!a.ability.enabled || a.users.empty()) return false;
-        if (a.component >= 0)
-            if (const ButtonRuntime* r = buttons_.find_state(static_cast<uint32_t>(a.component)); r && (r->disabled || r->hidden)) return false;
-        ability_button_click(a, a.component, a.component >= 0 ? (*table_)[static_cast<uint32_t>(a.component)].name : std::string(),
+        const int32_t component = ability_component(ability_type);
+        ability_button_click(a, component, component >= 0 ? (*table_)[static_cast<uint32_t>(component)].name : std::string(),
                              Button::Left, queued, out, actions);
         return true;
     }
@@ -589,7 +469,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         if (palette_unit_ == 0 || static_cast<size_t>(row) >= palette_rows_.size()) continue;
         HudAbilityButton a;
         a.ability = palette_rows_[static_cast<size_t>(row)];
-        for (const AbilitySlot& s : ability_slots_)
+        for (const HudAbilityButton& s : cards_.abilities)
             if (s.ability.ability_type == a.ability.ability_type) a.users = s.users;
         a.users.push_back(palette_unit_);
         std::sort(a.users.begin(), a.users.end());
@@ -619,7 +499,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         }
         if (e.button != Button::Left) continue;
         const std::vector<uint32_t>& m = fleet_tab_ids_[static_cast<size_t>(e.component - kFleetTabHitBase)];
-        out.push_back(commands::ev::select(fleet_tab_select_ids(m, selection_ids(), shift)));
+        out.push_back(commands::ev::select(fleet_tab_select_ids(m, cards_.ids, shift)));
     }
 
     for (const ButtonClick& k : clicks) {
@@ -637,10 +517,10 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         }
         if (handled) continue;
         // Selection portraits.
-        for (size_t s = 0; s < groups_.size() && s < slot_component_.size(); ++s) {
-            if (slot_component_[s] != k.component || k.button != Button::Left) continue;
+        for (size_t s = 0; s < cards_.slots.size() && s < slot_component_.size(); ++s) {
+            if (slot_component_[s] != k.component || k.button != Button::Left || cards_.slots[s].ids.empty()) continue;
             handled = true;
-            out.push_back(commands::ev::select(portrait_select_ids(groups_[s], selection_ids(), k.shift, k.ctrl)));
+            out.push_back(commands::ev::select(card_select_ids(cards_, s, k.shift, k.ctrl)));
         }
         if (handled) continue;
         // Ability buttons.
@@ -666,7 +546,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         if (k.component == radar_ && radar_view_.valid()) {
             const Vec2f w = radar_view_.to_world(canvas_.pixel_to_canvas(static_cast<float>(k.x) + 0.5f,
                                                                          static_cast<float>(k.y) + 0.5f));
-            if (k.button == Button::Right && !groups_.empty())
+            if (k.button == Button::Right && !cards_.slots.empty())
                 move_acks_.push_back(radar_move_click(w, radar_ground_z_, space_, k.ctrl, routed.world.keys_down.test(vk::kAlt), out));
             continue;
         }
@@ -724,8 +604,8 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     wc.canvas = &canvas_;
     world_.build(wc, units, types, *atlas_, *fonts_, dl_, &blobs_, flytext);
     stats_.world = world_.stats();
-    groups_ = frame.fleet_groups_on ? group_selection_fleets(units, frame.fleet_groups, panel_slot_count())
-                                    : group_selection(units);
+    cards_ = frame.fleet_groups_on ? fleet_selection_cards(units, frame.fleet_groups, frame.providers, panel_slot_count(), special_button_.size())
+                                   : selection_cards(units, types, frame.providers, panel_slot_count());
     fleet_selected_ = frame.fleet_groups_on ? fleet_selected_counts(units, frame.fleet_groups) : std::vector<size_t>{};
     build_fleet_outlines(frame, units, types);
     if (frame.fleet_groups_on && !frame.world.targeting_active && !frame.world.cinematic)
@@ -780,11 +660,17 @@ void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const Hu
     clear_options();
     const bool option_row =
         !frame.has_build_anchor && frame.builder != commands::kNoObject && frame.builder != 0 && !frame.build_options.empty();
-    if (option_row) build_option_row(frame);
-    else build_panel(types);
+    if (option_row) {
+        build_option_row(frame);
+        // 0x2e77c0 hides the ability buttons and 0x31b590 returns before it shows any when the options take the row [H].
+        cards_.blocks.clear();
+        cards_.buttons.clear();
+        cards_.abilities.clear();
+    } else {
+        build_panel(types);
+    }
     build_fleet_tabs(frame);
-    // 0x2e77c0 hides the ability buttons and 0x31b590 returns before it shows any when the options take the row [H].
-    build_abilities(frame, option_row ? std::span<const SelectedGroup>{} : std::span<const SelectedGroup>(groups_));
+    build_abilities(frame);
     build_queue(frame);
     build_reinforcements(frame);
     build_buy_buttons(frame);
@@ -1113,13 +999,13 @@ void TacticalHud::build_panel(std::span<const HudTypeInfo> types) {
         r.tooltip_text.clear();  // [port] #157: no name left on a slot from an earlier selection
         r.tooltip_index = -1;    // 0x2e32f0 [H]: Tooltip_Text (queue full, ...) is for the options, not for a portrait
     }
-    for (size_t s = 0; s < groups_.size() && s < slot_component_.size(); ++s) {
+    for (size_t s = 0; s < cards_.slots.size() && s < slot_component_.size(); ++s) {
         const int32_t ci = slot_component_[s];
-        if (ci < 0) continue;
+        if (ci < 0 || cards_.slots[s].ids.empty()) continue;
         const ComponentPlacement& p = layout_.placement(static_cast<uint32_t>(ci));
         if (!p.placed) continue;
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
-        const SelectedGroup& g = groups_[s];
+        const SelectedGroup& g = cards_.slots[s];
         const HudTypeInfo& t = g.type < types.size() ? types[g.type] : kNoType;
         if (slot_rects_.size() <= s) slot_rects_.resize(s + 1);
         const SlotRect at = slot_rects_[s] = slot_rect(ci);
@@ -1141,16 +1027,15 @@ void TacticalHud::build_panel(std::span<const HudTypeInfo> types) {
             continue;
         }
         draw_slot_icon(ci, at, t.icon_name, Rgba8{});
-        if (g.ids.size() > 1) {
+        if (g.cards > 1) {
             HudTextStyle st;
             st.font = fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());
             st.color = c.has_text_color ? c.text_color : Rgba8{};
             st.outline = c.text_outline;
-            st.align = TextAlign::Right;
+            st.align = TextAlign::Center;
             char buf[16];
-            std::snprintf(buf, sizeof buf, "%zu", g.ids.size());
-            add_text(dl_, layer, HudList::Text, *fonts_, canvas_, ascii32(buf),
-                     {p.center.x + 0.5f * size.x - 3.0f, p.center.y - 0.5f * size.y + 7.0f}, st);
+            std::snprintf(buf, sizeof buf, "x%u", g.cards);
+            add_text(dl_, layer, HudList::Text, *fonts_, canvas_, ascii32(buf), p.center, st);
         }
         hit(ci, layer, p.center, size, static_cast<uint32_t>(s));
         // Bars under the portrait (their own bones when the shell is loaded).
@@ -1179,21 +1064,15 @@ void TacticalHud::build_panel(std::span<const HudTypeInfo> types) {
     }
 }
 
-void TacticalHud::build_abilities(const TacticalHudFrame& f, std::span<const SelectedGroup> groups) {
+void TacticalHud::build_abilities(const TacticalHudFrame& f) {
     ability_slots_.clear();
     for (int32_t ci : special_button_)
         if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).hidden = true;
-    // [port] abilities of the selection (selection_ability_buttons): one button per distinct ability type.
-    for (HudAbilityButton& b : selection_ability_buttons(groups, f.providers, special_button_.size())) {
-        AbilitySlot s;
-        static_cast<HudAbilityButton&>(s) = std::move(b);
-        ability_slots_.push_back(std::move(s));
-    }
-    std::vector<uint8_t> column_used(special_border_.size(), 0);
-    for (size_t i = 0; i < ability_slots_.size(); ++i) {
-        AbilitySlot& s = ability_slots_[i];
-        s.component = special_button_[i];
-        if (s.component < 0) continue;
+    for (const CardAbilityButton& b : cards_.buttons) {
+        if (b.place >= special_button_.size() || special_button_[b.place] < 0) continue;
+        AbilitySlot& s = ability_slots_.emplace_back();
+        static_cast<HudAbilityButton&>(s) = b;
+        s.component = special_button_[b.place];
         const auto ci = static_cast<uint32_t>(s.component);
         const ComponentPlacement& p = layout_.placement(ci);
         if (!p.placed) continue;
@@ -1217,31 +1096,33 @@ void TacticalHud::build_abilities(const TacticalHudFrame& f, std::span<const Sel
                 r.anim_start = -1.0;
             }
         }
-        const Vec2f size = buttons_.draw(dl_, *atlas_, fonts_, canvas_, ci, p.center, p.size, f.faction_alt, f.time,
+        const Vec2f at{p.center.x + b.shift, p.center.y};
+        const Vec2f size = buttons_.draw(dl_, *atlas_, fonts_, canvas_, ci, at, p.size, f.faction_alt, f.time,
                                          static_cast<int32_t>(layer_of(c, p)) - c.base_layer);
         // [port] i_special_border_button_dark is the icon's size, so HudButtons::draw takes it for a full-art variant and
         // drops the icon. It is only the button's dark back: the disabled ability keeps its icon, dimmed, on top.
         if (r.disabled && !c.disabled_texture.empty() && !s.ability.icon.empty())
             add_atlas_quad(dl_, layer_of(c, p), HudList::Alpha, *atlas_, s.ability.icon,
-                           {p.center.x + c.icon_offset.x, p.center.y + c.icon_offset.y}, {}, c.scale, Rgba8{128, 128, 128, 255});  // +Y up (#1136)
-        hit(s.component, layer_of(c, p), p.size.x > 0 ? p.rect_center : p.center, size);
-        if (i / 2 < column_used.size()) column_used[i / 2] = 1;
+                           {at.x + c.icon_offset.x, at.y + c.icon_offset.y}, {}, c.scale, Rgba8{128, 128, 128, 255});  // +Y up (#1136)
+        hit(s.component, layer_of(c, p), p.size.x > 0 ? Vec2f{p.rect_center.x + b.shift, p.rect_center.y} : at, size);
         ++stats_.ability_buttons;
     }
-    // special_border_NN behind the used columns: full / left / centre / right pieces (Icon_Alternate 0..3).
-    for (size_t k = 0; k < special_border_.size(); ++k) {
-        if (!column_used[k] || special_border_[k] < 0) continue;
-        const auto ci = static_cast<uint32_t>(special_border_[k]);
-        const ComponentPlacement& p = layout_.placement(ci);
-        if (!p.placed) continue;
-        const bool left = k == 0 || !column_used[k - 1], right = k + 1 >= column_used.size() || !column_used[k + 1];
-        const int32_t piece = left && right ? 0 : left ? 1 : right ? 3 : 2;
-        const CommandBarComponent& c = (*table_)[ci];
-        ButtonRuntime& r = buttons_.state(ci);
-        r.hidden = false;
-        r.alt = piece;
-        buttons_.draw(dl_, *atlas_, fonts_, canvas_, ci, p.size.x > 0 ? p.rect_center : p.center, p.size, f.faction_alt, f.time,
-                      static_cast<int32_t>(layer_of(c, p)) - c.base_layer);
+    // special_border_NN behind each block's columns: full / left / centre / right pieces (Icon_Alternate 0..3).
+    for (const CardBlock& block : cards_.blocks) {
+        for (size_t k = block.first_column; k <= block.last_column && k < special_border_.size(); ++k) {
+            if (special_border_[k] < 0) continue;
+            const auto ci = static_cast<uint32_t>(special_border_[k]);
+            const ComponentPlacement& p = layout_.placement(ci);
+            if (!p.placed) continue;
+            const bool left = k == block.first_column, right = k == block.last_column;
+            const int32_t piece = left && right ? 0 : left ? 1 : right ? 3 : 2;
+            const CommandBarComponent& c = (*table_)[ci];
+            ButtonRuntime& r = buttons_.state(ci);
+            r.hidden = false;
+            r.alt = piece;
+            buttons_.draw(dl_, *atlas_, fonts_, canvas_, ci, p.size.x > 0 ? p.rect_center : p.center, p.size, f.faction_alt, f.time,
+                          static_cast<int32_t>(layer_of(c, p)) - c.base_layer);
+        }
     }
 }
 
@@ -1764,12 +1645,12 @@ size_t TacticalHud::panel_slot_count() const {
 void TacticalHud::build_fleet_tabs(const TacticalHudFrame& f) {
     if (!f.fleet_groups_on) return;
     const int32_t font = font_of(obj_text_, 8.0f);
-    const size_t n = std::min({groups_.size(), slot_component_.size(), slot_rects_.size()});
+    const size_t n = std::min({cards_.slots.size(), slot_component_.size(), slot_rects_.size()});
     for (size_t s = 0; s < n;) {
-        const uint16_t id = groups_[s].fleet;
+        const uint16_t id = cards_.slots[s].fleet;
         size_t e = s + 1;
-        while (e < n && groups_[e].fleet == id && !groups_[e].overflow) ++e;
-        if (id == 0 || groups_[s].overflow || slot_rects_[s].size.x <= 0.0f) {
+        while (e < n && cards_.slots[e].fleet == id && !cards_.slots[e].overflow) ++e;
+        if (id == 0 || cards_.slots[s].overflow || slot_rects_[s].size.x <= 0.0f) {
             s = e;
             continue;
         }
@@ -1858,7 +1739,7 @@ void TacticalHud::build_fleet_tabs(const TacticalHudFrame& f) {
                 std::vector<uint32_t> members;
                 if (fg) members = fg->members;
                 else
-                    for (size_t k = s; k < e; ++k) members.insert(members.end(), groups_[k].ids.begin(), groups_[k].ids.end());
+                    for (size_t k = s; k < e; ++k) members.insert(members.end(), cards_.slots[k].ids.begin(), cards_.slots[k].ids.end());
                 fleet_tab_ids_.push_back(std::move(members));
                 fleet_tab_group_.emplace_back(id, fg ? utf32_to_utf8(fg->name) : std::string{});
             }

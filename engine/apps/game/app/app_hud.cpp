@@ -391,6 +391,20 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     }
 }
 
+namespace {
+// #2284: the digits of control groups the simulation does not have yet, as in a pause.
+void show_local_groups(const game::SelectionReconciler& local, std::vector<ui::HudUnit>& units) {
+    for (uint8_t group = 0; group < 10; ++group) {
+        const std::vector<uint32_t>* ids = local.local_group(group);
+        if (!ids) continue;
+        for (ui::HudUnit& u : units) {
+            if (std::ranges::binary_search(*ids, u.id)) u.control_group = static_cast<int8_t>(group);
+            else if (u.control_group == static_cast<int8_t>(group)) u.control_group = -1;
+        }
+    }
+}
+}  // namespace
+
 void App::build_tactical_hud() {
     const auto owner_color = [this](const render::SnapshotObject& o) { return bview_.table().owner_color(o.owner, o.type); };
     const auto hf0 = Clock::now();
@@ -466,6 +480,7 @@ void App::build_tactical_hud() {
         sinfo.movie_mode = cine().cam.state() == BattleCam::State::Movie;
         sinfo.tsw_pressed = session_ui_.battle.tsw_pressed;
         ui_.published_hud_reader.fill_full(*hc, hud_consts_, sinfo, units, hf);
+        hud.heroes.assign(hc->heroes().begin(), hc->heroes().end());
         if (ui_.published_hud_reader.buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
         battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
         hf.paused = pause_requested_now();  // #2045
@@ -495,6 +510,7 @@ void App::build_tactical_hud() {
         hardpoint_tooltip(hf);
         ft_.hud_feed += static_cast<float>(ms_since(hf0));
         const auto hb0 = Clock::now();
+        show_local_groups(session_ui_.admission.selection, units);
         ui_.tactical_hud.build(hf, units, ui_.hud_types);
         ft_.hud_build += static_cast<float>(ms_since(hb0));
         if (ui_.tactical_hud.palette_closed()) observers.palette(0);
@@ -692,6 +708,7 @@ void App::build_tactical_hud() {
     hardpoint_tooltip(hf);
     ft_.hud_feed += static_cast<float>(ms_since(hf0));
     const auto hb0 = Clock::now();
+    show_local_groups(session_ui_.admission.selection, units);
     ui_.tactical_hud.build(hf, units, ui_.hud_types);
     ft_.hud_build += static_cast<float>(ms_since(hb0));
     if (ui_.tactical_hud.palette_closed()) observers.palette(0);

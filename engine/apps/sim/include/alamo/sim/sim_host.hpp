@@ -356,6 +356,8 @@ public:
     // Per player, 10 groups; cleared with the selection at a new session. In the "players" CRC section once any group
     // was assigned (sessions without control groups keep their CRC stream).
     const std::vector<ObjectId>& control_group(uint8_t player, uint8_t group) const { return groups_.at(player).at(group % 10u); }
+    // Select All takes `h` as far as the object store tells: SELECTABLE, no structure, station or mine, no parent.
+    static bool select_all_candidate(const objects::ObjectStore& store, ObjectHandle h);
     // legacy docs/re/STATION_HANGARS_SOUND.md §1.2 step 6 (skirmish station upgrade S -> S'): per player in index order, S' joins the
     // selection when S is in it (appended) and every control group holding S (ascending id). S itself leaves with its
     // removal (the selection / groups drop dead objects as before).

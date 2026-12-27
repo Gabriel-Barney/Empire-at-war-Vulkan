@@ -8,6 +8,7 @@
 //      then admitted the command/control to CommandScheduler, returning the actual (sequence, effect_tick).
 //   3. Gameplay outcome (GameplayOutcome::Pending / Applied / RejectedBySim): observed only after effect_tick drains.
 #pragma once
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -145,7 +146,6 @@ struct AdmissionAck {
     uint64_t effect_tick = 0;
     bool is_control = false;
     ControlOpKind control_kind = ControlOpKind::None;
-    bool is_select = false;
     bool resume_hold_cleared = false;
     uint32_t rename_object = 0;
     std::string rename_name{};
@@ -313,6 +313,9 @@ public:
     void reset();
     // Called on the input frame when a local Select command is issued.
     void on_local_select(RequestId req_id, std::vector<uint32_t> predicted);
+    // #2284: a control group assigned by request `req_id`, until the simulation has it (in a pause: after Resume).
+    void on_local_group(RequestId req_id, uint8_t group, std::vector<uint32_t> ids);
+    const std::vector<uint32_t>* local_group(uint8_t group) const noexcept;  // null: the published one counts
     // Called when a scheduler ack or refusal arrives for any request. Returns true if local selection changed.
     bool on_ack(const AdmissionAck& ack, std::span<const uint32_t> authoritative_selection);
     // Called when a tick snapshot/frame publishes authoritative selection. Returns true if local selection changed.
@@ -335,6 +338,12 @@ private:
     uint64_t effect_tick_ = 0;
     bool awaiting_ack_ = false;
     bool awaiting_effect_tick_ = false;
+    struct LocalGroup {
+        RequestId request = kNoRequestId;  // none: no local group
+        uint64_t effect_tick = UINT64_MAX;
+        std::vector<uint32_t> ids;
+    };
+    std::array<LocalGroup, 10> groups_;
 };
 
 // Host-side state held inside SessionPresentation (zero extra members on App; movable for end_session()).

@@ -2612,7 +2612,8 @@ void test_build_option_row() {
     TacticalHudFrame f;
     f.world.view = top_view2(1024, 768);
     f.faction_alt = 1;
-    f.providers.abilities = [](const SelectedGroup&, std::vector<HudAbility>& out) { out.emplace_back(); };
+    f.providers.abilities = [](const SelectedGroup&, std::vector<HudAbility>& out) { out.emplace_back().ability_type = 7; };
+    types[0].ability_slots[0] = 7;
     const auto state = [&](const char* name) { return hud.buttons().find_state(static_cast<uint32_t>(t.find(name))); };
     const auto click = [&](const char* name) {
         const int32_t ci = t.find(name);
@@ -2637,7 +2638,7 @@ void test_build_option_row() {
         return cmds.empty() && buy && buy->builder == 777 ? static_cast<int32_t>(buy->type_index) : -1;
     };
     hud.build(f, units, types);
-    CHECK2(hud.stats().panel_slots == 1 && hud.stats().build_options == 0 && hud.stats().ability_buttons == 1);
+    CHECK2(hud.stats().panel_slots == 2 && hud.stats().build_options == 0 && hud.stats().ability_buttons == 1);
     CHECK2(state("s_select_00")->tooltip_index < 0);  // a portrait is not "queue full"
 
     // A builder selected with units: its options, no portraits.
@@ -2658,7 +2659,7 @@ void test_build_option_row() {
     CHECK2(has_quad(HudList::Alpha, slot, atlas.find("i_button_hologram.tga")) && !has_quad(HudList::Alpha, slot, atlas.find("i_button_build.tga")));
     f.builder = commands::kNoObject;  // a portrait stands in the pad's place (#2254)
     hud.build(f, units, types);
-    CHECK2(hud.stats().panel_slots == 1 && has_quad(HudList::Alpha, slot, atlas.find("i_icon_unit.tga")) &&
+    CHECK2(hud.stats().panel_slots == 2 && has_quad(HudList::Alpha, slot, atlas.find("i_icon_unit.tga")) &&
            !has_quad(HudList::Alpha, slot, atlas.find("i_button_hologram.tga")) &&
            !has_quad(HudList::Alpha, slot, atlas.find("i_button_build.tga")));
     f.builder = 777;
@@ -2702,7 +2703,7 @@ void test_build_option_row() {
     f.has_build_anchor = true;
     f.build_anchor_px = {512.0f, 384.0f};
     hud.build(f, units, types);
-    CHECK2(hud.stats().panel_slots == 1 && hud.stats().build_options == 1 && bought("Build_00") == 100);
+    CHECK2(hud.stats().panel_slots == 2 && hud.stats().build_options == 1 && bought("Build_00") == 100);
 
     // The builder gone: the places are portraits again, live and without the options' texts.
     f.has_build_anchor = false;
@@ -2713,7 +2714,7 @@ void test_build_option_row() {
     f.builder = commands::kNoObject;
     f.build_options = {};
     hud.build(f, units, types);
-    CHECK2(hud.stats().panel_slots == 1 && !state("s_select_00")->disabled && !hud.build_subject(t.find("s_select_00")));
+    CHECK2(hud.stats().panel_slots == 2 && !state("s_select_00")->disabled && !hud.build_subject(t.find("s_select_00")));
     const auto [cmds, acts] = click("s_select_00");
     CHECK2(acts.empty() && cmds.size() == 1 && cmds[0].type() == commands::EventType::Select);
 }
@@ -2967,6 +2968,8 @@ void test_tactical_stage2() {
     hud.init(t, atlas, fonts);
     hud.resize(1280, 720);
     std::vector<HudTypeInfo> types(2);
+    types[0].ability_slots[0] = types[1].ability_slots[0] = 7;
+    types[1].ability_slots[1] = 12;
     std::vector<HudUnit> units(3);
     for (uint32_t i = 0; i < 3; ++i) {
         units[i].id = 20 + i;
@@ -3209,8 +3212,11 @@ void test_tactical_stage2() {
     }
     // The shared ability merges both groups' users and the best recharge.
     auto center_px = [&](const char* name) {
-        const ComponentPlacement& p = hud.layout().placement(static_cast<uint32_t>(t.find(name)));
-        const Vec2f px = hud.canvas().canvas_to_pixel(p.center.x, p.center.y);
+        const int32_t id = t.find(name);
+        Vec2f c = hud.layout().placement(static_cast<uint32_t>(id)).center;
+        for (const HudHitBox& h : hud.hit_boxes())  // a pair of ability buttons stands left of its places (#2282)
+            if (h.component == id) c = {0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y)};
+        const Vec2f px = hud.canvas().canvas_to_pixel(c.x, c.y);
         return std::pair<int32_t, int32_t>{static_cast<int32_t>(px.x), static_cast<int32_t>(px.y)};
     };
     auto click = [&](const char* name, Button b, bool shift = false) {

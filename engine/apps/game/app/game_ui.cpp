@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,6 +16,9 @@
 #include "alamo/data/game_database.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/game/host_text.hpp"
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+#include "alamo/render/particles/particle_still.hpp"
+#endif
 #include "alamo/vfs/vfs.hpp"
 
 #include <windows.h>
@@ -279,6 +283,29 @@ void GameUi::resize(uint32_t w, uint32_t h, int32_t ui_scale_pct) {
     tactical_shells.apply(tactical_hud.layout());
     galactic_hud.layout().update(galactic_hud.canvas(), components);
     tactical_hud.layout().update(tactical_hud.canvas(), components);
+}
+
+std::vector<ui::HudQuad> GameUi::hero_glow([[maybe_unused]] const FileProvider& files, [[maybe_unused]] double seconds) {
+    std::vector<ui::HudQuad> out;
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    if (!hero_glow_) {
+        hero_glow_ = render::particles::ParticleLibrary(&files).get("p_hero_empire_fx.alo");  // [name-ok: the engine's one glow, for every faction]
+        if (!hero_glow_) hero_glow_ = std::make_shared<render::particles::SystemDef>();
+    }
+    for (const render::particles::StillParticle& p : render::particles::still_particles(*hero_glow_, seconds)) {
+        const ui::GuiImage image = pages.resolve(p.emitter->color_texture);
+        if (!image.valid) continue;  // asked for now, there on a later frame
+        ui::HudQuad& q = out.emplace_back();
+        q.min = {-0.5f * p.size, -0.5f * p.size};
+        q.max = {0.5f * p.size, 0.5f * p.size};
+        q.uv0 = {p.u0, p.v0};
+        q.uv1 = {p.u1, p.v1};
+        q.page = image.page;
+        const auto byte = [](float v) { return static_cast<uint8_t>(std::lround(v * 255.0f)); };
+        q.color = {byte(p.color[0]), byte(p.color[1]), byte(p.color[2]), byte(p.color[3])};
+    }
+#endif
+    return out;
 }
 
 void GameUi::upload_pages(GpuCore& gpu, render::PlanetPortraits* portraits, double budget_ms) {

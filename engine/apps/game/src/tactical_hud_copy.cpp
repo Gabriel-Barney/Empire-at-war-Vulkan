@@ -88,6 +88,7 @@ struct FullData {
     std::vector<ui::HudWing> wings;
     bool fleet_groups_on = false;
     std::vector<ui::HudFleetGroup> fleet_groups;
+    std::vector<HudHero> heroes;
     std::vector<ui::HudReinforcement> reinforcements;
     std::vector<ui::HudObjective> objectives;
     std::vector<ui::HudWaypointLine> waypoints;
@@ -207,6 +208,7 @@ void capture_wings(const sim::BattleReadView& b, const TacticalHudView& v, std::
 size_t full_data_bytes(const FullData& f) {
     if (!f.present) return 0;
     size_t n = sizeof(FullData);
+    n += f.heroes.size() * sizeof(HudHero);
     n += f.sidebar_completed.size() * sizeof(int32_t);
     n += f.sidebar_building.size() * sizeof(std::pair<int32_t, float>);
     for (const ui::HudWing& w : f.wings) n += sizeof(ui::HudWing) + w.ids.size() * sizeof(uint32_t);
@@ -322,6 +324,11 @@ std::span<const ui::HudFleetGroup> TacticalHudCopy::fleet_groups() const {
     return data_->full.fleet_groups;
 }
 
+std::span<const HudHero> TacticalHudCopy::heroes() const {
+    if (!data_ || !data_->full.present) return {};
+    return data_->full.heroes;
+}
+
 TacticalHudMeta TacticalHudCopy::meta() const {
     if (!data_) return {};
     TacticalHudMeta m = data_->full.meta;
@@ -382,6 +389,12 @@ uint64_t TacticalHudCopy::digest() const {
         for (const ui::HudWing& w : f.wings) {
             h = fnv_mix(h, w.squadrons);
             h = fnv_mix(h, w.ids.size());
+        }
+        h = fnv_mix(h, f.heroes.size());
+        for (const HudHero& hero : f.heroes) {
+            h = fnv_mix(h, hero.object);
+            h = fnv_mix(h, hero.type);
+            h = fnv_float(h, hero.health);
         }
         h = fnv_mix(h, f.reinforcements.size());
         for (const ui::HudReinforcement& r : f.reinforcements) {
@@ -680,6 +693,8 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     }
 
     capture_wings(b, view, f.wings);
+    f.heroes.clear();
+    if (store) f.heroes = tactical_heroes(b, *store, d.me, view.hud_types, extra->galaxy);
     f.fleet_groups.clear();
     f.fleet_groups_on = view.fleet_groups_option && b.fleet_groups_enabled();
     if (f.fleet_groups_on) {

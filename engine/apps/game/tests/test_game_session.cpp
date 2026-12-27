@@ -5629,19 +5629,32 @@ void command_admission_1915_test(const game::GameData& data, const game::Session
         game::AdmissionAck stale_refusal;
         stale_refusal.id = 10;
         stale_refusal.stage = game::AckStage::Refused;
-        stale_refusal.is_select = true;
         CHECK(!sel.on_ack(stale_refusal, synced_before));
         CHECK(sel.selection() == std::vector<uint32_t>({88}));
         game::AdmissionAck req11_sched;
         req11_sched.id = 11;
         req11_sched.stage = game::AckStage::Scheduled;
-        req11_sched.is_select = true;
         req11_sched.effect_tick = 20;
         CHECK(!sel.on_ack(req11_sched, synced_before));
         CHECK(!sel.on_published_tick(19, synced_before));  // before effect_tick: keep predicted
         CHECK(sel.selection() == std::vector<uint32_t>({88}));
         CHECK(sel.on_published_tick(20, std::vector<uint32_t>{88, 99}));  // at effect_tick: adopt authoritative
         CHECK(sel.selection() == std::vector<uint32_t>({88, 99}));
+        // #2284: a control group assigned here counts until the simulation has it; a refused one is forgotten.
+        CHECK(!sel.local_group(2));
+        sel.on_local_group(12, 2, {9, 7, 9});
+        CHECK(sel.local_group(2) && *sel.local_group(2) == std::vector<uint32_t>({7, 9}));
+        game::AdmissionAck group_ack;
+        group_ack.id = 12;
+        group_ack.stage = game::AckStage::Scheduled;
+        group_ack.effect_tick = 30;
+        CHECK(!sel.on_published_tick(29, sel.selection()) && !sel.on_ack(group_ack, sel.selection()));
+        CHECK(!sel.on_published_tick(29, sel.selection()) && sel.local_group(2));
+        CHECK(!sel.on_published_tick(30, sel.selection()) && !sel.local_group(2));
+        sel.on_local_group(13, 2, {7});
+        group_ack.id = 13;
+        group_ack.stage = game::AckStage::Refused;
+        CHECK(!sel.on_ack(group_ack, sel.selection()) && !sel.local_group(2));
 
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         // Correlated rename timing through GalacticPanels.

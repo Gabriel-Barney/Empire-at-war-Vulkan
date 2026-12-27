@@ -1,5 +1,6 @@
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
+#include "alamo/game/hud_feeds.hpp"
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <algorithm>
 #include <unordered_map>
@@ -216,6 +217,54 @@ void fill_command_buttons(const sim::BattleReadView* b, const TacticalHudView& v
 }
 
 }  // namespace
+
+std::vector<HudHero> tactical_heroes(const sim::BattleReadView& b, const objects::ObjectStore& store, int32_t me,
+                                     std::span<const ui::HudTypeInfo> hud_types, std::span<const galactic::TypeInfo> types,
+                                     const std::function<uint32_t(uint32_t object)>& company_type) {
+    std::vector<HudHero> out;
+    if (me < 0) return out;
+    const auto shown = [&](uint32_t t) { return t < hud_types.size() && shows_hero_head(hud_types[t].is_hero, hud_types[t].show_hero_head); };
+    const auto fraction = [&](objects::ObjectId id) { return b.max_health(id) > 0.0f ? b.health(id) / b.max_health(id) : 0.0f; };
+    for (size_t i = 0; i < b.combat_unit_count(); ++i) {
+        const objects::ObjectId id = b.combat_unit_at(i);
+        const objects::ObjectHandle h = store.find(id);
+        if (!store.alive(h) || b.health(id) <= 0.0f) continue;
+        HudHero hero;
+        hero.object = static_cast<uint32_t>(id);
+        hero.type = static_cast<uint32_t>(store.type(h));
+        hero.ally = b.is_ally(me, b.combat_owner(id));
+        if (shown(hero.type)) {
+            hero.health = fraction(id);
+            if (const objects::ObjectId team = b.container_of(id); team != objects::kNoObjectId) {
+                hero.container = static_cast<uint32_t>(team);
+                const auto members = b.members_of(team);
+                float sum = 0.0f;
+                for (const objects::ObjectId m : members) sum += fraction(m);
+                if (!members.empty()) hero.health = sum / static_cast<float>(members.size());
+            }
+            out.push_back(hero);
+            continue;
+        }
+        const uint32_t company = company_type ? company_type(hero.object) : galactic::kNoIndex;
+        if (company >= types.size() || types[company].company_transport != hero.type) continue;
+        for (const uint32_t member : types[company].company_units)
+            if (shown(member)) {
+                hero.type = member;
+                out.push_back(hero);
+            }
+    }
+    return out;
+}
+
+std::vector<HudHero> tactical_heroes(const sim::BattleReadView& b, const objects::ObjectStore& store, int32_t me,
+                                     std::span<const ui::HudTypeInfo> hud_types, const galactic::GalacticSim* galaxy) {
+    if (!galaxy) return tactical_heroes(b, store, me, hud_types);
+    return tactical_heroes(b, store, me, hud_types, galaxy->rules().types, [&](uint32_t object) {
+        const objects::ObjectId unit = b.galactic_unit(static_cast<objects::ObjectId>(object));
+        const objects::ObjectHandle h = unit == objects::kNoObjectId ? objects::ObjectHandle{} : galaxy->store().find(unit);
+        return galaxy->store().alive(h) ? static_cast<uint32_t>(galaxy->store().type(h)) : galactic::kNoIndex;
+    });
+}
 
 // #1483 (the reinforcement list fill 0x316260 [H], docs/re/REINFORCE_UNIT.md "The reinforcement list"): one entry per
 // reserve TYPE, not per reserve. Retail counts the local player's reserve objects in a map keyed by type, then fills one

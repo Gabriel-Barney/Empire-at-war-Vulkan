@@ -59,6 +59,9 @@ struct HudTypeInfo {
     bool is_hero = false;                 // Is_Named_Hero
     bool generic_hero = false;            // Is_Generic_Hero (#1059: the land grab bar's hero test)
     bool show_hero_head = false;          // Show_Hero_Head (#1548: non-hero command ships / flagships)
+    // #2282 (0x31af30 [H]): the battle's hero bar gives this hero a glow: it has an <Abilities> entry that is on by itself in
+    // that mode (Combat_Automatic, or Space_Automatic / Ground_Automatic). Set for the types with a portrait there.
+    bool space_glow = false, land_glow = false;
     // #1148: a member of a space squadron (GameObjectTypes::squadron_member: a fighter / bomber in a Squadron's Squadron_Units).
     // Its world unit icon stands for the squadron, above it with the squadron's bar; any other ship's icon sits on its hull.
     bool squadron_member = false;
@@ -67,6 +70,9 @@ struct HudTypeInfo {
     // else medium).
     BracketSize land_class = BracketSize::Medium, space_class = BracketSize::Medium;
     std::string icon_name;                // Icon_Name (selection panel portrait)
+    // #2282 the selection's cards: Is_Homogeneous (a team is one card, default Yes) and the first two Unit_Abilities_Data entries (0: none).
+    bool homogeneous = true;
+    uint8_t ability_slots[2] = {0, 0};
     // Radar (legacy docs/re/UI.md §1.7 per-type tags): Radar_Icon_Name (atlas texture, "" = the radar_blip dot), Radar_Icon_Size (x y in
     // the radar's logical space, -1..1 across the radar: canvas size = size x radar size / 2 [port]), Is_Visible_On_Radar /
     // Is_Visible_On_Enemy_Radar (below). mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q12): Radar_Show_Facing (default
@@ -372,6 +378,7 @@ private:
     // `centred` (#1057, a team record): the health bar is centred on (b.cx, b.cy) instead of stacking up from the bounds.
     BarBox bars(const WorldHudContext& ctx, const HudUnit& u, BracketSize sz, const UnitScreenBounds& b,
                 const TextureAtlas& atlas, HudDrawList& dl, bool centred = false);
+    void group_number(const CommandBarComponent* c, int8_t group, Vec2f anchor, const HudCanvas& cv, FontCache& fonts, HudDrawList& dl);
     // #1057: the overhead status record (bars, status / ability / weather icons, control-group number) of `u` at `b`.
     void status_record(const WorldHudContext& ctx, const HudUnit& u, const HudTypeInfo& t, const UnitScreenBounds& b, bool centred,
                        bool hostile, bool stealth_hidden, const TextureAtlas& atlas, FontCache& fonts, HudDrawList& dl);

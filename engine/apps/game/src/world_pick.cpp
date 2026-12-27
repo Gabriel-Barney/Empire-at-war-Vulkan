@@ -12,6 +12,7 @@
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/game_modes.hpp"
+#include "alamo/sim/sim_host.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/movement/passability.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
@@ -101,6 +102,30 @@ void PublishedPickView::squad_members(uint32_t id, std::vector<uint32_t>& out) c
 
 std::span<const uint32_t> PublishedPickView::control_group(uint8_t slot) const {
     return slot < control_groups.size() ? std::span<const uint32_t>(control_groups[slot]) : std::span<const uint32_t>();
+}
+
+std::vector<uint32_t> PublishedPickView::select_all_ids() const {
+    std::vector<uint32_t> ids;
+    for (const PublishedPickObject& o : objects) {
+        if (!o.alive || o.owner != local_player || o.contained) continue;
+        const PublishedPickObject* unit = o.squad_container == objects::kNoObjectId ? &o : find(static_cast<uint32_t>(o.squad_container));
+        if (unit && unit->select_all) ids.push_back(o.id);
+    }
+    return ids;
+}
+
+std::optional<std::vector<uint32_t>> predicted_selection(const commands::EventData& ev, const PublishedPickView* view,
+                                                         const SelectionReconciler& local) {
+    if (ev.type() == commands::EventType::Select) return ev.ids("ids");
+    if (!view) return std::nullopt;
+    if (ev.type() == commands::EventType::SelectAll) return view->select_all_ids();
+    if (ev.type() != commands::EventType::ControlGroup || ev.u("assign") != 0) return std::nullopt;
+    const auto slot = static_cast<uint8_t>(ev.u("group") % 10u);
+    const std::vector<uint32_t>* fresh = local.local_group(slot);
+    std::vector<uint32_t> ids;
+    for (const uint32_t id : fresh ? std::span<const uint32_t>(*fresh) : view->control_group(slot))
+        if (const PublishedPickObject* o = view->find(id); o && o->alive && o->owner == view->local_player) ids.push_back(id);
+    return ids;
 }
 
 bool PublishedPickView::can_garrison(uint32_t unit, uint32_t holder) const {
@@ -379,6 +404,7 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
             po.skip_shield = o.skip_shield;
         }
         po.selectable = st.has_behavior(h, objects::beh::Selectable);
+        po.select_all = po.owner == local_player && sim::SimHost::select_all_candidate(st, h);
         po.is_death_clone = (st.flags(h) & objects::kFlagDeathClone) != 0;
         po.is_corpse = !po.alive;
         if (ty < types.size()) {

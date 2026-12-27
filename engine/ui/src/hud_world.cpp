@@ -435,6 +435,22 @@ void WorldHud::ability_icons(const HudUnit& u, bool allied, const BarBox& bar, c
     }
 }
 
+// The control group's digit as `c`'s text, centred on `anchor`.
+void WorldHud::group_number(const CommandBarComponent* c, int8_t group, Vec2f anchor, const HudCanvas& cv, FontCache& fonts,
+                            HudDrawList& dl) {
+    if (group < 0 || group > 9) return;
+    HudTextStyle st;
+    st.font = fonts.component_font(c ? std::string_view(c->font_name) : std::string_view(), c ? c->font_point_size : 9.0f,
+                                   FontUse::World, cv.font_height());
+    st.color = c && c->has_text_color ? c->text_color : Rgba8{};
+    st.outline = c ? c->text_outline : true;
+    st.emboss = c ? c->text_emboss : false;
+    st.align = TextAlign::Center;
+    const char32_t digit = U'0' + static_cast<char32_t>(group);
+    add_text(dl, c ? static_cast<uint32_t>(c->base_layer) : 0u, HudList::Text, fonts, cv, std::u32string_view(&digit, 1), anchor, st);
+    ++stats_.group_numbers;
+}
+
 void WorldHud::status_record(const WorldHudContext& ctx, const HudUnit& u, const HudTypeInfo& t, const UnitScreenBounds& b,
                              bool centred, bool hostile, bool stealth_hidden, const TextureAtlas& atlas, FontCache& fonts,
                              HudDrawList& dl) {
@@ -454,21 +470,11 @@ void WorldHud::status_record(const WorldHudContext& ctx, const HudUnit& u, const
     // near the ring centre [M]. Without a bar, where the health bar would be [port].
     if (u.control_group >= 0 && u.control_group <= 9) {
         const CommandBarComponent* gc = group_ >= 0 && table_ ? &(*table_)[static_cast<size_t>(group_)] : nullptr;
-        HudTextStyle st;
-        st.font = fonts.component_font(gc ? std::string_view(gc->font_name) : std::string_view(), gc ? gc->font_point_size : 9.0f,
-                                       FontUse::World, cv.font_height());
-        st.color = gc && gc->has_text_color ? gc->text_color : Rgba8{};
-        st.outline = gc ? gc->text_outline : true;
-        st.emboss = gc ? gc->text_emboss : false;
-        st.align = TextAlign::Center;
         const Vec2f off = gc ? gc->text_offset : Vec2f{0, -32};
         const float bx = hb.valid ? hb.cx : b.cx;
         const float by = hb.valid ? hb.cy : centred ? b.cy : b.cy - b.radius_px - ctx.health_bar_spacing_px;
         const Vec2f anchor = cv.pixel_to_canvas(bx + off.x / cv.units_per_pixel_x, by - off.y / cv.units_per_pixel_y);
-        const char32_t digit[2] = {static_cast<char32_t>(U'0' + static_cast<char32_t>(u.control_group)), 0};
-        add_text(dl, gc ? static_cast<uint32_t>(gc->base_layer) : 0u, HudList::Text, fonts, cv, std::u32string_view(digit, 1),
-                 anchor, st);
-        ++stats_.group_numbers;
+        group_number(gc, u.control_group, anchor, cv, fonts, dl);
     }
 }
 
@@ -617,6 +623,11 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
                 // #1148: only a squadron's icon carries a bar (the squadron's), with the start-force flag (st_garrison_icon,
                 // own and allied) at its right end; a ship's icon on its hull has none (retail-422-byss-enemy-hover-zoom [M]).
                 if (t.squadron_member) {
+                    // #2282: and its group's digit as the grab bar's text (st_grab_bar Text_Offset from the icon's centre,
+                    // +Y up), seen in retail; the squadron has no other record.
+                    if (const CommandBarComponent* gb = !ctx.land && grab_bar_ >= 0 && table_ ? &(*table_)[static_cast<size_t>(grab_bar_)] : nullptr;
+                        gb && u.owner == ctx.local_player)
+                        group_number(gb, u.control_group, {c.x + gb->text_offset.x, c.y + gb->text_offset.y}, cv, fonts, dl);
                     const Vec2f bar_at{c.x, c.y - 0.5f * s - 3.0f};
                     add_atlas_quad_clipped(dl, 0, HudList::Alpha, atlas, {}, bar_at, {}, 1.0f, std::clamp(icon_health, 0.0f, 1.0f),
                                            kFallbackHealth, {s, 2.0f});
@@ -634,8 +645,8 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
             }
         }
         // #1057: a squad member has no record of its own (0x31de70 skips an object whose parent is a team [H]); the squad's
-        // one record is drawn below.
-        if (squad_member(u)) continue;
+        // one record is drawn below. A space squadron's is its icon (#2282).
+        if (squad_member(u) || (!ctx.land && t.squadron_member && u.team != 0)) continue;
         // 0x31de70 [H]: the records are the selection's and the hovered object's.
         if ((!u.selected && !u.hovered) || u.fog_hidden) continue;
         const UnitScreenBounds b = unit_screen_bounds(ctx.view, u, t);
