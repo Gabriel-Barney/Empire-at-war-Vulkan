@@ -50,15 +50,24 @@ key is not read); `ConflictConfig::always_auto_resolve`, read in Decide as below
 ## t10 IDC_SIMPLIFIED_FACTION_COLORS [H]
 
 Readers of 0x140a7c475: fill `0x9f855`, OK `0xa166c`, and three game readers:
-1. **`0x33e340` faction colour lookup** `(FactionClass f, bool raw)`, ~90 call sites (unit colorization `0x396190`, HUD,
+1. **`0x33e340` faction colour lookup** `(FactionClass f, bool raw)`, ~90 call sites (the owner's colour `0x396190`, HUD,
    radar, galactic markers, tooltips...). If a local player exists and (`local_player+0x3c0` (tutorial player, set by
    story reward SET_TUTORIAL_PLAYER `0x456970`) || (option && !raw)): f == local player's faction -> f+0xe8; else if
    !f.Is_Neutral(+0x108) && f.Is_Playable(+0x20a8) -> f+0xf8; else f.Color(+0xa8). Faction ctor `0x33bf5c/0x33bf83`
    copies GameConstants **Player_Color** (GC+0x334, FoC `50, 209, 63, 255`) to +0xe8 and **Enemy_Color** (GC+0x344,
    `239, 9, 9, 255`) to +0xf8 (GameConstants parse table 0xa33e50/0xa33e70). It compares factions, not players: any
    other playable faction (an ally too) gets Enemy_Color. Only `raw = 1` callers: the FoC corruption text colour in the
-   planet tooltip (`0x2e2910` / `0x2ed780`), so those keep the Underworld colour. Unit team colour `0x396190` takes this
-   path only outside the MP-colour mode (`FUN_14028afb0` false; MP uses the player's MP colour) [H].
+   planet tooltip (`0x2e2910` / `0x2ed780`), so those keep the Underworld colour. The owner's colour `0x396190` takes this
+   path only outside the MP-colour mode (`FUN_14028afb0` false; MP uses the player's MP colour) [H]. Its callers are the
+   radar blip builder `0x35b4d0` and the capture point hulls `0x5013b0` / `0x53d600`. A unit's hull is coloured by `0x3935b0`,
+   which reads it only while the object manager's owner colouring (+0x63c) is on: skirmish and multiplayer. In a campaign
+   battle the hull takes the type's No_Colorization_Color (+0x2f0), else the owner faction's (+0xd8) (#2189).
+   One exception: the story reward SKIRMISH_RULES 1 (`0x456970` case 0x68) sets the byte `0xb155c5`, which `0x28afb0` also
+   reads. A battle that starts with it on (`0x28fda0` passes type 3) colours hulls by owner, in the MP-colour mode. A
+   campaign's player has the colour index of its faction + 10 (`0x293390`), past the nine MP_Color_* entries, so `0x294dc0`
+   reads a fixed colour (index table `0xa16e30`, colours `0x1fdda0`): the first faction is bright yellow, the second bright
+   green [H; the faction list is taken to be in FactionFiles order, M]. The end of a mode clears the byte (`0x28d940`,
+   `0x28f320`).
 2. **`0x3ec380` planet hero medals**: option on -> `g_hero` "you" (slot +0xf0, hero allied to the local player,
    `0x39a230`) and `g_enemy_hero` (slot +0xf8, other hero passing `0x2e6810`) shown, the three faction medals
    (rebel/empire/underworld, slots +0x100..+0x110) hidden; option off -> the reverse (`0x3ec971..`).
@@ -69,7 +78,8 @@ Readers of 0x140a7c475: fill `0x9f855`, OK `0xa166c`, and three game readers:
 **Port (#468, landed):** `render::simplified_faction_color` / `display_faction_color` (galactic_snapshot.hpp) is the
 0x33e340 rule, on with the option or for a story tutorial player (`App::simplified_colors_now`); Player_Color /
 Enemy_Color come from GameConstants (`load_simplified_colors`). Readers: `make_galactic_palette`, `App::faction_rgba`
-(text = false), the battle's team colours outside skirmish (`SnapshotTypeTable::set_owner_display_colors`; skirmish is
+(text = false), the battle's owner colours outside skirmish, for the radar, the unit icons and the silhouettes
+(`SnapshotTypeTable::set_owner_display_colors`; skirmish is
 the MP-colour mode [M], the battle's owners are the galaxy's player ids [M]), the medals (`GalacticPlanetInfo::hero_you`
 / `enemy_hero`, both counting surface and orbit heroes as the port's enemy medal did [port]; `GalacticHudFrame::simplified_colors`)
 and the routes (`GalacticViewOptions::simplified_colors`; Ally = not hostile to the local player, `route_friendly_players`).
