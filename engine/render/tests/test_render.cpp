@@ -977,10 +977,10 @@ void test_ted() {
 }
 // World CPU helpers: placement transform, cloud matrices, mirrored reflection camera, oblique clip plane.
 void test_world() {
-    {   // placement: R = Rz(yaw) * scale, then the stored position
+    {   // placement: the model's nose (-Y) along (cos yaw, sin yaw), times scale, then the stored position (0x3ac530)
         const float pos[3] = {10.0f, 20.0f, 5.0f}, rot[3] = {0.0f, 0.0f, 90.0f};
         const Mat3x4 m = terrain::placement_transform(pos, rot, 2.0f);
-        const Float3 p = m.transform_point(Float3{1.0f, 0.0f, 0.0f});
+        const Float3 p = m.transform_point(Float3{0.0f, -1.0f, 0.0f});
         CHECK(near_eq(p.x, 10.0f, 1e-4f) && near_eq(p.y, 22.0f, 1e-4f) && near_eq(p.z, 5.0f, 1e-4f));
         const Float3 q = m.transform_point(Float3{0.0f, 0.0f, 1.0f});
         CHECK(near_eq(q.z, 7.0f, 1e-4f));
