@@ -164,6 +164,7 @@ struct GuiControl {
     std::string image;                 // custom image texture ("" = none)
     std::vector<GuiMarker> markers;    // custom image: labels over the image (skirmish start numbers, legacy docs/re/UI.md 9.6.1)
     Rgba8 tint{255, 255, 255, 255};
+    bool tint_text = false;  // the text takes `tint` even when it is white (else white keeps the skin's text colour)
     // #319 t04 custom image scanlines (GUIGadgetCustomImageClass +0x2a9, set by 0x1c3b70 [H]): while the cursor is on the
     // image, the dialog style's Scanlines texture scrolls over it (vf15 0x1ebb60) and entering plays
     // GUI_Common_Dialog_Button_Hilight.

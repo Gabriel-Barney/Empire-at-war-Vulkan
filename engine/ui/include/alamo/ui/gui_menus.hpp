@@ -491,6 +491,7 @@ struct BenchMenuEntry {
 struct SkirmishFaction {
     std::string name;     // Factions.xml Name (what StartSkirmish reports)
     std::string text_id;  // Text_ID ("" = the TEXT_FACTION_<NAME> guess, then the name)
+    std::string map_preview_icon = {};  // Multiplayer_Map_Preview_Icon: the symbol on the skirmish setup's map picture
 };
 std::string faction_label_key(const TextDatabase& text, std::string_view faction, std::string_view text_id,
                               std::span<const SkirmishFaction> alternatives = {});
@@ -537,7 +538,7 @@ struct MenuProviders {
     std::function<CameraSettings()> camera_settings;        // [port: Gabriel] null: defaults
     HotkeyTable* hotkeys = nullptr;  // edited by the keyboard dialogs (Accept)
     Bindings* bindings = nullptr;    // synced with apply_to_bindings on Accept
-    // the skirmish staging faction combos. The host fills it from the data (alamo_game: the Is_Playable,
+    // the faction combos of the skirmish and the campaign staging dialogs. The host fills it from the data (alamo_game: the Is_Playable,
     // non-neutral factions in FactionFiles.xml order, each with its Text_ID); empty = the combos stay empty and the
     // StartSkirmish action names no faction (the host's default_skirmish_faction).
     std::vector<SkirmishFaction> skirmish_factions;
@@ -613,6 +614,8 @@ public:
     int32_t skirmish_game_type_row(int32_t type) const;
     // the colour index shown in skirmish slot `slot` (0..7), -1 when the slot is not shown.
     int32_t skirmish_colour(int32_t slot) const;
+    // the open campaign staging dialog's IDC_FACTION_COMBO row of the selected set's first campaign, -1 without one.
+    int32_t staging_faction_row() const;
     // the load report of picker row `id` (lines as the host formats them). Kept per id; shown when that row is
     // selected, and Launch is enabled once the selected row has one (never for the active row).
     void set_mod_report(std::string_view id, std::vector<std::u32string> lines);
@@ -657,6 +660,7 @@ private:
         void fill_skirmish_colours(GuiDialog& d);
         int32_t skirmish_colour(int32_t slot) const;
         void fill_skirmish_preview(FrontEnd& host, GuiDialog& d);
+        void mark_skirmish_starts(const FrontEnd& host, GuiDialog& d) const;
         void resolve_skirmish_colours(GuiDialog& d);
         void fill_skirmish_options(FrontEnd& host, GuiDialog& d, const SkirmishOptionsSetup& o);
         void skirmish_options_rules(GuiDialog& d) const;
@@ -762,6 +766,10 @@ private:
         void new_campaign(FrontEnd& host, std::vector<MenuAction>& out);
         void fill_campaign_select(FrontEnd& host, GuiDialog& d);
         void fill_custom_staging(FrontEnd& host, GuiDialog& d);
+        const CampaignSetInfo* staged_set(const FrontEnd& host, const GuiDialog& d) const;
+        // The selected set's campaign of the selected faction (0x479320); null when there is none.
+        const CampaignChoice* staged_campaign(const FrontEnd& host, const GuiDialog& d) const;
+        void update_staging_buttons(const FrontEnd& host, GuiDialog& d) const;
         void fill_tutorial_description(FrontEnd& host, GuiDialog& d);
         void fill_game_options(FrontEnd& host, GuiDialog& d, const GameOptionsSetup& o);
         GameOptionsSetup read_game_options(FrontEnd& host, const GuiDialog& d) const;
