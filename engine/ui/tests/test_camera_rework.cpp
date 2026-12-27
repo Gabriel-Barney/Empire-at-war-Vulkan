@@ -456,11 +456,11 @@ void test_tactical360_overview_over_hills() {
                     cam.set_overview(0);
                     for (int i = 0; i < 180; ++i) {
                         run(1);
-                        no_dip = no_dip && cam.params(aspect).distance > 445;
+                        no_dip = no_dip && cam.params(aspect).distance > 895;
                     }
                     CHECK(clear);
                     CHECK(no_dip);
-                    CHECK(nearf(cam.params(aspect).target.z, hill, 1) && nearf(cam.params(aspect).distance, 450, 1));
+                    CHECK(nearf(cam.params(aspect).target.z, hill, 1) && nearf(cam.params(aspect).distance, 900, 1));
                 }
             }
         }
@@ -485,6 +485,7 @@ void test_current_controls_baseline() {
         TacticalCameraController cam(space_mode_defaults());
         CHECK(!cam.tactical360());  // Current Controls is the rollout default
         cam.set_bounds({-5000, -5000, 5000, 5000});
+        cam.set_distance(1000.0f);
         InputState in;
         FrameDriver drv(800, 600);
 
@@ -553,7 +554,7 @@ void test_current_controls_baseline() {
         CHECK(cam.pitch_yaw_at_defaults() && nearf(cam.distance(), 500.0f));
         cam.rotate(30.0f, 10.0f);
         cam.reset();
-        CHECK(nearf(cam.yaw_deg(), 0.0f) && nearf(cam.pitch_deg(), 50.0f) && nearf(cam.distance(), 1000.0f) &&
+        CHECK(nearf(cam.yaw_deg(), 0.0f) && nearf(cam.pitch_deg(), 50.0f) && nearf(cam.distance(), 1900.0f) &&
               nearf(cam.look_at().x, 900.0f));
         cam.rotate(-25.0f, 5.0f);
         cam.home();
