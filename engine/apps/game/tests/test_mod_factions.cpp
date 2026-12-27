@@ -9,11 +9,13 @@
 //   * with ALAMO_FOC_DATA: the shipped factions start from their Space_ / Land_Skirmish_AI_Default_Forces and the shipped
 //     campaigns' AI_Player_Control pairs are read, as retail.
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -34,6 +36,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/story_model.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/movement/collision.hpp"
@@ -676,19 +679,36 @@ void attack_orbit(galactic::GalacticSim& g, int32_t me, PlanetIndex at) {
           g.move_fleet_direct(me, static_cast<uint32_t>(fleet - g.fleets().begin()), at) == commands::RejectReason::None);
 }
 
-// Empties the orbit, so that one company can invade.
-void attack_surface(game::GameSession& s, galactic::GalacticSim& g, int32_t me, PlanetIndex at) {
+void clear_orbit(galactic::GalacticSim& g, PlanetIndex at) {
     for (const uint32_t f : g.fleets_at(at, g.planets()[at].owner)) {
         const std::vector<objects::ObjectHandle> ships = g.fleets()[f].contents;
         for (const objects::ObjectHandle h : ships) g.destroy_object(h);
     }
     CHECK(g.replace_starbase(at, galactic::kNoIndex));
+}
+
+// Invades with one company; the orbit must be clear.
+void attack_surface(game::GameSession& s, galactic::GalacticSim& g, int32_t me, PlanetIndex at) {
     const objects::ObjectHandle company = g.spawn_unit(me, at, own_type(g, me, galactic::UnitKind::GroundUnit));
     CHECK(g.launch_units(me, at, std::vector<objects::ObjectHandle>{company}) == commands::RejectReason::None);
     s.tick();
     commands::EventData invade(commands::EventType::Invade);
     invade.set("planet", static_cast<uint32_t>(g.store().id(g.planets()[at].object)));
     CHECK(s.submit(std::move(invade)).ok());
+}
+
+// Plays until a battle starts.
+void play_to_battle(game::GameSession& s) {
+    for (int i = 0; i < 3000 && !s.in_battle(); ++i) {
+        if (s.battle_choice_pending()) (void)s.choose_battle(galactic::BattleChoice::Fight);
+        s.tick();
+    }
+}
+
+// Plays until a battle starts; true when it is the one at `at`.
+bool fight_at(game::GameSession& s, PlanetIndex at) {
+    play_to_battle(s);
+    return s.in_battle() && s.battles()->conflicts().active_request().info.planet == at;
 }
 
 // #1819: what stands on an AI planet is what its battle gets: the starbase and the orbital structures in space, the ground
@@ -703,13 +723,13 @@ void test_ai_planet_battle_entry(const game::GameData& m, std::string_view name,
     if (at == kInvalidPlanet) return;
     const galactic::PlanetState& planet = g.planets()[at];
     const int32_t me = s.local_player();
-    if (space) attack_orbit(g, me, at);
-    else attack_surface(s, g, me, at);
-    for (int i = 0; i < 3000 && !s.in_battle(); ++i) {
-        if (s.battle_choice_pending()) (void)s.choose_battle(galactic::BattleChoice::Fight);
-        s.tick();
+    if (space) {
+        attack_orbit(g, me, at);
+    } else {
+        clear_orbit(g, at);
+        attack_surface(s, g, me, at);
     }
-    CHECK(s.in_battle() && s.battles()->conflicts().active_request().info.planet == at);
+    CHECK(fight_at(s, at));
     if (!s.in_battle()) return;
 
     const auto type_name = [&](objects::ObjectHandle h) { return m.rules.types[galaxy.type(h)].name; };
@@ -731,15 +751,195 @@ void test_ai_planet_battle_entry(const game::GameData& m, std::string_view name,
     CHECK(on_planet.size() >= 2 && in_battle == on_planet);
 }
 
+// The mod's land battle script asks the galaxy which heroes are in orbit and adds their companies to the reserves: Ackbar
+// (`in_orbit`) brings Wedge's Rogue team, which lands and takes an order as any other. It asks for the human player too, who
+// has a galactic AI by the campaign's type SandboxHuman.
+void test_orbit_hero_brings_company(const game::GameData& m, bool in_orbit) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, tr_campaign());
+    if (!start_tr_campaign(s)) return;
+    galactic::GalacticSim& g = *s.host().galactic_mode()->sim();
+    const int32_t me = s.local_player();
+    const PlanetIndex at = planet_named(g, "Duro");
+    const objects::TypeIndex ackbar = m.types.resolve_name("Ackbar_Home_One"), rogues = m.types.resolve_name("Wedge_Antilles_Rogue_Team");
+    CHECK(ackbar != objects::kNone && rogues != objects::kNone);
+    if (at == kInvalidPlanet || rogues == objects::kNone) return;
+    const auto fleet = std::find_if(g.fleets().begin(), g.fleets().end(), [&](const galactic::FleetState& f) {
+        return f.alive && f.owner == me &&
+               std::any_of(f.contents.begin(), f.contents.end(), [&](objects::ObjectHandle h) { return g.store().type(h) == ackbar; });
+    });
+    CHECK(fleet != g.fleets().end());
+    if (fleet == g.fleets().end()) return;
+    const objects::ObjectHandle ship =
+        *std::find_if(fleet->contents.begin(), fleet->contents.end(), [&](objects::ObjectHandle h) { return g.store().type(h) == ackbar; });
+    const auto in_orbit_now = [&] {
+        const std::vector<uint32_t> fleets = g.fleets_at(at, me);
+        return std::any_of(fleets.begin(), fleets.end(), [&](uint32_t f) {
+            const auto& contents = g.fleets()[f].contents;
+            return std::find(contents.begin(), contents.end(), ship) != contents.end();
+        });
+    };
+    clear_orbit(g, at);
+    if (in_orbit) {
+        CHECK(g.move_fleet_direct(me, static_cast<uint32_t>(fleet - g.fleets().begin()), at) == commands::RejectReason::None);
+        for (int i = 0; i < 6000 && !in_orbit_now(); ++i) s.tick();
+    }
+    CHECK(in_orbit_now() == in_orbit);
+    attack_surface(s, g, me, at);
+    CHECK(fight_at(s, at));
+    if (!s.in_battle()) return;
+    for (int i = 0; i < 300; ++i) s.tick();
+    const auto waiting = [&] {
+        std::vector<objects::ObjectId> out;
+        for (const auto& r : sim::LiveBattleReadView(*s.battle()).reserves(me))
+            if (r.type == rogues) out.push_back(r.galactic_id);
+        return out;
+    };
+    const std::vector<objects::ObjectId> team = waiting();
+    CHECK(team.size() == (in_orbit ? 1u : 0u));
+    if (team.size() != 1) return;
+
+    const sim::TacticalMode& mode = *s.host().modes().top_tactical();
+    const objects::ObjectStore& battle = mode.primary();
+    std::set<uint32_t> members;
+    for (const auto& [type, count] : m.crules.type(rogues).members) members.insert(type);
+    const auto landed = [&] {
+        std::vector<objects::ObjectId> out;
+        for (const objects::ObjectHandle h : battle.all_objects())
+            if (battle.alive(h) && battle.owner(h) == me && members.count(static_cast<uint32_t>(battle.type(h))) &&
+                s.battle()->movement().has_unit(battle.id(h)))
+                out.push_back(battle.id(h));
+        return out;
+    };
+    CHECK(!members.empty() && landed().empty());
+    // The first valid drop point around the player's objects (his reinforcement points are among them).
+    const auto drop_point = [&]() -> std::optional<Vec3> {
+        for (const objects::ObjectHandle h : battle.all_objects()) {
+            if (!battle.alive(h) || battle.owner(h) != me) continue;
+            const Vec3 c = battle.position(h);
+            for (float dx = -400.0f; dx <= 400.0f; dx += 50.0f)
+                for (float dy = -400.0f; dy <= 400.0f; dy += 50.0f)
+                    if (s.battle()->reinforce_point_ok(mode, me, team[0], c.x + dx, c.y + dy)) return Vec3{c.x + dx, c.y + dy, c.z};
+        }
+        return std::nullopt;
+    };
+    const std::optional<Vec3> drop = drop_point();
+    CHECK(drop.has_value());
+    if (!drop) return;
+    CHECK(s.submit(commands::EventData(commands::EventType::Reinforce).set("unit", static_cast<uint32_t>(team[0])).set_f("x", drop->x).set_f("y", drop->y)).ok());
+    for (int i = 0; i < 1800 && s.in_battle() && landed().size() < members.size(); ++i) s.tick();
+    CHECK(s.in_battle());
+    if (!s.in_battle()) return;
+    CHECK(waiting().empty());
+    for (int i = 0; i < 300 && s.in_battle(); ++i) s.tick();  // out of the landing craft
+    const std::vector<objects::ObjectId> units = landed();
+    CHECK(!units.empty());
+    if (units.empty() || !s.in_battle()) return;
+    const Vec3 before = battle.position(battle.find(units[0]));
+    commands::EventData move(commands::EventType::MoveToPositionFacing);
+    move.set_f("x", before.x + 200.0f).set_f("y", before.y).set_f("angle", 0.0f).set_ids("units", {static_cast<uint32_t>(units[0])});
+    CHECK(s.submit(std::move(move)).ok());
+    float moved = 0.0f;
+    for (int i = 0; i < 300; ++i) {
+        s.tick();
+        if (!s.in_battle() || !battle.alive(battle.find(units[0]))) break;
+        const Vec3 p = battle.position(battle.find(units[0]));
+        moved = std::max(moved, std::abs(p.x - before.x) + std::abs(p.y - before.y));
+    }
+    std::printf("TR Rogue team: %zu units landed, the first moved %.0f\n", units.size(), static_cast<double>(moved));
+    CHECK(moved > 50.0f);
+}
+
+// #2179: the mod names a plots file for each fighting faction and one for every space battle: all of them run, each for the
+// player whose galactic plot named it, and none of their scripts fails.
+void test_space_battle_plots(const game::GameData& m) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(m, js, tr_campaign());
+    if (!start_tr_campaign(s)) return;
+    galactic::GalacticSim& g = *s.host().galactic_mode()->sim();
+    const PlanetIndex at = planet_named(g, "Duro");
+    if (at == kInvalidPlanet) return;
+    attack_orbit(g, s.local_player(), at);
+    CHECK(fight_at(s, at));
+    if (!s.in_battle()) return;
+    const sim::StorySession& story = *s.host().story();
+    const size_t before = story.lua_messages().size();
+    std::map<std::string, std::string> files;  // file -> the faction it runs for
+    for (const sim::TacticalPlots& f : story.tactical_plots()) {
+        const std::string faction = ascii_upper(g.rules().factions[g.players()[static_cast<size_t>(f.player)].faction].name);
+        std::printf("TR space battle: %s runs %s\n", faction.c_str(), f.file.c_str());
+        files[ascii_upper(f.file.substr(f.file.find_last_of('\\') + 1))] = faction;
+    }
+    const std::string own = "STORY_PLOTS_GENERIC_SPACE_";
+    size_t factions = 0;
+    for (const auto& [file, faction] : files) {
+        if (!file.starts_with(own)) continue;
+        ++factions;
+        // the campaign gives the neutral forces' plots the Underworld's file
+        CHECK(file == own + (faction == "INDEPENDENT_FORCES" ? "UNDERWORLD" : faction) + ".XML");
+    }
+    CHECK(files.count(own + "REBEL.XML") == 1 && factions > 2 && files["STORY_PLOTS_TACTICAL_UNIVERSAL_SPACE.XML"] == "INDEPENDENT_FORCES");
+    for (int i = 0; i < 600 && s.in_battle(); ++i) s.tick();
+    for (size_t i = before; i < story.lua_messages().size(); ++i) std::printf("  story: %s\n", story.lua_messages()[i].c_str());
+    CHECK(s.in_battle() && story.lua_messages().size() == before);
+}
+
 void test_ai_planets(const game::GameData& m) {
     test_ai_planet_structures(m);
     for (const char* planet : {"Bakura", "Duro"})
         for (const bool space : {true, false}) test_ai_planet_battle_entry(m, planet, space);
 }
 
+// #2178: every player's plots hear of every battle. In the base game a story campaign's first mission still gets its own
+// plots (`mission`), an attack in a sandbox campaign (no `mission`) none, and nothing goes wrong in a script.
+void test_base_campaign_battle(const game::GameData& d, const char* campaign, const char* faction, std::string_view mission) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::SessionSpec spec = tr_campaign();
+    spec.campaign = campaign;
+    spec.faction = faction;
+    game::GameSession s(d, js, spec);
+    CHECK(s.start());
+    if (!s.started()) return;
+    galactic::GalacticSim& g = *s.host().galactic_mode()->sim();
+    if (mission.empty()) {
+        const auto enemy = std::find_if(g.planets().begin(), g.planets().end(), [&](const galactic::PlanetState& p) {
+            return p.is_planet && p.owner != s.local_player() && p.owner >= 0 && p.owner != g.neutral_player() && p.starbase_level > 0;
+        });
+        CHECK(enemy != g.planets().end());
+        if (enemy == g.planets().end()) return;
+        attack_orbit(g, s.local_player(), static_cast<PlanetIndex>(enemy - g.planets().begin()));
+    }
+    play_to_battle(s);
+    CHECK(s.in_battle());
+    if (!s.in_battle()) return;
+    const sim::StorySession& story = *s.host().story();
+    std::vector<sim::TacticalPlots> own;
+    if (!mission.empty()) own.push_back({s.local_player(), std::string(mission)});
+    for (const sim::TacticalPlots& f : story.tactical_plots()) std::printf("%s: first battle: player %d runs %s\n", campaign, f.player, f.file.c_str());
+    CHECK(std::ranges::equal(story.tactical_plots(), own));
+    for (int i = 0; i < 300 && s.in_battle(); ++i) s.tick();
+    for (const std::string& m : story.lua_messages()) std::printf("  story: %s\n", m.c_str());
+    CHECK(story.lua_messages().empty());
+}
+
+void test_base_campaign_battles(const game::GameData& foc) {
+    test_base_campaign_battle(foc, "Sandbox_Equal_Footing_Empire", "Empire", "");
+    test_base_campaign_battle(foc, "Full_Story_Campaign_Underworld", "Underworld", "Story_Plots_Underworld_M01_LAND.xml");
+    const char* eaw = std::getenv("ALAMO_EAW_DATA");
+    if (!eaw || !fs::exists(fs::path(eaw) / "Data")) {
+        std::printf("base game story campaigns: skipped (ALAMO_EAW_DATA not set)\n");
+        return;
+    }
+    game::GameData base;
+    std::string err;
+    CHECK(game::load_game_data(eaw, {}, base, &err));
+    test_base_campaign_battle(base, "Full_Story_Campaign_Rebel", "Rebel", "Story_Plots_Rebel_ActI_M01_SPACE.xml");
+    test_base_campaign_battle(base, "Full_Story_Campaign_Empire", "Empire", "Story_Plots_Empire_ActI_M02_LAND.xml");
+}
+
 // The buy list on the shipped data (SKIRMISH_SETUP §2.7 "What the filter gives on shipped data") and, when the mod is
 // installed next to the Steam FoC (or ALAMO_TR_DATA), on Thrawn's Revenge with and without the [port interim rule]; the mod's
-// flybys, fire sounds and AI planets on the same load.
+// flybys, fire sounds, AI planets and orbit heroes on the same load.
 void test_shipped_data_and_tr() {
     const char* foc = std::getenv("ALAMO_FOC_DATA");
     if (!foc || !fs::exists(fs::path(foc) / "Data")) {
@@ -749,6 +949,7 @@ void test_shipped_data_and_tr() {
     game::GameData d;
     std::string err;
     CHECK(game::load_game_data(foc, {}, d, &err));
+    test_base_campaign_battles(d);
     auto count = [&](const game::GameData& g, const char* f, bool land, bool heroes, bool mp) { return buy_names(g, f, land, heroes, mp).size(); };
     for (const char* f : {"Empire", "Rebel", "Underworld"}) {
         const Names sp = buy_names(d, f, false), ld = buy_names(d, f, true);
@@ -782,6 +983,8 @@ void test_shipped_data_and_tr() {
     CHECK(game::load_game_data(foc, {"MODPATH=" + tr}, m, &err));
     if (!err.empty()) std::printf("TR load: %s\n", err.c_str());
     test_ai_planets(m);
+    for (const bool in_orbit : {true, false}) test_orbit_hero_brings_company(m, in_orbit);
+    test_space_battle_plots(m);
     test_menu_flybys(m);
 #ifdef ALAMO_GAME_HAVE_AUDIO
     test_fire_audio(m);
