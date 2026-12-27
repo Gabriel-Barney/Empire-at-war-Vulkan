@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <latch>
 #include <thread>
 #include <vector>
 
@@ -370,9 +371,22 @@ void test_toggle_capture_mid_tick_and_ring_wrap() {
     // 2. Concurrent stress: sim ticks wrapping a 4-slot ring while toggler flips start/stop and reader snapshots.
     std::atomic<bool> sim_done{false};
     std::atomic<bool> torn_or_dup{false};
-    std::atomic<uint64_t> reads_ok{0};
+    std::latch first_read{1};
+    const auto record_tick = [&](uint64_t f) {
+        begin_tick(f, Mode::Galactic);
+        add_zone_ns(za, static_cast<int64_t>((f + 1) * 1000));
+        add_zone_ns(zb, static_cast<int64_t>((f + 1) * 2000));
+        add_busy_ns(2, static_cast<int64_t>((f + 1) * 300));
+        if ((f & 7u) == 0) std::this_thread::yield();
+        end_tick();
+    };
+
+    // Publish a stress tick before the reader can see the previous session's tick 8.
+    start(4);
+    record_tick(0);
 
     std::thread reader([&] {
+        bool first = true;
         uint64_t seen_session = 0;
         uint64_t seen_closed = 0;
         uint64_t last_frame = 0;
@@ -401,10 +415,15 @@ void test_toggle_capture_mid_tick_and_ring_wrap() {
                 last_frame = r.frame;
                 have_frame = true;
             }
-            reads_ok.fetch_add(1, std::memory_order_relaxed);
+            if (first) {
+                CHECK(full.ticks.size() == 1 && full.ticks.front().frame == 0);
+                first = false;
+                first_read.count_down();
+            }
         }
     });
 
+    first_read.wait();
     std::thread toggler([&] {
         for (int i = 0; i < 40 && !sim_done.load(std::memory_order_acquire); ++i) {
             if ((i & 1) == 0) stop();
@@ -413,20 +432,11 @@ void test_toggle_capture_mid_tick_and_ring_wrap() {
         }
     });
 
-    start(4);
-    for (uint64_t f = 0; f < 300; ++f) {
-        begin_tick(f, Mode::Galactic);
-        add_zone_ns(za, static_cast<int64_t>((f + 1) * 1000));
-        add_zone_ns(zb, static_cast<int64_t>((f + 1) * 2000));
-        add_busy_ns(2, static_cast<int64_t>((f + 1) * 300));
-        if ((f & 7u) == 0) std::this_thread::yield();
-        end_tick();
-    }
+    for (uint64_t f = 1; f < 300; ++f) record_tick(f);
     sim_done.store(true, std::memory_order_release);
     toggler.join();
     reader.join();
     CHECK(!torn_or_dup.load(std::memory_order_acquire));
-    CHECK(reads_ok.load(std::memory_order_relaxed) > 0);
     stop();
 }
 
