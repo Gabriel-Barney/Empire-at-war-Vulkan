@@ -114,18 +114,17 @@ fn hero(cx: &Ctx, out: &mut Actions, ui: &mut Ui, launchable: bool) {
     let running = cx.runner.is_running();
     let pad = 26.0;
 
-    // ---- launch / stop button
+    // Keep the launch target inert while the game runs.
     let btn = Rect::from_min_size(pos2(rect.right() - pad - 170.0, rect.bottom() - 24.0 - 48.0), vec2(170.0, 48.0));
-    let enabled = running || launchable;
+    let enabled = !running && launchable;
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(btn, ui.id().with("launch_button"), sense);
     let hovered = enabled && resp.hovered();
     let pressed = enabled && resp.is_pointer_button_down_on();
-    let (fill, fg) = if !enabled {
+    let (fill, fg) = if running {
+        (Color32::from_rgb(16, 43, 39), theme::GOOD)
+    } else if !enabled {
         (Color32::from_rgb(40, 47, 62), theme::FAINT)
-    } else if running {
-        let base = Color32::from_rgb(214, 70, 70);
-        (if pressed { Color32::from_rgb(180, 54, 54) } else if hovered { theme::BAD } else { base }, Color32::WHITE)
     } else {
         (
             if pressed {
@@ -140,40 +139,30 @@ fn hero(cx: &Ctx, out: &mut Actions, ui: &mut Ui, launchable: bool) {
     };
     painter.rect_filled(btn.translate(vec2(0.0, 3.0)), CornerRadius::same(12), Color32::from_black_alpha(70));
     painter.rect_filled(btn, CornerRadius::same(12), fill);
-    let (glyph, label) = if running { (icon::STOP, "Stop") } else { (icon::PLAY, "Launch") };
-    let ig = painter.layout_no_wrap(glyph.to_owned(), FontId::new(16.0, FontFamily::Proportional), fg);
-    let tg = painter.layout_no_wrap(label.to_owned(), FontId::new(17.0, theme::semibold()), fg);
-    let total = ig.size().x + 10.0 + tg.size().x;
-    let x = btn.center().x - total / 2.0;
-    let icon_w = ig.size().x;
-    painter.galley(pos2(x, btn.center().y - ig.size().y / 2.0 + 1.0), ig, fg);
-    painter.galley(pos2(x + icon_w + 10.0, btn.center().y - tg.size().y / 2.0 - 1.0), tg, fg);
-
-    let resp = if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        resp.on_hover_text("Fix the problems listed below first.")
-    };
-    if resp.clicked() {
-        if running {
+    if running {
+        painter.text(
+            btn.center(), Align2::CENTER_CENTER, format!("Running · {}", clock(cx.runner.elapsed())),
+            FontId::new(15.0, theme::semibold()), fg,
+        );
+        let mut controls = ui.new_child(
+            egui::UiBuilder::new().max_rect(rect.shrink(pad)).layout(Layout::right_to_left(Align::Min)),
+        );
+        if theme::danger_button(&mut controls, "Stop game").clicked() {
             out.push(Action::StopGame);
-        } else {
+        }
+    } else {
+        let ig = painter.layout_no_wrap(icon::PLAY.to_owned(), FontId::new(16.0, FontFamily::Proportional), fg);
+        let tg = painter.layout_no_wrap("Launch".to_owned(), FontId::new(17.0, theme::semibold()), fg);
+        let total = ig.size().x + 10.0 + tg.size().x;
+        let x = btn.center().x - total / 2.0;
+        let icon_w = ig.size().x;
+        painter.galley(pos2(x, btn.center().y - ig.size().y / 2.0 + 1.0), ig, fg);
+        painter.galley(pos2(x + icon_w + 10.0, btn.center().y - tg.size().y / 2.0 - 1.0), tg, fg);
+        if !enabled {
+            resp.on_hover_text("Fix the problems listed below first.");
+        } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             out.push(Action::Launch(None));
         }
-    }
-
-    // ---- elapsed clock next to the button while the game runs
-    let mut reserved = 170.0 + pad;
-    if running {
-        let text_rect = painter.text(
-            pos2(btn.left() - 18.0, btn.center().y),
-            Align2::RIGHT_CENTER,
-            format!("Running · {}", clock(cx.runner.elapsed())),
-            FontId::new(14.0, theme::semibold()),
-            Color32::WHITE,
-        );
-        painter.circle_filled(pos2(text_rect.left() - 11.0, btn.center().y + 1.0), 4.0, theme::GOOD);
-        reserved += text_rect.width() + 44.0;
     }
 
     // ---- profile name and mods, bottom-left
@@ -183,7 +172,7 @@ fn hero(cx: &Ctx, out: &mut Actions, ui: &mut Ui, launchable: bool) {
         cx.cfg.active().mods.iter().map(|p| cx.mod_name(p)).collect::<Vec<_>>().join("  ›  ")
     };
     let left = rect.left() + pad;
-    let right = (rect.right() - pad - reserved).max(left + 140.0).min(rect.right() - pad);
+    let right = (btn.left() - pad).max(left + 140.0).min(rect.right() - pad);
     let text_rect = Rect::from_min_max(pos2(left, rect.top() + pad), pos2(right, rect.bottom() - 22.0));
     let mut child = ui.new_child(
         egui::UiBuilder::new().id_salt("hero_text").max_rect(text_rect).layout(Layout::bottom_up(Align::Min)),
