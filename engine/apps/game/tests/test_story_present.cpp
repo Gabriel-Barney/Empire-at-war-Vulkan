@@ -775,7 +775,7 @@ void playback_test() {
     std::vector<lua::StoryFired> a{late, speech}, b{early};
     Playback::Plot plots[] = {{a}, {b}};
     lua::StoryModel model;
-    auto r = p.consume(plots, {a}, &model, 1, Playback::start(true, false));
+    auto r = p.consume(plots, {a}, &model, 1, Playback::start(true, false, false));
     CHECK(r.lasting.size() == 2 && r.lasting[0] == &b[0] && r.lasting[1] == &a[0]);
     CHECK(r.galactic.empty() && r.tactical.size() == 2);
     r = p.consume(plots, {a}, &model, 1, Playback::Start::Fresh);
@@ -787,7 +787,7 @@ void playback_test() {
     original.write(bytes, 20.0);
     ByteReader reader(bytes.bytes());
     auto restored = make();
-    const auto start = Playback::start(true, restored.read(reader, 520.0));
+    const auto start = Playback::start(true, restored.read(reader, 520.0), false);
     CHECK(start == Playback::Start::Restored && reader.done());
     CHECK(restored.retreat_disabled("REBEL") && !restored.lines().empty());
     r = p.consume(plots, {a}, &model, 1, start);
@@ -801,6 +801,9 @@ void playback_test() {
     CHECK(p.consume(plots, {}, nullptr, 2, Playback::Start::Fresh).stop_advisor);
     p.reset_session();
     CHECK(p.consume(plots, {}, nullptr, 0, Playback::Start::Fresh).galactic.size() == 4);
+    p.reset_session();  // #2286: [AutoSave] was written before its battle's first rewards were presented
+    r = p.consume(plots, {a}, &model, 1, Playback::start(true, true, true));
+    CHECK(r.lasting.empty() && r.galactic.empty() && r.tactical.size() == 2);
 #endif
 }
 

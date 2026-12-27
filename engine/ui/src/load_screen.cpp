@@ -21,8 +21,8 @@ const char* load_screen_dialog(LoadScreenKind k) {
     return "";
 }
 
-bool mission_load_screen(bool story_map, bool linked, bool from_save, std::string_view map) {
-    return (story_map || linked || from_save) && !map.empty();
+bool mission_load_screen(bool story_map, bool linked, std::string_view map) {
+    return (story_map || linked) && !map.empty();
 }
 
 std::string mission_text_id(std::string_view prefix, std::string_view map) {

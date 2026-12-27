@@ -353,7 +353,11 @@ public:
     // Scripted runs: every model the frame requests is loaded and resident before it is built (ModelStreamer::
     // finish_pending), so a new type's first drawn frame and its particles do not depend on load timing; likewise each
     // snapshot's fog texture (WorldRenderer::finish_fow_upload).
-    void set_blocking_models(bool on) { blocking_models_ = on; }
+    void set_blocking_models(bool on) { blocking_models_ = on ? Blocking::Always : Blocking::Off; }
+    // #2286: the models of the battle's first frame at least (a battle that shows without a load screen).
+    void block_first_frame() {
+        if (blocking_models_ == Blocking::Off) blocking_models_ = Blocking::FirstFrame;
+    }
     void capture(const GameSession& session, bool capture_full_hud = false);  // after every battle tick (const reads)
     BattleCaptureOutput capture_tick(const GameSession& session, bool show_path_lines = false,
                                      bool capture_full_hud = false);
@@ -478,7 +482,7 @@ private:
     // object blob shadows (land).
     int32_t shadow_detail_ = render::kPortShadowDetailOn;
     StartInfo start_info_;
-    bool blocking_models_ = false;
+    enum class Blocking : uint8_t { Off, FirstFrame, Always } blocking_models_ = Blocking::Off;
     std::shared_ptr<const render::SnapshotTypeTable> table_ = std::make_shared<render::SnapshotTypeTable>();
     render::SnapshotExchange exchange_;
     render::SnapshotExchange::Pair active_frame_;

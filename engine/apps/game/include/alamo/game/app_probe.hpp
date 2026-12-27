@@ -28,6 +28,7 @@
 #include "alamo/ui/targeting.hpp"
 #include "alamo/game/script_driver.hpp"
 #include "alamo/game/screen_flow.hpp"
+#include "alamo/game/story_present.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/load_screen.hpp"
@@ -153,6 +154,7 @@ public:
     virtual const alamo::ui::EncyclopediaPanel& encyclopedia() const = 0;
     virtual uint64_t encyclopedia_shown() const = 0;                   // encyclopedia pop-ups shown so far
     virtual const std::vector<alamo::ui::GalacticScreenText>& screen_text() const = 0;  // this frame's galactic text feed
+    virtual alamo::game::StoryPresenter& story_presenter() = 0;                         // the story's text lines, on any screen
     virtual size_t display_mode_count() const = 0;
     virtual uint64_t holocron_updates() const = 0;
     virtual size_t holocron_chapters() const = 0;  // story chapters the holocron lists

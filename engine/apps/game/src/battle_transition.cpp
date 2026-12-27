@@ -85,14 +85,16 @@ uint32_t BattleTransition::present(bool textures_pending) {
 }
 
 bool BattleTransition::begin(View& view, PlanetIndex planet, bool space, const Start& start, bool already_open) {
-    const bool mission = ui::mission_load_screen(start.story_map, start.linked, start.from_save, start.map);
-    if (already_open && !mission) {
+    const bool mission = ui::mission_load_screen(start.story_map, start.linked, start.map);
+    if (start.running()) {
+        pending_ = false;
+    } else if (already_open && !mission) {
         remaining_ = 1;
         pending_ = true;
     } else {
         pending_ = view.open_battle_load(planet, space, mission ? start.map : std::string_view());
     }
-    if (!pending_) view.start_battle_view();  // missing dialog
+    if (!pending_) view.start_battle_view();  // a running battle, or a missing dialog
     return pending_;
 }
 

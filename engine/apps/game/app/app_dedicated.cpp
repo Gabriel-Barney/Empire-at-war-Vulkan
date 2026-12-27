@@ -216,6 +216,7 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
     session_ui_.live_sim = rt.host;
 
     gview_.attach_from_info(rt.galactic_start);
+    if (rt.battle_galaxy) gview_.accept_published(rt.battle_galaxy);
     bool disc = false;
     (void)drain_live_campaign_into(*rt.host, gview_, bview_, disc);
     session_ui_.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
@@ -321,8 +322,7 @@ void App::dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter) {
     entry.story_map = enter.story_map;
     entry.map = enter.map;
     entry.from_save = enter.from_save;
-    entry.autosave = enter.from_save && !menu_.saves.directory.empty() &&
-                     menu_.saves.loaded_path == save_path(menu_.saves.directory, kAutoSaveName);
+    entry.autosave = enter.from_save && enter.battle_frame == 0;
     entry.linked = enter.linked;
     entry.presentation_a = enter.presentation_a;
     entry.presentation_b = enter.presentation_b;
@@ -343,6 +343,9 @@ void App::begin_dedicated_battle(game::BattlePresentation::DedicatedStart start,
     session_ui_.battle.dedicated_start = std::move(start);
     if (session_ui_.transition.begin(*this, planet, space, entry, ui_.load.is_open())) {
         flow_.on(ScreenEvent::BattleLoading);
+    } else if (entry.running() && bview_.active()) {
+        flow_.on(ScreenEvent::BattleLoading);  // as inline begin_battle
+        bview_.block_first_frame();
     } else if (!session_ && bview_.active()) {  // no load dialog: the view has started, and the battle shows at once
         flow_.on(ScreenEvent::BattleShown);
         audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());

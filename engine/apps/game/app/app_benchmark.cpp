@@ -344,7 +344,6 @@ void App::bench_autopilot() {
         if (screen() == Screen::BattleLoad && ui_.load.is_open() && ui_.load.ready() && !session_ui_.transition.pending() && !session_ui_.transition.intro()) {
             ui_.load.close();
             session_ui_.transition.load_begin(*this);
-            if (!opt_.bench_reduced) audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
             return;
         }
         if (driver_.bench.phase != BenchState::Phase::Loading) {
@@ -366,7 +365,6 @@ void App::bench_autopilot() {
     if (screen() == Screen::BattleLoad && ui_.load.is_open() && ui_.load.ready() && !session_ui_.transition.pending() && !session_ui_.transition.intro()) {
         ui_.load.close();  // as the Begin button (frame(): LoadScreenEvent::Begin)
         session_ui_.transition.load_begin(*this);
-        audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
         note("load screen: Begin");
     }
     if (session_ui_.transition.choosing()) {
