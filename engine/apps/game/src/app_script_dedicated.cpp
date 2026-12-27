@@ -9,11 +9,17 @@
 //   4. Save from the in-game menu's action writes a file through the owner's checkpoint, and Load of it replaces the
 //      session with a new dedicated host: the galaxy runs on from the save's tick;
 //   5. #2070: Quit to the main menu and Load of the same save from there: a dedicated host again, not an inline session;
-//   6. #2069 / #2071: a space skirmish on the dedicated sim thread, driven by the probes' published state: select all, a
-//      control group, a move order, the forces fighting and a save; the battle cam (Movie Mode) starts and keeps running;
+//   6. #2069 / #2071: a space skirmish on the dedicated sim thread, driven by the probes' published state: its load screen
+//      waits for Begin (#2245); select all, a control group, an own object's hard points under the cursor, a move order,
+//      the forces fighting and a save; the battle cam (Movie Mode) starts and keeps running. #2187: its quit shows the
+//      results, then the skirmish setup, where the campaign's save loads again;
 //   7. the run ends with the dedicated session still running, so App::shutdown stops it (no end_session first).
 // There is no presentation-on/off check: the dedicated sim thread records no command stream (App::crc_check).
 // PNGs (--png-dir): game_smoke_dedicated_*.png. Saves: --saves-dir (default <png-dir>/saves).
+#include <windows.h>
+// after windows.h
+#include <psapi.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -91,6 +97,22 @@ void quit_to_menu(std::vector<ScriptStep>& s) {
     s.push_back(step_wait("main menu", [](AppProbe& a) { return a.screen() == Screen::Menu && !a.dedicated_live(); }, 300));
 }
 
+// #2187: the results first, then the skirmish setup.
+void quit_skirmish(std::vector<ScriptStep>& s) {
+    ui::MenuAction act;
+    act.kind = ui::MenuAction::Kind::QuitToMainMenu;
+    s.push_back(step_menu("quit the skirmish", act));
+    s.push_back(step_wait("the skirmish's results", [](AppProbe& a) {
+        return a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd) != nullptr;
+    }, 300));
+    s.push_back(step_shot("game_smoke_dedicated_skirmish_results.png"));
+    s.push_back(step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"));
+    s.push_back(step_wait("skirmish setup", [](AppProbe& a) {
+        return a.screen() == Screen::Menu && !a.dedicated_live() && a.ui().gui.find("IDD_SKIRMISH_STAGING_DIALOG") != nullptr;
+    }, 300));
+    s.push_back(step_shot("game_smoke_dedicated_skirmish_setup.png"));
+}
+
 // Loads kSaveName and waits for its galaxy to run on the owner.
 void load_the_save(std::vector<ScriptStep>& s, const std::string& where, const std::shared_ptr<uint64_t>& saved_tick) {
     auto loads = std::make_shared<uint64_t>(0);
@@ -113,9 +135,36 @@ void load_the_save(std::vector<ScriptStep>& s, const std::string& where, const s
     s.push_back(step_game_runs("galaxy ticks after the load " + where));
 }
 
-void add_skirmish(std::vector<ScriptStep>& s) {
-    s.push_back(step_wait("start the skirmish", [](AppProbe& a) {
-        const std::vector<std::string> maps = skirmish_space_maps(a.data());
+// #2215, #2216: the cursor on an own ship or station with hard points shows them. The camera puts each in turn at the
+// screen's centre, where the idle cursor is: one can stand behind another, or have open space at its own centre.
+ScriptStep step_hard_points() {
+    auto n = std::make_shared<uint32_t>(0);
+    return step_wait("hard points of the object under the cursor", [n](AppProbe& a) {
+        constexpr uint32_t kFramesEach = 30;
+        if (a.ui().tactical_hud.stats().reticles > 0) {
+            std::printf("dedicated: object %u under the cursor shows %u hard points\n", a.hover_ship(), a.ui().tactical_hud.stats().reticles);
+            return true;
+        }
+        std::vector<DrawnUnit> armed = a.drawn_units();
+        std::erase_if(armed, [&a](const DrawnUnit& o) {
+            return o.owner != a.local_player() || a.data().types.get_list(o.type, "HardPoints").empty();
+        });
+        const uint32_t aim = *n / kFramesEach;
+        if (aim >= armed.size()) {
+            fail(a, "hard points", "none shown on any of " + std::to_string(armed.size()) + " own objects that have them");
+            return true;
+        }
+        if ((*n)++ % kFramesEach == 0) {
+            const Vec3& at = armed[aim].position;
+            a.battle_camera().jump_to({at.x, at.y, at.z});
+        }
+        return false;
+    });
+}
+
+void start_skirmish(std::vector<ScriptStep>& s, const std::string& map) {
+    s.push_back(step_wait("start the skirmish", [map](AppProbe& a) {
+        const std::vector<std::string> maps = map.empty() ? skirmish_space_maps(a.data()) : std::vector{map};
         if (maps.empty()) return stop(a, "skirmish", "no space skirmish map");
         ui::MenuAction act;
         act.kind = ui::MenuAction::Kind::StartSkirmish;
@@ -132,10 +181,22 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     const size_t buy = s.size();
     s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_NEXT_BUTTON"));
     gate_steps(s, buy, no_buy_screen);
-    s.push_back(step_wait_owner("skirmish battle on the dedicated sim thread", [](AppProbe& a) {
+    // #2245: the load screen waits for Begin, and the battle with it.
+    s.push_back(step_wait_owner("skirmish loaded on the dedicated sim thread", [](AppProbe& a) {
         if (a.session() != nullptr) return stop(a, "skirmish", "the skirmish started on the inline session");
-        return a.dedicated_live() && a.in_battle() && a.battle_active() && a.screen() == Screen::Battle && !a.battle_units().empty();
+        return a.dedicated_live() && a.in_battle() && a.battle_active() && a.screen() == Screen::BattleLoad && a.ui().load.ready();
     }, 200));
+    s.push_back(step_stands_still("the battle waits for Begin"));
+    s.push_back(step_shot("game_smoke_dedicated_skirmish_load.png"));
+    s.push_back(step_load_begin());
+    s.push_back(step_wait_owner("skirmish battle shown", [](AppProbe& a) {
+        return a.screen() == Screen::Battle && !a.battle_units().empty();
+    }, 60));
+    s.push_back(step_game_runs("the battle runs after Begin"));
+}
+
+void add_skirmish(std::vector<ScriptStep>& s) {
+    start_skirmish(s, {});
 
     add_game_menu_steps(s, "in a battle", "b_option_t");
 
@@ -144,6 +205,8 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     const size_t unit_steps = s.size();
     add_control_group_steps(s);
     s.push_back(step_encyclopedia("encyclopedia over a unit"));
+    s.push_back(step_hard_points());
+    s.push_back(step_shot("game_smoke_dedicated_hard_points.png"));
     s.push_back(step_wait("camera on the local units", [](AppProbe& a) {
         camera_on_local_units(a);
         return true;
@@ -216,9 +279,24 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     s.push_back(step_wait_owner("skirmish save written", [written](AppProbe& a) { return a.saves_written() > *written; }, 60));
 }
 
+<<<<<<< HEAD
 // The campaign, started as the custom staging dialog's Play does.
 ScriptStep step_start_campaign() {
     return step_wait("start the campaign", [](AppProbe& a) {
+=======
+}  // namespace
+
+void add_dedicated_steps(std::vector<ScriptStep>& s) {
+    s.push_back(step_shot("game_smoke_dedicated_menu.png"));
+    // ALAMO_SMOKE_SKIRMISH_MAP=<map file>, space or land: only that skirmish's load screen and start view, by eye.
+    if (const std::string map = env_or_empty("ALAMO_SMOKE_SKIRMISH_MAP"); !map.empty()) {
+        start_skirmish(s, map);
+        s.push_back(step_shot("game_smoke_dedicated_skirmish_start.png"));
+        return;
+    }
+    // 1. the campaign, started as the custom staging dialog's Play does.
+    s.push_back(step_wait("start the campaign", [](AppProbe& a) {
+>>>>>>> origin/main
         std::error_code ec;
         std::filesystem::remove(host_path(save_path(a.saves_dir(), kSaveName)), ec);  // a re-run's save
         const ui::CampaignMenu menu = ui::build_campaign_menu(a.data().db);
@@ -238,7 +316,19 @@ ScriptStep step_start_campaign() {
         act.faction = pick->faction;
         a.menu_action(act);
         return true;
+<<<<<<< HEAD
     }, 10);
+}
+
+// The process's private memory (the driver's too) and what its heap has given out of what it holds.
+std::string memory_report() {
+    PROCESS_MEMORY_COUNTERS_EX process{};
+    (void)GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&process), sizeof process);
+    HEAP_SUMMARY heap{};
+    heap.cb = sizeof heap;
+    (void)HeapSummary(GetProcessHeap(), 0, &heap);
+    const auto mib = [](uint64_t bytes) { return std::to_string(bytes >> 20); };
+    return "private " + mib(process.PrivateUsage) + " MiB, heap " + mib(heap.cbAllocated) + " of " + mib(heap.cbCommitted);
 }
 
 // ALAMO_SMOKE_SOAK=<seconds> (opt-in, #2260): a game that only runs, with its memory printed every 5 s ("soak:" lines).
@@ -289,7 +379,7 @@ void add_soak_steps(std::vector<ScriptStep>& s, int seconds, const std::string& 
         if (t / 5 != st->reported) {
             st->reported = t / 5;
             std::printf("soak: %d s, %s, frame %" PRIu64 ", clock %" PRIu64 ", units %zu, %s\n", t, screen_name(a.screen()),
-                        a.frames(), a.game_clock(), a.battle_units().size(), a.memory_report().c_str());
+                        a.frames(), a.game_clock(), a.battle_units().size(), memory_report().c_str());
             std::fflush(stdout);
         }
         st->battle = st->battle || battle;
@@ -312,6 +402,10 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
     }
     // 1. the campaign, started as the custom staging dialog's Play does.
     s.push_back(step_start_campaign());
+=======
+    }, 10));
+    if (add_story_mission_shots(s)) return;  // #2235: a story's battle, its load screen first
+>>>>>>> origin/main
     s.push_back(step_wait_owner("galaxy on the dedicated sim thread", [](AppProbe& a) {
         if (a.screen() != Screen::Galactic) return false;
         if (a.session() != nullptr) return stop(a, "start", "the campaign started on the inline session");
@@ -372,7 +466,9 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
     // 6. a skirmish, fought.
     quit_to_menu(s);
     add_skirmish(s);
-    // 7. no Quit: the run ends with the dedicated session live (App::shutdown stops its owner).
+    quit_skirmish(s);
+    // 7. no Quit: the run ends with a dedicated session live (App::shutdown stops its owner).
+    load_the_save(s, "from the skirmish setup", saved_tick);
 }
 
 }  // namespace alamo_game_app::script

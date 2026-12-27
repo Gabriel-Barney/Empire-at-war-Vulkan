@@ -515,6 +515,38 @@ void test_battle_end_snapshot_and_clean_exit(const Fixture& f) {
     std::printf("[ok] test_battle_end_snapshot_and_clean_exit\n");
 }
 
+// #2187: the player quits a running skirmish: its results are those of a lost battle.
+void test_quit_skirmish(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::LiveSessionHost host;
+    CHECK(!host.quit_skirmish());  // nothing runs
+
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.make_skirmish_spec(1000000);
+    cfg.start_paused = false;
+    cfg.realtime_pacing = false;
+    cfg.skip_initial_capture = true;
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+    const auto runs = [&] { return host.owner()->ticks_completed() > 0 ? std::optional<bool>(true) : std::nullopt; };
+    CHECK(host.owner() && wait_opt(runs, 5000));
+    CHECK(!host.battle_end());
+
+    CHECK(host.quit_skirmish());
+    const auto end = wait_opt([&] { return host.battle_end(); }, 5000);
+    CHECK(end.has_value());
+    if (end) {
+        const game::BattleEndFacts& facts = end->facts;
+        CHECK(!end->skirmish_over && !end->victory);
+        CHECK(facts.valid && facts.winner == (facts.attacker == 0 ? facts.defender : facts.attacker) && facts.winner != 0);
+        CHECK(facts.frames > 0);
+    }
+    host.stop_and_join();
+    std::printf("[ok] test_quit_skirmish\n");
+}
+
 // ------------------------------------------------------------------ 4. Cancel + error injection
 void test_cancel_and_error_injection(const Fixture& f) {
     const uint64_t base_vms = lua::live_lua_vm_count();
@@ -985,6 +1017,32 @@ void test_gate_hold_and_paused_idle_2063(const Fixture& f) {
     std::printf("[ok] test_gate_hold_and_paused_idle_2063\n");
 }
 
+// #2245: a battle whose load screen waits for Begin: held before the run is released, it runs no tick until the reveal.
+void test_first_tick_waits_for_reveal(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::LiveSessionHost host;
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.make_skirmish_spec(2245);
+    cfg.start_paused = true;
+    cfg.realtime_pacing = false;
+    cfg.skip_initial_capture = true;
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+    if (!host.owner()) return;
+    game::SimOwner& owner = *host.owner();
+    owner.set_tick_hold(true);
+    host.begin_run();
+    CHECK(wait_opt([&] { return owner.is_holding_tick() ? std::optional<bool>(true) : std::nullopt; }, 2000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(owner.ticks_completed() == 0);
+    CHECK(host.resume_after_battle_enter());
+    CHECK(wait_opt([&] { return owner.ticks_completed() > 0 ? std::optional<bool>(true) : std::nullopt; }, 3000));
+    host.stop_and_join();
+    std::printf("[ok] test_first_tick_waits_for_reveal\n");
+}
+
 // --leak-gate runs the repeated restarts alone (#2074, alamo_game_session_leak_tests): the other checks have wall-clock
 // limits that the Debug build misses.
 int main(int argc, char** argv) {
@@ -998,9 +1056,11 @@ int main(int argc, char** argv) {
         test_skirmish_startup_and_autosave(f);
         test_live_commands_controls_and_save_ops(f);
         test_battle_end_snapshot_and_clean_exit(f);
+        test_quit_skirmish(f);
         test_cancel_and_error_injection(f);
         test_land_skirmish_lifecycle_and_parity_1934(f);  // #1934
         test_gate_hold_and_paused_idle_2063(f);           // #2063
+        test_first_tick_waits_for_reveal(f);              // #2245
     }
 
     if (g_fail != 0) {

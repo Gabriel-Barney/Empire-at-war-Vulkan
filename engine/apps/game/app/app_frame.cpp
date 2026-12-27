@@ -218,7 +218,7 @@ bool App::render_frame() {
         if (bview_.active()) {
             bview_.drain_minimized();
             if (session_ui_.battle.audio_stream) session_ui_.battle.audio_cursor.drain_without_draw(*session_ui_.battle.audio_stream, audio_, data_.types);
-            if (session_ui_.battle.notice_stream) session_ui_.battle.notice_cursor.pump_while_minimized(*session_ui_.battle.notice_stream, {});
+            if (session_ui_.battle.notice_stream) present_battle_notices(session_ui_.battle.notice_stream->committed_cursor());
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return true;
@@ -613,6 +613,12 @@ bool App::render_frame() {
             std::fprintf(stderr, "radar event models: %s\n", merr.c_str());
         ui_.radar_drawer.make_resident(gpu_.renderer);
     }
+    const std::vector<ui::HudModelDraw> story_arrows = std::exchange(info_ui_.story_arrows, {});
+    if (!story_arrows.empty()) {
+        std::string aerr;
+        if (!ui_.story_arrow_drawer.prepare(gpu_.renderer, story_arrows, &aerr)) std::fprintf(stderr, "story arrows: %s\n", aerr.c_str());
+        ui_.story_arrow_drawer.make_resident(gpu_.renderer);
+    }
     ft_.gui_build += static_cast<float>(ms_since(gb0));
     ui::HudTarget ht;
     ht.color = slot.color.handle;
@@ -638,6 +644,11 @@ bool App::render_frame() {
                      render::DrawStats s3;
                      ui_.radar_drawer.draw(gpu_.renderer, *f, c, *canvas, radar_models, &s3);
                      shell_stats.pending_pipeline += s3.pending_pipeline;
+                 }
+                 if (step.kind == ui::HudStepKind::Models2 && !story_arrows.empty()) {
+                     render::DrawStats s4;
+                     ui_.story_arrow_drawer.draw(gpu_.renderer, *f, c, *canvas, story_arrows, &s4, ui::kHudCameraShells);
+                     shell_stats.pending_pipeline += s4.pending_pipeline;
                  }
                  if (step.kind == ui::HudStepKind::ShellModels && drawer && shells && layout) {
                      render::DrawStats s1;
@@ -957,13 +968,14 @@ void App::frame() {
         ui_.load.update(controls_.gui_events, lev);
         for (const ui::LoadScreenEvent& e : lev)
             if (e.kind == ui::LoadScreenEvent::Kind::Begin && session_ui_.transition.load_begin(*this)) {
-                if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && !session_)
-                    (void)live->resume_after_battle_enter();  // #2062: the dedicated battle's first tick
+                const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
+                if (live) reveal_dedicated_battle();  // #2062
                 audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
                 // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
                 // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
                 const auto b = sim::live_battle_view(battle());
-                const bool linked_battle = b && b->battle_request()->linked;
+                const auto entered = live ? live->battle_enter() : std::nullopt;
+                const bool linked_battle = entered ? entered->linked : b && b->battle_request()->linked;
                 if (camera_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
                     objects::ObjectId ship = objects::kNoObjectId;
                     if (b && session_->spec().kind == game::SessionKind::Campaign && b->battle_request()->info.attacker == local_player()) {

@@ -621,6 +621,8 @@ std::string_view App::battle_terrain() const {
 
 std::string App::local_faction() const {
     if (bview_.active() && !bview_.start_info().local_faction.empty()) return bview_.start_info().local_faction;
+    if (const auto& start = session_ui_.battle.dedicated_start)  // its load screen is up, the view not started yet
+        return std::static_pointer_cast<const BattleView::StartInfo>(start->info)->local_faction;
     if (const auto gp = galactic_panels()) {
         if (const auto* me = gp->diplomacy.find_player(gp->local_player)) return me->faction_name;
     }
@@ -683,42 +685,19 @@ bool App::start_session(const SessionSpec& spec) {
             DedicatedSkirmishRuntime rt;
             std::string err;
             if (start_dedicated_live_skirmish(dcfg, rt, &err)) {
-                if (bview_.start_from_info(gpu_, data_, rt.start_info, targets_.width, targets_.height, &err, {},
-                                           ui_.hud_types, &hud_consts_)) {
-                    preload_battle_assets();
-                    if (!bview_.space()) build_radar_terrain();
-                    ui_.set_faction(rt.start_info.local_faction, data_.rules.constants.good_side_name,
-                                    data_.rules.constants.evil_side_name);
-                    std::string_view prefix;
-                    if (const uint32_t fi = data_.rules.find_faction(rt.start_info.local_faction);
-                        fi < data_.rules.factions.size())
-                        prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
-                    ui_.atlas.set_alternate_prefix(prefix);
-                    audio_.begin_battle(rt.start_info.player_factions);
-                    audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
-                    if (rt.attach_and_begin(bview_, &err)) {
-                        ui_.galactic_hud.buttons().reset_script_state();
-                        ui_.tactical_hud.buttons().reset_script_state();
-                        drain_live_skirmish_into(*rt.host, bview_);
-                        session_ui_.live_sim = rt.host;
-                        session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation,
-                                                                        rt.host->mode_instance(), false);
-                        drain_live_story(*rt.host);
-                        dedicated_session_started(nullptr);  // #2070
-                        session_ui_.battle.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
-                        session_ui_.battle.encyclopedia.panel.set_config(info_ui_.config);
-                        ui_.gui.close_all();
-                        ui_.gui.set_backdrop({});
-                        ++totals_.battles;
-                        ui_.front.set_in_game(true);
-                        flow_.on(ScreenEvent::BattleShown);
-                        std::printf("sim_thread: session=dedicated mode=%s map=%s seed=%u\n",
-                                    bview_.space() ? "space" : "land", spec.skirmish_map.c_str(), spec.seed);
-                        return true;
-                    }
-                    bview_.stop(gpu_);
-                }
-                rt.host->stop_and_join();
+                session_ui_.live_sim = rt.host;
+                dedicated_game_entered(*rt.host, rt.start_info->local_faction);
+                dedicated_session_started(nullptr);  // #2070
+                session_ui_.battle.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+                session_ui_.battle.encyclopedia.panel.set_config(info_ui_.config);
+                ++totals_.battles;
+                std::printf("sim_thread: session=dedicated mode=%s map=%s seed=%u\n",
+                            rt.start_info->space ? "space" : "land", spec.skirmish_map.c_str(), spec.seed);
+                begin_dedicated_battle({rt.start_info, [this, attach = rt.attach](game::LiveSessionHost& live, std::string* attach_err) {
+                                            return attach(live, bview_, attach_err);
+                                        }},
+                                       kInvalidPlanet, {});
+                return true;
             }
             std::fprintf(stderr, "sim_thread: dedicated skirmish start failed (%s), falling back to inline\n",
                          err.c_str());
@@ -780,11 +759,7 @@ void App::step_dedicated_live_session() {
             show_battle_end(end->facts, true);
             flow_.on(ScreenEvent::MainMenu);
             ui_.front.set_in_game(false);
-            if (!session_ui_.transition.end_open()) {
-                session_ui_.transition.skirmish_ended = true;
-                end_session();
-                open_main_menu();
-            }
+            if (!session_ui_.transition.end_open()) leave_skirmish();
         }
         return;
     }
@@ -825,8 +800,6 @@ void App::step_dedicated_live_session() {
 
     // Galaxy -> Battle transition on the SAME SimOwner.
     if (const auto enter = live->take_battle_enter()) {
-        const auto si = std::static_pointer_cast<const BattleView::StartInfo>(enter->start_info);
-        std::string berr;
         // #2044: each battle starts with its own overlays and stream cursors (the last battle's batches dropped)
         if (session_ui_.battle.audio_stream) session_ui_.battle.audio_stream->clear();
         if (session_ui_.battle.notice_stream) session_ui_.battle.notice_stream->clear();
@@ -835,32 +808,9 @@ void App::step_dedicated_live_session() {
         battle_overlays_.reset(data_);
         win_.set_cursor_locked(false);
         ui_.tactical_hud.close_reinforce_list();
+        ui_.tactical_hud.buttons().reset_script_state();
+        session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, live->mode_instance(), false);
         dedicated_battle_entered(*enter);  // #2066
-        if (si && bview_.start_from_info(gpu_, data_, *si, targets_.width, targets_.height, &berr, {}, ui_.hud_types,
-                                         &hud_consts_)) {
-            preload_battle_assets();
-            if (!bview_.space()) build_radar_terrain();
-            audio_.begin_battle(si->player_factions);
-            // #2062: a Fight answer's load screen stays up until its Begin (inline BattleLoad): the owner holds the
-            // battle's first tick until then (app_frame's Begin releases it); without one the battle shows at once.
-            const bool load_screen = ui_.load.is_open();
-            if (!load_screen) audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
-            ++totals_.battles;
-            if (game::attach_dedicated_campaign_battle(*live, bview_, *si, &berr, !load_screen)) {
-                ui_.tactical_hud.buttons().reset_script_state();
-                session_ui_.battle_plots = enter->battle_plots;
-                session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation,
-                                                                live->mode_instance(), false);
-                flow_.on(load_screen ? ScreenEvent::BattleLoading : ScreenEvent::BattleShown);
-            } else {
-                std::fprintf(stderr, "sim_thread: campaign battle attach failed: %s\n", berr.c_str());
-                bview_.stop(gpu_);
-                (void)live->resume_after_battle_enter();
-            }
-        } else {
-            std::fprintf(stderr, "sim_thread: campaign battle view start failed: %s\n", berr.c_str());
-            (void)live->resume_after_battle_enter();
-        }
     }
 
     // Battle -> Galaxy transition on the SAME SimOwner.
@@ -1175,6 +1125,7 @@ void App::begin_battle(bool from_save) {
 }
 
 void App::start_battle_view() {
+    if (session_ui_.battle.dedicated_start) return start_dedicated_battle_view();
     std::string err;
     bview_.set_blocking_models(!script_.empty() || bench_fixed());  // BM2a: fixed frames draw every model on its first frame  // scripted runs: a new model draws on its first frame (screenshots)
     session_ui_.battle.audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
@@ -1287,18 +1238,24 @@ void App::end_battle() {
     }
     show_battle_end();  // IDD_BATTLE_END_DIALOG; ticks wait for Continue (presentation-only hold)
     if (end == BattleTransition::End::Skirmish) {
-        flow_.on(ScreenEvent::MainMenu);  // the battle-end screen's Continue goes back to the main menu
+        flow_.on(ScreenEvent::MainMenu);  // the battle-end screen's Continue goes back to the skirmish setup
         ui_.front.set_in_game(false);
-        if (!session_ui_.transition.end_open()) {
-            session_ui_.transition.skirmish_ended = true;
-            if (opt_.smoke.empty()) session_.reset();
-            open_main_menu();
-        }
+        if (!session_ui_.transition.end_open()) leave_skirmish();
         return;
     }
     flow_.on(ScreenEvent::BattleOver);
     capture_galactic_view();
     audio_.music(MusicScene::Galactic, local_faction());
+}
+
+// The skirmish's results are closed: back to its setup over the main menu (0x884c0 -> 0xf1230(1) [H]).
+void App::leave_skirmish() {
+    session_ui_.transition.skirmish_ended = true;
+    if (!session_) end_session();
+    else if (opt_.smoke.empty()) session_.reset();  // smoke runs keep it for the CRC check
+    flow_.on(ScreenEvent::MainMenu);
+    open_main_menu();
+    ui_.front.show_skirmish_setup();
 }
 
 // --- The GPU device is lost (#1961, #1963) ---

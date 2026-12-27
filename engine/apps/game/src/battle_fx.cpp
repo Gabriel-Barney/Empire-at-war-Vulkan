@@ -14,6 +14,15 @@ namespace alamo::game {
 namespace ta = tactical::abilities;
 using tactical::Vec3;
 
+namespace {
+constexpr const char* kStationMarker = "Space Station Position";  // MARKERS.XML (Behavior MARKER)
+
+Vec3 position_of(const objects::ObjectStore& store, objects::ObjectHandle h) {
+    const auto p = store.position(h);
+    return {p.x, p.y, p.z};
+}
+}  // namespace
+
 std::vector<TswCue> tsw_cues(std::span<const ta::SpecialWeaponEvent> events, const objects::ObjectStore& store) {
     std::vector<TswCue> out;
     for (const ta::SpecialWeaponEvent& e : events) {
@@ -54,6 +63,12 @@ std::vector<TswCue> tsw_cues(std::span<const ta::SpecialWeaponEvent> events, con
             const auto p = store.position(h);
             c.position = {p.x, p.y, p.z};
             c.target = e.target == ta::kNoObject ? objects::kNoObjectId : e.target;
+        }
+        if (c.kind == TswCue::Kind::Firing) {
+            if (const objects::ObjectHandle dummy = store.find(c.target); store.exists(dummy)) c.target_position = position_of(store, dummy);
+            if (const objects::TypeIndex marker = store.object_types().resolve_name(kStationMarker); marker != objects::kNone)
+                for (const objects::ObjectHandle m : store.find_all_of_type(marker))
+                    if (!c.station_position && store.alive(m)) c.station_position = position_of(store, m);
         }
         if (c.kind == TswCue::Kind::LobChargeup || c.kind == TswCue::Kind::LobCharged) {
             c.target = objects::kNoObjectId;
@@ -306,6 +321,16 @@ CinematicPose apply_shake(const Vec3& pos, const Vec3& look, float roll_deg, con
 }
 
 // ---- §11.2 the firing shot ------------------------------------------------------------------------------------------
+std::optional<TswShotInputs> tsw_shot_inputs(const TswCue& firing) {
+    if (!firing.target_position) return std::nullopt;
+    TswShotInputs in;
+    in.tsw_position = firing.position;
+    in.dummy_position = *firing.target_position;
+    in.have_station = firing.station_position.has_value();
+    in.station_position = firing.station_position.value_or(Vec3{});
+    return in;
+}
+
 void TswFiringShot::begin(const TswShotInputs& in, uint32_t fire_frame, int32_t cursor_x, int32_t cursor_y) {
     in_ = in;
     fire_frame_ = fire_frame;

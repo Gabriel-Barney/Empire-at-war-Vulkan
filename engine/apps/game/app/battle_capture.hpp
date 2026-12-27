@@ -115,7 +115,7 @@ private:
     std::shared_ptr<const render::SnapshotTypeTable> table_;
     std::shared_ptr<const render::BeamStyleTable> beam_styles_;
     const objects::GameObjectTypes* types_ = nullptr;
-    std::vector<float> pick_radii_;
+    std::vector<MouseSphere> pick_spheres_;
     int32_t local_player_ = 0;
     bool space_ = true;
     bool standalone_ = false;
@@ -161,6 +161,11 @@ struct BattleStreamsCaptureResult {
 // presentation events and the music clock, which inline play feeds the audio host itself (App::post_tick).
 BattleAudioTickBatch capture_battle_audio_for_session(const GameSession& session, const objects::GameObjectTypes& types,
                                                       int32_t local_player, BattleAudioCapture& audio, bool session_events);
+
+// The same for its notices (`observers`: this battle's). A campaign battle has an intro line.
+BattleNoticeTickBatch capture_battle_notices_for_session(const GameSession& session, int32_t local_player, const BattleAudioCapture& audio,
+                                                         BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust,
+                                                         std::span<const Vec3> base_attack_pings = {});
 
 BattleStreamsCaptureResult capture_battle_streams_for_session(
     const GameSession& session, const objects::GameObjectTypes& types, int32_t local_player,

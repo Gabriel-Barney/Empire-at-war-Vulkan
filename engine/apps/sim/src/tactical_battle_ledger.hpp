@@ -205,9 +205,7 @@
     REBUILT(map_state_.map_stats, "made by the map load in setup(), the same on a rebuild") \
     REBUILT(map_state_.slot_memory, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
     REBUILT(map_state_.slot_memory_write, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
-    REBUILT(map_state_.have_focus, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
-    REBUILT(map_state_.focus, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
-    REBUILT(map_state_.focus_player, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
+    REBUILT(map_state_.start_looks, "made by the map load in setup(); a save-load rebuild clears them (#72 t01)") \
     SAVED(bt_.markers, state, "unhashed: follow-up candidate (#797): owned MARKER objects") \
     REBUILT(bt_.players, "made by setup() from the battle inputs, the same on a rebuild") \
     DERIVED(map_state_.map_unit_ai_stamps, "#414: scratch of the map load (UNIT_AI vf7 Attach stamps), consumed by BattleAi::fill and cleared by read_part(State)") \

@@ -227,7 +227,7 @@ BattleCapture::BattleCapture(BattleCaptureConfig cfg)
 #endif
 {
 #ifdef ALAMO_GAME_HAVE_UI
-    if (types_) pick_radii_ = mouse_sphere_radii(*types_);
+    if (types_) pick_spheres_ = mouse_spheres(*types_);
 #endif
     if (types_) {
         surface_fx_types_.resize(types_->size(), 0);
@@ -617,7 +617,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                 }
             }
             auto pv = std::make_shared<PublishedPickView>(capture_pick_view(
-                *tm, view ? &*view : nullptr, *types_, pick_radii_, local_player_,
+                *tm, view ? &*view : nullptr, *types_, pick_spheres_, local_player_,
                 [&session](objects::ObjectId id) { return session.script_hidden(id); }, snap->tick, generation_,
                 mode_instance_, &cgroups));
             pick_view_bytes = pv->retained_bytes();
@@ -771,6 +771,23 @@ BattleAudioTickBatch capture_battle_audio_for_session(const GameSession& session
     return audio.tick(*view, tm->primary(), types, ain);
 }
 
+BattleNoticeTickBatch capture_battle_notices_for_session(const GameSession& session, int32_t local_player, const BattleAudioCapture& audio,
+                                                         BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust,
+                                                         std::span<const Vec3> base_attack_pings) {
+    const sim::TacticalMode* tm = session.host().modes().top_tactical();
+    const auto view = sim::live_battle_view(session.battle());
+    if (!tm || !view) return {};
+    BattleNoticeCaptureInput in;
+    in.tick = session.host().frame();
+    in.local_player = local_player;
+    in.corruption_mission = session.battles() && session.battles()->active_corruption_player() >= 0;
+    in.shot_z_adjust = shot_z_adjust;
+    in.base_attack_pings = base_attack_pings;
+    if (session.spec().kind == SessionKind::Campaign) in.galaxy = session.galaxy();
+    in.faction = audio.faction(local_player);
+    return capture_battle_notices_tick(*view, tm->primary(), observers, in);
+}
+
 BattleStreamsCaptureResult capture_battle_streams_for_session(
     const GameSession& session, const objects::GameObjectTypes& types, int32_t local_player,
     BattleAudioCapture& audio, BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust) {
@@ -784,12 +801,7 @@ BattleStreamsCaptureResult capture_battle_streams_for_session(
     res.audio_copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ta0).count();
 
     const auto tn0 = std::chrono::steady_clock::now();
-    BattleNoticeCaptureInput nin;
-    nin.tick = session.host().frame();
-    nin.local_player = local_player;
-    nin.corruption_mission = session.battles() && session.battles()->active_corruption_player() >= 0;
-    nin.shot_z_adjust = shot_z_adjust;
-    res.notices = capture_battle_notices_tick(*view, tm->primary(), observers, nin);
+    res.notices = capture_battle_notices_for_session(session, local_player, audio, observers, shot_z_adjust);
     res.notice_copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tn0).count();
     return res;
 }

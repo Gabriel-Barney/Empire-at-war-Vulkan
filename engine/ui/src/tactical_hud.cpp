@@ -34,6 +34,7 @@ CommandButton command_button_of(std::string_view n) {
         {"pb_switch", CommandButton::Bombard, true},              {"deathstar_switch", CommandButton::DeathStar, true},
         {"advanced_planetary", CommandButton::AdvancedPlanetary, false}, {"back_button", CommandButton::BackButton, false},
         {"b_zoom_adv_map", CommandButton::ZoomAdvMap, false},     {"b_story_arc_g", CommandButton::StoryArc, false},
+        {"b_story_arc_t", CommandButton::Objectives, true},
     };
     // [name-ok-end]
     for (const Entry& e : kButtons)
@@ -42,9 +43,6 @@ CommandButton command_button_of(std::string_view n) {
 }
 
 namespace {
-constexpr Rgba8 kPanelBack{12, 18, 28, 190}, kPanelEdge{150, 170, 190, 230};
-constexpr Vec2f kSlotFallback{40, 40};
-
 // A rectangle outline of 2-unit lines plus a translucent fill (the [port] stand-in frame).
 void dot(HudDrawList& dl, uint32_t layer, Vec2f c, float half, Rgba8 color) {
     HudQuad q;
@@ -273,8 +271,8 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     pb_recharge_ = table.find("pb_switch_recharge");
     ds_switch_ = table.find("deathstar_switch");
     reinforce_button_ = table.find("b_reinforcement");
-    beacon_button_ = table.find("b_special_weapon2");
-    beacon_t_ = table.find("b_beacon_t");
+    beacon_buttons_ = {table.find("b_special_weapon2"), table.find("b_beacon_t")};
+    story_t_ = table.find("b_story_arc_t");
     camera_t_ = table.find("b_camera_t");
     reinforce_counter_ = table.find("reinforcement_counter");
     garrison_respawn_ = table.find("garrison_respawn_counter");
@@ -314,10 +312,9 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
             starts("reinforcement_window"))
             dynamic_[i] = 1;
     }
-    // [port] mission / mode specific components the code shows on demand (Death Star countdown and fire switches,
-    // story holocron tab, movie window): hidden until the host / Lua clears ButtonRuntime::hidden.
+    // [port] shown on demand (Death Star countdown, fire switches, movie window): hidden until the host / Lua shows them.
     for (const char* n : {"DS_Countdown_Timer", "deathstar_switch", "pb_switch", "sl_switch", "pb_switch_recharge",
-                          "sl_switch_recharge", "b_story_arc_t", "Movie_tactical"}) {
+                          "sl_switch_recharge", "Movie_tactical"}) {
         const int32_t i = table.find(n);
         if (i >= 0) buttons_.state(static_cast<uint32_t>(i)).hidden = true;
     }
@@ -441,30 +438,28 @@ bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile) {
 }
 
 std::vector<HudQuad> radar_grid_quads(Vec2f center, Vec2f size, float upp_x, float upp_y) {
-    constexpr int kTiles = 25;                     // 0x26b5d0(R, 25): the UV repeat
-    constexpr Rgba8 kLine{255, 255, 255, 55};      // the texture's line texels (white, alpha 55), vertex colour white
+    constexpr int kTiles = 25;           // 0x26b5d0(R, 25): the UV repeat
+    constexpr float kTexels = 32.0f;     // the texture's side: a line is one texel wide
+    constexpr float kLineAlpha = 55.0f;  // the texture's line texels (white, alpha 55), vertex colour white
     std::vector<HudQuad> out;
     if (!(size.x > 0.0f) || !(size.y > 0.0f)) return out;
     const float left = center.x - 0.5f * size.x, top = center.y + 0.5f * size.y;  // +Y up: the top edge is max y
-    const float lw = std::min(std::max(upp_x, 0.0f), size.x / kTiles), lh = std::min(std::max(upp_y, 0.0f), size.y / kTiles);
+    // #2247: a texel narrower than a pixel covers only part of it: its line is a whole pixel with that share of the alpha.
+    const float texel_x = size.x / (kTiles * kTexels), texel_y = size.y / (kTiles * kTexels);
+    const float lw = std::min(std::max(upp_x, texel_x), size.x / kTiles), lh = std::min(std::max(upp_y, texel_y), size.y / kTiles);
+    const auto add = [&out](Vec2f min, Vec2f max, float share) {
+        HudQuad& q = out.emplace_back();
+        q.min = min, q.max = max;
+        q.color = {255, 255, 255, static_cast<uint8_t>(std::lround(kLineAlpha * share))};
+    };
     out.reserve(2 * kTiles);
     for (int i = 0; i < kTiles; ++i) {  // the left column of each tile
-        HudQuad q;
         const float x = left + size.x * static_cast<float>(i) / kTiles;
-        q.min = {x, center.y - 0.5f * size.y};
-        q.max = {x + lw, top};
-        q.color = kLine;
-        q.page = kHudPageWhite;
-        out.push_back(q);
+        add({x, center.y - 0.5f * size.y}, {x + lw, top}, texel_x / lw);
     }
     for (int i = 0; i < kTiles; ++i) {  // the top row of each tile
-        HudQuad q;
         const float y = top - size.y * static_cast<float>(i) / kTiles;
-        q.min = {left, y - lh};
-        q.max = {left + size.x, y};
-        q.color = kLine;
-        q.page = kHudPageWhite;
-        out.push_back(q);
+        add({left, y - lh}, {left + size.x, y}, texel_y / lh);
     }
     return out;
 }
@@ -630,8 +625,18 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
     for (const ButtonClick& k : clicks) {
         const auto ci = static_cast<uint32_t>(k.component);
         const CommandBarComponent& c = (*table_)[ci];
-        // Selection portraits.
         bool handled = false;
+        // Options of a builder: left click on an enabled one -> TacticalBuy (disabled ones never click). Before the
+        // portraits, whose places they can take.
+        for (const BuySlot& b : buy_slots_) {
+            if (b.component != k.component) continue;
+            handled = true;
+            if (k.button == Button::Left && b.option.block == HudBuildOption::Block::None)
+                act(tactical_buy_action(k.component, c.name, builder_, b.option, k.shift, k.ctrl));
+            break;
+        }
+        if (handled) continue;
+        // Selection portraits.
         for (size_t s = 0; s < groups_.size() && s < slot_component_.size(); ++s) {
             if (slot_component_[s] != k.component || k.button != Button::Left) continue;
             handled = true;
@@ -654,15 +659,6 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
                 act(tactical_cancel_action(k.component, c.name, q.entry));
                 buttons_.play_sfx("GUI_Cancel_SFX", k.component);  // CommandBarClass::Cancel_Production (legacy docs/re/UI.md §3.6)
             }
-            break;
-        }
-        if (handled) continue;
-        // Buy buttons: left click on an enabled option -> TacticalBuy (disabled ones never click).
-        for (const BuySlot& b : buy_slots_) {
-            if (b.component != k.component) continue;
-            handled = true;
-            if (k.button == Button::Left && b.option.block == HudBuildOption::Block::None)
-                act(tactical_buy_action(k.component, c.name, builder_, b.option, k.shift, k.ctrl));
             break;
         }
         if (handled) continue;
@@ -781,9 +777,14 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
 void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types) {
     build_skeleton(frame);
     build_radar(frame, units, types);
-    build_panel(frame, types);
+    clear_options();
+    const bool option_row =
+        !frame.has_build_anchor && frame.builder != commands::kNoObject && frame.builder != 0 && !frame.build_options.empty();
+    if (option_row) build_option_row(frame);
+    else build_panel(frame, types);
     build_fleet_tabs(frame);
-    build_abilities(frame);
+    // 0x2e77c0 hides the ability buttons and 0x31b590 returns before it shows any when the options take the row [H].
+    build_abilities(frame, option_row ? std::span<const SelectedGroup>{} : std::span<const SelectedGroup>(groups_));
     build_queue(frame);
     build_reinforcements(frame);
     build_buy_buttons(frame);
@@ -853,8 +854,7 @@ void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const Hu
         tooltip_.clear();
     } else {
         if (!frame.object_tooltip.empty()) {  // #1249 under a component tooltip (drawn after it)
-            draw_object_tooltip(dl_, kObjectTooltipLayer, *fonts_, canvas_, frame.object_tooltip, frame.object_tooltip_bar,
-                                frame.object_tooltip_health, frame.cursor_px);
+            draw_object_tooltip(dl_, kObjectTooltipLayer, *fonts_, canvas_, frame.object_tooltip, frame.object_tooltip_health, frame.cursor_px);
             stats_.object_tooltip = true;
         }
         stats_.tooltip = draw_tooltip(frame.time, frame.cursor_px, frame.faction_alt);
@@ -922,12 +922,13 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
     // fill under the terrain picture.
     const Rgba8 base = f.world.land ? Rgba8{4, 10, 18, 200} : f.radar_settings ? f.radar_settings->space_fill : RadarSettings{}.space_fill;
     add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, {}, center, {}, 1.0f, base, size);
-    // Terrain + fog of war + the field layer: the dynamic radar page.
-    if (f.radar_image && !f.radar_image->empty()) {
+    // Terrain + fog of war, then the field layer: the dynamic radar pages.
+    for (const auto& [image, page] : {std::pair{f.radar_pictures.map, kHudPageRadar}, std::pair{f.radar_pictures.fields, kHudPageRadarFields}}) {
+        if (!image || image->empty()) continue;
         HudQuad q;
         q.min = {center.x - 0.5f * size.x, center.y - 0.5f * size.y};
         q.max = {center.x + 0.5f * size.x, center.y + 0.5f * size.y};
-        q.page = kHudPageRadar;
+        q.page = page;
         dl_.add(layer, HudList::Alpha, q);
     }
     // #1021: the backdrop grid over them, under the blips (Space_ / Land_Backdrop_Texture_Name; "" = none).
@@ -941,6 +942,7 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
     hit(radar_, layer, center, size);
     radar_view_.center = center;
     radar_view_.size = size;
+    radar_view_.pixels = static_cast<uint32_t>(std::ceil(std::max(size.x / canvas_.units_per_pixel_x, size.y / canvas_.units_per_pixel_y)));
     radar_view_.min_x = f.map_min_x;
     radar_view_.min_y = f.map_min_y;
     radar_view_.max_x = f.map_max_x;
@@ -1105,8 +1107,12 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
 
 void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudTypeInfo> types) {
     static const HudTypeInfo kNoType{};
-    for (const int32_t ci : slot_component_)  // [port] #157: no name left on a slot from an earlier selection
-        if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).tooltip_text.clear();
+    for (const int32_t ci : slot_component_) {
+        if (ci < 0) continue;
+        ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(ci));
+        r.tooltip_text.clear();  // [port] #157: no name left on a slot from an earlier selection
+        r.tooltip_index = -1;    // 0x2e32f0 [H]: Tooltip_Text (queue full, ...) is for the options, not for a portrait
+    }
     for (size_t s = 0; s < groups_.size() && s < slot_component_.size(); ++s) {
         const int32_t ci = slot_component_[s];
         if (ci < 0) continue;
@@ -1115,21 +1121,11 @@ void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudType
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
         const SelectedGroup& g = groups_[s];
         const HudTypeInfo& t = g.type < types.size() ? types[g.type] : kNoType;
-        const uint32_t layer = layer_of(c, p);
-        // Pad (Blank_Texture_Name per faction), portrait (type Icon_Name), count text, health / shield bars.
-        const std::string* pad =
-            c.blank_texture.empty() ? nullptr : &c.blank_texture[std::min<size_t>(f.faction_alt, c.blank_texture.size() - 1)];
-        Vec2f size = p.size.x > 0 ? p.size : kSlotFallback;
-        if (p.size.x <= 0)
-            if (const AtlasEntry* e = pad ? atlas_->find(*pad) : nullptr)
-                size = {static_cast<float>(e->width) * c.scale, static_cast<float>(e->height) * c.scale};
-        const ButtonVisual vis = buttons_.visual(static_cast<uint32_t>(ci));
-        if ((vis == ButtonVisual::MouseOver || vis == ButtonVisual::Pressed) && !c.lower_effect_texture.empty())
-            add_atlas_quad(dl_, layer, HudList::Additive, *atlas_, c.lower_effect_texture[0], p.center, {}, c.scale, Rgba8{});
-        if (!pad || !add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, *pad, p.center, size, 1.0f, Rgba8{}))
-            frame_rect(dl_, layer, p.center, size, kPanelBack, kPanelEdge);
+        // Pad, portrait (type Icon_Name), count text, health / shield bars.
         if (slot_rects_.size() <= s) slot_rects_.resize(s + 1);
-        slot_rects_[s] = SlotRect{p.center, size, layer};
+        const SlotRect at = slot_rects_[s] = draw_slot_pad(ci, f.faction_alt, Rgba8{});
+        const Vec2f size = at.size;
+        const uint32_t layer = at.layer;
         buttons_.state(static_cast<uint32_t>(ci)).tooltip_text = g.name;  // [port] #157 a named ship's portrait: its name
         if (g.overflow) {  // [port: Gabriel] fleet groups (#174): "+N", the units past the last slot
             HudTextStyle st;
@@ -1144,13 +1140,7 @@ void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudType
             ++stats_.panel_slots;
             continue;
         }
-        if (t.icon_name.empty() ||
-            !add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, t.icon_name, p.center, {size.x - 6.0f, size.y - 6.0f}, 1.0f,
-                            Rgba8{}))
-            add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, {}, p.center, {}, 1.0f, Rgba8{90, 110, 140, 255}, {size.x - 10.0f, size.y - 10.0f});
-        if (vis == ButtonVisual::MouseOver || vis == ButtonVisual::Pressed)
-            frame_rect(dl_, layer, p.center, size, Rgba8{255, 255, 255, vis == ButtonVisual::Pressed ? uint8_t{60} : uint8_t{30}},
-                       Rgba8{220, 230, 255, 255});
+        draw_slot_icon(ci, at, t.icon_name, Rgba8{});
         if (g.ids.size() > 1) {
             HudTextStyle st;
             st.font = fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());
@@ -1189,12 +1179,12 @@ void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudType
     }
 }
 
-void TacticalHud::build_abilities(const TacticalHudFrame& f) {
+void TacticalHud::build_abilities(const TacticalHudFrame& f, std::span<const SelectedGroup> groups) {
     ability_slots_.clear();
     for (int32_t ci : special_button_)
         if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).hidden = true;
     // [port] abilities of the selection (selection_ability_buttons): one button per distinct ability type.
-    for (HudAbilityButton& b : selection_ability_buttons(groups_, f.providers, special_button_.size())) {
+    for (HudAbilityButton& b : selection_ability_buttons(groups, f.providers, special_button_.size())) {
         AbilitySlot s;
         static_cast<HudAbilityButton&>(s) = std::move(b);
         ability_slots_.push_back(std::move(s));
@@ -1583,8 +1573,8 @@ void TacticalHud::apply_command_buttons(const HudCommandButtons& s) {
     if (retreat_ >= 0)
         buttons_.state(static_cast<uint32_t>(retreat_)).build_fill = s.retreat_dial < 0.0f ? -1.0f : std::clamp(s.retreat_dial, 0.0f, 1.0f) * 100.0f;
     set(reinforce_button_, s.reinforce_enabled, s.reinforce_selected);
-    set(beacon_button_, s.beacon_enabled, s.beacon_selected);
-    set(beacon_t_, s.beacon_enabled, s.beacon_selected);
+    for (const int32_t b : beacon_buttons_) set(b, s.beacon_enabled, s.beacon_selected);
+    set(story_t_, s.story_enabled, false);
     if (camera_t_ >= 0) buttons_.state(static_cast<uint32_t>(camera_t_)).selected = s.movie_mode;
     auto text = [&](int32_t ci, bool shown, std::u32string t) {
         if (ci < 0) return;

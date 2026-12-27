@@ -144,6 +144,7 @@ std::span<const tactical::hangar::BuildOrder> LiveBattleReadView::production_que
     if (!b_->production_enabled()) return {};
     return b_->production()->queue(player);
 }
+int32_t LiveBattleReadView::tactical_price(objects::TypeIndex type) const { return b_->tactical_price(type); }
 
 bool LiveBattleReadView::bombing_run_available(int32_t player) const { return b_->bombing_run_available(player); }
 float LiveBattleReadView::bombing_run_cooldown_fraction(int32_t player) const { return b_->bombing_run_cooldown_fraction(player); }
@@ -164,7 +165,7 @@ int32_t LiveBattleReadView::tsw_state(ObjectId tsw) const { return b_->tsw_state
 
 int32_t LiveBattleReadView::retreat_block(int32_t player) const { return b_->retreat_block(player); }
 bool LiveBattleReadView::retreat_cancellable(int32_t player) const { return b_->retreat_cancellable(player); }
-float LiveBattleReadView::retreat_allowed_progress() const { return b_->retreat_allowed_progress(); }
+float LiveBattleReadView::retreat_allowed_progress(int32_t player) const { return b_->retreat_allowed_progress(player); }
 float LiveBattleReadView::retreat_countdown_progress() const { return b_->retreat_countdown_progress(); }
 
 // #811: the game host's remaining reads.

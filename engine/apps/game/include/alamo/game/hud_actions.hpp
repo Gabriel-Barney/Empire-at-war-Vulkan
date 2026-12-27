@@ -101,6 +101,7 @@ struct ToggleReinforcementList {};
 struct MovieModeButton {};
 struct BeaconButton {};
 struct OpenDroidLog {};
+struct ToggleObjectives {};
 struct BombingToggle {};
 struct BombardToggle {};
 struct TswPress {};
@@ -137,7 +138,7 @@ using HostRequest =
                  host_req::BeginTargeting, host_req::BuildRefused, host_req::OpenFleetGroupRename, host_req::SelectWing,
                  host_req::ZoomPlanet, host_req::ClosePanel, host_req::OpenPauseMenu, host_req::MoveToggle,
                  host_req::ToggleReinforcementList, host_req::MovieModeButton, host_req::BeaconButton, host_req::OpenDroidLog,
-                 host_req::BombingToggle, host_req::BombardToggle, host_req::TswPress, host_req::SpaceWeaponToggle,
+                 host_req::ToggleObjectives, host_req::BombingToggle, host_req::BombardToggle, host_req::TswPress, host_req::SpaceWeaponToggle,
                  host_req::TogglePlanetMap, host_req::BackOrZoomOut, host_req::OpenStorySummary, host_req::ToggleFastForward,
                  host_req::ActivateSpecialFleet, host_req::BuyBlackMarket, host_req::Sabotage, host_req::Hack, host_req::Corrupt,
                  host_req::RadarClickDone, host_req::ToggleFleetCohesion>;

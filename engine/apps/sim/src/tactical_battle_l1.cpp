@@ -680,6 +680,8 @@ void TacticalBattle::l1_weapons(TacticalMode& mode, SimRng& rng) {
         }
 
     if (l1_.weapons.empty()) return;
+    // A command, a script or the AI fires before this service, and its tick() clears those events.
+    records_.l1_sw_events_.insert(records_.l1_sw_events_.end(), l1_.weapons.events().begin(), l1_.weapons.events().end());
     objects::ObjectStore& st = mode.primary();
     l1_.weapons.prune([&st](tc::ObjectId id) { return st.alive(st.find(id)); });
     // #128: with the Weapons stream on, each pack's TSW draws come from its own stream (keyed by the pack id; the

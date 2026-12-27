@@ -129,6 +129,7 @@ const char* kUi3Xml = R"(<?xml version="1.0"?>
   <CommandBarComponent Name="b_special_weapon2"><Type>Button</Type><Disabled>True</Disabled></CommandBarComponent>
   <CommandBarComponent Name="b_beacon_t"><Type>TextButton</Type></CommandBarComponent>
   <CommandBarComponent Name="b_camera_t"><Type>TextButton</Type></CommandBarComponent>
+  <CommandBarComponent Name="b_story_arc_t"><Type>Button</Type></CommandBarComponent>
   <CommandBarComponent Name="reinforcement_counter"><Type>TextButton</Type></CommandBarComponent>
   <CommandBarComponent Name="r_pop_icon"><Type>Button</Type></CommandBarComponent>
   <CommandBarComponent Name="r_pop_text"><Type>TextButton</Type></CommandBarComponent>
@@ -251,6 +252,11 @@ void test_tactical_controls() {
     using RL = TacticalHud::ReinforceListToggle;
     hud.build(fr, units, types);
     CHECK(!hud.reinforce_list_open() && hud.stats().reinforcements == 0 && state("r_pop_text") && state("r_pop_text")->hidden);
+    // #2180 (0x312570 [H]): b_story_arc_t is always drawn, disabled while the battle has no objectives.
+    CHECK(state("b_story_arc_t") && !state("b_story_arc_t")->hidden && state("b_story_arc_t")->disabled);
+    fr.command_buttons.story_enabled = true;
+    hud.build(fr, units, types);
+    CHECK(!state("b_story_arc_t")->hidden && !state("b_story_arc_t")->disabled);
     CHECK(hud.toggle_reinforce_list(false) == RL::Refused && !hud.reinforce_list_open());
     CHECK(hud.toggle_reinforce_list(true) == RL::Opened && hud.reinforce_list_open());
     hud.build(fr, units, types);

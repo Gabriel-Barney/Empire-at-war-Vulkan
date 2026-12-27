@@ -196,6 +196,7 @@ uint8_t TacticalBattle::bt_skirmish_anchors() {
         }
         if (pick) {
             deployment_.anchor[side] = Vec3{pick->pos.x, pick->pos.y, 0.0f};
+            map_state_.set_start_look(player, deployment_.anchor[side]);
             // s78i t02 (TACTICAL_COMBAT §3.1.1 "other spawns", Creating_Starting_Forces_For_Skirmish): the side's mode
             // +0x288 record = that spawn marker's facing; no marker -> the record stays zero (yaw 0).
             deployment_.drop_facing[side] = pick->facing;

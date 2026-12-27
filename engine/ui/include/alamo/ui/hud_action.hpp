@@ -37,6 +37,7 @@ enum class CommandButton : uint8_t {
     BackButton,          // back_button
     ZoomAdvMap,          // b_zoom_adv_map
     StoryArc,            // b_story_arc_g: the story summary
+    Objectives,          // b_story_arc_t: shows or hides the objectives box
     FastForward,         // b_fast_forward / b_fast_forward_t
 };
 // The button a component name stands for (the c_ / b_ tactical names and the switches in any case, the galactic and

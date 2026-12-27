@@ -1,23 +1,7 @@
 // alamo_game host, the App's AppProbe answers (app_probe.hpp) for the smoke script.
 #include "game_app.hpp"
 
-#include <windows.h>
-// after windows.h
-#include <psapi.h>
-
 namespace alamo_game_app {
-
-std::string App::memory_report() const {
-    PROCESS_MEMORY_COUNTERS_EX process{};
-    (void)GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&process), sizeof process);
-    HEAP_SUMMARY heap{};
-    heap.cb = sizeof heap;
-    (void)HeapSummary(GetProcessHeap(), 0, &heap);
-    const rhi::MemoryStats gpu = gpu_.alloc.stats();
-    const auto mib = [](uint64_t bytes) { return std::to_string(bytes >> 20); };
-    return "private " + mib(process.PrivateUsage) + " MiB, heap " + mib(heap.cbAllocated) + " of " + mib(heap.cbCommitted) +
-           ", gpu " + mib(gpu.allocation_bytes) + " of " + mib(gpu.block_bytes);
-}
 
 const terrain::Terrain* App::land_terrain() const {
     const auto* scene = bview_.scene();

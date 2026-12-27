@@ -318,7 +318,10 @@ enum SnapshotFlag : uint8_t {
     kSnapCorpse = 0x10,
     // R3: inside a garrison / transport (not drawn, no particles; the sim keeps the object). Set by apply_contained.
     kSnapContained = 0x20,
-    // 0x40: unused
+    // R5 stealth (ABILITIES_HARDPOINTS §3.7, TACTICAL_GAPS §2.3 Force_Cloak): while applied, meshes named BASEMESH are
+    // hidden and STEALTH meshes shown. Set by apply_battle_state (AbilitySystem::is_stealthed or an active STEALTH (48) /
+    // FORCE_CLOAK (54) unit ability [port: the applied flag SAP +0x2a4 itself is not exposed]).
+    kSnapStealthMeshes = 0x40,
     // a store death clone (objects::kFlagDeathClone, dying / removing): drawn while it plays its death, but
     // not a HUD unit and never hovered or picked.
     kSnapDeathClone = 0x80,
@@ -399,10 +402,6 @@ inline constexpr uint8_t kShieldLookBase = 0x01;      // a BASE_SHIELD generator
 inline constexpr uint8_t kShieldLookBaseOn = 0x02;    // ... and its shield is on (state 1)
 inline constexpr uint8_t kShieldLookUpgraded = 0x04;  // ... and the pack's upgraded byte is set
 inline constexpr uint8_t kShieldLookDown = 0x08;      // a shielded unit at 0 points or locked out (0x549810 state 2)
-// R5 stealth (ABILITIES_HARDPOINTS §3.7, TACTICAL_GAPS §2.3 Force_Cloak): while applied, meshes named BASEMESH are hidden
-// and STEALTH meshes shown. Set by apply_battle_state (AbilitySystem::is_stealthed or an active STEALTH (48) /
-// FORCE_CLOAK (54) unit ability [port: the applied flag SAP +0x2a4 itself is not exposed]).
-inline constexpr uint8_t kSnapStealthMeshes = 0x80;
 inline constexpr uint8_t kAbilityStealth = 48, kAbilityForceCloak = 54;
 inline constexpr float kStealthBreakFade = 0.3f;  // spring smooth time of a stealth break (firing / stun / bribe / earthquake)
 

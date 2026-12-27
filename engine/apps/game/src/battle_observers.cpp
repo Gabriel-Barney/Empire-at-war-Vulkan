@@ -2,7 +2,9 @@
 
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
+#include "alamo/audio/game_audio_data.hpp"
 #include "alamo/core/ascii.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/conflicts.hpp"
@@ -17,6 +19,10 @@ namespace alamo::game {
 
 void BattleObservers::seed_reserves(const sim::BattleReadView& view, int32_t player) {
     reserve_seen_ = player >= 0 ? view.reserves(player).size() : 0;
+}
+
+bool BattleObservers::new_frame(const sim::BattleReadView& view) {
+    return std::exchange(frame_, view.frame()) != view.frame();
 }
 
 bool BattleObservers::reserves_grew(const sim::BattleReadView& view, int32_t player) {
@@ -35,48 +41,52 @@ std::optional<bool> BattleObservers::victory(const sim::BattleReadView& view, in
     return result->player == player || !view.is_enemy(player, result->player);
 }
 
-std::string BattleObservers::intro(const sim::BattleReadView& view, GameAudioHost& audio, const galactic::GalacticSim* g,
-                                   const objects::GameObjectTypes& types, int32_t me, bool campaign, bool cinematic) const {
+BattleObservers::Intro BattleObservers::intro(const sim::BattleReadView& view, const galactic::GalacticSim& g,
+                                              const audio::FactionAudio* faction, int32_t me) {
+    constexpr uint32_t kIntroDelayFrames = 10u * 30u;  // 10 s x FPS (0x140b0a340 = 30) of mode frames
+    if (intro_decided_ || view.frame() < kIntroDelayFrames) return {};
+    intro_decided_ = true;  // step 3: set before the side test, so a battle without a local side stays silent
     const auto* request = view.battle_request();
-    if (!request) return {};
+    if (!request || request->linked || !faction || me < 0) return {};
     const auto& rq = *request;
-    const bool eligible = g && !rq.linked && campaign;
+    if (me != rq.info.attacker && me != rq.info.defender) return {};
     const PlanetIndex pi = rq.info.planet;
-    const auto facts = [&](game::GameAudioHost::IntroSpeechFacts& f) {
-        if (me < 0 || (me != rq.info.attacker && me != rq.info.defender)) return false;
-        f.land = rq.info.kind == galactic::ConflictKind::Land;
-        f.attacker = me == rq.info.attacker;
-        int32_t owned = 0;  // 0x4b2080: planets the local player owns
-        for (const galactic::PlanetState& p : g->planets())
-            if (p.is_planet && p.owner == me) ++owned;
-        f.last_location = owned < 2;
-        f.raid = view.land_raid();  // [M] the land force split's raid test stands for conflict record +0x50
-        f.defender_playable = false;
-        if (rq.info.defender >= 0 && static_cast<size_t>(rq.info.defender) < g->players().size()) {
-            const uint32_t df = g->players()[static_cast<size_t>(rq.info.defender)].faction;
-            f.defender_playable = df < g->rules().factions.size() && g->rules().factions[df].is_playable;
-        }
-        return true;
-    };
+    GameAudioHost::IntroSpeechFacts f;
+    f.land = rq.info.kind == galactic::ConflictKind::Land;
+    f.attacker = me == rq.info.attacker;
+    int32_t owned = 0;  // 0x4b2080: planets the local player owns
+    for (const galactic::PlanetState& p : g.planets())
+        if (p.is_planet && p.owner == me) ++owned;
+    f.last_location = owned < 2;
+    f.raid = view.land_raid();  // [M] the land force split's raid test stands for conflict record +0x50
+    f.defender_playable = false;
+    if (rq.info.defender >= 0 && static_cast<size_t>(rq.info.defender) < g.players().size()) {
+        const uint32_t df = g.players()[static_cast<size_t>(rq.info.defender)].faction;
+        f.defender_playable = df < g.rules().factions.size() && g.rules().factions[df].is_playable;
+    }
     // 0x35d930 / 0x35d800: an object of the type at the battle's planet (orbit fleets and their contents,
     // then the surface), any owner. [M] walked through GalacticSim::contents_of, three levels deep.
     const auto present = [&](std::string_view name) {
-        const objects::TypeIndex t = types.resolve_name(name);
-        if (t == objects::kNone || pi == kInvalidPlanet || static_cast<size_t>(pi) >= g->planets().size()) return false;
-        const objects::ObjectStore& gst = g->store();
-        std::vector<objects::ObjectHandle> level = g->contents_of(g->planets()[pi].object);
+        const objects::ObjectStore& gst = g.store();
+        const objects::TypeIndex t = gst.object_types().resolve_name(name);
+        if (t == objects::kNone || pi == kInvalidPlanet || static_cast<size_t>(pi) >= g.planets().size()) return false;
+        std::vector<objects::ObjectHandle> level = g.contents_of(g.planets()[pi].object);
         for (int depth = 0; depth < 3 && !level.empty(); ++depth) {
             std::vector<objects::ObjectHandle> next;
             for (const objects::ObjectHandle h : level) {
                 if (!gst.alive(h)) continue;
                 if (gst.type(h) == t) return true;
-                for (const objects::ObjectHandle c : g->contents_of(h)) next.push_back(c);
+                for (const objects::ObjectHandle c : g.contents_of(h)) next.push_back(c);
             }
             level = std::move(next);
         }
         return false;
     };
-    return audio.intro_speech_tick(view.frame(), eligible, cinematic, facts, present);
+    Intro line{GameAudioHost::intro_speech_pick(faction->fields, f, present), {}};
+    // ledger: consumes Faction.Tactical_Intro_Command_Bar_Movie_Name
+    if (const uint32_t mine = g.players()[static_cast<size_t>(me)].faction; !line.speech.empty() && mine < g.rules().factions.size())
+        line.movie = ascii_trim(g.rules().factions[mine].xml_text("Tactical_Intro_Command_Bar_Movie_Name"));
+    return line;
 }
 
 std::vector<TswCue> BattleObservers::tick_events(const sim::BattleReadView& view, const objects::ObjectStore& store,

@@ -18,7 +18,6 @@ engine/apps/game/app/app_benchmark.cpp	std::printf	indirect_helper	const auto* a
 engine/apps/game/app/app_benchmark.cpp	std::printf	indirect_helper	const auto* mode = session_->host().modes().top_tactical();	1
 engine/apps/game/app/app_cinematic.cpp	App::story_link	direct_host	if (sim::StorySession* story = session_->host().story())	1
 engine/apps/game/app/app_dedicated.cpp	App::toggle_pause	direct_host	std::printf( PRIu64 , want ? : , session_->host().frame());	1
-engine/apps/game/app/app_feedback.cpp	App::pump_battle_post_tick	indirect_helper	const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;	1
 engine/apps/game/app/app_frame.cpp	App::crc_check	direct_host	const CrcLog& on = tb ? tb->owner().crc_log() : session_->host().crc_log();	1
 engine/apps/game/app/app_frame.cpp	App::crc_check	direct_host	if (session_) session_->host().capture_crc_now();	1
 engine/apps/game/app/app_frame.cpp	std::printf	direct_host	ft_.sim_tick = session_ ? session_->host().frame() : (tb_frame ? tb_frame->current_frame() : 0);	1
@@ -52,7 +51,7 @@ engine/apps/game/app/app_input.cpp	App::tsw_press	direct_host	const sim::Tactica
 engine/apps/game/app/app_input.cpp	App::tsw_press	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_input.cpp	App::world_pick_tests	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_input.cpp	App::world_pick_tests	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
-engine/apps/game/app/app_input.cpp	App::world_pick_tests	indirect_helper	session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_radii,	1
+engine/apps/game/app/app_input.cpp	App::world_pick_tests	indirect_helper	session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_spheres,	1
 engine/apps/game/app/app_input.cpp	commands::reject_reason_name	direct_host	if (std::getenv( )) std::printf( PRIu64 , name.c_str(), session_->host().frame());	1
 engine/apps/game/app/app_input.cpp	ui::group_abilities	direct_host	const sim::GameMode* tt = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_input.cpp	ui::group_abilities	direct_host	const sim::SimHost& host = session_->host();	1

@@ -294,24 +294,17 @@ void App::build_story_hint(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
 
 namespace {
 constexpr uint32_t kPointerLayer = 10;
-constexpr ui::Rgba8 kArrowColor{255, 224, 40, 255}, kFlashColor{255, 255, 80, 255}, kHighlightColor{80, 255, 120, 255};
+constexpr ui::Rgba8 kFlashColor{255, 255, 80, 255}, kHighlightColor{80, 255, 120, 255};
 
-// A downward arrow whose tip is at `tip` (canvas units) bouncing with the clock: [port] a 2D stand-in for the 3D model
-// i_tutorial_arrow.alo (legacy docs/re/STORY_PRESENTATION_REWARDS.md §3.2).
-void draw_arrow(ui::HudDrawList& dl, ui::Vec2f tip, double now, float scale = 1.0f) {
-    const float bob = 5.0f * static_cast<float>(std::sin(now * 6.0));
-    const float x = tip.x, y = tip.y + 6.0f * scale + std::abs(bob);
-    ui::HudQuad head;
-    head.has_corners = true;
-    head.corners = {ui::Vec2f{x - 11.0f * scale, y + 16.0f * scale}, ui::Vec2f{x + 11.0f * scale, y + 16.0f * scale}, ui::Vec2f{x, y},
-                    ui::Vec2f{x, y}};
-    head.color = kArrowColor;
-    dl.add(kPointerLayer, ui::HudList::Alpha, head);
-    ui::HudQuad stem;
-    stem.min = {x - 4.0f * scale, y + 16.0f * scale};
-    stem.max = {x + 4.0f * scale, y + 34.0f * scale};
-    stem.color = kArrowColor;
-    dl.add(kPointerLayer, ui::HudList::Alpha, stem);
+// #2183 (0x2fd210 loads it, 0x31d5d0 places it [H]): a story arrow is i_tutorial_arrow.alo, four cones around the target,
+// unscaled in canvas units, playing its idle clip in a loop.
+ui::HudModelDraw story_arrow(ui::Vec2f target, double now) {
+    ui::HudModelDraw d;
+    d.model = "i_tutorial_arrow.alo";
+    d.center = target;
+    d.age = static_cast<float>(now);
+    d.loop_idle = true;
+    return d;
 }
 
 // Four corner brackets around `center` pulsing with the clock: the stand-in for the Object_Highlight effect.
@@ -474,7 +467,7 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
                 const ui::ComponentPlacement& pl = layout.placement(static_cast<uint32_t>(idx));
                 const ui::ButtonRuntime* st = buttons.find_state(static_cast<uint32_t>(idx));
                 if (pl.placed && !(st && st->hidden)) {
-                    at = {pl.center.x, pl.center.y + 0.5f * std::max(pl.size.y, 24.0f)};
+                    at = pl.center;
                     ok = true;
                 }
             }
@@ -494,30 +487,25 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
                     const ui::Vec2f size{std::max(pl.size.x, 24.0f) + 6.0f, std::max(pl.size.y, 24.0f) + 6.0f};
                     if ((static_cast<int64_t>(std::floor(now_s_ / (kFlashSeconds * 0.5))) % 2) == 0)
                         ui::frame_rect(dl, kPointerLayer, pl.center, size, ui::Rgba8{255, 255, 80, 40}, kFlashColor);
-                    at = {pl.center.x, pl.center.y + 0.5f * std::max(pl.size.y, 24.0f)};
+                    at = pl.center;
                     ok = true;
                 }
             }
         } else if (a.kind == StoryArrow::Kind::Fleet) {
             ui::Vec3 p;
-            if (story_container_position(a.target, p) && story_project(canvas, p.x, p.y, p.z, at)) {
-                at.y += 14.0f;
-                ok = true;
-            }
+            ok = story_container_position(a.target, p) && story_project(canvas, p.x, p.y, p.z, at);
         } else if (a.kind == StoryArrow::Kind::Planet || a.kind == StoryArrow::Kind::MapObject) {
             ui::Vec3 p;
-            if (story_type_position(a.target, p) && story_project(canvas, p.x, p.y, p.z, at)) {
-                at.y += 14.0f;
-                ok = true;
-            }
+            ok = story_type_position(a.target, p) && story_project(canvas, p.x, p.y, p.z, at);
         }
-        if (ok) draw_arrow(dl, at, now_s_);
+        if (ok) info_ui_.story_arrows.push_back(story_arrow(at, now_s_));
     }
     // Numeric 2D pointers (HIGHLIGHT_OBJECT P3, FLASH_TERRAIN): at an object type's first instance or a world position.
     for (const StoryPointer& pt : session_ui_.presenter.pointers()) {
         ui::Vec3 p{pt.x, pt.y, pt.z};
         ui::Vec2f at;
-        if ((pt.terrain || story_type_position(pt.object_type, p)) && story_project(canvas, p.x, p.y, p.z, at)) draw_arrow(dl, at, now_s_, 0.8f);
+        if ((pt.terrain || story_type_position(pt.object_type, p)) && story_project(canvas, p.x, p.y, p.z, at))
+            info_ui_.story_arrows.push_back(story_arrow(at, now_s_));
     }
     // Object highlights: the reward's by type (first instance) and Lua Highlight / Highlight_Small by object id.
     for (const StoryHighlight& hl : session_ui_.presenter.highlights()) {

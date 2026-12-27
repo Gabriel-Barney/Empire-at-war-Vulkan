@@ -100,7 +100,7 @@ void App::post_tick() {
         if (const sim::TacticalBattle* b = session_->battle()) {
             const objects::ObjectStore& st = session_->host().modes().top_tactical()->primary();
             auto& observers = session_ui_.battle.observers;
-            pump_battle_post_tick(*b, st);
+            pump_battle_post_tick(*b);
             {  // radar pings (deaths, capture-point transitions) and the story's blips: read-only presentation
                 const lua::StoryModel* tac_story = nullptr;
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -462,6 +462,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
         // mcx4 t13 (Q4) a refused request plays the local faction's refusal line and opens nothing (the own running
         // retreat past its countdown: silent); else IDD_RETREAT_DIALOG asks first.
         if (e.type() == commands::EventType::Retreat && screen() == Screen::Battle) {
+            if (active_spec() && active_spec()->kind == SessionKind::Skirmish) continue;  // #2238: the key follows the button
             const auto rb = sim::live_battle_view(battle());
             game::RetreatState rs;
             bool known = false, land = false;
@@ -611,12 +612,15 @@ void App::host_request(const game::host_req::MoveToggle& r) { session_ui_.orders
 void App::host_request(const game::host_req::ToggleReinforcementList&) { toggle_reinforcement_list(); }
 void App::host_request(const game::host_req::MovieModeButton&) { camera_button(); }
 void App::host_request(const game::host_req::BeaconButton&) {
+    // #2180: a campaign's battle has no beacons (0x28afb0 [H]). [port] its key does nothing either, as the button.
+    if (const SessionSpec* spec = active_spec(); !spec || spec->kind != SessionKind::Skirmish) return;
     std::optional<sim::LiveBattleReadView> rv;
     auto& battle = session_ui_.battle;
     take_targeting(battle.targeting.toggle_beacon(targeting_context(rv), battle.hud.since_beacon(now_s_),
                                                  ui_.tactical_config.beacon_delay_s));
 }
 void App::host_request(const game::host_req::OpenDroidLog&) { open_holocron(ui::InfoPage::DroidLog); }
+void App::host_request(const game::host_req::ToggleObjectives&) { session_ui_.battle.hud.toggle_objectives(); }
 void App::host_request(const game::host_req::BombingToggle&) { strike_toggle(game::WorldPick::BombingRun); }
 void App::host_request(const game::host_req::BombardToggle&) { strike_toggle(game::WorldPick::Bombardment); }
 void App::host_request(const game::host_req::TswPress&) { tsw_press(); }
@@ -868,19 +872,18 @@ void App::galactic_input() {
 const ui::WorldPickTests* App::world_pick_tests() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     // #1916 (07): pick against immutable PublishedPickView using the displayed interpolated poses when available
-    // (#2043: before the live-mode test, so dedicated play, without a tactical mode here, picks too; precise mesh
-    // tests need the mode and are skipped without it).
+    // (#2043: before the live-mode test, so dedicated play, without a tactical mode here, picks too).
     if (const auto pub = bview_.latest_publication()) {
         if (const auto pv = published_pick_view(*pub)) {
             const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-            session_ui_.battle.pick_tests = game::displayed_pick_tests(pv, poses, tm);
+            session_ui_.battle.pick_tests = game::displayed_pick_tests(pv, poses);
             return &session_ui_.battle.pick_tests;
         }
     }
     if (!tm) return nullptr;
-    if (controls_.pick_radii.size() != data_.types.size()) controls_.pick_radii = game::mouse_sphere_radii(data_.types);
+    if (controls_.pick_spheres.size() != data_.types.size()) controls_.pick_spheres = game::mouse_spheres(data_.types);
     const game::GameSession* gs = session_.get();
-    session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_radii,
+    session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_spheres,
                                             [gs](objects::ObjectId id) { return gs->script_hidden(id); });  // q6 t19 §10.3
     return &session_ui_.battle.pick_tests;
 }
@@ -1355,6 +1358,14 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
             case K::ResumeGame: menu_.paused = false; break;
             case K::QuitToMainMenu:
                 menu_.paused = false;
+                if (screen() == Screen::Battle && active_spec() && active_spec()->kind == SessionKind::Skirmish) {
+                    // #2187 (0x5f6b0 -> 0x87770 [H]): the results first; their Continue goes back to the setup.
+                    if (session_) {
+                        end_battle();
+                        break;
+                    }
+                    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && live->quit_skirmish()) break;
+                }
                 end_session();
                 flow_.on(ScreenEvent::MainMenu);
                 open_main_menu();

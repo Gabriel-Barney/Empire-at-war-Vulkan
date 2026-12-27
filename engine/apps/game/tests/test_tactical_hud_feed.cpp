@@ -103,7 +103,8 @@ void battle_hud() {
     s.v.space = false;
     frame = draw();
     CHECK(!frame.objectives_hidden);
-    CHECK(frame.objectives.size() == 1 && frame.objectives.front().text_key == "TEXT_TACTICAL_PRIMARY_LAND_ATTACK");
+    CHECK(frame.objectives.empty());  // #2247: a skirmish has no story, so no objectives
+    CHECK(!frame.command_buttons.story_enabled);  // #2180
 }
 
 // Ctrl+0 comes after Ctrl+1, even when the same unit belongs to both groups.
@@ -118,7 +119,8 @@ void hud_group_digits() {
     groups[0] = both;
     groups[1] = first;
     ui::TacticalHudFrame frame;
-    hud.step(&s.view, nullptr, nullptr, s.v, frame, {}, groups);
+    hud.step(&s.view, nullptr, nullptr, s.v, frame, {{}}, groups);
+    CHECK(frame.command_buttons.story_enabled);
     CHECK(hud.units[0].control_group == 1 && hud.units[1].control_group == 0);
     groups[1] = {};
     hud.step(&s.view, nullptr, nullptr, s.v, frame, {}, groups);
@@ -139,19 +141,56 @@ void hud_hover() {
     game::TacticalHudState hud;
     game::BattleObservers observers;
     ui::TacticalHudFrame frame;
-    hud.hover(&s.view, kMe, 20, -1, observers);
+    hud.hover(&s.view, kMe, 20, -1, observers, frame);
     hud.step(&s.view, nullptr, nullptr, s.v, frame);
     CHECK(frame.hardpoints.size() == 1);
     if (frame.hardpoints.empty()) return;
     CHECK(frame.hardpoints.front().health == 0.25f && !frame.hardpoints.front().tracked);
     // The first point reappears while the mouse is still on the second point's reticle.
     ship.hardpoints[0].disabled = false;
-    hud.hover(&s.view, kMe, 20, 0, observers);
+    hud.hover(&s.view, kMe, 20, 0, observers, frame);
     hud.step(&s.view, nullptr, nullptr, s.v, frame);
     CHECK(frame.hardpoints.size() == 2 && !frame.hardpoints[0].tracked && frame.hardpoints[1].tracked);
-    hud.hover(&s.view, kMe, 0, -1, observers);
+    hud.hover(&s.view, kMe, 0, -1, observers, frame);
     hud.step(&s.view, nullptr, nullptr, s.v, frame);
     CHECK(frame.hardpoints.empty());
+}
+
+// #2215, #2216: with the simulation on its own thread the HUD is built from the published tick alone, and still draws the
+// hovered object's hard points, a station's as well as a ship's.
+void published_hud_hover() {
+    Scene s;
+    game::PublishedPickView published;
+    for (const uint32_t id : {10u, 20u}) {
+        game::PublishedPickObject o;
+        o.id = id;
+        published.objects.push_back(o);
+        for (uint32_t i = 0; i < 2; ++i) published.hardpoints.push_back({.ship = id, .index = i});
+    }
+    s.view.combat_tables.units.resize(1);
+    s.view.combat_tables.units[0].shield_points = 300.0f;
+    s.view.unit(20).combat = true;
+    s.view.unit(20).shield = 0.4f;
+    game::TacticalHudState hud;
+    hud.units.resize(2);
+    hud.units[0].id = 10;
+    hud.units[0].selected = true;
+    hud.units[1].id = 20;
+    game::TacticalHudCopy copy;
+    const game::TacticalHudExtra extra;
+    CHECK(copy.capture(1, s.view, nullptr, s.v, hud.units, &extra));  // the owner does not know what the cursor is on
+    const game::BattleObservers observers;
+    game::TacticalHudReader reader;
+    const auto drawn = [&](uint32_t hovered) {
+        ui::TacticalHudFrame frame;
+        hud.hover(published, hovered, -1, observers, frame);
+        reader.fill_full(copy, s.consts, {}, hud.units, frame);
+        return ui::filter_hardpoints(frame.hardpoints, hud.units);
+    };
+    const auto points = drawn(20);
+    CHECK(points.size() == 2 && points.front().parent == 20 && hud.units[1].shield == 0.4f);
+    CHECK(drawn(10).size() == 2);
+    CHECK(drawn(0).empty());  // retail: a selected ship away from the cursor shows none
 }
 
 void battle_observers() {
@@ -269,6 +308,10 @@ void command_buttons() {
     const ui::HudCommandButtons& c = hf.command_buttons;
     CHECK(c.present && c.reinforce_count == 2 && c.reinforce_enabled);  // 502 can be called
     CHECK(c.pop_used == 3 && c.pop_cap == 7 && c.retreat_enabled && c.retreat_dial == 0.25f);
+    s.v.standalone = true;  // #2238: a skirmish has no retreat
+    const ui::TacticalHudFrame skirmish = s.frame();
+    CHECK(!skirmish.command_buttons.retreat_enabled && skirmish.command_buttons.retreat_dial < 0.0f);
+    s.v.standalone = false;
     std::vector<ui::HudReinforcement> pad;
     CHECK(hf.providers.reinforcements);
     if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
@@ -286,6 +329,11 @@ void command_buttons() {
     hf = s.frame();
     CHECK(hf.command_buttons.pop_cap == -1 && hf.command_buttons.pop_used == -1);
     CHECK(!s.frame(false).command_buttons.present);
+    // #2180 (0x312570 / 0x28afb0 [H]): only a skirmish has beacons.
+    s.v.beacon_ready = true;
+    CHECK(!s.frame().command_buttons.beacon_enabled);
+    s.v.standalone = true;
+    CHECK(s.frame().command_buttons.beacon_enabled);
 }
 
 void queues_and_path_lines() {
@@ -388,8 +436,9 @@ void fleet_groups_and_queue() {
     CHECK(pad.size() == 3);
     // the build queue provider: queue order, index = position among the builder's orders, built fraction
     s.view.production_on = true;
+    s.view.production_price = 60;
     me.production = {{.builder = 40, .type = 2, .total_frames = 100, .frames_left = 25},
-                     {.builder = 41, .type = 3, .total_frames = 10, .frames_left = 10},
+                     {.builder = 41, .type = 3, .total_frames = 10, .frames_left = 10, .queue = 1},
                      {.builder = 40, .type = 5}};
     hf = s.frame();
     std::vector<ui::HudQueueEntry> q;
@@ -398,7 +447,7 @@ void fleet_groups_and_queue() {
     CHECK(q.size() == 3);
     if (q.size() == 3)
         CHECK(q[0].location == 40 && q[0].index == 0 && std::fabs(q[0].progress - 0.75f) < 1e-6f && q[1].index == 0 && q[2].index == 1 &&
-              q[2].type_index == 5 && q[2].progress == 0.0f);
+              q[2].type_index == 5 && q[2].progress == 0.0f && q[0].queue == 0 && q[1].queue == 1 && q[0].cost == 60);
 }
 
 // #1483 (the reinforcement list fill 0x316260 [H]): one pad entry per reserve type with the count of its reserves, so a
@@ -874,6 +923,7 @@ void land_copied_hud_roundtrip_1934() {
     CHECK(pub_hf.command_buttons.reinforce_enabled == direct_hf.command_buttons.reinforce_enabled &&
           pub_hf.command_buttons.reinforce_enabled);
     CHECK(pub_hf.objectives.size() == 1 && pub_hf.objectives[0].text == U"Take the landing zone");
+    CHECK(pub_hf.command_buttons.story_enabled);  // #2180
     CHECK(pub_hf.waypoints.size() == direct_hf.waypoints.size() && !pub_hf.waypoints.empty());
 
     // BattleObservers::fill_published sell & palette from PublishedPickView (zero live BattleReadView reads).
@@ -961,11 +1011,24 @@ void radar_lifetime() {
     CHECK(radar.take_update(true, 1));
     display.paint(radar, {}, {}, 0, 0, true);
     CHECK(!radar.take_update(true, 1));
-    CHECK(display.picture(radar) && display.picture(radar)->width() == 128);
+    CHECK(display.pictures(radar).map && display.pictures(radar).map->width() == 128);
+    // #2247: the field layer is as large as the radar on screen, and painted again when that changes.
+    display.paint_fields(radar, {}, 300);
+    CHECK(!display.pictures(radar).fields);
+    radar.fields = {{0.0f, 0.0f, 100.0f}};
+    display.paint_fields(radar, {}, 0);
+    CHECK(!display.pictures(radar).fields);  // the radar has not been laid out yet
+    display.paint_fields(radar, {}, 300);
+    CHECK(display.pictures(radar).fields && display.pictures(radar).fields->width() == 300);
+    const uint64_t painted = display.pictures(radar).fields->generation();
+    display.paint_fields(radar, {}, 300);
+    CHECK(display.pictures(radar).fields->generation() == painted);
+    display.paint_fields(radar, {}, 200);
+    CHECK(display.pictures(radar).fields->width() == 200);
     radar.terrain = {1, 2, 3, 4};
     radar.terrain_built = true;
     session.end_battle();
-    CHECK(!display.picture(radar) && radar.terrain.empty() && !radar.terrain_built);
+    CHECK(!display.pictures(radar).map && !display.pictures(radar).fields && radar.terrain.empty() && !radar.terrain_built);
     CHECK(radar.take_update(true, 1));
 }
 
@@ -988,13 +1051,82 @@ void hud_frame_in_overview() {
     CHECK(hud.screen_hidden());
 }
 
+// #1841: the selected builder's options reach the HUD the same way with the simulation on this thread and on its own. A
+// station fills the command bar row, wherever the camera looks; a build pad has its ring, and only in front of the camera.
+void selected_builder() {
+    namespace objects = alamo::objects;
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T.xml</File></L>");
+    files.add("Data\\XML\\T.xml", R"(<?xml version="1.0"?>
+<C><SpecialStructure Name="Pad"><Behavior>TACTICAL_BUILD_OBJECTS</Behavior></SpecialStructure><SpecialStructure Name="Station"/></C>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    const auto create = [&](const char* type) {
+        objects::SpawnParams p;
+        p.type = types.resolve_name(type);
+        p.owner = kMe;
+        return store.id(store.create(p));
+    };
+    const objects::ObjectId pad = create("Pad"), station = create("Station");
+    Scene s;
+    s.view.production_on = true;
+    s.view.unit(pad).build_options = {{.type = 0, .cost = 5}};
+    s.view.unit(station).build_options.assign(24, {.type = 1, .cost = 7});
+    struct Shown {
+        uint32_t builder;
+        size_t options;
+        bool pad, hidden;
+        bool operator==(const Shown&) const = default;
+    };
+    const auto shown = [&](const std::vector<uint32_t>& selection, bool in_front) {
+        s.v.selection = selection;
+        ui::CameraParams camera;
+        camera.eye = {0.0f, -0.001f, 1000.0f};
+        camera.target = {0.0f, 0.0f, in_front ? 0.0f : 2000.0f};
+        camera.fov_x = 0.9599311f;
+        camera.znear = 10.0f;
+        camera.zfar = 7000.0f;
+        const ui::View view = ui::make_view(camera, 1024, 768);
+        ui::TacticalHudFrame inline_frame, own_frame;
+        inline_frame.world.view = own_frame.world.view = view;
+        s.feed.fill(&s.view, nullptr, &store, s.v, s.units, inline_frame);
+        game::TacticalHudCopy copy;
+        game::TacticalHudExtra extra;
+        CHECK(copy.capture(1, s.view, &store, s.v, s.units, &extra));
+        game::TacticalHudReader reader;
+        reader.fill_full(copy, s.consts, {}, {}, own_frame);
+        const Shown a{inline_frame.builder, inline_frame.build_options.size(), inline_frame.has_build_anchor, s.feed.buy_bar_behind_camera()};
+        const Shown b{own_frame.builder, own_frame.build_options.size(), own_frame.has_build_anchor, reader.buy_bar_behind_camera()};
+        CHECK(a == b);
+        // The builder deselected on the screen, before the simulation published it.
+        ui::HudUnit deselected;
+        deselected.id = inline_frame.builder;
+        reader.fill_full(copy, s.consts, {}, std::span(&deselected, 1), own_frame);
+        CHECK(own_frame.builder == commands::kNoObject && own_frame.build_options.empty());
+        return a;
+    };
+    const auto p = static_cast<uint32_t>(pad), q = static_cast<uint32_t>(station);
+    CHECK((shown({10, q}, true) == Shown{q, 24, false, false}));
+    CHECK((shown({10, q}, false) == Shown{q, 24, false, false}));
+    CHECK((shown({p, q}, true) == Shown{q, 24, false, false}));
+    CHECK((shown({p}, true) == Shown{p, 1, true, false}));
+    CHECK((shown({p}, false) == Shown{commands::kNoObject, 0, false, true}));
+    CHECK((shown({10}, true) == Shown{commands::kNoObject, 0, false, false}));
+}
+
 int main() {
+    selected_builder();
     encyclopedia_lifetime();
     camera_lifetime();
     radar_lifetime();
     battle_hud();
     hud_group_digits();
     hud_hover();
+    published_hud_hover();
     hud_frame_in_overview();
     battle_observers();
     battle_view_queries();

@@ -1,6 +1,7 @@
 // alamo_game_battle_audio_tests (#2212, #2213): a synthetic space battle is played, its own logs go through
 // BattleAudioCapture and BattleAudioPlayer, and the sounds are read from the audio system's log (null backend). Nothing
-// here fills a batch or a log by hand, so a sound the capture forgets is missing here too. Data-free.
+// here fills a batch or a log by hand, so a sound the capture forgets is missing here too. The battle's notices (#2248: the
+// intro speech, the superweapon's shot) take the same way through capture_battle_notices_tick. Data-free.
 #include <algorithm>
 #include <cstdio>
 #include <map>
@@ -14,6 +15,8 @@
 #include "alamo/audio/audio_system.hpp"
 #include "alamo/audio/game_audio.hpp"
 #include "alamo/game/battle_audio_capture.hpp"
+#include "alamo/game/battle_fx.hpp"
+#include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/game_audio_host.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/sim/battle_records.hpp"
@@ -58,6 +61,15 @@ std::string sound_types(std::string t) {
                   "<SFXEvent_Retreat_Engines_Jump></SFXEvent_Retreat_Engines_Jump>");
     replace_all(t, "<Population_Value>1</Population_Value><HardPoints>HP_S10_Laser_B</HardPoints>",
                 "<Population_Value>1</Population_Value><HardPoints>HP_S10_Slow</HardPoints>");
+    insert_before(t, "<Space_Tactical_Map>S10_Space_B</Space_Tactical_Map>", "<Planet_Is_Destroyable_By_TSW>Yes</Planet_Is_Destroyable_By_TSW>");
+    insert_before(t, "</S10>", R"( <SpaceUnit Name="S10_Death_Star"><Tactical_Health>50000</Tactical_Health><Max_Speed>0.75</Max_Speed>
+  <Hyperspace>Yes</Hyperspace><Hyperspace_Speed>1.5</Hyperspace_Speed><CategoryMask>Super</CategoryMask><Population_Value>1</Population_Value>
+  <SpaceBehavior>TACTICAL_SUPER_WEAPON, IDLE</SpaceBehavior><TSW_Start_Distance_From_Target>8000.0</TSW_Start_Distance_From_Target>
+  <TSW_Attack_Distance_From_Target>2500.0</TSW_Attack_Distance_From_Target><TSW_Power_Up_Countdown_Seconds>1.0</TSW_Power_Up_Countdown_Seconds>
+  <TSW_Attack_Anim_Duration_Seconds>0.5</TSW_Attack_Anim_Duration_Seconds></SpaceUnit>
+ <SpaceProp Name="S10_Planet_Prop"><Behavior>DUMMY_TACTICAL_SUPER_WEAPON_TARGET</Behavior></SpaceProp>
+ <Marker Name="Space Station Position"><Behavior>MARKER</Behavior></Marker>
+)");
     return t;
 }
 std::string sound_hardpoints(std::string t) {
@@ -73,7 +85,9 @@ std::string sound_hardpoints(std::string t) {
 std::string sound_factions(std::string t) {
     insert_before(t, "<Space_Tactical_Unit_Cap>6</Space_Tactical_Unit_Cap><Space_Retreat_Countdown_Seconds>",
                   "<SFXEvent_Arrive_From_Hyperspace>Empire_Arrive</SFXEvent_Arrive_From_Hyperspace>"
-                  "<SFXEvent_Exit_Into_Hyperspace>Empire_Exit</SFXEvent_Exit_Into_Hyperspace>");
+                  "<SFXEvent_Exit_Into_Hyperspace>Empire_Exit</SFXEvent_Exit_Into_Hyperspace>"
+                  "<SpeechEvent_Tactical_Intro_Space_Defender>Empire_Intro</SpeechEvent_Tactical_Intro_Space_Defender>"
+                  "<Tactical_Intro_Command_Bar_Movie_Name>Empire_Advisor</Tactical_Intro_Command_Bar_Movie_Name>");
     insert_before(t, "<Space_Tactical_Unit_Cap>6</Space_Tactical_Unit_Cap><Base_Population_Capacity>",
                   "<SFXEvent_Arrive_From_Hyperspace>Underworld_Arrive</SFXEvent_Arrive_From_Hyperspace>");
     return t;
@@ -87,7 +101,7 @@ void sound_files(const fs::path& root) {
     write_file(x / "SFXEventFiles.xml", "<SFXEvent_Files><File>S10Sounds.xml</File></SFXEvent_Files>\n");
     write_file(x / "S10Sounds.xml", events + "</SFXEvents>\n");
     write_file(x / "MusicEvents.xml", "<MusicEvents/>\n");
-    write_file(x / "SpeechEvents.xml", "<SpeechEvents/>\n");
+    write_file(x / "SpeechEvents.xml", "<SpeechEvents><SpeechEvent Name=\"Empire_Intro\"><Files>INTRO.MP3</Files></SpeechEvent></SpeechEvents>\n");
     write_file(x / "Audio.xml", "<Audio/>\n");
 }
 
@@ -282,6 +296,109 @@ void test_battle_logs_to_playback(const Data& d) {
     CHECK(now.starts == late.starts);
 }
 
+// #2248: a planet's defender hears the intro once, 10 s in, and the attacker's superweapon starts the shot with the frame and
+// the places it had when it fired. The notices are read at once, as inline play does, and long after the battle, as the main
+// thread may when the simulation has its own.
+void test_battle_notices_to_presentation(const Data& d) {
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 7;
+    cfg.players = 4;
+    SimHost host(d.types, js, cfg);
+    const uint32_t frigate = type_of(d, "S10_Frigate");
+    galactic::GalacticSetup setup = make_setup(d, false);
+    setup.forces = {{0, 1, frigate}, {0, 1, frigate}, {1, 2, frigate}, {1, 2, type_of(d, "S10_Death_Star")}};
+    galactic::GalacticSim* gs = host.start_galactic(d.rules, setup);
+    CHECK(gs != nullptr);
+    if (!gs) return;
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    const Vec3 planet{0.0f, 3000.0f, 100.0f}, station{250.0f, -400.0f, 0.0f};
+    CampaignBattles battles(host, d.crules, *d.catalog,
+                            [&](const std::string& name, terrain::MapData& m) {
+                                if (name != "S10_Space_B") return false;
+                                m = battle_map();
+                                for (const auto& [type, at] : {std::pair{"S10_PLANET_PROP", planet}, {"SPACE STATION POSITION", station}}) {
+                                    terrain::ObjectPlacement p;
+                                    p.type_crc = name_crc(type);
+                                    p.owner = 2;
+                                    p.position[0] = at.x;
+                                    p.position[1] = at.y;
+                                    p.position[2] = at.z;
+                                    m.objects.push_back(p);
+                                }
+                                return true;
+                            },
+                            opt);
+    CHECK(battles.attach(nullptr));
+    for (const uint32_t f : gs->fleets_at(2, kUnderworld)) CHECK(gs->move_fleet(kUnderworld, f, 1) == commands::RejectReason::None);
+
+    Listener main_side(d);
+    game::BattleAudioCapture audio;
+    audio.begin(main_side.host.battle_rules(), {"Empire", "Underworld", "Neutral"});
+    game::BattleObservers observers;
+    game::OrderedBattleNoticeStream stream(100000), late_stream(100000);
+    game::BattleNoticeCursor cursor, late_cursor;
+    std::vector<game::BattleNotice> shown, shown_late;
+    uint32_t battle_ticks = 0;
+    uint64_t intro_tick = 0, fire_tick = 0;
+    for (uint32_t t = 0; t < 3000 && battle_ticks < 400; ++t) {
+        host.tick_once();
+        TacticalBattle* b = battles.battle();
+        TacticalMode* tm = host.tactical();
+        if (!b || !tm) {
+            if (battle_ticks > 0) break;
+            continue;
+        }
+        ++battle_ticks;
+        const LiveBattleReadView view(*b);
+        for (const auto& e : b->records().special_weapon_events())
+            if (e.kind == tactical::abilities::SwEventKind::TswFiring) fire_tick = host.frame();
+        if (view.frame() == 300) intro_tick = host.frame();
+        game::BattleNoticeCaptureInput input;
+        input.tick = host.frame();
+        input.local_player = kEmpire;
+        input.shot_z_adjust = [](objects::TypeIndex) { return 6.0f; };
+        input.galaxy = gs;
+        input.faction = audio.faction(kEmpire);
+        const game::BattleNoticeTickBatch batch = game::capture_battle_notices_tick(view, tm->primary(), observers, input);
+        CHECK(game::capture_battle_notices_tick(view, tm->primary(), observers, input).notices.empty());  // paused: the frame again
+        uint64_t at = 0;
+        stream.publish(batch, &at);
+        cursor.consume(stream, at, [&](const game::BattleNotice& n) { shown.push_back(n); });
+        late_stream.publish(batch);
+        if (view.frame() == 30) CHECK(view.first_tsw() != objects::kNoObjectId && b->tsw_fire(view.first_tsw()));
+    }
+    late_cursor.consume(late_stream, late_stream.committed_cursor(), [&](const game::BattleNotice& n) { shown_late.push_back(n); });
+    CHECK(shown == shown_late);
+
+    uint32_t intros = 0, shots = 0;
+    for (const game::BattleNotice& n : shown_late) {
+        if (n.kind == game::BattleNoticeKind::IntroCue) {
+            ++intros;
+            CHECK(n.tick == intro_tick && n.speech_event == "Empire_Intro" && n.advisor_movie == "Empire_Advisor");
+            const uint64_t before = main_side.host.stats().speech;
+            CHECK(!main_side.host.say_intro(n.speech_event, true) && main_side.host.stats().speech == before);  // a cinematic camera
+            CHECK(main_side.host.say_intro(n.speech_event, false) && main_side.host.stats().speech == before + 1);
+            CHECK(!main_side.host.say_intro(n.speech_event, false));  // a line is queued already
+        }
+        if (n.kind == game::BattleNoticeKind::SuperweaponCamera && n.tsw_cue.kind == game::TswCue::Kind::Firing) {
+            ++shots;
+            CHECK(fire_tick != 0 && n.tick == fire_tick);
+            const auto in = game::tsw_shot_inputs(n.tsw_cue);
+            CHECK(in && in->have_station && in->dummy_position.y == planet.y && in->dummy_position.z == planet.z &&
+                  in->station_position.x == station.x && in->station_position.y == station.y);
+            if (!in) continue;
+            game::TswFiringShot shot;
+            shot.begin(*in, static_cast<uint32_t>(n.tick), 0, 0);
+            CHECK(shot.active() && shot.clock(static_cast<uint32_t>(host.frame())) == static_cast<int32_t>(host.frame() - fire_tick));
+        }
+    }
+    std::printf("  notices: battle %u ticks, intro at %llu, superweapon fired at %llu\n", battle_ticks, static_cast<unsigned long long>(intro_tick),
+                static_cast<unsigned long long>(fire_tick));
+    CHECK(intros == 1 && shots == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -293,6 +410,7 @@ int main() {
     patches.data_extra = sound_files;
     const std::unique_ptr<Data> d = make_data({}, patches);
     test_battle_logs_to_playback(*d);
+    test_battle_notices_to_presentation(*d);
     d->files.reset();
     std::error_code ec;
     fs::remove_all(d->root, ec);
