@@ -511,6 +511,7 @@ struct Session {
         bo.battle.reinforce_interval = 0;
         bo.battle.menu_demo = false;
         bo.battle.settings.space_steering = true;  // as the game plays (GameData::enable_live_play_modes)
+        bo.battle.settings.space_steering_ships = sim::kLiveSteeringShips;
         const terrain::MapData* mp = &d.map;
         so.map_loader = [mp](const std::string&, terrain::MapData& m) {
             m = *mp;

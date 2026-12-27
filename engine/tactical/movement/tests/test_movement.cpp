@@ -3010,6 +3010,77 @@ static void test_space_ships_meet() {
     }
 }
 
+// #2217: steering takes over while many ships are on the field, and hands them back. No ship jumps, turns faster than it can
+// or loses its order at either change, and a battle save written in one mode goes on in the other.
+static void test_space_steering_ships() {
+    const auto config = [](uint32_t from) {
+        MovementConfig cfg;
+        cfg.mode = MoveMode::Space;
+        cfg.space_steering = true;
+        cfg.space_steering_ships = from;
+        cfg.constants.space_speed_multiplier = 1.0f;
+        return cfg;
+    };
+    const auto run = [](MovementSystem& sys, SimRng& rng, uint32_t from, uint32_t to) {
+        for (uint32_t f = from; f < to; ++f) {
+            std::vector<UnitView> before;
+            for (ObjectId id : sys.unit_ids()) before.push_back(sys.view(id));
+            sys.tick(f, rng, serial_for);
+            for (size_t i = 0; i < before.size(); ++i) {
+                const UnitView u = sys.view(sys.unit_ids()[i]);
+                CHECK(distance(u.pos, before[i].pos) < 4.1f && std::fabs(wrap_deg(u.yaw - before[i].yaw)) < 0.6f);
+            }
+        }
+    };
+    const auto ship = [](ObjectId id, V2 pos) {
+        UnitDesc d;
+        d.id = id;
+        d.pos = pos;
+        d.max_speed = 4.0f;
+        d.turn_rate = 0.5f;
+        d.accel = d.decel = 0.2f;
+        d.radius = 100.0f;
+        d.space_layer = kLayerFrigate;
+        return d;
+    };
+    MovementSystem sys(config(4));
+    sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+    SimRng rng(3);
+    MoveOrder move;
+    for (ObjectId id = 1; id <= 3; ++id) {
+        CHECK(sys.add_unit(ship(id, {-4000.0f, static_cast<float>(id) * 600.0f})));
+        move.units.push_back(id);
+    }
+    move.destination = {4000.0f, -3000.0f};
+    sys.move(move, rng, 0);
+    run(sys, rng, 0, 400);  // planned
+    CHECK(sys.stats().paths_planned == 3);
+    CHECK(sys.add_unit(ship(4, {0.0f, 7000.0f})));
+    run(sys, rng, 400, 700);  // steered
+    CHECK(sys.stats().paths_planned == 6);
+    // steering ends below three quarters of the number that starts it, so one ship lost changes nothing
+    CHECK(sys.remove_unit(4));
+    run(sys, rng, 700, 720);
+    CHECK(sys.stats().paths_planned == 6);
+    ByteWriter w;
+    sys.write(w);
+    CHECK(sys.remove_unit(3));
+    move.units.pop_back();
+    for (const bool loaded : {false, true}) {
+        MovementSystem other(config(100));
+        ByteReader reader(w.bytes());
+        if (loaded) CHECK(other.read(reader));
+        MovementSystem& now = loaded ? other : sys;
+        SimRng next(5);
+        run(now, next, 720, 4000);  // planned again
+        CHECK(now.stats().paths_planned == (loaded ? 9u : 8u));
+        for (ObjectId id : move.units) {
+            const UnitView u = now.view(id);
+            CHECK(u.arrived && !u.has_goal && distance(u.pos, u.goal) < 1.0f);
+        }
+    }
+}
+
 // #1836: a modded ship can need less than 0.001 units/tick to turn onto a close final waypoint.
 static void test_space_slow_approach() {
     MovementConfig cfg;
@@ -5078,6 +5149,7 @@ int main() {
     test_space_fields();         // #2217
     test_space_group_placement();
     test_space_ships_meet();
+    test_space_steering_ships();
     test_space_arrival();
     test_space_plan_budget();
     test_space_facing_times();
