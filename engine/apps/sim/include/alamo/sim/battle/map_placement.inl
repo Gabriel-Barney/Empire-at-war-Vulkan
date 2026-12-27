@@ -60,7 +60,7 @@ private:
     void bt_skirmish_pad_sell(const objects::ObjectStore& st);  // Pad_Sell at a start without pre-build
     void bt_skirmish_base(TacticalMode& mode);        // t50 / skai t08 setup: the land skirmish's pre-built base (every slot pad
                                                       // whose type respects the pre-build option)
-    // t50 setup: skirmish start positions from the slot's map markers (on land the last matching marker); s78n t20:
+    // t50 setup: skirmish start positions from the slot's map markers (the last match in map order); s78n t20:
     // returns bit `side` set for each side whose spawn-point marker was found (that side's anchor and facing then come from
     // the marker only).
     uint8_t bt_skirmish_anchors();

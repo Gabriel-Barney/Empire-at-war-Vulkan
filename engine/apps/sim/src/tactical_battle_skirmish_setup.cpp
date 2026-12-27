@@ -139,7 +139,7 @@ void TacticalBattle::bt_skirmish_base(TacticalMode& mode) {
 uint8_t TacticalBattle::bt_skirmish_anchors() {
     // t50 [M]: a land skirmish side starts at its slot's map marker: "Player_<slot>_Spawn_Point_Marker" owned by the slot's player
     // (the explicit-faction MP maps carry one per faction and slot), else "Team_0<slot>_Spawn_Point_Marker" /
-    // "Team_0<slot>_Base_Position_Marker" (the team maps; the first in map order). No marker: the fallback anchor stays.
+    // "Team_0<slot>_Base_Position_Marker" (the team maps). No marker: the fallback anchor stays.
     if (!skirmish_land() && !skirmish_map()) return 0;
     const objects::GameObjectTypes& types = catalog_->types();
     uint8_t found = 0;
@@ -176,10 +176,9 @@ uint8_t TacticalBattle::bt_skirmish_anchors() {
         const std::string team_spawn = std::string("Team_") + tt + "_Spawn_Point_Marker";
         const std::string team_base = std::string("Team_") + tt + "_Base_Position_Marker";
         const MapMarker* pick = nullptr;
-        // skai t07 (SKAI_T06_LAND_RUNS 2 [H, trace]: retail Utapau puts both start companies of a slot on the LAST of its three
-        // TEAM_tt_SPAWN_POINT_MARKERs in id order, 93302 / 93300) [M: why the last]. Land takes the last match in map order
-        // (the port's ids follow it); [port] a space skirmish keeps the first (its retail-checked station / fleet layout).
-        // skm2 t02 [port]: the team's k-th slot steps k matches back from that one (land) or on from it (space), wrapping.
+        // 0x2a4fc0 [H]: retail walks the object list, newest first, and a team's k-th slot takes the k-th match, so the last marker
+        // in map order comes first. Seen on land (Utapau: the last of three) and in space (#2182: the last of seven).
+        // skm2 t02 [port]: k wraps when the map has fewer matches.
         std::vector<const MapMarker*> matches;
         for (const std::string* want : {&player_marker, &team_spawn, &team_base}) {
             matches.clear();
@@ -191,7 +190,7 @@ uint8_t TacticalBattle::bt_skirmish_anchors() {
             }
             if (matches.empty()) continue;
             const size_t k = want == &player_marker ? 0u : static_cast<size_t>(k_in_team) % matches.size();
-            pick = space_ ? matches[k] : matches[matches.size() - 1 - k];
+            pick = matches[matches.size() - 1 - k];
             break;
         }
         if (pick) {
