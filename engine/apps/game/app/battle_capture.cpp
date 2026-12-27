@@ -63,37 +63,6 @@ bool live_local(const render::SnapshotObject& o, int32_t local_player) {
            (o.flags & (render::kSnapDying | render::kSnapDeathClone | render::kSnapCorpse)) == 0;
 }
 
-// The local player's space weapon as App::space_weapon picks it: the first ready one in id order, else the first.
-SpaceWeaponPick capture_space_weapon(const sim::BattleReadView& rv, const objects::GameObjectTypes& types,
-                                     std::span<const render::SnapshotObject> objs, int32_t local_player,
-                                     bool skip_stations) {
-    SpaceWeaponPick best;
-    if (local_player < 0) return best;
-    for (const render::SnapshotObject& o : objs) {
-        if (!live_local(o, local_player)) continue;
-        SpaceWeaponPick p;
-        p.id = static_cast<uint32_t>(o.id);
-        float r = -1.0f;
-        if ((rv.special_weapon_kinds(o.id) & tactical::abilities::kSwSpecialWeapon) != 0) {
-            if (o.type < types.size()) {
-                p.icon = std::clamp(types.get_int(o.type, "Special_Weapon_Index"), 0, 2);
-                p.pointer = special_weapon_pointer_index(types.get_int(o.type, "Special_Weapon_Target_Action_Index"));
-            }
-            r = rv.special_weapon_readiness(o.id, rv.frame());
-        } else if (const float sr = rv.station_weapon_readiness(o.id); sr >= 0.0f) {
-            p.icon = 2;
-            p.station = true;
-            r = sr;
-        }
-        if (p.icon < 0 || (p.station && skip_stations)) continue;
-        p.ready = r;
-        const bool better = best.id == 0 || (best.ready < 1.0f && r >= 1.0f) ||
-                            ((r >= 1.0f) == (best.ready >= 1.0f) && p.id < best.id);
-        if (better) best = p;
-    }
-    return best;
-}
-
 // #2069: the battle's first TSW as App::tsw_press reads it.
 void capture_tsw(const sim::BattleReadView& rv, std::span<const render::SnapshotObject> objs, int32_t local_player,
                  TacticalHudWeapons& out) {
@@ -491,8 +460,8 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                     return -1;
                 };
             }
-            if (space_ && types_) {
-                const SpaceWeaponPick sw = capture_space_weapon(*view, *types_, snap->objects, local_player_, false);
+            if (space_ && store) {
+                const SpaceWeaponPick sw = pick_space_weapon(*view, *store, local_player_, false);
                 owned_view.space_weapon_icon = sw.icon;
                 owned_view.space_weapon_ready = sw.ready;
             }
@@ -566,9 +535,9 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
         }
 #endif
         extra.objectives = objectives;
-        if (space_ && types_) {  // #2069
-            extra.weapons.space = capture_space_weapon(*view, *types_, snap->objects, local_player_, false);
-            extra.weapons.space_no_station = capture_space_weapon(*view, *types_, snap->objects, local_player_, true);
+        if (space_ && store) {  // #2069
+            extra.weapons.space = pick_space_weapon(*view, *store, local_player_, false);
+            extra.weapons.space_no_station = pick_space_weapon(*view, *store, local_player_, true);
         }
         capture_tsw(*view, snap->objects, local_player_, extra.weapons);
         capture_autofire(*view, snap->objects, local_player_, autofire_seen_);

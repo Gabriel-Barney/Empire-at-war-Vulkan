@@ -23,6 +23,22 @@ if no model yet, or the mapping is empty, or env != the cached env (+0x238):
 
 So a mapped type draws the model of the first pair whose environment is the map's, and the plain `Land_Model_Name` otherwise.
 
+## A type without the mode's model (#2262, 2026-12-26) [H]
+
+`0x375380(type, mode)` loads one model per mode, and `0x3729f0(type, mode)` returns it. Mode -1 is the current mode.
+
+| Mode | Name field | Model |
+| --- | --- | --- |
+| 1, land | `Land_Model_Name` +0x1e0 | +0x2a0 |
+| 2, space | `Space_Model_Name` +0x200 | +0x2a8 |
+
+- An empty name (length +0x1f0 / +0x210 is 0) sets the model to null. No other field is tried. `Projectile_Custom_Render` types
+  (+0x23c not 0) build their model without a name.
+- An object of such a type has no render object. The radar draw `0x35b4d0` skips it too, unless it is a TEAM with members
+  or its icon name is empty.
+- Example: the planetary guns (`Ground_Ion_Cannon`, `Ground_Empire_Hypervelocity_Gun`) of a space skirmish have a land
+  model only. They are objects of the battle, but are not drawn and have no blip.
+
 ## Port
 
 - `render::land_terrain_model(mapping, environment)` picks the model. The names are compared case-insensitively.
@@ -30,3 +46,5 @@ So a mapped type draws the model of the first pair whose environment is the map'
 - `BattleView::start` passes the map's environment, the map info's terrain type (count 4) as Temperate .. Urban, the same table as the ambient sounds (0x5e8770).
 
 Test: `render/tests/test_render_r5.cpp` (`test_land_terrain_model`).
+- `GameTypeResolver::resolve` and `SnapshotTypeTable::build` take the mode's own field only (#2262). Tests:
+  `test_mode_models` in `render/tests/test_render_sim.cpp`, and the planetary guns on real data in `test_render_r5.cpp`.

@@ -69,7 +69,7 @@ int64_t snapshot_owner_faction(int32_t owner, std::span<const uint32_t> owner_fa
 struct SnapshotTypeInfo {
     uint32_t name_crc = 0;           // alamo::name_crc of the type name (map placements / GameTypeResolver key)
     std::string name;
-    std::string model;               // .ALO name for the mode (Space_ / Land_ / Galactic_Model_Name); "" = not drawn
+    std::string model;               // .ALO name for the mode (Space_ / Land_Model_Name, #2262); "" = not drawn
     float scale = 1.0f;              // Scale_Factor
     float lod_bias = 4.0f;           // LOD_Bias (kDefaultLodBias when absent)
     float max_health = 0.0f;         // Tactical_Health (health_fraction denominator)

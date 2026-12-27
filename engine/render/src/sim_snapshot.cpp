@@ -335,16 +335,10 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             for (const std::string& h : ri.hardpoints) ti.hardpoint_crcs.push_back(alamo::name_crc(h));
             continue;
         }
-        // Typed view: the mode's model field, then the other tactical one, then galactic (MapScene's order).
-        static const char* const kLand[] = {"Land_Model_Name", "Space_Model_Name", "Galactic_Model_Name"};
-        static const char* const kSpace[] = {"Space_Model_Name", "Land_Model_Name", "Galactic_Model_Name"};
-        for (const char* tag : (space ? kSpace : kLand)) {
-            if (laser) break;
-            ti.model = type_text(types, t, tag);
-            if (!ti.model.empty()) break;
-        }
+        // Typed view: the mode's own model field, as MapScene's resolver (#2262).
+        if (!laser) ti.model = type_text(types, t, space ? "Space_Model_Name" : "Land_Model_Name");
         // ledger: consumes GameObjectType.Land_Terrain_Model_Mapping
-        if (!space && !type_text(types, t, "Land_Model_Name").empty()) {  // #733 (0x375380 [H]): only over a Land_Model_Name
+        if (!space && !ti.model.empty()) {  // #733 (0x375380 [H]): only over a Land_Model_Name
             const std::string mapped = land_terrain_model(type_tokens(types, t, "Land_Terrain_Model_Mapping"), land_environment);
             if (!mapped.empty()) ti.model = mapped;
         }

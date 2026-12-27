@@ -2549,6 +2549,13 @@ static void test_stealth_type_table() {
     CHECK(u.has_stealth_color && close_to(u.stealth_color[1], 64.0f / 255.0f) && close_to(u.stealth_color[3], 120.0f / 255.0f) && close_to(u.stealth_time, 0.6f));
     CHECK(table[phantom].has_stealth_color && close_to(table[phantom].stealth_time, 0.8f) && close_to(table[phantom].stealth_color[3], 1.0f));
     CHECK(table[luke].has_cloak_color && close_to(table[luke].cloak_time, 0.4f) && !table[luke].has_stealth_color);
+    // #2262: the skirmish's planetary guns have a land model only, so none in space.
+    render::SnapshotTypeTable land;
+    land.build(types, objects::ModeKind::Land);
+    for (const char* gun : {"Ground_Ion_Cannon", "Ground_Empire_Hypervelocity_Gun"}) {
+        const objects::TypeIndex g = table.find(gun);
+        CHECK(g != objects::kNone && table[g].model.empty() && !land[g].model.empty());
+    }
     // Playtest V3: map marker flags have no drawable model (so no snapshot object); real units keep theirs. The In_Background
     // Death_Star_Position marker (on every planet's space map) is hidden too: only the Death_Star unit spawned at it shows.
     for (const char* flag : {"Attacker Entry Position", "Defending Forces Position", "Garrison Position", "Space Station Position",

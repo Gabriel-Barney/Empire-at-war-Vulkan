@@ -7,6 +7,7 @@
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/game/hud_feeds.hpp"  // special_weapon_pointer_index
 #include "alamo/objects/object_store.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/ui/hud_buttons.hpp"
@@ -148,6 +149,36 @@ bool reinforce_available(const sim::BattleReadView* b, const TacticalHudView& v,
 }
 
 }  // namespace
+
+SpaceWeaponPick pick_space_weapon(const sim::BattleReadView& rv, const objects::ObjectStore& store, int32_t local_player,
+                                  bool skip_stations) {
+    SpaceWeaponPick best;
+    if (local_player < 0) return best;
+    const objects::GameObjectTypes& types = store.object_types();
+    for (const objects::ObjectHandle h : store.owned_by(local_player)) {
+        if (!store.active(h)) continue;
+        const objects::ObjectId id = store.id(h);
+        const objects::TypeIndex type = store.type(h);
+        SpaceWeaponPick p;
+        p.id = static_cast<uint32_t>(id);
+        float r = -1.0f;
+        if ((rv.special_weapon_kinds(id) & tactical::abilities::kSwSpecialWeapon) != 0) {
+            p.icon = std::clamp(types.get_int(type, "Special_Weapon_Index"), 0, 2);
+            p.pointer = special_weapon_pointer_index(types.get_int(type, "Special_Weapon_Target_Action_Index"));
+            r = rv.special_weapon_readiness(id, rv.frame());
+        } else if (const float sr = rv.station_weapon_readiness(id); sr >= 0.0f) {
+            p.icon = 2;
+            p.station = true;
+            r = sr;
+        }
+        if (p.icon < 0 || (p.station && skip_stations)) continue;
+        p.ready = r;
+        const bool better = best.id == 0 || (best.ready < 1.0f && r >= 1.0f) ||
+                            ((r >= 1.0f) == (best.ready >= 1.0f) && p.id < best.id);
+        if (better) best = p;
+    }
+    return best;
+}
 
 void fill_retreat_button(const sim::BattleReadView& b, int32_t me, bool standalone, ui::HudCommandButtons& c) {
     c.retreat_enabled = !standalone && (b.retreat_block(me) == 0 || b.retreat_cancellable(me));  // the second click cancels

@@ -32,8 +32,7 @@ namespace alamo::render {
 
 // terrain::TypeResolver over the game database (the reference resolver of engine/terrain's tests):
 // first definition by CRC; model = Land_Model_Name for land maps, Space_Model_Name for space maps,
-// falling back to the other and to Galactic_Model_Name, following Variant_Of_Existing_Type when the
-// variant has no model of its own; Scale_Factor likewise.
+// following Variant_Of_Existing_Type when the variant has no model of its own; Scale_Factor likewise.
 // Render-relevant fields of a GameObjectType (variant chain followed like the model).
 struct TypeRenderInfo {
     float lod_bias = kDefaultLodBias;             // <LOD_Bias> (legacy docs/re/SPACE_AND_OPEN.md B.4)
