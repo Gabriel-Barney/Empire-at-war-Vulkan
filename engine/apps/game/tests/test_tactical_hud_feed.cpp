@@ -103,7 +103,7 @@ void battle_hud() {
     s.v.space = false;
     frame = draw();
     CHECK(!frame.objectives_hidden);
-    CHECK(frame.objectives.size() == 1 && frame.objectives.front().text_key == "TEXT_TACTICAL_PRIMARY_LAND_ATTACK");
+    CHECK(frame.objectives.empty());  // #2247: a skirmish has no story, so no objectives
 }
 
 // Ctrl+0 comes after Ctrl+1, even when the same unit belongs to both groups.

@@ -441,30 +441,30 @@ bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile) {
 }
 
 std::vector<HudQuad> radar_grid_quads(Vec2f center, Vec2f size, float upp_x, float upp_y) {
-    constexpr int kTiles = 25;                     // 0x26b5d0(R, 25): the UV repeat
-    constexpr Rgba8 kLine{255, 255, 255, 55};      // the texture's line texels (white, alpha 55), vertex colour white
+    constexpr int kTiles = 25;           // 0x26b5d0(R, 25): the UV repeat
+    constexpr float kTexels = 32.0f;     // the texture's side: a line is one texel wide
+    constexpr float kLineAlpha = 55.0f;  // the texture's line texels (white, alpha 55), vertex colour white
     std::vector<HudQuad> out;
     if (!(size.x > 0.0f) || !(size.y > 0.0f)) return out;
     const float left = center.x - 0.5f * size.x, top = center.y + 0.5f * size.y;  // +Y up: the top edge is max y
-    const float lw = std::min(std::max(upp_x, 0.0f), size.x / kTiles), lh = std::min(std::max(upp_y, 0.0f), size.y / kTiles);
+    // #2247: a texel narrower than a pixel covers only part of it: its line is a whole pixel with that share of the alpha.
+    const float texel_x = size.x / (kTiles * kTexels), texel_y = size.y / (kTiles * kTexels);
+    const float lw = std::min(std::max(upp_x, texel_x), size.x / kTiles), lh = std::min(std::max(upp_y, texel_y), size.y / kTiles);
+    const auto add = [&out](Vec2f min, Vec2f max, float share) {
+        HudQuad& q = out.emplace_back();
+        q.min = min;
+        q.max = max;
+        q.color = {255, 255, 255, static_cast<uint8_t>(std::lround(kLineAlpha * share))};
+        q.page = kHudPageWhite;
+    };
     out.reserve(2 * kTiles);
     for (int i = 0; i < kTiles; ++i) {  // the left column of each tile
-        HudQuad q;
         const float x = left + size.x * static_cast<float>(i) / kTiles;
-        q.min = {x, center.y - 0.5f * size.y};
-        q.max = {x + lw, top};
-        q.color = kLine;
-        q.page = kHudPageWhite;
-        out.push_back(q);
+        add({x, center.y - 0.5f * size.y}, {x + lw, top}, texel_x / lw);
     }
     for (int i = 0; i < kTiles; ++i) {  // the top row of each tile
-        HudQuad q;
         const float y = top - size.y * static_cast<float>(i) / kTiles;
-        q.min = {left, y - lh};
-        q.max = {left + size.x, y};
-        q.color = kLine;
-        q.page = kHudPageWhite;
-        out.push_back(q);
+        add({left, y - lh}, {left + size.x, y}, texel_y / lh);
     }
     return out;
 }

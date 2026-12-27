@@ -85,14 +85,9 @@ void TacticalHudState::show_reticles(std::span<const ReticleHardpoint> points, u
 void TacticalHudState::step(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy,
                             const objects::ObjectStore* store, TacticalHudView view, ui::TacticalHudFrame& frame,
                             std::vector<ui::HudObjective> objectives, const HudControlGroups& groups, HudCopySample* sample) {
-    // ui3 t07 / #1214: SET_SANDBOX_OBJECTIVES (0x32bd10, 0x327e00) picks the primary land or space text.
-    // [port] A skirmish without story objectives uses the attack text. The HUD numbers the lines.
-    if (!objectives.empty()) objectives_ = std::move(objectives);
-    else {
-        objectives_.clear();
-        if (view.standalone)
-            objectives_.emplace_back().text_key = view.space ? "TEXT_TACTICAL_PRIMARY_SPACE_ATTACK" : "TEXT_TACTICAL_PRIMARY_LAND_ATTACK";
-    }
+    // ui3 t07 / #1214: a story's objectives, SET_SANDBOX_OBJECTIVES' (0x32bd10, 0x327e00) too. A battle without any draws no
+    // box (0x2fdef0 [H]): the sandbox plot belongs to a campaign's conflict, so a skirmish has none (#2247).
+    objectives_ = std::move(objectives);
     frame.hardpoints = hardpoints_;
     frame.objectives = objectives_;
     view.objectives_hidden = objectives_hidden_;

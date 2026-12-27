@@ -787,9 +787,9 @@ void App::update_radar() {
     const render::FogRenderer& fog = bview_.fog();
     if (!bview_.active()) return;
     auto& radar = session_ui_.battle.radar;
-    // Space asteroid fields (RadarMap.xml Space_Asteroid_Field_Color): the battle's SpaceFieldIndex, read once per battle.
+    // Space asteroid fields (RadarMap.xml Space_Asteroid_Field_Color): the battle's SpaceFieldIndex, read once per battle,
+    // when the models it asks for are there (#2247: before that a field has no box and would keep its larger radius).
     if (!radar.fields_built) {
-        radar.fields_built = true;
         if (bview_.space()) {
             // #1069: each field object's ellipse from its drawn model box (half extents, without Scale_Factor: 0x362580
             // copies the ModelClass box as is [H]) at its position, using BattleView::StartInfo (zero live sim reads).
@@ -808,6 +808,8 @@ void App::update_radar() {
             };
             radar.fields = radar_asteroid_fields(si.space_fields, box);
         }
+        radar.fields_built = bview_.models_finished();
+        if (!radar.fields_built) radar.fields.clear();
         radar.fields_dirty = !radar.fields.empty();
     }
     if (!radar.take_update(!fog.processed().empty(), fog.stats().uploads)) return;
