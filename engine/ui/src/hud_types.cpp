@@ -2,13 +2,36 @@
 #include <algorithm>
 #include <string>
 
+#include "alamo/core/ascii.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#ifdef ALAMO_UI_HAVE_ABILITIES
+#include "alamo/tactical/abilities/ability_types.hpp"
+#endif
 #include "alamo/ui/hud_world.hpp"
 
 namespace alamo::ui {
+
+namespace {
+void set_ability_slots([[maybe_unused]] const objects::GameObjectTypes& types, [[maybe_unused]] objects::TypeIndex t,
+                       [[maybe_unused]] HudTypeInfo& h) {
+#ifdef ALAMO_UI_HAVE_ABILITIES
+    const objects::ObjectTypeDatabase& db = types.raw();
+    const objects::FieldColumns& fields = db.fields();
+    const auto abilities = types.get_sub_objects(t, "Unit_Abilities_Data");
+    for (size_t k = 0; k < std::min<size_t>(abilities.size(), 2); ++k) {
+        const objects::FieldIndex a = abilities[k];
+        if (a >= fields.size()) continue;
+        const objects::FieldIndex end = db.types().field_end[fields.type[a]];
+        for (objects::FieldIndex f = a + 1; f < end && fields.depth[f] > fields.depth[a]; ++f)
+            if (fields.parent[f] == a && ascii_iequals(db.tag_name(f), "Type"))
+                h.ability_slots[k] = tactical::abilities::ability_type_from_name(ascii_trim(fields.text[f]));
+    }
+#endif
+}
+}  // namespace
 
 std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& types) {
     std::vector<HudTypeInfo> out(types.size());
@@ -32,6 +55,8 @@ std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& ty
         h.generic_hero = types.get_bool(t, "Is_Generic_Hero");
         h.show_hero_head = types.get_bool(t, "Show_Hero_Head");  // #1548: command ships / flagships
         h.squadron_member = types.squadron_member(t);
+        h.homogeneous = types.get_bool(t, "Is_Homogeneous");  // ledger: consumes GameObjectType.Is_Homogeneous
+        set_ability_slots(types, t, h);
         h.icon_name = std::string(data::trim(types.get_string(t, "Icon_Name")));
         // The GameObjectType constructor (0x368459 / 0x368b7e): an unset Radar_Icon_Name is i_radar_default_blip.tga and an
         // unset Radar_Icon_Size 0.05 0.05. [port] an empty <Radar_Icon_Name/> reads as unset (TR sets it only on squadron

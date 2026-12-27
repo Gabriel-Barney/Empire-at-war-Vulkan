@@ -53,6 +53,7 @@ struct SelectedGroup {
     uint16_t fleet = 0;         // [port] fleet group id of the units (0: none)
     bool overflow = false;      // [port] the "+N" entry: every unit past the bar's last slot (type unused)
     std::u32string name{};      // [port] #157 the units' own name (HudUnit::name; "" = the type's unnamed units)
+    uint32_t cards = 1;         // units, squadrons or squads this entry stands for; 0: a blank slot
 };
 // Selected units grouped by type, groups ordered by their lowest id [port], at most `max_groups`. [port] #157: units
 // with a name (HudUnit::name) group by type and name, so a named ship has its own portrait.
@@ -172,6 +173,33 @@ struct HudAbilityButton {
 // seconds left of the readiest group, the shorter on a tie).
 std::vector<HudAbilityButton> selection_ability_buttons(std::span<const SelectedGroup> groups, const HudProviders& providers,
                                                         size_t max);
+
+// #2282 The command bar's cards (0x31b590 [H], docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md). One card per selected unit; a squadron or a
+// squad is one unit, with its own type's picture, its members' mean health and no shield bar. The cards stand in blocks, one per
+// first ability (none first, then by ability number), in columns of two; a block starts a new column.
+struct CardBlock {
+    size_t first_column = 0, last_column = 0;
+    std::vector<uint32_t> ids;  // every unit of the block, ascending
+};
+struct CardAbilityButton : HudAbilityButton {
+    size_t place = 0;     // special_button_NN
+    float shift = 0.0f;   // canvas units, to the right
+};
+struct SelectionCards {
+    std::vector<SelectedGroup> slots;        // s_select_NN
+    std::vector<CardBlock> blocks;
+    std::vector<CardAbilityButton> buttons;  // over the middle of its block: the first ability, and the second of its last card
+    std::vector<HudAbilityButton> abilities;  // every ability of the selection, with or without a button (hotkeys)
+    std::vector<uint32_t> ids;               // the selection, ascending
+};
+// While the cards need more than `slots`, the largest group of one type (and ability state) becomes one card, "xN" without bars.
+SelectionCards selection_cards(std::span<const HudUnit> units, std::span<const HudTypeInfo> types, const HudProviders& providers,
+                               size_t slots);
+// [port] With fleet groups on: one entry per type and group (group_selection_fleets), at most `buttons` ability buttons from the left.
+SelectionCards fleet_selection_cards(std::span<const HudUnit> units, std::span<const HudFleetGroup> fleets, const HudProviders& providers,
+                                     size_t slots, size_t buttons);
+// A click on card `slot` (0x30da30 [H]): a single card of one among several blocks selects its whole block, else portrait_select_ids.
+std::vector<uint32_t> card_select_ids(const SelectionCards& cards, size_t slot, bool shift, bool ctrl);
 
 // HudAction (hud_action.hpp): a request the HUD cannot turn into a command by itself.
 
@@ -549,7 +577,7 @@ public:
     void build(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types,
                const FlyTextList* flytext = nullptr);
     const std::vector<SelectionBlob>& selection_blobs() const { return blobs_; }
-    const std::vector<SelectedGroup>& panel_groups() const { return groups_; }
+    const std::vector<SelectedGroup>& panel_groups() const { return cards_.slots; }
     const TacticalHudStats& stats() const { return stats_; }
     const RadarView& radar_view() const { return radar_view_; }
     // Radar event models of the last build (pings inside the radar whose RadarMap.xml type names a model), in event order.
@@ -592,7 +620,7 @@ private:
     SlotRect slot_rect(int32_t component) const;
     void draw_slot_pad(int32_t component, const SlotRect& at, Rgba8 tint);
     void draw_slot_icon(int32_t component, const SlotRect& at, const std::string& icon, Rgba8 tint);
-    void build_abilities(const TacticalHudFrame& f, std::span<const SelectedGroup> groups);
+    void build_abilities(const TacticalHudFrame& f);
     void build_queue(const TacticalHudFrame& f);
     void build_reinforcements(const TacticalHudFrame& f);
     void clear_options();
@@ -620,12 +648,11 @@ private:
     void build_fleet_tabs(const TacticalHudFrame& f);
     void build_fleet_outlines(const TacticalHudFrame& f, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     size_t panel_slot_count() const;
-    std::vector<uint32_t> selection_ids() const;
 
     WorldHud world_;
     bool tooltip_modal_ = false;  // #71 t06: the last build had a HUD modal up (no tooltip)
     std::vector<SelectionBlob> blobs_;
-    std::vector<SelectedGroup> groups_;
+    SelectionCards cards_;
     std::vector<int32_t> slot_component_, health_component_, shield_component_;
     std::vector<int32_t> special_button_, special_border_, queue_component_, reinforce_component_;
     struct AbilitySlot : HudAbilityButton {

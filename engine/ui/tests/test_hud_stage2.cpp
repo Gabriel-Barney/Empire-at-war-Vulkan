@@ -2967,6 +2967,8 @@ void test_tactical_stage2() {
     hud.init(t, atlas, fonts);
     hud.resize(1280, 720);
     std::vector<HudTypeInfo> types(2);
+    types[0].ability_slots[0] = types[1].ability_slots[0] = 7;
+    types[1].ability_slots[1] = 12;
     std::vector<HudUnit> units(3);
     for (uint32_t i = 0; i < 3; ++i) {
         units[i].id = 20 + i;
