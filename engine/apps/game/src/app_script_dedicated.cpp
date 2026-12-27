@@ -4,7 +4,8 @@
 //   1. the first custom campaign (ALAMO_SMOKE_CAMPAIGN_SET picks another) starts on the dedicated sim thread and its
 //      published ticks advance on the galactic map;
 //   2. the pause key stops the galaxy and a second press resumes it; the HUD's options button opens the in-game menu,
-//      which holds it too until Esc closes the menu (the skirmish checks its menu the same way);
+//      which holds it too until Esc closes the menu (the skirmish checks its menu the same way); an own fleet's button
+//      shows free slots only while it is dragged, and the menu ends the drag (#2220);
 //   3. the holocron (advisor key, then the tech tree page) opens from the published panels and Esc closes it;
 //   4. Save from the in-game menu's action writes a file through the owner's checkpoint, and Load of it replaces the
 //      session with a new dedicated host: the galaxy runs on from the save's tick;
@@ -81,6 +82,114 @@ void add_game_menu_steps(std::vector<ScriptStep>& s, const std::string& where, c
     s.push_back(step_key("close the game menu " + where, ui::vk::kEscape));
     s.push_back(step_wait("game menu closed " + where, [](AppProbe& a) { return !a.menu_dialog_open() && !a.menu_paused(); }, 120));
     s.push_back(step_game_runs("the game runs after the menu " + where));
+}
+
+// #2220: a click on an own fleet's map button selects the fleet, not its planet, and shows no free slot. Its drag shows
+// them until the in-game menu opens; the button released over the menu drops nothing and the fleet is off the cursor.
+ScriptStep step_fleet_drag_and_menu() {
+    struct State {
+        int phase = -3;  // below 0: the camera moved, its frame is not drawn yet
+        size_t planet = 0, button = 0;  // the planets in turn, and the fleet buttons on screen, until one is the player's own
+        ui::Vec2f at{};
+        ClickState click;
+    };
+    auto st = std::make_shared<State>();
+    return {"fleet drag and the game menu", [st](AppProbe& a, ui::InputFrame& f) {
+                const ui::GalacticHud& hud = a.ui().galactic_hud;
+                const auto check = [&a](bool ok, const char* why) {
+                    if (!ok) fail(a, "fleet drag", why);
+                };
+                if (st->phase < 0) {
+                    if (st->phase == -3) {
+                        const std::vector<DrawnPlanet> planets = a.drawn_planets();
+                        if (st->planet == planets.size()) {
+                            check(false, "no own fleet button on the map");
+                            return true;
+                        }
+                        const Vec3 p = planets[st->planet++].position;
+                        a.galactic_camera().set_look_at({p.x, p.y, 0.0f});
+                        st->button = 0;
+                    }
+                    ++st->phase;
+                    return false;
+                }
+                if (st->phase == 0) {
+                    std::vector<ui::Vec2f> fleets;
+                    for (const ui::HudHitBox& h : hud.hit_boxes())
+                        if (h.component == a.ui().components.find("g_planet_fleet"))
+                            fleets.push_back(hud.canvas().canvas_to_pixel(0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y)));
+                    if (st->button == fleets.size()) {
+                        st->phase = -3;
+                        return false;
+                    }
+                    st->at = fleets[st->button++];
+                    st->click = {};
+                    a.clear_selection();
+                    a.select_planet(0);
+                    st->phase = 1;
+                }
+                const auto x = static_cast<int32_t>(st->at.x), y = static_cast<int32_t>(st->at.y);
+                if (st->phase == 1) {
+                    if (click_at(st->click, f, x, y, ui::Button::Left)) st->phase = 2;
+                    return false;
+                }
+                if (st->phase == 2) {  // the frame after the click shows the selection
+                    ++st->phase;
+                    return false;
+                }
+                const uint8_t left = ui::button_bit(ui::Button::Left);
+                f.mouse_inside = true;
+                f.mouse_x = x;
+                f.mouse_y = y;
+                if (st->phase == 3) {
+                    if (a.selection().empty()) {  // not a fleet the player can select
+                        st->phase = 0;
+                        return false;
+                    }
+                    check(a.selected_planet() == 0, "the click on the fleet selected its planet");
+                    check(!hud.stats().fleet_slots_shown, "a selected fleet shows the free slots");
+                    f.buttons_down = f.buttons_pressed = left;
+                    st->phase = 4;
+                    return false;
+                }
+                f.mouse_x += 60;
+                if (st->phase < 7) {
+                    f.buttons_down = left;
+                    ++st->phase;
+                    return false;
+                }
+                if (st->phase == 7) {
+                    f.buttons_down = left;
+                    if (!hud.drag().active) {  // another player's fleet
+                        f.buttons_down = 0;
+                        f.buttons_released = left;
+                        st->phase = 0;
+                        return false;
+                    }
+                    check(hud.stats().fleet_slots_shown, "the drag shows no free slots");
+                    a.hud_actions({ui::HudAction(ui::hud_act::ButtonPress{ui::command_button_of("b_option_g")})});
+                    st->phase = 8;
+                    return false;
+                }
+                if (st->phase == 8) {
+                    if (!a.menu_paused()) return false;
+                    f.buttons_released = left;
+                    st->phase = 9;
+                    return false;
+                }
+                if (st->phase == 9) {
+                    f.keys_down.set(ui::vk::kEscape);
+                    f.keys_pressed.set(ui::vk::kEscape);
+                    st->phase = 10;
+                    return false;
+                }
+                if (a.menu_paused()) return false;
+                if (++st->phase < 14) return false;
+                check(!hud.drag().active && !hud.stats().fleet_slots_shown, "the fleet stays on the cursor after the menu");
+                a.clear_selection();
+                return true;
+            },
+            6000};
 }
 
 void quit_to_menu(std::vector<ScriptStep>& s) {
@@ -258,6 +367,7 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_wait("owner resumed", [](AppProbe& a) { return !a.sim_paused(); }, 300));
     s.push_back(step_game_runs("galaxy runs after resume"));
     add_game_menu_steps(s, "on the map", "b_option_g");
+    s.push_back(step_fleet_drag_and_menu());
 
     // 3. the holocron from the published panels.
     s.push_back(step_hotkey("advisor key", ui::hk::kDroidAdvisor));

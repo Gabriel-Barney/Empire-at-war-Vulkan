@@ -1028,6 +1028,9 @@ void App::frame() {
     if (menu_.paused || ui_.gui.has_focus()) {
         session_ui_.battle.targeting.pause();  // an ability pick does not outlive the pause menu / a dialog
         if (bview_.active()) bview_.camera().cancel_drag();  // release orbit/roll drag & cursor lock immediately
+        // 0x1c1570 [H]: every dialog that opens ends the command bar's drag (0x37840 -> 0x2e7780) with no drop (#2220).
+        ui_.galactic_hud.cancel_drag();
+        gview_.set_drag_lines({});
     }
     // #2035: the dedicated SimOwner answered last frame's gameplay feedback (story_ui_step's clicks, planet selections,
     // movie / speech ends) after this thread reconciled. Take those replies before input submits player orders.
