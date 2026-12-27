@@ -32,8 +32,8 @@ void GalacticSim::set_relation(int32_t a, int32_t b, Relation r) {
                 relations_[i * n + j] = static_cast<uint8_t>(default_relation(static_cast<int32_t>(i), static_cast<int32_t>(j)));
     }
     relations_[static_cast<size_t>(a) * n + static_cast<size_t>(b)] = static_cast<uint8_t>(r);
-    relations_[static_cast<size_t>(b) * n + static_cast<size_t>(a)] = static_cast<uint8_t>(r);
     ++reveal_.meta_gen;
+    if (hooks_.conflicts) hooks_.conflicts->on_relation(a, b, r);
 }
 
 bool GalacticSim::allied(int32_t a, int32_t b) const {

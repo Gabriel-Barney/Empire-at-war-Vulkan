@@ -41,6 +41,7 @@ public:
             b_->lk_.last_invade.assign(units.begin(), units.end());
         return b_->cm_->on_invade(attacker, planet, units);
     }
+    void on_relation(int32_t a, int32_t b, galactic::Relation r) override { if (b_->battle_) b_->battle_->set_relation(a, b, r); }
     // 0x2b0350: `player` is attacker or defender of a record in either queue. a1j t05 [port]: a corruption mission's own
     // conflict does not count - it is the battle record, which the original keeps out of the queues until it starts
     // (0x52bf50 -> 0x28f590 clears the flag before queueing it), so it never feeds the story block.
