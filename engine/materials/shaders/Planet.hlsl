@@ -44,11 +44,10 @@ VSOut VSMain(VSIn v, uint iid : SV_InstanceID) {
     o.LightTS = SafeNormalize(float3(dot(L, T), dot(L, B), dot(L, wn)));
     o.HalfTS = SafeNormalize(float3(dot(H, T), dot(H, B), dot(H, wn)));
     float3 irr = SphIrradiance(SphFill, wn);
-    // #1487: match D3D9 vs_1_1 oD0 [0,1] clamp and clamp dot(wn, E) to [0,1] so silhouette rims never explode to white.
+    // #1487: oD0 is clamped to [0,1] by D3D9 (vs_1_1). oT5 (AtmoCity) is not: the rim passes 1 at the edge of the planet.
     o.Color0 = saturate(float4(irr * m.Diffuse.rgb * d.LightScale.rgb + m.Emissive.rgb, d.LightScale.w));
-    float ndote = saturate(dot(wn, E));
-    float rim = exp2(log2(max(1.0 - ndote, 1e-5)) * m.Emissive.w) * m.Colorization.w;
-    o.AtmoCity = float2(saturate(rim + rim), saturate(-32.0 * dot(wn, L)));
+    float rim = exp2(log2(max(abs(1.0 - dot(wn, E)), 1e-5)) * m.Emissive.w) * m.Colorization.w;
+    o.AtmoCity = float2(rim + rim, saturate(-32.0 * dot(wn, L)));
     o.UV01 = float4(v.UV, v.UV);
     o.UVCloud = float2(v.UV.x + Time_pad.x * m.UVOffset_Scroll.w, v.UV.y);
     o.Fog = FogFactor(clip);
