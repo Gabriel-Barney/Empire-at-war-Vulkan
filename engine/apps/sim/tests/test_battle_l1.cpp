@@ -1966,6 +1966,7 @@ struct PadRun {
     bool pool_added = false, pool_drop_refused = false;
     // cu9h t01 (HUD_GAPS §9.8): the skirmish bombing-run records at the first battle frame, per player: bomber type (-1 = no
     // record), frames until available, dial; any player available.
+    std::vector<bool> bombard_shown;  // #2247, by player
     std::vector<int32_t> run_type;
     std::vector<uint32_t> run_wait;
     std::vector<float> run_dial;
@@ -2046,6 +2047,8 @@ PadRun run_pads(const Data& d, int32_t workers, bool skirmish = false) {
                 out.run_wait.push_back(b->bombing_run_frames_until_available(p));
                 out.run_dial.push_back(b->bombing_run_cooldown_fraction(p));
                 out.run_available = out.run_available || b->bombing_run_available(p);
+                out.bombard_shown.push_back(b->bombardment_shown(p));
+                if (skirmish) CHECK(!b->bombardment_available(p) && b->bombardment_recharge(p) == 0.0f);  // the gate is closed
             }
             objects::SpawnParams sp;
             sp.type = static_cast<objects::TypeIndex>(type_of(d, "L1_Build_Pad"));
@@ -2190,6 +2193,9 @@ void test_pads(const Data& d) {
     CHECK(k.run_type.size() == 4u && with >= 1 && with < 4);
     CHECK(!k.run_available);
     for (const int32_t t : a.run_type) CHECK(t < 0);
+    // #2247: the same players' faction has a Bombardment_Required_Orbital_Ships type, so their bombardment switch shows; the
+    // Empire (no such ship) and Neutral have none. The campaign battle keeps the attacker-only rule (S10_Frigate in orbit).
+    for (size_t p = 0; p < k.run_type.size(); ++p) CHECK(k.bombard_shown[p] == (k.run_type[p] >= 0) && a.bombard_shown[p] == (p == 1));
 }
 // --- end Int-final ---
 
