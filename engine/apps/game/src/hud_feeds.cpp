@@ -1,4 +1,5 @@
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/game/tactical_hud_feed.hpp"
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <algorithm>
 #include <charconv>
@@ -257,6 +258,25 @@ std::vector<ui::HeroEntry> galactic_hero_entries(const render::GalacticPanelSnap
         e.ranking = ranking ? ranking(h.bar_type) : h.ranking;
         e.type_name = h.bar_type_name;
         out.push_back(std::move(e));
+    }
+    return out;
+}
+
+std::vector<ui::HeroEntry> battle_hero_entries(std::span<const HudHero> heroes, bool ally, bool space,
+                                               std::span<const ui::HudTypeInfo> hud_types, std::span<const uint32_t> selection,
+                                               const std::function<std::u32string(uint32_t type)>& label) {
+    std::vector<ui::HeroEntry> out;
+    for (const HudHero& h : heroes) {
+        if (h.ally != ally || h.type >= hud_types.size() || out.size() >= 11) continue;
+        const ui::HudTypeInfo& type = hud_types[h.type];
+        ui::HeroEntry& e = out.emplace_back();
+        e.object = h.object;
+        e.icon = type.icon_name;
+        e.health = h.health;
+        e.selected = std::binary_search(selection.begin(), selection.end(), h.object);
+        e.glow = space ? type.space_glow : type.land_glow;
+        e.container = h.container != 0 ? h.container : commands::kNoObject;
+        if (label) e.tooltip = label(h.type);
     }
     return out;
 }

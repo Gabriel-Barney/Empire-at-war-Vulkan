@@ -9,6 +9,7 @@
 namespace alamo::sim {
 
 bool LiveBattleReadView::is_enemy(int32_t a, int32_t b) const { return b_->combat().is_enemy(a, b); }
+bool LiveBattleReadView::is_ally(int32_t a, int32_t b) const { return a == b || b_->combat().relation(a, b) == 0; }
 float LiveBattleReadView::population_used(int32_t player) const { return b_->population_used(player); }
 float LiveBattleReadView::population_cap(int32_t player) const { return b_->population_cap(player); }
 bool LiveBattleReadView::fleet_cohesion(uint8_t player) const { return b_->fleet_cohesion(player); }

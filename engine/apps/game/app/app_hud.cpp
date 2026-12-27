@@ -471,6 +471,7 @@ void App::build_tactical_hud() {
         sinfo.movie_mode = cine().cam.state() == BattleCam::State::Movie;
         sinfo.tsw_pressed = session_ui_.battle.tsw_pressed;
         ui_.published_hud_reader.fill_full(*hc, hud_consts_, sinfo, units, hf);
+        hud.heroes.assign(hc->heroes().begin(), hc->heroes().end());
         if (ui_.published_hud_reader.buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
         battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
         hf.paused = pause_requested_now();  // #2045

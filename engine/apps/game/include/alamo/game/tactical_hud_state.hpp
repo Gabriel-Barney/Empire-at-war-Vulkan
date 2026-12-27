@@ -91,6 +91,7 @@ public:
     void placed_beacon(double now) { beacon_last_s_ = now; }
     BattleInput input;
     std::vector<ui::HudUnit> units;
+    std::vector<HudHero> heroes;  // of both hero bars, drawn by the panels after this HUD (#2282)
     const TacticalHudFeed& feed() const { return feed_; }
 
 private:

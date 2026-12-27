@@ -94,6 +94,7 @@ void TacticalHudState::step(const sim::BattleReadView* battle, const galactic::G
     objectives_ = std::move(objectives);
     frame.objectives = objectives_;
     view.objectives_hidden = objectives_hidden_;
+    heroes = battle && store ? tactical_heroes(*battle, *store, view.local_player, view.hud_types, galaxy) : std::vector<HudHero>{};
     // #1058: first matching Ctrl+N in key order 1..9, 0. Skip empty groups in the per-unit lookup.
     groups_.clear();
     for (const uint8_t key : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0})

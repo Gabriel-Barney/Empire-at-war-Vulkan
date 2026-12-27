@@ -40,6 +40,7 @@ struct MapData;
 }
 namespace alamo::galactic {
 class GalacticSim;
+struct TypeInfo;
 }
 
 namespace alamo::game {
@@ -160,6 +161,22 @@ private:
     std::shared_ptr<const TacticalHudCopy> copy_;
 };
 
+// #2282 (0x318720 [H]): the named heroes and Show_Hero_Head units of a battle, everybody's and whether seen or not. Also a hero
+// aboard the ship that carries its company, when that ship has no portrait itself.
+struct HudHero {
+    uint32_t object = 0;     // the hero, or the ship that carries it
+    uint32_t type = 0;       // the hero's
+    uint32_t container = 0;  // its team container, 0: none
+    float health = 1.0f;     // the team's (0x396df0 [M]); a carried hero's is not hurt with its ship
+    bool ally = false;       // the local player's own or an ally's
+};
+// `company_type`: the galactic type a battle object came from (kNoIndex: none, a skirmish), an index into `types`.
+std::vector<HudHero> tactical_heroes(const sim::BattleReadView& battle, const objects::ObjectStore& store, int32_t local_player,
+                                     std::span<const ui::HudTypeInfo> hud_types, std::span<const galactic::TypeInfo> types = {},
+                                     const std::function<uint32_t(uint32_t object)>& company_type = {});
+std::vector<HudHero> tactical_heroes(const sim::BattleReadView& battle, const objects::ObjectStore& store, int32_t local_player,
+                                     std::span<const ui::HudTypeInfo> hud_types, const galactic::GalacticSim* galaxy);
+
 struct TacticalHudExtra {
     uint32_t hovered = 0;
     const galactic::GalacticSim* galaxy = nullptr;
@@ -231,6 +248,7 @@ public:
     // #2069: the local player's fleet groups (fleet_groups_on: the option and the battle allow them)
     bool fleet_groups_on() const;
     std::span<const ui::HudFleetGroup> fleet_groups() const;
+    std::span<const HudHero> heroes() const;  // #2282 (full data only)
     bool has_full_data() const;
     // Deterministic 64-bit digest of the copied HUD state (zero wall-clock or pointer inputs).
     uint64_t digest() const;
