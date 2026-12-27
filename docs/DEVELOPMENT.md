@@ -93,6 +93,27 @@ the requested output. Client permissions and repository protections still apply.
    it, so move it and run sync again. Report the PR URL, merge SHA and sync result.
    If blocked at any step, preserve local work and report the last completed step and the blocker.
 
+### Landing an engine change without a second build
+
+Keep the PR up to date with `main` before its final push and land one PR at a time. Wait for the required
+`landing` job on the exact head and squash-merge with `--match-head-commit` as above. The PR tests GitHub's
+merge candidate. The squash commit has a different commit ID, but when the files match it has the same Git
+tree ID. That lets `main` reuse the engine check without bypassing branch protection.
+
+To verify reuse, check both runs in Actions.
+
+1. On the PR, look for a successful **Record the tested tree** step and a `tested-tree-<tree>` artifact.
+   The artifact lists the objects used and carries any new ones. Only a successful `landing` from this
+   repository's PR workflow qualifies it for reuse.
+2. Find the push run for the squash commit with
+   `gh run list --workflow landing.yml --event push --branch main --commit <merge-sha>`.
+   In `gh run view <run-id>`, expect `seed`, `launcher` and `landing` to pass and the engine job to be skipped.
+   The `landing` summary names the PR run that tested the tree.
+
+If the engine runs, compare `git rev-parse "<merge-sha>^{tree}"` with the artifact name and check the
+push's `classify` and `seed` logs. A different tree, missing evidence or failed seed requires a full check.
+Let it finish. The local `dev.cmd sync` rebuild is independent of this hosted CI decision.
+
 ### Several pull requests at once
 
 When one piece of work (an issue run, a roadmap box, several tickets) has more than one PR open, land them so the
@@ -104,7 +125,8 @@ PRs still open never need a rebase:
 - **Test each PR once, on the `main` it lands on.** Keep finished work local and checked with `dev.cmd check` until its
   turn. Every push starts a CI run, on a draft PR too. When the PR before it has merged, bring in `origin/main` (rebase
   a branch that was never pushed, merge into one that was). If that moved the head, record the new `<sha>` and rerun
-  `dev.cmd check` and the affected local suites on it. Push once and merge when `landing` passes. `main` then skips the engine job ("Continuous integration").
+  `dev.cmd check` and the affected local suites on it. Push once and merge when `landing` passes. See
+  "Landing an engine change without a second build" for the conditions that let `main` skip the engine job.
 - **When `main` moved after a PR passed**, updating the branch costs the CI run it saves on `main`. Merge an unrelated
   change as it is and let `main` run in full. Update a PR that overlaps what landed, so a break shows on the PR.
 - **Group small related work.** One PR with several small related tickets needs one engine run. Put a docs change in
@@ -160,11 +182,15 @@ Caches:
 - Only pushes to `main` publish shared compiler caches, after a successful engine check or from `seed`. Keep two
   distinct commits capped at 1536 MiB each, prioritizing the tip of `main` and then recency. Prefer the PR base or previous tip for pushes, then the newest compatible
   entry with the same sccache version and toolchain scripts. A PR never waits for a cache to finish building.
-- A passing engine check on a same-repository PR uploads the artifact `tested-tree-<tree>`: the new objects its build
-  used and the names of all it used. When that tree is pushed to `main`, `seed` adds them to `main`'s cache and drops
-  the least recently used objects over the cap. A missing artifact (a cold PR build, more than 512 MiB of new objects,
-  a docs-only PR, older than 7 days) or a failed `seed` means the full engine job. The launcher job saves `main`'s
-  toolchain cache when it is missing, since `seed` does not install one.
+- A passing engine check on a same-repository PR with a warm cache uploads `tested-tree-<tree>`. It lists the
+  objects the build used and includes the new ones. On a push of that tree, `seed` adds them to `main`'s cache
+  and drops the least recently used objects over the cap. Cold builds and builds with more than 512 MiB of new
+  objects skip the upload. Artifacts expire after 7 days. The launcher job saves `main`'s toolchain cache when
+  it is missing, since `seed` does not install one.
+- The runner shell starts sccache before each cached `dev.cmd build-objects` or `dev.cmd check` and stops it
+  after that phase. Keep the server outside the Windows job that cleans up command descendants on exit.
+  If the PR's `sccache stats` step reports a refused connection, the workflow cannot confirm a clean cache
+  flush and skips **Record the tested tree** even when the tests pass.
 - The validation layers and FFmpeg are compiled from source, 18 of a toolchain install's 20 minutes on the hosted runner.
   They also have their own cache entry, so only a change to their own setup scripts builds them again
   (`.github/actions/toolchain`).
