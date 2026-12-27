@@ -297,14 +297,16 @@ void GalacticHud::text_at(int32_t component, std::u32string_view text, Vec2f anc
     add_text(dl_, layer, HudList::Text, *fonts_, canvas_, text, anchor, st);
 }
 
+static constexpr Rgba8 kFreeSlotColor{25, 85, 151, 255};  // 0x3eb680 [H], whatever the faction (#2220)
+
 // GALAXY_MAP_PRESENTATION §1.2-1.4: up to three g_planet_fleet buttons around the projected planet - slot 0 at
 // (-Default_Offset.x, Default_Offset.y) = (-36, 42), slot 1 at (0, Offset.y) = (0, 47), slot 2 at (36, 42) - and the
 // g_planet_land_forces button at (0, Offset.y) = (0, 5); +Y up. Each: the pancake stack fleet_stacks_0n (n = layers,
 // fleet_empty for 0) at Size x scale, the representative unit's icon on top (icon bottom = stack bottom + 3 x layers,
 // [port] reading of "y = -h/2 + layers x 3"), the stealth / raid badge (Lower_Effect spot). Faction emblems are
 // tooltip-only and not drawn.
-// Playtest 3 (base 40.jpg): while slots_shown_, every free slot draws the empty oval (Blank_Texture_Name[0] fleet_empty,
-// also on fogged planets), clickable as a drop target; the slot under the cursor gets the Mouse_Over_Texture_Name frame
+// Only while a fleet or garrison is dragged, every free slot of a planet it can move to draws the empty oval
+// (Blank_Texture_Name[0] fleet_empty, also on fogged planets) as a drop target; the slot under the cursor gets the Mouse_Over_Texture_Name frame
 // (i_button_unit_frame_space). The whole fleet being dragged leaves its slot blank (it follows the cursor).
 // Base 40.jpg / C2_galactic_silent.png: the 36 x 45 pancake art is drawn at Scale (1.0, ovals 34 units wide); Size.x 0.75 is
 // "icon scale" (the XML's own note) and applies to the unit icon only. fleet_empty's fill is opaque in the art and in the
@@ -407,15 +409,14 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
         for (int k = 0; k < 3; ++k)
             if (slot[k]) draw(*slot[k], planet_fleet_, pos[k], k);
         // Empty slot ovals (fleet_empty) while the slots are shown: drop targets, not draggable, no click.
-        if (destination && alpha > 0)
+        if (destination && slots_shown_ && alpha > 0)
             if (const std::string* empty = pick(fc.blank_texture, 0)) {
                 const float scale = fc.scale;
                 const AtlasEntry* e = atlas_->find(*empty);
                 const Vec2f size = e ? Vec2f{static_cast<float>(e->width) * scale, static_cast<float>(e->height) * scale} : Vec2f{27.0f, 20.0f};
                 for (int k = 0; k < 3; ++k) {
                     if (slot[k]) continue;
-                    add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *empty, pos[k], {}, scale,
-                                   with_alpha(Rgba8{empty_slot_color_.r, empty_slot_color_.g, empty_slot_color_.b, 255}, alpha));
+                    add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *empty, pos[k], {}, scale, with_alpha(kFreeSlotColor, alpha));
                     if (hovered(pos[k], size)) {
                         if (const std::string* mo = pick(fc.mouse_over_texture, 0))
                             add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *mo, pos[k], {}, scale, with_alpha(Rgba8{}, alpha));
@@ -541,7 +542,9 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
         const bool landing = drag_.active && drag_.fleet_index == kMapFleetIndex && p.planet == drag_.planet &&
                              f.providers.land_destination && f.providers.land_destination(dragged, p.planet);
         if (drag_.active && p.planet == drag_.planet) drag_.landing = landing;
-        build_planet_stacks(p, at, alpha, cursor, slots_shown_ && (!reachable || reachable(dragged, p.planet)), landing);
+        // The fleet buttons of a planet in reach take a drop, and a selected group's move click.
+        const bool destination = (slots_shown_ || !slot_sources_.empty()) && (!reachable || reachable(dragged, p.planet));
+        build_planet_stacks(p, at, alpha, cursor, destination, landing);
         if (value_c && p.credits >= 0) {
             const Vec2f o = up(value_c->offset);
             text_at(value_, U"+" + num32(p.credits), {at.x + o.x, at.y + o.y}, 0, alpha, &p.owner_color);
@@ -1952,14 +1955,9 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     for (size_t i = 0; i < f.planets.size(); ++i)
         if (f.planets[i].selected) selected_ = static_cast<int32_t>(i);
     selected_id_ = selected_ >= 0 ? f.planets[static_cast<size_t>(selected_)].planet : 0;
-    // Fleet slots (base 40.jpg): shown with a fleet selection or while dragging a fleet / unit.
-    slots_shown_ = f.show_fleet_slots || drag_.active;
+    slots_shown_ = drag_.active;
     slot_sources_ = f.slot_sources;
     slot_order_button_ = f.alternate_mouse ? Button::Left : Button::Right;
-    empty_slot_color_ = f.empty_slot_color;
-    for (const GalacticPlanetInfo& p : f.planets)
-        for (const GalacticPlanetStack& st : p.stacks)
-            slots_shown_ = slots_shown_ || (st.selected && !st.land);
     stats_.fleet_slots_shown = slots_shown_;
     paused_ = f.paused;
     if (pause_ >= 0) buttons_.state(static_cast<uint32_t>(pause_)).selected = f.paused;

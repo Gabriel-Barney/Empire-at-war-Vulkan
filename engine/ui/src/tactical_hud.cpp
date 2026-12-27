@@ -781,7 +781,7 @@ void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const Hu
     const bool option_row =
         !frame.has_build_anchor && frame.builder != commands::kNoObject && frame.builder != 0 && !frame.build_options.empty();
     if (option_row) build_option_row(frame);
-    else build_panel(frame, types);
+    else build_panel(types);
     build_fleet_tabs(frame);
     // 0x2e77c0 hides the ability buttons and 0x31b590 returns before it shows any when the options take the row [H].
     build_abilities(frame, option_row ? std::span<const SelectedGroup>{} : std::span<const SelectedGroup>(groups_));
@@ -1105,7 +1105,7 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
     }
 }
 
-void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudTypeInfo> types) {
+void TacticalHud::build_panel(std::span<const HudTypeInfo> types) {
     static const HudTypeInfo kNoType{};
     for (const int32_t ci : slot_component_) {
         if (ci < 0) continue;
@@ -1121,13 +1121,13 @@ void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudType
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
         const SelectedGroup& g = groups_[s];
         const HudTypeInfo& t = g.type < types.size() ? types[g.type] : kNoType;
-        // Pad, portrait (type Icon_Name), count text, health / shield bars.
         if (slot_rects_.size() <= s) slot_rects_.resize(s + 1);
-        const SlotRect at = slot_rects_[s] = draw_slot_pad(ci, f.faction_alt, Rgba8{});
+        const SlotRect at = slot_rects_[s] = slot_rect(ci);
         const Vec2f size = at.size;
         const uint32_t layer = at.layer;
         buttons_.state(static_cast<uint32_t>(ci)).tooltip_text = g.name;  // [port] #157 a named ship's portrait: its name
         if (g.overflow) {  // [port: Gabriel] fleet groups (#174): "+N", the units past the last slot
+            draw_slot_pad(ci, at, Rgba8{});
             HudTextStyle st;
             st.font = fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());
             st.color = c.has_text_color ? c.text_color : Rgba8{};
