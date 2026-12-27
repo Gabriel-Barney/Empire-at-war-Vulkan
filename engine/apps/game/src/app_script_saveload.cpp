@@ -16,6 +16,8 @@
 //      battle and shows it at once (#2286: no load screen, no Begin), the first tick after the load is a battle tick and it
 //      runs on. Then [AutoSave], the battle at its start: the load screen of a new battle, and Begin. The story's text
 //      column: the galaxy's line ends with the map, a line of the battle stays with the battle's save.
+//   6. #2292: "smoke_attack" (saved on the map before the battle) loaded, a story control lock, the battle again: its
+//      [AutoSave] holds the lock.
 // PNGs (--png-dir): game_smoke_saveload_*.png. Saves: --saves-dir (default <png-dir>/saves); the run deletes its own three
 // save names there before it starts (a re-run would otherwise meet the overwrite question on the first save).
 // The run ends with the usual presentation-on/off check of the last loaded session (its save + the stream recorded after
@@ -41,6 +43,7 @@ constexpr const char* kEdit = "IDC_SAVE_GAME_NAME_EDIT";
 constexpr const char* kMainSave = "smoke_main";
 constexpr const char* kExtraSave = "smoke_extra";
 constexpr const char* kBattleSave = "smoke_battle";
+constexpr const char* kAttackSave = "smoke_attack";  // #2292: on the map, before the battle
 constexpr const char* kGalaxyLine = "TEXT_PREPARE_FOR_LAND_BATTLE";  // persistent story lines: any two texts of the game
 constexpr const char* kBattleLine = "TEXT_PREPARE_FOR_SPACE_BATTLE";
 
@@ -430,6 +433,47 @@ ScriptStep step_load(const char* name) {
     }, 10);
 }
 
+ScriptStep step_control_lock(bool locked) {
+    return step_wait(locked ? "the story locks the controls" : "the story unlocks the controls", [locked](AppProbe& a) {
+        if (a.story_presenter().controls_locked() == locked) fail(a, "control lock", "the controls are already as asked for");
+        a.story_presenter().on_reward("LOCK_CONTROLS", {locked ? "1" : "0"}, a.now_s(), 0);
+        return true;
+    }, 10);
+}
+
+void add_fight_steps(std::vector<ScriptStep>& s) {
+    s.push_back(step_wait_owner("battle prompt shown", [](AppProbe& a) { return a.choice_open(); }, 300));
+    s.push_back(step_wait("Fight", [](AppProbe& a) {
+        const ui::HudAction act(ui::hud_act::BattleBegin{});
+        a.hud_actions({act});
+        return !a.choice_open();
+    }, 10));
+    s.push_back(step_wait_owner("load screen ready", [](AppProbe& a) { return a.screen() == Screen::BattleLoad && a.ui().load.ready(); }, 300));
+    s.push_back(step_begin_battle());
+    s.push_back(step_wait("in the battle", [](AppProbe& a) { return a.screen() == Screen::Battle && a.battle_active(); }, 600));
+}
+
+// #2292: a game that came from a save, its controls locked by the story on the map, then a battle: [AutoSave] holds the lock,
+// not the display of the save the game came from.
+void add_autosave_display_steps(std::vector<ScriptStep>& s) {
+    s.push_back(step_load(kAttackSave));
+    s.push_back(step_wait_owner("the attack on the map", [](AppProbe& a) {
+        return a.loaded_save() == save_path(a.saves_dir(), kAttackSave) && a.screen() == Screen::Galactic && !a.story_presenter().lines().empty();
+    }, 120));
+    s.push_back(step_control_lock(true));
+    add_fight_steps(s);
+    s.push_back(step_control_lock(false));
+    s.push_back(step_load(kAutoSaveName));
+    s.push_back(step_wait_owner("[AutoSave] locks the controls again", [n = 0](AppProbe& a) mutable {
+        if (a.loaded_save() != save_path(a.saves_dir(), kAutoSaveName) || !a.ui().load.ready() || ++n < 10) return false;
+        if (!a.story_presenter().controls_locked()) fail(a, "[AutoSave]", "it holds the display of the save the game came from");
+        return true;
+    }, 120));
+    s.push_back(step_control_lock(false));
+    s.push_back(step_begin_battle());
+    s.push_back(step_story_lines("in that [AutoSave]'s battle", false));
+}
+
 // #2286: [AutoSave] is the battle at its start: the load screen of a new battle with its texts, and Begin.
 void add_autosave_load_steps(std::vector<ScriptStep>& s, const std::string& png) {
     s.push_back(step_load(kAutoSaveName));
@@ -478,6 +522,7 @@ void add_battle_save_steps(std::vector<ScriptStep>& s) {
         if (!from) from = a.game_clock();
         return a.game_clock() >= *from + 30;
     }, 6000));
+    add_autosave_display_steps(s);
 }
 
 void add_saveload_steps(std::vector<ScriptStep>& s) {
@@ -488,7 +533,7 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_wait("saves folder ready", [](AppProbe& a) {
         if (a.saves_dir().empty()) return stop(a, "setup", "no saves folder");
         const bool own_folder = a.saves_dir() != default_saves_dir();
-        for (const char* n : {kMainSave, kExtraSave, kBattleSave, kAutoSaveName}) {
+        for (const char* n : {kMainSave, kExtraSave, kAttackSave, kBattleSave, kAutoSaveName}) {
             if (n == kAutoSaveName && !own_folder) continue;
             std::string err;
             if (save_exists(a.saves_dir(), n) && !delete_save(a.saves_dir(), n, &err)) return stop(a, "setup", "cannot remove the old " + std::string(n) + ": " + err);
@@ -608,15 +653,15 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_ticks("the loaded galaxy runs", 30));
     s.push_back(step_story_line(kGalaxyLine));
     s.push_back(step_galactic_attack());
-    s.push_back(step_wait("battle prompt shown", [](AppProbe& a) { return a.choice_open(); }, 6000));
-    s.push_back(step_wait("Fight", [](AppProbe& a) {
-        const ui::HudAction act(ui::hud_act::BattleBegin{});
-        a.hud_actions({act});
-        return !a.choice_open();
-    }, 10));
-    s.push_back(step_wait("load screen ready", [](AppProbe& a) { return a.screen() == Screen::BattleLoad && a.ui().load.ready(); }, 6000));
-    s.push_back(step_begin_battle());
-    s.push_back(step_wait("in the battle", [](AppProbe& a) { return a.screen() == Screen::Battle && a.battle_active(); }, 600));
+    s.push_back(step_wait("save the attack", [](AppProbe& a) {
+        if (!a.check_save().empty()) return false;
+        ui::MenuAction act;
+        act.kind = ui::MenuAction::Kind::SaveGame;
+        act.save = kAttackSave;
+        a.menu_action(act);
+        return true;
+    }, 600));
+    add_fight_steps(s);
     s.push_back(step_wait("the battle wrote [AutoSave]", [run](AppProbe& a) {
         run->autosave_tick = autosave_tick(a);
         if (run->autosave_tick == 0) fail(a, "autosave", "no [AutoSave] after the battle began");
@@ -625,7 +670,7 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_story_line(kBattleLine));
     s.push_back(step_ticks("battle runs", 60));
     open_game_menu(s, "b_option_t", true);
-    save_typed(s, kBattleSave, 4, &run->battle, png + "battle_save.png");
+    save_typed(s, kBattleSave, 5, &run->battle, png + "battle_save.png");
     s.push_back(step_wait("saved in the battle", [run](AppProbe& a) {
         if (!run->battle.battle) fail(a, "battle save", "the session was not in a battle when it saved");
         return true;
@@ -660,6 +705,7 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_shot(png + "battle_resumed.png"));
     add_autosave_load_steps(s, png);
     s.push_back(step_ticks("[AutoSave]'s battle runs", 30));
+    add_autosave_display_steps(s);
 }
 
 }  // namespace alamo_game_app::script

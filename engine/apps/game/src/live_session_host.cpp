@@ -84,13 +84,10 @@ LiveBattleEndSnapshot capture_battle_end(const GameSession& session, int32_t loc
     return end;
 }
 
-bool write_battle_autosave_on_owner(GameSession& session, uint64_t gen, const std::string& saves_dir,
-                                    const std::string& session_title, int64_t autosave_time, bool& out_ok,
-                                    std::string& out_path, std::string& out_err) {
-    out_ok = false;
-    out_path.clear();
-    out_err.clear();
-    if (saves_dir.empty() || !session.in_battle() || !session.check_save().empty()) return false;
+// The battle-entry [AutoSave] without the host's display; null when the session cannot be saved.
+std::shared_ptr<SaveCheckpointResult> capture_battle_autosave(GameSession& session, uint64_t gen, const std::string& saves_dir,
+                                                              const std::string& session_title, int64_t autosave_time) {
+    if (saves_dir.empty() || !session.in_battle() || !session.check_save().empty()) return nullptr;
     SaveCheckpointRequest req;
     req.session_generation = gen;
     req.mode_instance = session.active_mode_instance();
@@ -99,7 +96,19 @@ bool write_battle_autosave_on_owner(GameSession& session, uint64_t gen, const st
     req.saved_at = autosave_time;
     req.dir = saves_dir;
     req.autosave = true;
-    SaveCheckpointResult cp = capture_save_checkpoint(session, req);
+    return std::make_shared<SaveCheckpointResult>(capture_save_checkpoint(session, req));
+}
+
+// A session that starts in its battle: a new game, so there is no display to add yet.
+bool write_battle_autosave_on_owner(GameSession& session, uint64_t gen, const std::string& saves_dir,
+                                    const std::string& session_title, int64_t autosave_time, bool& out_ok,
+                                    std::string& out_path, std::string& out_err) {
+    out_ok = false;
+    out_path.clear();
+    out_err.clear();
+    const auto checkpoint = capture_battle_autosave(session, gen, saves_dir, session_title, autosave_time);
+    if (!checkpoint) return false;
+    SaveCheckpointResult& cp = *checkpoint;
     if (!cp.ok) {
         out_err = std::move(cp.err);
         return false;
@@ -140,15 +149,12 @@ std::shared_ptr<const render::GalacticPanelSnapshot> capture_galactic_panels_on_
 }
 
 LiveBattleEnterSnapshot build_battle_enter(const GameSession& session, uint64_t mode_instance, bool from_save,
-                                           bool autosave_ok, const std::string& autosave_path,
                                            std::shared_ptr<const void> start_info) {
     LiveBattleEnterSnapshot enter;
     enter.active = true;
     enter.mode_instance = mode_instance;
     enter.frame = session.host().frame();
     enter.from_save = from_save;
-    enter.autosave_written = autosave_ok;
-    enter.autosave_path = autosave_path;
     enter.start_info = std::move(start_info);
     if (const sim::TacticalMode* tm = session.host().modes().top_tactical()) {
         enter.space = (tm->kind() == objects::ModeKind::Space);
@@ -524,30 +530,25 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
 
     // 1. Galaxy -> Battle transition on the SAME SimOwner (never restarts SimOwner).
     if (!was_in_battle && now_in_battle) {
-        bool as_ok = false;
-        std::string as_path;
-        std::string as_err;
-        if (!cfg.saves_dir.empty()) {
-            (void)write_battle_autosave_on_owner(session, my_gen, cfg.saves_dir, cfg.session_title, cfg.autosave_time,
-                                                 as_ok, as_path, as_err);
-        }
+        auto autosave = capture_battle_autosave(session, my_gen, cfg.saves_dir, cfg.session_title, cfg.autosave_time);
         std::shared_ptr<const void> start_info;
         if (cfg.on_battle_enter && !cfg.on_battle_enter(session, start_info, err)) {
             return false;
         }
-        LiveBattleEnterSnapshot enter = build_battle_enter(session, now_mode, false, as_ok, as_path, std::move(start_info));
+        LiveBattleEnterSnapshot enter = build_battle_enter(session, now_mode, false, std::move(start_info));
         SimOwner* to_hold = nullptr;
         {
             std::lock_guard<std::mutex> lk(state_->mu);
             if (state_->session_generation != my_gen) return true;
             state_->mode_instance = now_mode;
             state_->in_battle = true;
-            state_->autosave_written = as_ok;
-            state_->autosave_path = as_path;
-            state_->autosave_error = as_err;
+            state_->autosave_written = false;
+            state_->autosave_path.clear();
+            state_->autosave_error.clear();
             state_->battle_end.reset();
-            state_->battle_enter = enter;
+            state_->battle_enter = enter;  // without the autosave: battle_enter() outlives it
             state_->pending_battle_enter = std::move(enter);
+            state_->pending_battle_enter->autosave = std::move(autosave);
             if (cfg.hold_on_battle_enter) to_hold = state_->active_owner;
         }
         if (to_hold) to_hold->set_tick_hold(true);
@@ -666,7 +667,7 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
         if (session.in_battle() && session.spec().kind == SessionKind::Campaign) {
             std::shared_ptr<const void> si;
             if (cfg_copy.on_battle_enter && !cfg_copy.on_battle_enter(session, si, ready_err)) return false;
-            initial_enter = build_battle_enter(session, ready_snap.mode_instance, from_save, as_ok, as_path, std::move(si));
+            initial_enter = build_battle_enter(session, ready_snap.mode_instance, from_save, std::move(si));
         }
 
         if (cfg_copy.on_battle_ready && !cfg_copy.on_battle_ready(session, ready_err)) {
@@ -1150,6 +1151,18 @@ bool LiveSessionHost::commit_saved_crc(CrcRecord rec, uint64_t session_generatio
         gen = state_->session_generation;
     }
     return coordinator_.commit_saved_crc(*owner_, gen, std::move(rec));
+}
+
+bool LiveSessionHost::write_battle_autosave(SaveCheckpointResult& checkpoint, const GamePresentationSaveData& pres) {
+    std::string path, err;
+    const bool written = write_checkpoint_file(checkpoint, pres, cfg_.saves_dir, kAutoSaveName, &path, &err);
+    if (written && checkpoint.has_pending_crc)
+        (void)commit_saved_crc(std::move(checkpoint.pending_crc), checkpoint.session_generation);
+    std::lock_guard<std::mutex> lk(state_->mu);
+    state_->autosave_written = written;
+    state_->autosave_path = std::move(path);
+    state_->autosave_error = std::move(err);
+    return written;
 }
 
 bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_different_data,

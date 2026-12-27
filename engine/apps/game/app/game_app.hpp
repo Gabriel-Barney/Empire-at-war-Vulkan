@@ -852,7 +852,7 @@ private:
     // #2041 (app_dedicated.cpp): dedicated play's save and load through the LiveSessionHost (request_save, then the
     // checkpoint written here; start_dedicated_campaign). save_game_dedicated / load_save_dedicated: nullopt = not dedicated.
     std::optional<bool> save_game_dedicated(const std::string& typed);
-    void poll_dedicated_save();
+    void write_dedicated_save();  // the checkpoint the owner answered with, once this frame showed its rewards
     GamePresentationSaveData presentation_save_data();  // the presentation sections of a dedicated save
     // #1961 / #1963: the GPU device is lost. Writes the recovery save and the report, tells the player, exits (kGpuLostExitCode).
     [[noreturn]] void end_on_device_loss();
