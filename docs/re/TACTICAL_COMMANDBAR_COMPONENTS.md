@@ -366,6 +366,13 @@ Port: `TacticalBattle::tsw_planet_ok`, `SpecialWeaponSystem::first_tsw`, the Tac
 `ui::HudTswSwitch` (`TacticalHud::apply_tsw_switch`), `game::tsw_switch` and `App::tsw_press`, which acts at once instead
 of after the switch's animation and sends op 2 only (state 0 takes the refusal path, for the reason above).
 
+### Fogged units (#2276) [H]
+
+- **Squadron and hero icon (`st_grab_bar` + `st_health_bar`), `0x311ab0`:** always shown for an ally of the local player. Any
+  other single object's is hidden when `FOW_Object_Hidden` `0x35f470` hides it. A TEAM's is hidden when every member is
+  fogged or stealthed (`0x39b140`), so one seen member keeps it.
+- **Status record of the selected or hovered object, `0x31de70`:** every part is hidden while `0x35f470` hides the object.
+
 ## 2. Port today and changes, ranked (smallest and most certain first)
 
 1. **garrison_respawn_counter** [H rule]. sim: TacticalBattle `std::optional<std::pair<float,bool>> garrison_respawn(player)`

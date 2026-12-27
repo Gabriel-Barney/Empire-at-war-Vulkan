@@ -110,8 +110,8 @@ ScriptStep step_fleet_drag_and_menu() {
                 if (st->phase < 0) {
                     if (st->phase == -3) {
                         const std::vector<DrawnPlanet> planets = a.drawn_planets();
-                        if (st->planet == 0 && !a.owns_fleet() && !env_or_empty("ALAMO_SMOKE_CAMPAIGN_SET").empty()) {
-                            std::printf("dedicated: fleet drag skipped, the player owns no fleet in this campaign\n");
+                        if (std::ranges::none_of(planets, &DrawnPlanet::own_fleet) && !env_or_empty("ALAMO_SMOKE_CAMPAIGN_SET").empty()) {
+                            std::printf("dedicated: fleet drag skipped, no fleet of the player's orbits a planet in this campaign\n");
                             return true;
                         }
                         if (st->planet == planets.size()) {

@@ -92,6 +92,7 @@ struct DrawnPlanet {
     alamo::objects::TypeIndex type;
     alamo::Vec3 position;
     bool fogged;
+    bool own_fleet;  // one of the local player's fleets orbits it
 };
 
 struct ProbeDrawStats {
@@ -197,7 +198,6 @@ public:
     virtual std::vector<alamo::ui::PickSphere> pick_items() const = 0;
     virtual bool galactic_settled() const = 0;
     virtual std::vector<DrawnPlanet> drawn_planets() const = 0;
-    virtual bool owns_fleet() const = 0;  // the local player has a fleet on the galactic map
     virtual std::optional<alamo::Vec3> moving_fleet() const = 0;
     virtual alamo::ui::GalacticCameraController& galactic_camera() = 0;
     virtual ProbeDrawStats draw_stats() const = 0;

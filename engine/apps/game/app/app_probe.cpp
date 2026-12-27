@@ -24,12 +24,10 @@ std::vector<DrawnUnit> App::drawn_units() const {
 std::vector<DrawnPlanet> App::drawn_planets() const {
     std::vector<DrawnPlanet> planets;
     for (const auto& p : gview_.frame().planets)
-        planets.push_back({p.id, p.type, p.position, (p.flags & render::kGalFogged) != 0});
+        planets.push_back({p.id, p.type, p.position, (p.flags & render::kGalFogged) != 0, false});
+    for (const auto& f : gview_.frame().fleets)
+        if (f.owner == local_player() && f.planet < planets.size()) planets[f.planet].own_fleet = true;
     return planets;
-}
-
-bool App::owns_fleet() const {
-    return std::ranges::any_of(gview_.frame().fleets, [me = local_player()](const auto& f) { return f.owner == me; });
 }
 
 std::optional<Vec3> App::moving_fleet() const {
