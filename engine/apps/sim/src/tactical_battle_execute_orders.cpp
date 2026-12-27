@@ -424,6 +424,25 @@ bool TacticalBattle::space_attack_lost(const TacticalMode& mode, std::span<const
     return lost;
 }
 
+// What the arc lies around. On a station it is the chosen hard point (#1837). On a target whose Space_Layer is a ship's it is
+// the ship's centre (0x583930), while the range is still measured to the hard point.
+// [port] The hard point again when a ship of the layer could not reach it from its place around the centre: retail's rule
+// leaves the far end of an Executor out of range for good, read in the decompile and seen by nobody.
+bool TacticalBattle::space_attack_around_ship(TacticalMode& mode, std::span<const SpaceAttacker> layer, mv::V2 lead) {
+    return std::all_of(layer.begin(), layer.end(), [&](const SpaceAttacker& a) {
+        const uint32_t on = combat_->data().units[combat_->desc_index(a.t->id)].space_layer;
+        if (on == 0 || on == 0x8 || on == 0x10) return false;  // unset, StaticObject, Land
+        const Vec3 centre = mode.primary().position(a.t->h);
+        const mv::V2 at = space_attack_point(mode, *a.u, {centre.x + lead.x, centre.y + lead.y, centre.z}, space_attack_stand_off(a));
+        const auto hit = space_attack_coverage(a, {at.x - lead.x, at.y - lead.y, movement_->view(a.u->id).z});
+        return hit == tc::CanHit::Yes || hit == tc::CanHit::LineBlocked;
+    });
+}
+
+float TacticalBattle::space_attack_stand_off(const SpaceAttacker& a) const {
+    return a.reach > 0.0f ? combat_->space_attack_offset(a.u->id, a.t->id, a.reach, a.hardpoint) : 0.0f;
+}
+
 // Ships that can hit hold where they are, the others get a place on the arc (0x5d2060). A follow plans only the layers that
 // lost the target.
 void TacticalBattle::plan_space_attack(TacticalMode& mode, std::span<const objects::ObjectId> ships, objects::ObjectId block,
@@ -463,6 +482,7 @@ void TacticalBattle::plan_space_attack(TacticalMode& mode, std::span<const objec
     for (const auto& [bit, layer] : layers) {
         if (follow && !space_attack_lost(mode, layer, reach)) continue;
         const mv::V2 lead = space_attack_lead(mode, layer, reach);
+        std::vector<SpaceAttacker> placed;
         for (const SpaceAttacker& a : layer) {
             const objects::ObjectId id = a.u->id;
             const tactical::Vec3 origin = combat_->can_hit_origin(id);
@@ -471,13 +491,19 @@ void TacticalBattle::plan_space_attack(TacticalMode& mode, std::span<const objec
             if (hit == tc::CanHit::Yes || hit == tc::CanHit::LineBlocked) {
                 order.holding.push_back(id);
                 if (movement_->view(id).has_goal && !(follow && movement_->turning_in_place(id))) movement_->stop(std::span{&id, 1});
-                continue;
+            } else {
+                placed.push_back(a);
             }
-            const Vec3 aim{a.tp.x + lead.x, a.tp.y + lead.y, a.tp.z};
-            const float stand_off = a.reach > 0.0f ? combat_->space_attack_offset(id, a.t->id, a.reach, a.hardpoint) : 0.0f;
+        }
+        const bool around_ship = space_attack_around_ship(mode, placed, lead);
+        for (const SpaceAttacker& a : placed) {
+            const objects::ObjectId id = a.u->id;
+            const Vec3 centre = around_ship ? st.position(a.t->h) : a.tp;
+            const Vec3 aim{centre.x + lead.x, centre.y + lead.y, centre.z};
+            const float stand_off = space_attack_stand_off(a);
             const auto point = space_attack_point(mode, *a.u, aim, stand_off);
             if (order.attackers.empty()) {
-                order.attack_target = {a.tp.x, a.tp.y};
+                order.attack_target = {centre.x, centre.y};
                 if (!attack_move) order.destination = point;
             }
             order.units.push_back(id);

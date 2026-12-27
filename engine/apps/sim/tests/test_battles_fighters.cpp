@@ -1446,7 +1446,9 @@ void test_lone_fighter_hold() {
 // (0x5673b0, 0x4f6e40 -> 0x397780), not to the hull with its footprint extent. The target's two hard points sit 300 ahead
 // of and behind its centre. Range 1400, radius 200, footprint 10: the ship stops 0.9 x 1600 = 1440 from the hard point; by
 // the hull rule it would stop 0.9 x 1410 = 1269 from the centre.
-enum class HardpointOrder { NearSide, FarSide, FromInside, DiesOnApproach, DiesUnderFire, MinRange };
+// That is a station's rule. On a ship the 1440 run from its centre (0x583930). [port] They run from the hard point again when it
+// is out of range from there: 300 behind the centre it would be 1740 away.
+enum class HardpointOrder { NearSide, FarSide, FromInside, DiesOnApproach, DiesUnderFire, MinRange, ShipNearSide, ShipFarSide, ShipFarEnd };
 CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
     namespace tc = tactical::combat;
     FighterBattle fb;
@@ -1469,14 +1471,18 @@ CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
         auto& combat = const_cast<tc::CombatSystem&>(b->combat());
         auto& data = const_cast<tc::CombatData&>(combat.data());
         const auto& points = data.units[combat.desc_index(enemy)].hardpoints;
-        data.hardpoints[points[0]].attach_offset = {300.0f, 0.0f, 0.0f};
-        data.hardpoints[points[1]].attach_offset = {-300.0f, 0.0f, 0.0f};
+        const bool on_ship = kind >= HardpointOrder::ShipNearSide;
+        data.units[combat.desc_index(enemy)].space_layer = on_ship ? 2u : 8u;  // Frigate, StaticObject
+        const float ahead = kind == HardpointOrder::ShipFarSide ? 150.0f : 300.0f;
+        data.hardpoints[points[0]].attach_offset = {ahead, 0.0f, 0.0f};
+        data.hardpoints[points[1]].attach_offset = {-ahead, 0.0f, 0.0f};
         if (kind == HardpointOrder::MinRange) {  // range 600, minimum 500: 0x5683a0 measures the minimum to the hard point too
             auto& own = data.units[combat.desc_index(ship)];
             own.max_attack_distance = 600.0f;
             own.min_attack_distance = 500.0f;
         }
-        const bool far_side = kind == HardpointOrder::FarSide || kind == HardpointOrder::MinRange;
+        const bool far_side = kind == HardpointOrder::FarSide || kind == HardpointOrder::MinRange ||
+                              kind == HardpointOrder::ShipFarSide || kind == HardpointOrder::ShipFarEnd;
         const float toward = far_side ? 1.0f : -1.0f;  // the target's facing along x
         const Vec3 at{1000.0f, 0.0f, 0.0f};
         CHECK(b->teleport(*tm, enemy, at, {toward, 0, 0}));
@@ -1517,6 +1523,7 @@ CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
         switch (kind) {
             case HardpointOrder::NearSide:
             case HardpointOrder::FarSide:
+            case HardpointOrder::ShipFarEnd:
             case HardpointOrder::DiesUnderFire: CHECK(std::fabs(distance(0) - 1440.0f) < 5.0f && combat.ordered_hardpoint(ship) == 0); break;
             case HardpointOrder::FromInside: CHECK(std::fabs(distance(0) - 1550.0f) < 1.0f && combat.ordered_hardpoint(ship) == 0); break;
             // 0.9 x (600 + 200) from the hard point, only 420 from the hull
@@ -1527,6 +1534,8 @@ CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
                 CHECK(combat.space_attack_hit_from(ship, {p.x, p.y, p.z}, enemy) == tc::CanHit::InsideMinRange);
                 break;
             }
+            case HardpointOrder::ShipNearSide:
+            case HardpointOrder::ShipFarSide: CHECK(std::fabs(distance(-1) - 1440.0f) < 5.0f && combat.ordered_hardpoint(ship) == 0); break;
             case HardpointOrder::DiesOnApproach: CHECK(std::fabs(distance(1) - 1440.0f) < 5.0f && combat.ordered_hardpoint(ship) == 1); break;
         }
         // Once the ordered hard point is dead the targeting service chooses the next one (0x633ae0 -> 0x394610), here out of range.
@@ -1543,7 +1552,8 @@ CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
 
 void test_hardpoint_order() {
     for (const auto kind : {HardpointOrder::NearSide, HardpointOrder::FarSide, HardpointOrder::FromInside, HardpointOrder::DiesOnApproach,
-                            HardpointOrder::DiesUnderFire, HardpointOrder::MinRange}) {
+                            HardpointOrder::DiesUnderFire, HardpointOrder::MinRange, HardpointOrder::ShipNearSide,
+                            HardpointOrder::ShipFarSide, HardpointOrder::ShipFarEnd}) {
         const auto serial = run_hardpoint_order(0, kind), parallel = run_hardpoint_order(2, kind);
         CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
     }
