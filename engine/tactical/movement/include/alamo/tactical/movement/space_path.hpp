@@ -430,6 +430,11 @@ struct SpaceTries {
     float weight_dist = 0.0f;  // the weighting distance of the last one
     float farthest = 0.0f;     // the longest way any of them travelled
 };
+// What a ship keeps between the ticks that plan its path.
+struct SpacePlan {
+    SpaceTries tries;                    // those that failed so far
+    uint32_t avoid = kSpaceDefaultMask;  // SpaceCollisionType bits, set by the order (block +0x4c)
+};
 uint32_t space_try_budget(const MovementConstants& k, const SpaceTries& chain);
 bool plan_space_try(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
                     SpaceTries& chain, SpacePath& out);

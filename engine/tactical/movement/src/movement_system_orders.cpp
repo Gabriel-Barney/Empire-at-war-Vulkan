@@ -920,8 +920,7 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
         u.goal = target;
         u.has_goal = true;
         u.need_path = true;
-        u.tries = {};
-        u.avoid = avoid;
+        u.space_plan = {{}, avoid};
         u.arrived = false;
         u.failed = false;
         u.turning = false;

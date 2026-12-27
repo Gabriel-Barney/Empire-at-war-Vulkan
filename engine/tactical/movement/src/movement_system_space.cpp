@@ -259,7 +259,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     q.turn_rate = u.lp.turn_rate;
                     q.radius = u.d.radius;
                     q.layer = u.d.space_layer;
-                    q.mask = u.avoid;
+                    q.mask = u.space_plan.avoid;
                     q.now = frame;
                     q.accel = u.lp.accel;
                     q.decel = u.lp.decel;
@@ -406,7 +406,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     uint32_t line_count = 0;
                     // 1. Static obstacles (asteroids / stations) as immovable ORCA half-planes.
                     const float obs_look = u.d.radius + max_spd * kTauObs + k.space_static_obstacle_avoidance_bonus_distance;
-                    space_.query_static_near(u.m.pos, obs_look, u.d.id, u.avoid & space_avoid_mask(u, u.goal), sobs);
+                    space_.query_static_near(u.m.pos, obs_look, u.d.id, u.space_plan.avoid & space_avoid_mask(u, u.goal), sobs);
                     if (sobs.size() > 1) {
                         std::sort(sobs.begin(), sobs.end(), [&](const SpaceOccupancy::StaticObs& a, const SpaceOccupancy::StaticObs& bb) {
                             const float da = length_sq(a.c - u.m.pos), db = length_sq(bb.c - u.m.pos);
@@ -615,7 +615,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             q.end_speed = k.should_use_space_idle_movement ? k.space_idle_movement_speed : 0.0f;
             q.radius = u.d.radius;
             q.layer = u.d.space_layer;
-            q.mask = u.avoid;
+            q.mask = u.space_plan.avoid;
             q.now = frame;
             q.accel = u.lp.accel;      // OI tactical: speed-change operators
             q.decel = u.lp.decel;
@@ -642,7 +642,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             uint32_t bound = used;
             for (uint32_t r : queue) {
                 if (planned[r]) continue;
-                const uint32_t next = space_try_budget(k, units_[req[r]].tries);
+                const uint32_t next = space_try_budget(k, units_[req[r]].space_plan.tries);
                 if (out[r].pushes > 0 && out[r].pushes + next > kShipNodes) continue;
                 if (bound > 0 && bound + next > kTickNodes) break;
                 bound += next;
@@ -654,7 +654,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     const uint32_t r = batch[x];
                     ThreatFn tf;
                     const SpaceRequest q = make_req(r, tf);
-                    planned[r] = plan_space_try(space_, k, q, thread_space_scratch(), units_[req[r]].tries, out[r]);
+                    planned[r] = plan_space_try(space_, k, q, thread_space_scratch(), units_[req[r]].space_plan.tries, out[r]);
                 }
             });
             used = 0;
@@ -676,7 +676,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         for (uint32_t r : queue) {
             if (!planned[r]) continue;
             Unit& u = units_[req[r]];
-            u.tries = {};
+            u.space_plan.tries = {};
             if (!is_fighter(u) && out[r].ok && !u.d.special_submit) {
                 if (meets(u, out[r].wps)) continue;
                 submitted.set_track(u.d.id, u.d.space_layer, u.d.radius, frame, out[r].wps);

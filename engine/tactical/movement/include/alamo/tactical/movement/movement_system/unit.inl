@@ -9,8 +9,7 @@
         WalkTransition wt;  // s78n t26 closing review: Walk_Transition clip data (walk_transition_fill; not saved)
         float z = 0.0f;
         float conform_pitch = 0.0f, conform_roll = 0.0f;  // the land conform's attitude, degrees (saved, v33)
-        SpaceTries tries;  // need_path in space: the tries that failed so far
-        uint32_t avoid = kSpaceDefaultMask;  // the SpaceCollisionType bits its path avoids, set by the order (block +0x4c)
+        SpacePlan space_plan;  // need_path in space
         bool has_goal = false, need_path = false, arrived = false, failed = false;
         // #714 (ShouldUseSpaceIdleMovement): the frame the idle drift is due (-1: no wait running), and whether the
         // current move is a drift (its speed floored at SpaceIdleMovementSpeed). Saved (v40).
