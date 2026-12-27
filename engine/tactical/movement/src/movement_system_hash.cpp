@@ -30,6 +30,7 @@ void MovementSystem::hash_units(StateHasher& h) const {
                 bh.f32(u.space_plan.tries.farthest);
             }
             if (u.space_plan.avoid != kSpaceDefaultMask) bh.u32(u.space_plan.avoid);
+            if (u.need_path && cfg_.mode == MoveMode::Space) bh.u32(u.space_plan.since);
             bh.boolean(u.arrived);
             bh.f32(u.goal.x);
             bh.f32(u.goal.y);

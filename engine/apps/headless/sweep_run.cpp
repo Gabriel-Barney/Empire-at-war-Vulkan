@@ -71,8 +71,8 @@ struct Args {
     bool scripts = false;  // --sweep-scripts (#1858): every scripted type of the battle kind, not the unit groups
 };
 
-// ---- synthetic data: a box space map, two sides and eight ship types. Planted: SWP_Dud_Frigate's only weapon is out of
-// reach of any target (Fire_Range_Distance 1), so it never fires; SWP_Stalled_Frigate is too slow to leave its spot; the
+// ---- synthetic data: a box space map, two sides and eight ship types. Planted: SWP_Dud_Frigate's only weapon may
+// fire at no category of target, so it never fires; SWP_Stalled_Frigate is too slow to leave its spot; the
 // unarmed, untargetable SWP_Spawner_Dummy is as slow, but SELF_DESTRUCT is its only ability, so its class skips moving;
 // SWP_Misread_Corvette is a plain corvette whose Max_Speed the sweep reads at half (SweepLimits::misread_type);
 // SWP_Turbo_Corvette's TURBO (x1.5 SPEED for 2 s, 3 s recharge) is measured, and SWP_Misread_Turbo_Corvette's, the same
@@ -211,7 +211,7 @@ const char* kHardpoints = R"(<HardPoints>
   <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height></HardPoint>
  <HardPoint Name="HP_SWP_Laser_B"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type><Health>100</Health></HardPoint>
  <HardPoint Name="HP_SWP_Dud"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
-  <Fire_Range_Distance>1</Fire_Range_Distance></HardPoint>
+  <Fire_Category_Restrictions>Frigate | Corvette | Fighter</Fire_Category_Restrictions></HardPoint>
  <HardPoint Name="HP_SWP_Choosy"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
   <Fire_Category_Restrictions>Corvette</Fire_Category_Restrictions></HardPoint>
  <HardPoint Name="HP_SWP_Flak"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
@@ -511,6 +511,7 @@ struct Session {
         bo.battle.reinforce_interval = 0;
         bo.battle.menu_demo = false;
         bo.battle.settings.space_steering = true;  // as the game plays (GameData::enable_live_play_modes)
+        bo.battle.settings.space_steering_ships = sim::kLiveSteeringShips;
         const terrain::MapData* mp = &d.map;
         so.map_loader = [mp](const std::string&, terrain::MapData& m) {
             m = *mp;

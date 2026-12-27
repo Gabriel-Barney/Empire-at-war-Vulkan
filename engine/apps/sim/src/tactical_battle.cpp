@@ -333,6 +333,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         // fallback paths can overlap and snap to a new heading on reaching the same target.
         mc.space_demo = space_demo();
         mc.space_steering = cfg_.settings.space_steering || mc.space_demo;
+        mc.space_steering_ships = mc.space_demo ? 0 : cfg_.settings.space_steering_ships;
         return mc;
     };
     struct LandGrid {

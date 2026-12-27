@@ -910,7 +910,7 @@ without it.
 
 `alamo_headless --sweep space|land` fields every unit type of the data for one battle kind, a group at a time, in a
 map battle held open (a victory hold, no time limit) with no tactical AI and no stand-in orders. The battle moves its
-ships as live play does (`space_steering`, never the menu demo's movement) and player 0 is human; the sweep gives every
+ships as live play does (planned paths, steered only from `kLiveSteeringShips` ships on) and player 0 is human; the sweep gives every
 order through the battle's own script spawn, order, command and damage paths (`alamo/sim/battle_sweep.hpp`). Space
 sweeps the galactic `SpaceUnit` and `Squadron` types, land the `GroundUnit` types; a company or squadron is one group,
 any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod arguments, `--map` (default `_MP_SPACE_KUAT` /

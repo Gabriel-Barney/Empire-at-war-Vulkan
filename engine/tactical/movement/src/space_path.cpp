@@ -911,6 +911,12 @@ SpaceScratch& thread_space_scratch() {
 bool plan_space_try(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
                     SpaceTries& chain, SpacePath& out) {
     if (!(req.speed > 0.0f)) return true;
+    if (chain.done > 0 && chain.done >= k.space_pathing_tries) {
+        ALAMO_PROFILE_SCOPE("space.static_route");
+        if (!static_route(occ, req, req.speed, sc.sroute, out.wps)) straight_path(req, req.speed, out.wps);
+        out.ok = out.fallback = true;
+        return true;
+    }
     if (distance(req.start, req.goal) < 40.0f) {
         straight_path(req, req.speed, out.wps);
         out.ok = out.skipped = true;
@@ -931,11 +937,7 @@ bool plan_space_try(const SpaceOccupancy& occ, const MovementConstants& k, const
         chain_to_waypoints(nodes, req, tp.speed, search.step_deg, k.wait_operator_speed_coefficient, out.wps);
         return true;
     }
-    if (chain.done < k.space_pathing_tries) return false;
-    ALAMO_PROFILE_SCOPE("space.static_route");
-    if (!static_route(occ, req, req.speed, sc.sroute, out.wps)) straight_path(req, req.speed, out.wps);
-    out.ok = out.fallback = true;
-    return true;
+    return false;
 }
 
 bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
