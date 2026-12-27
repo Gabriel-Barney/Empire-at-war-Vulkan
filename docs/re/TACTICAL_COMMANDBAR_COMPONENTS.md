@@ -382,7 +382,7 @@ of after the switch's animation and sends op 2 only (state 0 takes the refusal p
 
 **Map markers (#2281).** A campaign station stands on its `Is_Marker` object (`Orbital Special Structure Position`,
 `Space Station Position`), whose type names a station model for the editor. The port does not draw it and its picks refuse it.
-Retail attacks a Golan-I on such a spot (trace r3). How retail hides the marker is not traced [M].
+Retail attacks a Golan-I on such a spot (live, 2026-12-27). How retail hides the marker is not traced [M].
 
 ## 2. Port today and changes, ranked (smallest and most certain first)
 
