@@ -877,7 +877,9 @@ TryParams next_try(const MovementConstants& k, const SpaceRequest& req, const Sp
     for (uint32_t i = 3; i <= t; ++i) {
         tp.rot_div += k.space_failure_rotation_increment;
         tp.step_scale += k.space_failure_forward_increment;
-        if (i >= 4) tp.heuristic_div *= k.current_path_cost_coefficient_space;
+        // Retail divides by it from try 4 on, but 0x59a900 reads it (0x14059a979) before it takes over the try's own value
+        // (0x14059aa13): every try searches with the divisor of the one before.
+        if (i >= 5) tp.heuristic_div *= k.current_path_cost_coefficient_space;
     }
     tp.budget = space_try_budget(k, chain);
     if (t >= 4) {
@@ -1071,154 +1073,6 @@ bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstant
     out.ok = true;
     out.tries = 1;
     return true;
-}
-
-// Whether an entry keeps a ship of `layer` out of its ground: `self` and its `group` do not.
-static bool blocks_spot(const SpaceOccupancy::Covered& c, uint32_t layer, ObjectId self, std::span<const ObjectId> group,
-                        uint32_t mask) {
-    if (c.id == self || (c.layer != 0 ? c.layer & layer : c.bits & mask) == 0) return false;
-    return std::find(group.begin(), group.end(), c.id) == group.end();
-}
-
-// 0x5d1d30: the room a ship of a group is given.
-static float group_room(const MovementConstants& k, const SpaceGroupShip& s) {
-    const float turn_radius = s.turn_rate > 0.0f ? s.speed / s.turn_rate * kRadToDeg : 0.0f;
-    return s.footprint * k.occupation_radius_coefficient_space + turn_radius * k.wait_operator_speed_coefficient;
-}
-
-std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const MovementConstants& k, V2 goal,
-                                              std::span<const SpaceGroupShip> ships, uint32_t now,
-                                              std::vector<ReservedSpot>& taken, bool validate) {
-    std::vector<SpaceGroupMove> out(ships.size());
-    if (ships.empty()) return out;
-    V2 centre{};
-    float height = 0.0f;
-    for (const SpaceGroupShip& s : ships) {
-        centre = centre + s.pos;
-        height += s.z;
-    }
-    centre = centre * (1.0f / static_cast<float>(ships.size()));
-    height /= static_cast<float>(ships.size());
-    std::vector<uint32_t> order(ships.size());
-    std::vector<ObjectId> group;
-    for (uint32_t i = 0; i < order.size(); ++i) {
-        order[i] = i;
-        group.push_back(ships[i].id);
-    }
-    // 0x5d1980: the ship nearest the centre first
-    const auto off_centre = [&](uint32_t i) {
-        const float up = ships[i].z - height;
-        return length_sq(ships[i].pos - centre) + up * up;
-    };
-    std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return off_centre(a) < off_centre(b); });
-    V2 base = goal;
-    for (size_t n = 0; n < order.size(); ++n) {
-        const SpaceGroupShip& s = ships[order[n]];
-        V2 dir = normalize_retail(s.pos - centre);
-        if (length_sq(dir) == 0.0f) dir = normalize_retail(s.pos - goal);
-        const float room = group_room(k, s);
-        const auto near = [&](V2 p) {
-            return find_space_destination(occ, k, p, s.pos, s.radius, s.layer, s.id, now, taken, 0.0f, group, s.mask);
-        };
-        V2& spot = out[order[n]].destination;
-        if (n == 0) {  // 0x59caa0 around the goal; what moves it aside moves the whole group
-            const V2 want = ships.size() > 1 ? goal + dir * room : goal;
-            spot = validate ? near(want) : want;
-            base = goal + (spot - want);
-        } else {  // 0x5d0d90: outward from the group's goal along the ship's own side of the group
-            const auto free = [&](V2 p) {
-                if (validate && !occ.inside_box(p)) return false;
-                for (const ReservedSpot& r : taken)
-                    if (distance(p, r.pos) < r.radius + room) return false;
-                if (!validate) return true;
-                for (const SpaceOccupancy::Covered& c : occ.covered_near(now, p, room))
-                    if (c.within(p, room) && blocks_spot(c, s.layer, s.id, group, s.mask)) return false;
-                return true;
-            };
-            const V2 step = dir * std::max(50.0f, room * 0.25f);
-            constexpr int kSteps = 30;
-            spot = base;
-            int i = 0;
-            for (; i < kSteps && !free(spot); ++i) spot = spot + step;
-            if (i == kSteps) spot = near(base);
-        }
-        taken.push_back({spot, room});
-    }
-    // 0x5d4730: the ships start one after another, the foremost first (0x5d0740)
-    const V2 way = base - centre;
-    std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-        return dot(ships[a].pos - centre, way) > dot(ships[b].pos - centre, way);
-    });
-    for (uint32_t n = 0; n < order.size(); ++n) out[order[n]].delay = n * k.space_pathfind_frame_delay_delta;
-    return out;
-}
-
-V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
-                          uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved,
-                          float start_radius, std::span<const ObjectId> group, uint32_t mask) {
-    const float clear = std::max(radius * k.occupation_radius_coefficient_space, 1.0f);
-    float r = (start_radius >= 0.0f ? start_radius : radius) * 1.34f;
-    if (start_radius < 0.0f && r < clear) r = clear;
-    constexpr int kRings = 40;
-    const float reach = std::max(std::fabs(r), std::fabs(r + static_cast<float>(kRings) * k.destination_search_radius_increment_space));
-    // More than the rounding of any position or distance below.
-    const float slack = 1.0f + 1e-5f * (std::fabs(goal.x) + std::fabs(goal.y) + reach);
-    // Every candidate is tested against the same span of time, so the entries are fixed ground here, as the reserved spots
-    // are. A ring's candidates are at most its radius from the goal, so only the entries that come that near matter:
-    // `blockers` holds those within `covered`, and the few searches that go further out collect again.
-    std::vector<SpaceOccupancy::Covered> blockers;
-    float covered = -1.0f;
-    const auto cover = [&](float ring) {
-        if (ring <= covered) return;
-        covered = 4.0f * (ring + std::fabs(k.destination_search_radius_increment_space));
-        blockers.clear();
-        const float limit = covered + slack + clear;
-        for (const ReservedSpot& spot : reserved) {
-            const SpaceOccupancy::Covered c{spot.pos, spot.pos, spot.radius};
-            if (c.within(goal, limit)) blockers.push_back(c);
-        }
-        for (const SpaceOccupancy::Covered& c : occ.covered_near(now, goal, limit))
-            if (c.within(goal, limit) && blocks_spot(c, layer, self, group, mask)) blockers.push_back(c);
-    };
-    cover(std::fabs(r));
-    // Neighbouring candidates mostly hit the same entry, so the last one hit is tried first.
-    const auto blocked = [&](V2 p, float inset) {
-        for (size_t i = 0; i < blockers.size(); ++i) {
-            if (blockers[i].within(p, clear - inset)) {
-                std::swap(blockers[0], blockers[i]);
-                return true;
-            }
-        }
-        return false;
-    };
-    const auto is_free = [&](V2 p) { return occ.inside_box(p) && !blocked(p, 0.0f); };
-    if (is_free(goal)) return goal;
-    const V2 ad = approach_from - goal;
-    const float base = length_sq(ad) > 0.0f ? heading_deg(ad) : 0.0f;
-    // Most candidates lie deep inside the hull at the goal. An estimate of the point (the angle advanced by one rotation per
-    // step instead of the sines below) settles those: it is off by less than `slack`, so what it rejects the point itself
-    // would be rejected for, and every other candidate gets the exact test.
-    const V2 fwd = dir_from_deg(base);
-    for (int ring = 0; ring < kRings; ++ring, r += k.destination_search_radius_increment_space) {
-        const uint32_t count = static_cast<uint32_t>(std::floor(kTwoPi * r / clear)) + 1u;
-        cover(std::fabs(r));
-        const double step = dmath::kTwoPi / static_cast<double>(count);
-        const double step_cos = dmath::cos(step), step_sin = dmath::sin(step);
-        double c = 1.0, s = 0.0;  // of the candidate's angle from `base`
-        for (uint32_t i = 0; i < count; ++i) {
-            const float ec = static_cast<float>(c), es = static_cast<float>(s);
-            const double turned = c * step_cos - s * step_sin;
-            s = s * step_cos + c * step_sin;
-            c = turned;
-            const V2 estimate = goal + V2{fwd.x * ec - fwd.y * es, fwd.y * ec + fwd.x * es} * (r * (0.5f + 0.25f * (1.0f + ec)));
-            if (blocked(estimate, slack)) continue;
-            const float a = 360.0f * static_cast<float>(i) / static_cast<float>(count);
-            const float rad = r * (0.5f + 0.25f * (1.0f + dmath::cos(a * kDegToRad)));
-            const V2 p = goal + dir_from_deg(base + a) * rad;
-            if (is_free(p)) return p;
-        }
-    }
-    return goal;
 }
 
 SpacePose eval_space_path(std::span<const SpaceWaypoint> wps, float t) {

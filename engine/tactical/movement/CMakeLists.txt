@@ -18,6 +18,7 @@ add_library(alamo_tactical_movement STATIC
   src/locomotor.cpp
   src/collision.cpp
   src/space_path.cpp
+  src/space_placement.cpp
   src/formation.cpp
   src/unit_params.cpp
   src/movement_system.cpp

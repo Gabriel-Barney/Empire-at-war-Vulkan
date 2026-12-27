@@ -3387,6 +3387,166 @@ static void test_space_plan_queue() {
     CHECK(std::count(started.begin(), started.end(), true) == kShips);
 }
 
+// #2217, 0x5d2060: ships that attack one target stop side by side on an arc around it, each at least its own room from the
+// next, in the order they come from left to right. More than half a circle holds go on a smaller one.
+static void test_space_attack_arc() {
+    const MovementConstants k;
+    const auto place = [&](uint32_t count, float radius, float stand_off, SpaceOccupancy& occ, std::vector<SpaceAttackShip>& ships) {
+        ships.clear();
+        for (uint32_t i = 0; i < count; ++i) {
+            SpaceAttackShip s;
+            s.ship.id = static_cast<ObjectId>(i + 1);
+            s.ship.pos = {-6000.0f - 40.0f * static_cast<float>(i % 3), 260.0f * (static_cast<float>(i) - 0.5f * static_cast<float>(count - 1))};
+            s.ship.radius = s.ship.footprint = radius;
+            s.ship.speed = 3.85f;
+            s.ship.turn_rate = 0.4f;
+            s.ship.layer = kLayerCorvette;
+            s.stand_off = stand_off;
+            ships.push_back(s);
+        }
+        std::vector<ReservedSpot> taken;
+        return place_space_attack(occ, k, {}, {}, ships, 0, taken);
+    };
+    const auto closest = [](const std::vector<std::optional<V2>>& at) {
+        float d = 1.0e9f;
+        for (size_t i = 0; i < at.size(); ++i)
+            for (size_t j = 0; j < i; ++j)
+                if (at[i] && at[j]) d = std::min(d, distance(*at[i], *at[j]));
+        return d;
+    };
+    SpaceOccupancy occ;
+    occ.set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+    std::vector<SpaceAttackShip> ships;
+    const auto arc = place(8, 112.0f, 2500.0f, occ, ships);
+    float widest = 0.0f;
+    for (size_t i = 0; i < arc.size(); ++i) {
+        CHECK(arc[i] && std::fabs(length(*arc[i]) - 2500.0f) < 1.0f && arc[i]->x < 0.0f);
+        if (i > 0 && arc[i] && arc[i - 1]) {
+            CHECK(arc[i]->y > arc[i - 1]->y);
+            widest = std::max(widest, distance(*arc[i], *arc[i - 1]));
+        }
+    }
+    CHECK(closest(arc) > 224.0f && widest < closest(arc) * 1.01f);
+
+    // one ship alone: straight at the target, or beside what stands there
+    CHECK(distance(*place(1, 112.0f, 2500.0f, occ, ships)[0], {-2500.0f, 0.0f}) < 1.0f);
+    occ.add_static(-1, {-2500.0f, 0.0f}, 300.0f, kSpaceStatic);
+    const auto beside = place(1, 112.0f, 2500.0f, occ, ships);
+    CHECK(beside[0] && std::fabs(length(*beside[0]) - 2500.0f) < 1.0f && distance(*beside[0], {-2500.0f, 0.0f}) > 412.0f);
+
+    const auto rings = place(11, 112.0f, 1200.0f, occ, ships);
+    size_t inner = 0;
+    for (const auto& at : rings) {
+        CHECK(at && length(*at) < 1201.0f);
+        inner += at && length(*at) < 1199.0f;
+    }
+    CHECK(inner > 0 && inner < rings.size() && closest(rings) > 224.0f);
+    std::printf("attack arc: %.0f apart, %zu of 11 on smaller arcs, %.0f apart\n", static_cast<double>(closest(arc)), inner,
+                static_cast<double>(closest(rings)));
+}
+
+// #2217: a fleet of Thrawn's Revenge attacks a station, recorded in retail.
+static void test_space_attack_retail() {
+    const V2 station{-3495.7f, -1693.3f};
+    // Four Nebulon-Bs, engines boosted. Retail holds them when they are in range, before they reach their goals: these are
+    // where their last straight leg meets the arc.
+    const MovementConstants k;
+    SpaceOccupancy occ;
+    occ.set_box({-16000.0f, -16000.0f}, {16000.0f, 16000.0f});
+    const V2 from[] = {{6077.09f, 546.32f}, {6148.78f, 526.62f}, {5890.65f, -14.04f}, {6975.34f, -304.69f}};
+    const V2 stop[] = {{-1482.0f, -796.0f}, {-1404.0f, -997.0f}, {-1296.0f, -1537.0f}, {-1296.0f, -1849.0f}};
+    std::vector<SpaceAttackShip> ships;
+    for (const V2 at : from) {
+        SpaceAttackShip s;
+        s.ship.id = static_cast<ObjectId>(ships.size() + 1);
+        s.ship.pos = at;
+        s.ship.radius = 60.0f;
+        s.ship.footprint = 0.64f;
+        s.ship.speed = 5.1205f;
+        s.ship.turn_rate = 0.4f;
+        s.ship.layer = kLayerCorvette;
+        s.yaw_deg = 180.0f;
+        s.stand_off = 2205.0f;
+        ships.push_back(s);
+    }
+    std::vector<ReservedSpot> taken;
+    const auto arc = place_space_attack(occ, k, station, {}, ships, 0, taken);
+    for (size_t i = 0; i < arc.size(); ++i) {
+        CHECK(arc[i] && distance(*arc[i], stop[i]) < 220.0f);
+        if (i > 0 && arc[i] && arc[i - 1]) CHECK(arc[i]->y < arc[i - 1]->y);
+    }
+
+    // The larger ships of the same order arrive together at the station (0x5d05c0). The last ship here stands for the one
+    // that sets their time, which the recording does not show.
+    struct Ship {
+        V2 pos;
+        float z, max_speed, speed;
+    };
+    const Ship recorded[] = {{{6622.38f, 1090.59f}, -200.0f, 5.6f, 2.6072f},  {{5767.75f, 297.41f}, -220.0f, 3.5f, 2.3422f},
+                             {{6622.38f, 4.27f}, -320.0f, 5.6f, 2.5377f},     {{7477.00f, 797.45f}, -160.0f, 3.5f, 2.7766f},
+                             {{7477.00f, 1297.48f}, -280.0f, 3.5f, 2.8099f}, {{10745.0f, -1693.3f}, 0.0f, 3.5f, 3.5f}};
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    cfg.constants.space_speed_multiplier = 1.0f;
+    MovementSystem sys(cfg);
+    sys.space().set_box({-16000.0f, -16000.0f}, {16000.0f, 16000.0f});
+    MoveOrder order;
+    order.search_from_goal = true;
+    order.skip_destination_check = true;
+    order.attack_target = station;
+    for (const Ship& s : recorded) {
+        UnitDesc d;
+        d.id = 1 + static_cast<ObjectId>(order.units.size());
+        d.pos = s.pos;
+        d.z = s.z;
+        d.yaw_deg = 180.0f;
+        d.max_speed = s.max_speed;
+        d.turn_rate = 0.45f;
+        d.accel = 0.25f;
+        d.decel = 0.5f;
+        d.radius = 60.0f;
+        d.space_layer = s.max_speed > 5.0f ? kLayerFrigate : kLayerCapital;
+        CHECK(sys.add_unit(d));
+        order.units.push_back(d.id);
+        const V2 out = normalize_retail(s.pos - station) * 2205.0f;
+        order.attackers.emplace(d.id, MoveOrder::SpaceAttacker{station + out, 2205.0f, 0.0f});
+    }
+    order.destination = order.attackers.at(1).point;
+    SimRng rng(3);
+    sys.move(order, rng, 0);
+    std::vector<float> fastest(std::size(recorded), 0.0f);
+    for (uint32_t f = 0; f < 700; ++f) {
+        sys.tick(f, rng, serial_for);
+        for (size_t i = 0; i < fastest.size(); ++i) fastest[i] = std::max(fastest[i], sys.view(order.units[i]).speed);
+    }
+    for (size_t i = 0; i < fastest.size(); ++i) CHECK(std::fabs(fastest[i] - recorded[i].speed) < 0.01f);
+}
+
+// A long flight past a field with a pocket that opens toward the ship: three tries run out of nodes. The fourth is not greedy
+// yet (0x59a900 takes the divisor of the try before), so the way does not lead into the pocket and out again.
+static void test_space_fourth_try() {
+    SpaceOccupancy occ;
+    occ.set_box({-12000.0f, -12000.0f}, {22000.0f, 12000.0f});
+    ObjectId id = 100;
+    for (float y = -3500.0f; y <= 3500.0f; y += 400.0f) occ.add_static(++id, {8000.0f, y}, 300.0f);
+    for (const float x : {6000.0f, 6400.0f, 6800.0f, 7200.0f, 7600.0f})
+        for (const float y : {-3500.0f, 3500.0f}) occ.add_static(++id, {x, y}, 300.0f);
+    SpaceRequest q;
+    q.self = 1;
+    q.goal = {18000.0f, 0.0f};
+    q.speed = 5.4f;
+    q.turn_rate = 0.4f;
+    q.accel = q.decel = 0.1f;
+    q.radius = 86.0f;
+    q.layer = kLayerFrigate;
+    SpaceScratch sc;
+    SpacePath p;
+    CHECK(plan_space_path(occ, MovementConstants{}, q, sc, p) && p.tries == 4);
+    float way = 0.0f;
+    for (size_t i = 1; i < p.wps.size(); ++i) way += distance(p.wps[i - 1].pos, p.wps[i].pos);
+    CHECK(way < 1.2f * distance(q.start, q.goal));  // 1.39 with the fourth try's own divisor
+}
+
 // The times of a path never go back, also when a ship reaches a slow circle at speed: one that need not slow down first
 // (no OverrideAcceleration), or one so near its goal that its speed is cut. The playback looks a time up by bisection.
 static void test_space_facing_times() {
@@ -4610,7 +4770,7 @@ static void test_real_data() {
     }
     const auto maps = fs->list("Data\\Art\\Maps\\*.ted");
     uint32_t land_maps = 0, space_maps = 0, land_units = 0, land_arrived = 0, off_ground = 0, stamped_total = 0, land_stopped = 0;
-    uint32_t space_units = 0, space_arrived = 0, space_hits = 0, space_obstacles = 0, plan_fail = 0, plan_invalid = 0, plans = 0;
+    uint32_t space_units = 0, space_arrived = 0, space_hits = 0, space_crossings = 0, space_obstacles = 0, plan_fail = 0, plan_invalid = 0, plans = 0;
     uint32_t group_units = 0, group_arrived = 0, space_fallbacks = 0;
     struct NotArrived {
         std::string map;
@@ -4814,7 +4974,7 @@ static void test_real_data() {
                 o.destination = g;
                 sys.move(o, r, 0);
             }
-            const auto solid = [&](V2 p) { return (occ.query_static(p, p, 0.0f) & (kSpaceStatic | kSpaceImpassableAsteroid)) != 0; };
+            const auto solid = [&](V2 p) { return occ.query_static(p, p, 0.0f) & (kSpaceStatic | kSpaceImpassableAsteroid); };
             SimRng tick_rng(2);
             std::vector<V2> start(ids.size());
             for (size_t i = 0; i < ids.size(); ++i) start[i] = sys.view(ids[i]).pos;
@@ -4825,8 +4985,8 @@ static void test_real_data() {
                     const UnitView v = sys.view(ids[i]);
                     any = any || v.has_goal;
                     // The ship's centre never enters a solid obstacle (unless it started inside one).
-                    if (solid(v.pos) && !solid(start[i])) {
-                        ++space_hits;
+                    if (const uint32_t bits = solid(v.pos); bits != 0 && !solid(start[i])) {
+                        ++(bits & kSpaceStatic ? space_hits : space_crossings);
                         if (std::getenv("MOVEMENT_DEBUG"))
                             std::printf("  %s ship %d frame %u at (%.0f,%.0f) %.0f from start, fallbacks %u, wps %zu\n", path.c_str(),
                                         ids[i], f, static_cast<double>(v.pos.x), static_cast<double>(v.pos.y),
@@ -4847,9 +5007,9 @@ static void test_real_data() {
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::printf("real maps: %u land maps (%u obstacle stamps), %u plans (%u failed, %u invalid), %u / %u units arrived, "
                 "group %u / %u, %u maps left passable ground; %u space maps (%u static obstacles), %u / %u ships arrived, "
-                "%u obstacle-centre frames, %u planner fallbacks; %.1f s\n",
+                "%u obstacle-centre frames, %u in impassable asteroids, %u planner fallbacks; %.1f s\n",
                 land_maps, stamped_total, plans, plan_fail, plan_invalid, land_arrived, land_units, group_arrived, group_units,
-                off_ground, space_maps, space_obstacles, space_arrived, space_units, space_hits, space_fallbacks, secs);
+                off_ground, space_maps, space_obstacles, space_arrived, space_units, space_hits, space_crossings, space_fallbacks, secs);
     CHECK(land_maps >= 40 && space_maps >= 20);
     CHECK(plan_fail == 0 && plan_invalid == 0 && off_ground == 0);
     // s78n t26.4 (MOVEMENT 5.4.7 item 3): a unit whose blocked step gets no TerrainCollision detour is stopped where it
@@ -4883,6 +5043,9 @@ static void test_real_data() {
         CHECK(not_arrived[2].map == "_LAND_PLANET_SALEUCAMI_INTIMIDATION.TED" && not_arrived[2].id == 17 && not_arrived[2].kind == "f");
     }
     CHECK(space_arrived == space_units && space_hits == 0);
+    // Exact, as measured (#2185): one ship on _SPACE_PLANET_VERGESSOASTEROIDS_01 stands enclosed by impassable asteroids. Its
+    // first four tries end without a way out; from the fifth on no asteroid is an obstacle (0x417520), and it cuts a corner.
+    CHECK(space_crossings == 23);
 }
 #endif
 
@@ -5277,6 +5440,9 @@ int main() {
     test_space_plan_budget();
     test_space_plan_queue();
     test_space_facing_times();
+    test_space_fourth_try();
+    test_space_attack_arc();
+    test_space_attack_retail();
     test_space_order_during_flight();
     test_space_group();
     test_oi_land();  // OI tactical

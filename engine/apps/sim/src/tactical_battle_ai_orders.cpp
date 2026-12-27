@@ -117,7 +117,8 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
             ai.follow_drop(attackers);  // a newer order (signal 0xb, A1_READINGS §33.3)
             std::vector<TacticalBattle::TeamPick> picks;
             // s78n t25.3 (MOVEMENT §4.3.2 item 2): on land the attackers of each resolved target (groups in order of first
-            // appearance) form one movement order with the attack block (TacticalBattle::land_attack_order)
+            // appearance) form one movement order with the attack block (TacticalBattle::land_attack_order); in space its
+            // ships do (#2217)
             std::vector<std::pair<objects::ObjectId, std::vector<objects::ObjectId>>> groups;
             for (const objects::ObjectId aid : attackers) {
                 const TacticalBattle::Unit* u = unit_by_id(aid);
@@ -141,11 +142,12 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                                   ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id);
                 ++n;
                 if (!u->movable) continue;
-                if (!space_) {  // s78n t20 stage A / t25.3 (MOVEMENT §4.3.2, FIGHTER_FLYING §4.11 A / E)
+                if (!space_ || !ai_fighter(u->id)) {  // s78n t20 stage A / t25.3 (MOVEMENT §4.3.2, FIGHTER_FLYING §4.11 A / E)
+                    if (space_ && movement_locked(u->id)) continue;
                     auto g = std::find_if(groups.begin(), groups.end(), [&](const auto& x) { return x.first == tu->id; });
                     if (g == groups.end()) g = groups.insert(groups.end(), {tu->id, {}});
                     g->second.push_back(u->id);
-                    attack_block_set(u->id, ct ? ct->id : tu->id, 0, tp, ct ? -1 : hp);  // the named hard point
+                    if (!space_) attack_block_set(u->id, ct ? ct->id : tu->id, 0, tp, ct ? -1 : hp);  // the named hard point
                     continue;
                 }
                 const Vec3 up = st.position(u->h);
@@ -155,16 +157,13 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                 // names the target as its object block; in range nobody moves and the formation is still replaced.
                 // with a TEAM container target `t` is null; the block is the human path's (the squadron
                 // container itself, else the picked member).
-                const objects::ObjectId block = ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id;
-                const objects::ObjectId fobj = ai_fighter(u->id) ? block : objects::kNoObjectId;
-                if (fobj == objects::kNoObjectId) {
-                    if (!movement_locked(u->id)) ship_attack({u->id}, ct ? ct->id : tu->id, tp);
-                } else if (d > 0.8f * range) {
+                const objects::ObjectId fobj = ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id;
+                if (d > 0.8f * range) {
                     const float k = (d - 0.7f * range) / d;
                     // s78n t20 fix (MOVEMENT 4.3.1 item 2): the approach stands for the attack's object-goal block -
                     // no destination check (as TacticalBattle::attack_approach)
                     ai_move_unit(mode, rng, u->id, up.x + dx * k, up.y + dy * k, mv::kThreatOff, 0, fobj, true);
-                } else if (fobj != objects::kNoObjectId && !movement_locked(u->id)) {
+                } else if (!movement_locked(u->id)) {
                     mv::MoveOrder o;
                     o.units = {u->id};
                     const tactical::Aabb& gb = mode.bounds();
@@ -173,8 +172,11 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                     movement_->fighter_new_order(o, frame_);
                 }
             }
-            for (const auto& [tid, us] : groups)
-                (void)land_attack_order(mode, us, tid, st.position(unit_by_id(tid)->h), 0, false, rng);
+            for (const auto& [tid, us] : groups) {
+                const Vec3 at = st.position(unit_by_id(tid)->h);
+                if (space_) ship_attack(us, ct ? ct->id : tid, at);
+                else (void)land_attack_order(mode, us, tid, at, 0, false, rng);
+            }
             return n ? R::None : R::InvalidUnit;
         }
         case T::PortExtension: {

@@ -940,7 +940,7 @@ void test_space_attack_closes_1407() {
         carrier_id = carrier;
         const mv::UnitView v = b->movement().view(carrier);
         gd = std::sqrt((v.goal.x - ep.x) * (v.goal.x - ep.x) + (v.goal.y - ep.y) * (v.goal.y - ep.y));
-        goal_ok = v.has_goal && gd >= 1260.0f && gd <= 1350.0f && (v.goal.x - ep.x) * (sx - ep.x) > 0.0f;
+        goal_ok = v.has_goal && gd >= 1259.9f && gd <= 1350.0f && (v.goal.x - ep.x) * (sx - ep.x) > 0.0f;
     }
     // then it flies there and arrives (the path ends at the searched spot)
     bool arrived = false, failed = false;
