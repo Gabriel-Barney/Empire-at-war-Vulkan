@@ -316,6 +316,7 @@ private:
     void menu_action(const ui::MenuAction& action) override;
     ScriptControl& control() override { return script_.control; }
     uint64_t frames() const override { return frames_; }
+    std::string memory_report() const override;
     double now_s() const override { return now_s_; }
     bool story_open() const override { return ui_.gui.find(ui::dlg::kStory) != nullptr; }
     void close_story() override { ui_.gui.close(ui::dlg::kStory); }

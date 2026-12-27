@@ -27,6 +27,8 @@ namespace alamo_game_app {
 using namespace alamo;
 using namespace alamo::game;
 
+ScriptStep step_load_begin();  // clicks the battle load screen's Begin until it is gone (app_script.cpp)
+
 namespace script {
 // A click as three frames: move, press, release (InputState: a click without a drag); true once done.
 struct ClickState {

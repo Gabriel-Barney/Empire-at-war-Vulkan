@@ -15,6 +15,7 @@
 // There is no presentation-on/off check: the dedicated sim thread records no command stream (App::crc_check).
 // PNGs (--png-dir): game_smoke_dedicated_*.png. Saves: --saves-dir (default <png-dir>/saves).
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -215,12 +216,9 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     s.push_back(step_wait_owner("skirmish save written", [written](AppProbe& a) { return a.saves_written() > *written; }, 60));
 }
 
-}  // namespace
-
-void add_dedicated_steps(std::vector<ScriptStep>& s) {
-    s.push_back(step_shot("game_smoke_dedicated_menu.png"));
-    // 1. the campaign, started as the custom staging dialog's Play does.
-    s.push_back(step_wait("start the campaign", [](AppProbe& a) {
+// The campaign, started as the custom staging dialog's Play does.
+ScriptStep step_start_campaign() {
+    return step_wait("start the campaign", [](AppProbe& a) {
         std::error_code ec;
         std::filesystem::remove(host_path(save_path(a.saves_dir(), kSaveName)), ec);  // a re-run's save
         const ui::CampaignMenu menu = ui::build_campaign_menu(a.data().db);
@@ -240,7 +238,72 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
         act.faction = pick->faction;
         a.menu_action(act);
         return true;
-    }, 10));
+    }, 10);
+}
+
+// ALAMO_SMOKE_SOAK=<seconds>[,fast]: #2260 a campaign that only runs, for the memory over time. ALAMO_SMOKE_SOAK_SAVE=<name>
+// loads that save (a battle's too); without it ALAMO_SMOKE_CAMPAIGN_SET starts and, on the inline session, invades a
+// planet. The run ends in the battle, as closing its window does.
+void add_soak_steps(std::vector<ScriptStep>& s, int seconds, bool fast) {
+    const std::string save = env_or_empty("ALAMO_SMOKE_SOAK_SAVE");
+    auto no_battle = std::make_shared<bool>(false);
+    if (!save.empty()) {
+        s.push_back(step_wait("load the soak save", [save](AppProbe& a) {
+            ui::MenuAction act;
+            act.kind = ui::MenuAction::Kind::LoadGame;
+            act.save = save;
+            a.menu_action(act);
+            return true;
+        }, 10));
+    } else {
+        s.push_back(step_start_campaign());
+        s.push_back(step_wait_owner("galaxy", [](AppProbe& a) { return a.screen() == Screen::Galactic && a.galactic_settled(); }, 300));
+        close_auto_holocron(s);
+        if (env_or_empty("ALAMO_SMOKE_INVADE") == "1") {
+            s.push_back(answer_ai_attacks(step_galactic_invade(no_battle)));
+            s.push_back(step_wait("begin the invasion", [no_battle](AppProbe& a) {
+                if (*no_battle) return true;
+                if (!a.choice_open()) return false;
+                a.hud_actions({ui::HudAction(ui::hud_act::BattleBegin{})});
+                return !a.choice_open();
+            }, 6000));
+        }
+    }
+    s.push_back(step_wait_owner("the game is up", [no_battle, invades = env_or_empty("ALAMO_SMOKE_INVADE") == "1"](AppProbe& a) {
+        if (invades && !*no_battle && a.screen() == Screen::Galactic) return false;  // on the way to the battle
+        return a.screen() == Screen::Galactic || a.screen() == Screen::Battle || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
+    }, 300));
+    s.push_back(step_load_begin());
+    auto from = std::make_shared<std::optional<std::chrono::steady_clock::time_point>>();
+    auto at = std::make_shared<int>(-1);
+    s.push_back(step_wait_owner("soak", [=](AppProbe& a) {
+        if (a.screen() != Screen::Battle && a.screen() != Screen::Galactic) return false;
+        const auto now = std::chrono::steady_clock::now();
+        if (!*from) {
+            *from = now;
+            if (fast) a.hud_actions({ui::HudAction(ui::hud_act::ButtonPress{ui::command_button_of(a.screen() == Screen::Battle ? "b_fast_forward_t" : "b_fast_forward")})});
+        }
+        const int t = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - **from).count());
+        if (t / 5 != *at) {
+            *at = t / 5;
+            std::printf("soak: %d s, %s, frame %" PRIu64 ", clock %" PRIu64 ", units %zu, %s\n", t, screen_name(a.screen()), a.frames(),
+                        a.game_clock(), a.battle_units().size(), a.memory_report().c_str());
+            std::fflush(stdout);
+        }
+        return t >= seconds;
+    }, seconds + 600));
+}
+
+}  // namespace
+
+void add_dedicated_steps(std::vector<ScriptStep>& s) {
+    s.push_back(step_shot("game_smoke_dedicated_menu.png"));
+    if (const std::string soak = env_or_empty("ALAMO_SMOKE_SOAK"); !soak.empty()) {
+        add_soak_steps(s, std::atoi(soak.c_str()), soak.find("fast") != std::string::npos);
+        return;
+    }
+    // 1. the campaign, started as the custom staging dialog's Play does.
+    s.push_back(step_start_campaign());
     s.push_back(step_wait_owner("galaxy on the dedicated sim thread", [](AppProbe& a) {
         if (a.screen() != Screen::Galactic) return false;
         if (a.session() != nullptr) return stop(a, "start", "the campaign started on the inline session");

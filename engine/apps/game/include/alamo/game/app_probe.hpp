@@ -232,6 +232,7 @@ public:
     virtual const alamo::game::SkirmishMapCatalog* skirmish_catalog() const = 0;  // null before the menus are set up
     virtual bool skirmish_ended() const = 0;
     virtual const std::u32string& battle_place() const = 0;  // the running battle's localized place
+    virtual std::string memory_report() const = 0;         // what the process and its allocators hold
     virtual uint64_t auto_results() const = 0;              // auto-resolve results shown
 
     // ---- the attract demo ----
