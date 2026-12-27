@@ -218,17 +218,19 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             // ledger: consumes GameObjectType.Occlusion_Silhouette_Enabled
             ti.occlusion_silhouette =
                 types.get_bool(t, "Occlusion_Silhouette_Enabled") || yes_text(type_text(types, t, "Occlusion_Silhouette_Enabled"));
+            const objects::BehaviorSet mode_set = space ? objects::BehaviorSet::Space : objects::BehaviorSet::Land;
+            ti.selectable = types.has_behavior(t, objects::BehaviorSet::Generic, objects::beh::Selectable) ||
+                            types.has_behavior(t, mode_set, objects::beh::Selectable);
             // #733 WIND_DISTURBANCE (0x6247e0 [H]): the behaviour in this mode's list and its three fields (wind_disturbances).
             static const objects::BehaviorTypeId kWind = objects::behavior_type_id("WIND_DISTURBANCE");
-            ti.wind_disturbance = kWind != objects::kNoBehavior &&
-                                  types.has_behavior(t, space ? objects::BehaviorSet::Space : objects::BehaviorSet::Land, kWind);
-            if (ti.wind_disturbance) {
+            ti.wind.on = kWind != objects::kNoBehavior && types.has_behavior(t, mode_set, kWind);
+            if (ti.wind.on) {
                 // ledger: consumes GameObjectType.Wind_Disturbance_Radius
-                if (parse_float(type_text(types, t, "Wind_Disturbance_Radius"), v)) ti.wind_radius = v;
+                if (parse_float(type_text(types, t, "Wind_Disturbance_Radius"), v)) ti.wind.radius = v;
                 // ledger: consumes GameObjectType.Wind_Disturbance_Strength
-                if (parse_float(type_text(types, t, "Wind_Disturbance_Strength"), v)) ti.wind_strength = v;
+                if (parse_float(type_text(types, t, "Wind_Disturbance_Strength"), v)) ti.wind.strength = v;
                 // ledger: consumes GameObjectType.Wind_Disturbance_Sphere_Alpha
-                if (parse_float(type_text(types, t, "Wind_Disturbance_Sphere_Alpha"), v)) ti.wind_alpha = v;
+                if (parse_float(type_text(types, t, "Wind_Disturbance_Sphere_Alpha"), v)) ti.wind.alpha = v;
             }
         }
         {  // projectile laser bolts (Projectile_Custom_Render / _Width / _Length)
@@ -420,7 +422,7 @@ std::vector<WindDisturbance> wind_disturbances(const SimSnapshot* prev, const Si
     if (!prev || curr.tick <= prev->tick) return out;
     const auto ticks = static_cast<float>(curr.tick - prev->tick);
     for (const SnapshotObject& o : curr.objects) {
-        if (!table.valid(o.type) || !table[o.type].wind_disturbance) continue;
+        if (!table.valid(o.type) || !table[o.type].wind.on) continue;
         const SnapshotObject* before = prev->find(o.id);
         if (!before) continue;
         const float dx = o.position.x - before->position.x, dy = o.position.y - before->position.y,
@@ -429,8 +431,8 @@ std::vector<WindDisturbance> wind_disturbances(const SimSnapshot* prev, const Si
         const float yaw = std::atan2(o.facing.y, o.facing.x);  // the object's heading (+0x8c)
         const SnapshotTypeInfo& ti = table[o.type];
         WindDisturbance w;
-        if (make_wind_disturbance({o.position.x, o.position.y, o.position.z}, yaw, move, ti.wind_radius, ti.wind_strength,
-                                  ti.wind_alpha, w))
+        if (make_wind_disturbance({o.position.x, o.position.y, o.position.z}, yaw, move, ti.wind.radius, ti.wind.strength,
+                                  ti.wind.alpha, w))
             out.push_back(w);
     }
     return out;

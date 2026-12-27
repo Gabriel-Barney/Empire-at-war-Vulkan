@@ -361,7 +361,7 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
                 float rgb[3];
                 if (light_pulse_rgb(it->second, pulse_now_, base, rgb)) in.light_scale = {rgb[0], rgb[1], rgb[2], in.light_scale.w};
             }
-        if (o.id == hover_ && hover_ != objects::kNoObjectId) {  // Mouse_Over_Highlight_Scale
+        if (o.id == hover_ && hover_ != objects::kNoObjectId && tinfo && tinfo->selectable) {  // Mouse_Over_Highlight_Scale
             const float k = hover_brighten(hover_scale_, 1.0f);
             in.light_scale = {in.light_scale.x * k, in.light_scale.y * k, in.light_scale.z * k, in.light_scale.w};
         }
