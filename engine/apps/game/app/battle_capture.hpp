@@ -2,6 +2,7 @@
 // Runs strictly on the simulation owner's JobSystem (never GpuCore::js) and pins immutable versions of
 // SnapshotTypeTable and BeamStyleTable into every PublishedSnapshot.
 #pragma once
+#include <optional>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -115,6 +116,8 @@ public:
                                          const BattleCaptureInput& input);
 
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+    // Inline play can refresh immediately and use the same focus on later ticks.
+    std::shared_ptr<const TacticalHudCopy> focus_hud(const GameSession& session, HudFocus focus);
     // The HUD copy alone, for the tick captured last and a new focus. Null before the first capture.
     std::shared_ptr<const TacticalHudCopy> refresh_hud(const GameSession& session, const BattleCaptureInput& input);
 #endif
@@ -161,6 +164,7 @@ private:
     bool radar_gravity_synced_ = false;
     std::vector<objects::ObjectId> radar_gravity_held_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::optional<HudFocus> inline_focus_;
     TacticalHudCopy hud_scratch_;
     std::shared_ptr<const TacticalHudCopy> last_hud_;
     std::vector<AutofireCandidate> autofire_seen_;  // #2069: by id, each unit's abilities from its first sight

@@ -357,6 +357,7 @@ public:
     BattleCaptureOutput capture_tick(const GameSession& session, bool show_path_lines = false,
                                      bool capture_full_hud = false);
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::shared_ptr<const TacticalHudCopy> focus_hud(const GameSession& session, HudFocus focus);
     // #1910 (11a): inline reduced capture that retains the TacticalHudCopy cost alongside BattleCapture.
     BattleCaptureOutput capture_with_hud(const GameSession& session, const TacticalHudView& hud_view);
 #endif

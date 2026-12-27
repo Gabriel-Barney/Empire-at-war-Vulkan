@@ -365,13 +365,12 @@ namespace {
 struct OwnerBattleInput {
     HudFocus focus;
     BattleCaptureInput in;
-    OwnerBattleInput(const HudFocusChannel& channel, bool show_path_lines) : focus(channel.focus()) {
+    explicit OwnerBattleInput(const HudFocusChannel& channel) : focus(channel.focus()) {
         in.fog_reinforce = false;
         in.fog_master = true;
         in.fog_distance = true;
         in.fow_render_hidden = false;
         in.capture_full_hud = true;
-        in.show_path_lines = show_path_lines;
         in.hud_focus = &focus;
     }
     OwnerBattleInput(const OwnerBattleInput&) = delete;
@@ -391,7 +390,6 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         std::span<const ui::HudTypeInfo> hud_types;
 #endif
-        bool show_path_lines = false;
         std::function<float(objects::TypeIndex)> shot_z_adjust;
         OrderedBattleAudioStream* audio_stream = nullptr;
         OrderedBattleNoticeStream* notice_stream = nullptr;
@@ -403,7 +401,7 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     st->hud_types = cfg.hud_types;
 #endif
-    st->show_path_lines = cfg.show_path_lines;
+    st->hud_focus->set({{}, 0, cfg.show_path_lines});
     st->shot_z_adjust = cfg.shot_z_adjust;
     st->audio_rules = cfg.audio_rules;
     st->audio_stream = cfg.audio_stream;
@@ -442,7 +440,7 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
             cap_err = "DedicatedSkirmish: BattleCapture not initialized";
             return false;
         }
-        OwnerBattleInput tick(*st->hud_focus, st->show_path_lines);
+        OwnerBattleInput tick(*st->hud_focus);
         tick.in.discontinuity = (seq == 0);
         auto res = std::make_shared<BattleCaptureOutput>(st->capture->capture_detached(s, js, tick.in));
         if (!res->published || !res->snapshot) {
@@ -461,7 +459,7 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
     };
     lcfg.hud_focus = st->hud_focus;
     lcfg.refresh_hud_fn = [st](const GameSession& s) {
-        if (st->capture) st->hud_focus->post(st->capture->refresh_hud(s, OwnerBattleInput(*st->hud_focus, st->show_path_lines).in));
+        if (st->capture) st->hud_focus->post(st->capture->refresh_hud(s, OwnerBattleInput(*st->hud_focus).in));
     };
     if (!live->start(std::move(lcfg), err)) return false;
 
@@ -534,7 +532,6 @@ struct SharedCampaignCapture {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     std::span<const ui::HudTypeInfo> hud_types;
 #endif
-    bool show_path_lines = false;
     const render::GalacticTypeTable* galactic_types = nullptr;
     std::vector<render::FactionColor> faction_colors;
     render::SimplifiedColors simplified_colors;
@@ -651,7 +648,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     st->hud_types = cfg.hud_types;
 #endif
-    st->show_path_lines = cfg.show_path_lines;
+    st->hud_focus->set({{}, 0, cfg.show_path_lines});
     st->galactic_types = cfg.galactic_types;
     st->faction_colors = cfg.faction_colors;
     st->simplified_colors = cfg.simplified_colors;
@@ -755,7 +752,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
             out_bytes = 0;
             return true;
         }
-        OwnerBattleInput tick(*st->hud_focus, st->show_path_lines);
+        OwnerBattleInput tick(*st->hud_focus);
         tick.in.discontinuity = (seq == 0);
         auto res = std::make_shared<BattleCaptureOutput>(st->battle_capture->capture_detached(s, js, tick.in));
         if (!res->published || !res->snapshot) {
@@ -777,7 +774,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
     lcfg.refresh_hud_fn = [st](const GameSession& s) {
         std::lock_guard<std::mutex> lk(st->battle_mu);
         if (st->battle_capture)
-            st->hud_focus->post(st->battle_capture->refresh_hud(s, OwnerBattleInput(*st->hud_focus, st->show_path_lines).in));
+            st->hud_focus->post(st->battle_capture->refresh_hud(s, OwnerBattleInput(*st->hud_focus).in));
     };
     const bool started = live->start(std::move(lcfg), err);
     out.different_data = live->loaded_different_data();

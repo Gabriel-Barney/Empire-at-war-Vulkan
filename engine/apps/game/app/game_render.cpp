@@ -1059,6 +1059,10 @@ BattleCaptureOutput BattleView::capture_tick(const GameSession& session, bool sh
 }
 
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+std::shared_ptr<const TacticalHudCopy> BattleView::focus_hud(const GameSession& session, HudFocus focus) {
+    return capture_ ? capture_->focus_hud(session, std::move(focus)) : nullptr;
+}
+
 BattleCaptureOutput BattleView::capture_with_hud(const GameSession& session, const TacticalHudView& hud_view) {
     BattleCaptureOutput res;
     if (!capture_ || !gpu_ || !gpu_->simulation) return res;

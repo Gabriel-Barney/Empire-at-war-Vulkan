@@ -1048,7 +1048,7 @@ void App::start_battle_view() {
     const auto kind = demo_session() ? Start::Attract : Start::Inline;
     if (!BattleView::capture_start_info(*session_, info, &err) ||
         !enter_battle_view(kind, info, [this] {
-            bview_.capture(*session_, bench_live_battle() && !opt_.bench_reduced);
+            bview_.capture_tick(*session_, menu_.options.camera.show_path_lines, !opt_.bench_reduced);
             return true;
         }, err)) {
         log::errorf("render", "battle view: %s", err.c_str());

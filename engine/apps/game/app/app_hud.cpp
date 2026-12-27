@@ -411,284 +411,115 @@ void App::build_tactical_hud() {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     const auto pub = bview_.latest_publication();
     auto hc = pub ? published_hud_copy(*pub) : nullptr;
-    if (const auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && live->hud_focus())
-        hc = live->hud_focus()->newest(std::move(hc));
-    if ((bench_live_battle() || !session_) && hc && hc->has_full_data()) {
-        // Decision B / #1924: Full tactical HUD built strictly from immutable PublishedSnapshot + BattleView::StartInfo
-        // with zero live GameSession / TacticalBattle / GalacticSim / ObjectStore reads.
-        const auto& si = bview_.start_info();
-        ui::TacticalHudFrame hf = game::begin_hud_frame(bview_.camera(), bview_.camera_params(w, h), w, h);
-        hf.world.land = !bview_.space();
-        hf.world.local_player = local_player();
-        if (si.bounds.max.x - si.bounds.min.x < 1.0e5f) {
-            const ui::RadarFieldPaint box = radar_world_box();
-            hf.map_min_x = box.min_x;
-            hf.map_min_y = box.min_y;
-            hf.map_max_x = box.max_x;
-            hf.map_max_y = box.max_y;
-        }
-        if (si.standalone) {
-            const game::SkirmishMapLabel l = game::skirmish_map_label(si.skirmish_map);
-            const std::u16string* str = l.key.empty() ? nullptr : ui_.text.find(l.key);
-            hf.planet_name = str ? ui::utf16_to_utf32(*str) : ui::utf8_to_utf32(l.fallback);
-        } else if (si.battle_planet_type < data_.types.size()) {
-            hf.planet_name = type_label(data_, ui_.text, static_cast<objects::TypeIndex>(si.battle_planet_type));
-        } else if (!si.battle_planet_map_name.empty()) {
-            hf.planet_name = ui::utf8_to_utf32(si.battle_planet_map_name);
-        }
-        hf.faction_alt = ui_.faction_alt();
-        hf.shells_loaded = ui_.tactical_shells_ok;
-        hf.time = now_s_;
-        hf.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
-        hf.drag_select = controls_.world.button(ui::Button::Left).dragging && !hud.input.dragged();
-        hf.drag_rect = controls_.world.button(ui::Button::Left).drag;
-        if (hf.drag_select) {
-            const ui::Rgba8 box = hud_consts_.use_neutral_ui_color ? hud_consts_.neutral_ui_color : si.local_drag_color;
-            hf.drag_colors = hud.drag_colors(box);
-        }
-        auto& units = hud.units;
-        const auto& sel = session_ui_.orders.selection();
-        ui::hud_units_from_frame(bview_.frame(), owner_color, sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
-        {
-            const std::vector<render::SnapshotObject>& fo = bview_.frame().objects;
-            size_t k = 0;
-            for (ui::HudUnit& u : units) {
-                while (k < fo.size() && static_cast<uint32_t>(fo[k].id) < u.id) ++k;
-                if (k < fo.size() && static_cast<uint32_t>(fo[k].id) == u.id)
-                    u.has_box = bview_.world_box(fo[k], u.box_center, u.box_axes);
-                u.fog_ghost = u.fog_hidden && bview_.has_fog_ghost(static_cast<objects::ObjectId>(u.id));
-            }
-        }
-        tactical_hover(hf, nullptr);
-        send_hud_focus();
-        game::TacticalHudStaticInfo sinfo;
-        sinfo.standalone = si.standalone;
-        sinfo.selection_colors = si.selection_colors;
-        sinfo.space_selection_blobs = si.space_selection_blobs;
-        sinfo.land_selection_blobs = si.land_selection_blobs;
-        sinfo.land_garrison_selection_blobs = si.land_garrison_selection_blobs;
-        sinfo.types = &data_.types;
-        sinfo.hud_types = ui_.hud_types;
-        sinfo.interface_hidden = session_ui_.battle.interface_hidden;
-        sinfo.owner_factions = si.owner_factions;
-        sinfo.neutral_faction = si.neutral_faction;
-        sinfo.radar_neutral_color = si.radar_neutral_color;
-        sinfo.bribing = bribing();
-        sinfo.reinforce_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
-        sinfo.beacon_ready = session_ui_.battle.targeting.beacon_ready(hud.since_beacon(now_s_), ui_.tactical_config.beacon_delay_s);
-        sinfo.beacon_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Beacon);
-        sinfo.movie_mode = cine().cam.state() == BattleCam::State::Movie;
-        sinfo.tsw_pressed = session_ui_.battle.tsw_pressed;
-        hud.assemble(*hc, hud_consts_, sinfo, hf);
-        if (hud.reader().buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
-        battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
-        hf.paused = pause_requested_now();  // #2045
-        hf.dialog_has_focus = ui_.gui.has_focus();
-        update_radar();
-        hf.radar_pictures = radar_.pictures(session_ui_.battle.radar);
-        hf.radar_settings = &radar_.settings;
-        hf.has_radar_pivot = true;
-        hf.radar_pivot = bview_.camera().look_at();
-        hf.radar_event_models = ui_.radar_models_ok;
-        auto& observers = session_ui_.battle.observers;
-        observers.age_radar(dt_);
-        battle_overlays_.regions([hc](int32_t owner) { return hc->is_enemy(owner); }, bview_.frame().objects,
-                                 local_player(), !bview_.space(), ui_.tactical_hud.reinforce_list_open(),
-                                 session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
-        const auto pv = pub ? published_pick_view(*pub) : nullptr;
-        observers.fill_published(pv.get(), published_battle_tick(), local_player(),
-                       [this](objects::TypeIndex type) { return type_label(data_, ui_.text, type); }, hf);
-        hf.reticles = &ui_.tactical_config.reticles;
-        hf.images = &hud_images_;
-        hf.advisor = advisor_movie_frame();
-        hardpoint_tooltip(hf);
-        ft_.hud_feed += static_cast<float>(ms_since(hf0));
-        const auto hb0 = Clock::now();
-        show_local_groups(session_ui_.admission.selection, units);
-        ui_.tactical_hud.build(hf, units, ui_.hud_types);
-        ft_.hud_build += static_cast<float>(ms_since(hb0));
-        if (ui_.tactical_hud.palette_closed()) observers.palette(0);
-        if (ui_.tactical_hud.stats().reticles > 0) ++totals_.tactical.reticle_frames;
-        return;
-    }
-#endif
-    // #2069: dedicated play before the owner's first full copy: no HUD this frame (the inline path has no session)
-    if (!session_) return;
-    const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-    const auto live = sim::live_battle_view(battle());  // providers borrow it through TacticalHud::build
-    const sim::BattleReadView* view = live ? &*live : nullptr;
+    const auto pv = pub ? published_pick_view(*pub) : nullptr;
+    if (!hc || !hc->has_full_data() || !pv) return;
+    const auto& si = bview_.start_info();
     ui::TacticalHudFrame hf = game::begin_hud_frame(bview_.camera(), bview_.camera_params(w, h), w, h);
     hf.world.land = !bview_.space();
     hf.world.local_player = local_player();
-    if (tm && tm->bounds().max.x - tm->bounds().min.x < 1.0e5f) {  // #320: the radar rect (radar_world_box)
+    if (si.bounds.max.x - si.bounds.min.x < 1.0e5f) {
         const ui::RadarFieldPaint box = radar_world_box();
         hf.map_min_x = box.min_x;
         hf.map_min_y = box.min_y;
         hf.map_max_x = box.max_x;
         hf.map_max_y = box.max_y;
     }
-    // ui ask 7: the battle's planet (the feed fills tech level and population). A skirmish has no planet object in retail:
-    // the map's MN_ name (skirmish_map_label, 0x316260 [H]), not the port's skirmish-galaxy planet.
-    if (session_ && session_->spec().kind == SessionKind::Skirmish) {
-        const game::SkirmishMapLabel l = game::skirmish_map_label(session_->spec().skirmish_map);
-        const std::u16string* s = l.key.empty() ? nullptr : ui_.text.find(l.key);
-        hf.planet_name = s ? ui::utf16_to_utf32(*s) : ui::utf8_to_utf32(l.fallback);
-    } else if (const galactic::GalacticSim* g = galaxy())
-        if (view && view->battle_request()->info.planet < g->planets().size()) {
-            const auto planet = view->battle_request()->info.planet;
-            const uint32_t pt = display_planet_type(*g, planet);
-            hf.planet_name = pt != g->planets()[planet].type && pt < data_.types.size()
-                                 ? type_label(data_, ui_.text, static_cast<objects::TypeIndex>(pt))
-                                 : planet_label(data_, ui_.text, *g, planet);
-        }
-    std::vector<ui::HudObjective> objectives;
-    if (const sim::StorySession* story = session_ ? session_->host().story() : nullptr)
-        if (const lua::StoryModel* m = story->tactical_model()) objectives = ui::hud_objectives(*m);
+    if (si.standalone) {
+        const game::SkirmishMapLabel l = game::skirmish_map_label(si.skirmish_map);
+        const std::u16string* str = l.key.empty() ? nullptr : ui_.text.find(l.key);
+        hf.planet_name = str ? ui::utf16_to_utf32(*str) : ui::utf8_to_utf32(l.fallback);
+    } else if (si.battle_planet_type < data_.types.size()) {
+        hf.planet_name = type_label(data_, ui_.text, static_cast<objects::TypeIndex>(si.battle_planet_type));
+    } else if (!si.battle_planet_map_name.empty()) {
+        hf.planet_name = ui::utf8_to_utf32(si.battle_planet_map_name);
+    }
     hf.faction_alt = ui_.faction_alt();
     hf.shells_loaded = ui_.tactical_shells_ok;
     hf.time = now_s_;
     hf.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
-    // Drag-select box: the world-owned left drag that OrderTranslator box-selects on release (same rect and threshold).
-    hf.drag_select = controls_.world.button(ui::Button::Left).dragging && !hud.input.dragged();  // #1291 a setup drag is no box
+    hf.drag_select = controls_.world.button(ui::Button::Left).dragging && !hud.input.dragged();
     hf.drag_rect = controls_.world.button(ui::Button::Left).drag;
-    if (hf.drag_select) {  // #734 0x02ee40: the box colour; the fill's alpha flickers by 0..0.12 per update [port: per frame]
-        ui::Rgba8 box = hud_consts_.neutral_ui_color;
-        if (!hud_consts_.use_neutral_ui_color)
-            if (const galactic::GalacticSim* g = galaxy()) box = faction_rgba(*g, local_player(), false, box);
+    if (hf.drag_select) {
+        const ui::Rgba8 box = hud_consts_.use_neutral_ui_color ? hud_consts_.neutral_ui_color : si.local_drag_color;
         hf.drag_colors = hud.drag_colors(box);
     }
     auto& units = hud.units;
     const auto& sel = session_ui_.orders.selection();
-    // ui asks 3 / 4: the bracket radius from the model's bounding sphere x scale; one unit icon per squadron / unit.
     ui::hud_units_from_frame(bview_.frame(), owner_color, sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
-    {  // #1121 (0x2e7fd0 [H]): each record's anchor from the drawn model's box (both lists ascending id)
+    {
         const std::vector<render::SnapshotObject>& fo = bview_.frame().objects;
         size_t k = 0;
         for (ui::HudUnit& u : units) {
-            // #1238: a base shield's radar range shows while it is on.
-            if (view) u.shield_on = view->base_shield_on(static_cast<objects::ObjectId>(u.id));
             while (k < fo.size() && static_cast<uint32_t>(fo[k].id) < u.id) ++k;
-            if (k < fo.size() && static_cast<uint32_t>(fo[k].id) == u.id) u.has_box = bview_.world_box(fo[k], u.box_center, u.box_axes);
-            // #1069: a fog-hidden object the renderer draws as a fog ghost keeps its radar blip (ui::radar_blip_shown).
+            if (k < fo.size() && static_cast<uint32_t>(fo[k].id) == u.id)
+                u.has_box = bview_.world_box(fo[k], u.box_center, u.box_axes);
             u.fog_ghost = u.fog_hidden && bview_.has_fog_ghost(static_cast<objects::ObjectId>(u.id));
         }
     }
-    tactical_hover(hf, bview_.space() ? view : nullptr);
-    const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;  // ascending id
-    const auto drawn = hud.objects(objs);
-    {
-        game::TacticalHudView v;
-        v.local_player = local_player();
-        v.space = bview_.space();
-        v.standalone = session_ && session_->spec().kind == SessionKind::Skirmish;  // #1094
-        v.view_active = bview_.active();
-        v.objects = drawn;
-        v.selection = sel;
-        v.controls_locked = story_controls_locked();
-        v.fleet_groups_option = session_ && session_->spec().fleet_groups;
-        v.show_path_lines = menu_.options.camera.show_path_lines;
-        v.ground = !bview_.space() && bview_.scene() ? &bview_.scene()->map() : nullptr;
-        v.now_s = now_s_;
-        v.types = &data_.types;
-        v.hud_types = ui_.hud_types;
-        v.consts = &hud_consts_;
-        game::HudControlGroups groups;
-        if (session_ && v.local_player >= 0)
-            for (uint8_t key = 0; key < groups.size(); ++key)
-                groups[key] = session_->host().control_group(static_cast<uint8_t>(v.local_player), key);
-        // [port: Gabriel 2026-12-04] #157: an object's galactic unit (its battle participant's) name, the player's own
-        // (pending renames included). A company's members share its name.
-        if (view && galaxy())
-            v.unit_name = [this, view, g = galaxy()](uint32_t id) -> std::u32string {
-                const auto gid = view->galactic_unit(static_cast<objects::ObjectId>(id));
-                if (gid == objects::kNoObjectId) return {};
-                const objects::ObjectHandle h = g->store().find(gid);
-                return g->store().alive(h) ? ui::utf8_to_utf32(session_ui_.panels.displayed_object_name(*g, h)) : std::u32string();
-            };
-        v.interface_hidden = session_ui_.battle.interface_hidden;
-        v.reinforce_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
-        v.beacon_ready = session_ui_.battle.targeting.beacon_ready(hud.since_beacon(now_s_), ui_.tactical_config.beacon_delay_s);
-        v.beacon_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Beacon);
-        v.movie_mode = cine().cam.state() == BattleCam::State::Movie;
-        v.faction_icon = space_weapon_faction_icon(local_faction());
-        if (bview_.space() && battle()) space_weapon(v.space_weapon_icon, v.space_weapon_ready);
-        v.tsw_pressed = session_ui_.battle.tsw_pressed;
-        const bool measure = bench_live_battle() && driver_.bench.ticked && (opt_.frame_policy != "shared" || opt_.crc_every == 1);
-        HudCopySample sample;
-        if (measure) {
-            sample.tick = session_->host().frame();
-            sample.verify = opt_.crc_every == 1;
+    tactical_hover(hf, *pv);
+    game::TacticalHudStaticInfo sinfo;
+    if (!bench_live_battle()) {
+        game::HudFocus focus{sel, hover_ship(), menu_.options.camera.show_path_lines};
+        std::sort(focus.selection.begin(), focus.selection.end());
+        focus.reward_locked = session_ui_.presenter.controls_locked();
+        if (bribing()) {
+            const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+            if (const auto hit = game::pick_displayed_world(*pv, poses, hf.world.view,
+                                                            ui::pixel_ray(hf.world.view, controls_.world.mouse_x(), controls_.world.mouse_y()))) {
+                focus.bribe_target = sinfo.bribe_target = hit->id;
+                focus.bribe_users = session_ui_.battle.targeting.picks().ability().users();
+            }
         }
-        hud.step(view, galaxy(), tm ? &tm->primary() : nullptr, std::move(v), hf, std::move(objectives), groups, measure ? &sample : nullptr);
-        if (measure) {
-            ft_.hud_copy = sample.ms;
-            ft_.hud_bytes = sample.bytes;
-            if (sample.ms <= 0 || (sample.verify && !sample.matched)) bench_fail("missing or divergent tactical HUD copy");
+        if (session_) {
+            if (auto refreshed = bview_.focus_hud(*session_, std::move(focus))) hc = std::move(refreshed);
+        } else if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && live->hud_focus()) {
+            if (live->hud_focus()->set(std::move(focus))) live->refresh_hud();
+            hc = live->hud_focus()->newest(std::move(hc));
         }
-        if (hud.feed().buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
-        battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
     }
-    // Pause look, radar picture (fog of war).
-    hf.paused = pause_requested_now();
+    sinfo.standalone = si.standalone;
+    sinfo.selection_colors = si.selection_colors;
+    sinfo.space_selection_blobs = si.space_selection_blobs;
+    sinfo.land_selection_blobs = si.land_selection_blobs;
+    sinfo.land_garrison_selection_blobs = si.land_garrison_selection_blobs;
+    sinfo.types = &data_.types;
+    sinfo.hud_types = ui_.hud_types;
+    sinfo.interface_hidden = session_ui_.battle.interface_hidden;
+    sinfo.owner_factions = si.owner_factions;
+    sinfo.neutral_faction = si.neutral_faction;
+    sinfo.radar_neutral_color = si.radar_neutral_color;
+    sinfo.pending_name = [this](uint32_t id) { return session_ui_.panels.pending_name(id); };
+    sinfo.reinforce_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
+    sinfo.beacon_ready = session_ui_.battle.targeting.beacon_ready(hud.since_beacon(now_s_), ui_.tactical_config.beacon_delay_s);
+    sinfo.beacon_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Beacon);
+    sinfo.movie_mode = cine().cam.state() == BattleCam::State::Movie;
+    sinfo.tsw_pressed = session_ui_.battle.tsw_pressed;
+    hud.assemble(*hc, hud_consts_, sinfo, hf);
+    if (hud.reader().buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
+    battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
+    hf.paused = pause_requested_now();  // #2045
     hf.dialog_has_focus = ui_.gui.has_focus();
     update_radar();
     hf.radar_pictures = radar_.pictures(session_ui_.battle.radar);
     hf.radar_settings = &radar_.settings;
     hf.has_radar_pivot = true;
     hf.radar_pivot = bview_.camera().look_at();
-    // #1069 (0x35b4d0 [H]): a neutral owner's radar icons take the Neutral faction's <Color> (FoC 100, 100, 100).
-    if (const galactic::GalacticSim* g = galaxy()) {
-        hf.radar_neutral = [g](int32_t owner) {
-            if (owner < 0 || static_cast<size_t>(owner) >= g->players().size()) return true;
-            return g->players()[static_cast<size_t>(owner)].faction == g->rules().neutral_faction();
-        };
-        hf.radar_neutral_color = faction_rgba(*g, -1, false, hf.radar_neutral_color);
-    }
-    hf.radar_event_models = ui_.radar_models_ok;  // the event .alo models go through ui_.radar_drawer (Models2 step)
+    hf.radar_event_models = ui_.radar_models_ok;
     auto& observers = session_ui_.battle.observers;
     observers.age_radar(dt_);
-    battle_overlays_.regions(view, objs, local_player(), !bview_.space(),
-                             ui_.tactical_hud.reinforce_list_open(), session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
-    if (view && tm) {
-        const uint64_t f = tm->frame();
-        if (session_ui_.battle.observers_change_frame != f) {
-            session_ui_.battle.observers_change_frame = f;
-            observers.capture_changes(*view, drawn, local_player(), radar_.settings, [this](uint32_t type) {
-                if (type >= data_.types.size()) return std::string{};
-                // ledger: consumes GameObjectType.End_Control_Transition_Radar_Event
-                return std::string(ascii_trim(data_.types.get_string(type, "End_Control_Transition_Radar_Event")));
-            });
-        }
+    battle_overlays_.regions([hc](int32_t owner) { return hc->is_enemy(owner); }, bview_.frame().objects,
+                             local_player(), !bview_.space(), ui_.tactical_hud.reinforce_list_open(),
+                             session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
+    if (pub->timing.tick != session_ui_.battle.observers_change_tick) {
+        session_ui_.battle.observers_change_tick = pub->timing.tick;
+        if (const auto orb = published_overlay_radar(*pub))
+            observers.capture_changes(orb->radar, [pv](int32_t owner) { return pv->is_enemy(owner); }, local_player(), radar_.settings);
     }
-    observers.fill(view, tm ? &tm->primary() : nullptr, published_battle_tick(), local_player(),
+    observers.fill_published(pv.get(), published_battle_tick(), local_player(),
                    [this](objects::TypeIndex type) { return type_label(data_, ui_.text, type); }, hf);
-#ifdef ALAMO_UI_HAVE_ABILITIES
-    // Command bar ability buttons (special_button_NN) of the selection: S9 read-only queries between ticks.
-    if (view) {
-        hf.providers.abilities = [view](const ui::SelectedGroup& group, std::vector<ui::HudAbility>& out) {
-            ui::group_abilities([view](int32_t id, uint8_t type) { return view->ability_display(id, type); }, group, out);
-        };
-    }
-#endif
     hf.reticles = &ui_.tactical_config.reticles;
     hf.images = &hud_images_;
-    // FIXPASS_GALACTIC §4.2: the advisor *_LOOP Bink in Movie_tactical (the HUD's own component), only while it plays.
     hf.advisor = advisor_movie_frame();
-#ifdef ALAMO_UI_HAVE_ABILITIES
-    // #296 bribe_display (0x2ad280 -> 0x3e3f20 [H]): during a Tactical_Bribe pick, the cost of the object under the cursor
-    // when the users' bribe accepts it.
-    if (view && tm && bribing()) {
-        tactical::QueryContext qc;
-        const auto hit = ui::pick_world(tm->trees().all(), hf.world.view,
-                                        ui::pixel_ray(hf.world.view, controls_.world.mouse_x(), controls_.world.mouse_y()), tactical::kSkipDead,
-                                        qc, world_pick_tests());
-        if (hit) {
-            const float cost = view->bribe_cost(
-                session_ui_.battle.targeting.picks().ability().users(), static_cast<objects::ObjectId>(hit->id));
-            hf.bribe_cost = cost > 0.0f ? static_cast<int32_t>(cost) : 0;
-        }
-    }
-#endif
     hardpoint_tooltip(hf);
     ft_.hud_feed += static_cast<float>(ms_since(hf0));
     const auto hb0 = Clock::now();
@@ -697,6 +528,7 @@ void App::build_tactical_hud() {
     ft_.hud_build += static_cast<float>(ms_since(hb0));
     if (ui_.tactical_hud.palette_closed()) observers.palette(0);
     if (ui_.tactical_hud.stats().reticles > 0) ++totals_.tactical.reticle_frames;
+#endif
 }
 
 // #1249, 0x2ee40 and 0x3b1580 [H]: the simple tooltip shows only for a hard point whose reticle is under the cursor. An
@@ -741,24 +573,13 @@ bool App::bribing() const {
     return picks.is(game::WorldPick::Ability) && picks.ability().ability_type() == tactical::abilities::kTacticalBribe;
 }
 
-void App::send_hud_focus() {
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    if (!live || !live->hud_focus()) return;
-    game::HudFocus focus{session_ui_.orders.selection(), hover_ship()};
-    std::sort(focus.selection.begin(), focus.selection.end());
-    if (live->hud_focus()->set(std::move(focus))) live->refresh_hud();
-}
-
-void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle) {
+void App::tactical_hover(ui::TacticalHudFrame& hf, const game::PublishedPickView& published) {
     auto& hud = session_ui_.battle.hud;
     const auto& units = hud.units;
     const int32_t mx = controls_.world.mouse_x(), my = controls_.world.mouse_y();
     const bool over_ui = over_tactical_ui();
     uint32_t hover = 0;
     int32_t reticle = -1;
-    std::shared_ptr<const game::PublishedPickView> published;  // the tick on screen, when the simulation has its own thread
-    if (bench_live_battle() || !session_)
-        if (const auto pub = bview_.latest_publication()) published = published_pick_view(*pub);
     if (!over_ui && !bench_active()) {  // BM2a: nothing hovered in a benchmark run
         hf.world.icon_cursor = ui_.tactical_hud.canvas().pixel_to_canvas(hf.cursor_px.x, hf.cursor_px.y);
         reticle = ui::reticle_at(ui_.tactical_hud.canvas(), hf.world.view, ui_.tactical_config.reticles, hud.hardpoints(), static_cast<float>(mx),
@@ -773,44 +594,13 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
                 const auto it = std::lower_bound(units.begin(), units.end(), id, [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
                 return it != units.end() && it->id == id && it->owner >= 0 && it->type < hud_types.size() && !hud_types[it->type].icon_name.empty();
             };
-            if (bench_live_battle() || !session_) {
-                if (published) {
-                    const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-                    if (const auto hit = game::pick_displayed_world(*published, poses, hf.world.view, ui::pixel_ray(hf.world.view, mx, my),
-                                                                    [&](const game::PublishedPickObject& o) { return !pickable(o.id); }))
-                        hover = hit->id;
-                }
-            } else {
-                const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-                auto& hc = session_ui_.battle.hover_cache;
-                const ui::CameraParams cp = bview_.camera_params(targets_.width, targets_.height);
-                const Vec3 eye{cp.eye.x, cp.eye.y, cp.eye.z};
-                const Vec3 look{cp.target.x, cp.target.y, cp.target.z};
-                const uint64_t f = tm ? tm->frame() : ~uint64_t{0};
-                const bool same_ray = tm && hc.frame == f && hc.mx == mx && hc.my == my &&
-                                      hc.eye.x == eye.x && hc.eye.y == eye.y && hc.eye.z == eye.z &&
-                                      hc.look.x == look.x && hc.look.y == look.y && hc.look.z == look.z;
-                if (same_ray) {
-                    hover = hc.hover;
-                } else if (tm) if (const ui::WorldPickTests* base = world_pick_tests()) {
-                    ui::WorldPickTests tests = *base;
-                    tests.skip = [&pickable, inner = base->skip](uint32_t id) { return !pickable(id) || (inner && inner(id)); };
-                    tactical::QueryContext qc;
-                    if (const auto hit = ui::pick_world(tm->trees().all(), hf.world.view, ui::pixel_ray(hf.world.view, mx, my),
-                                                        tactical::kSkipDead, qc, &tests))
-                        hover = hit->id;
-                    hc.frame = f;
-                    hc.mx = mx;
-                    hc.my = my;
-                    hc.eye = eye;
-                    hc.look = look;
-                    hc.hover = hover;
-                }
-            }
+            const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+            if (const auto hit = game::pick_displayed_world(published, poses, hf.world.view, ui::pixel_ray(hf.world.view, mx, my),
+                                                           [&](const game::PublishedPickObject& o) { return !pickable(o.id); }))
+                hover = hit->id;
         }
     }
-    if (published) hud.hover(*published, hover, reticle, session_ui_.battle.observers, hf);
-    else hud.hover(space_battle, local_player(), hover, reticle, session_ui_.battle.observers, hf);
+    hud.hover(published, hover, reticle, session_ui_.battle.observers, hf);
 }
 
 // HUD_GAPS §1.6: sample only on a world click with a selection.

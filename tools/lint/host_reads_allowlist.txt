@@ -24,17 +24,10 @@ engine/apps/game/app/app_frame.cpp	std::printf	direct_host	ft_.sim_tick = sessio
 engine/apps/game/app/app_frame.cpp	std::printf	direct_host	if (session_) session_ui_.panels.expire_renames(session_->host().frame());	1
 engine/apps/game/app/app_frame.cpp	std::printf	direct_host	session_ ? session_->host().frame() : 0);	1
 engine/apps/game/app/app_frame.cpp	ui::add_movie_caption	indirect_helper	const auto demo = sim::live_battle_view(session_->battle());	1
-engine/apps/game/app/app_hud.cpp	App::build_tactical_hud	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
-engine/apps/game/app/app_hud.cpp	App::build_tactical_hud	direct_host	groups[key] = session_->host().control_group(static_cast<uint8_t>(v.local_player), key);	1
-engine/apps/game/app/app_hud.cpp	App::build_tactical_hud	direct_host	if (const sim::StorySession* story = session_ ? session_->host().story() : nullptr)	1
-engine/apps/game/app/app_hud.cpp	App::build_tactical_hud	direct_host	sample.tick = session_->host().frame();	1
-engine/apps/game/app/app_hud.cpp	App::build_tactical_hud	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_hud.cpp	App::end_load_intro_frame	direct_host	session_ui_.transition.stale(session_->host().frame())) {	1
 engine/apps/game/app/app_hud.cpp	App::open_battle_load	direct_host	session_ui_.transition.load_opened(session_->host().frame());	1
 engine/apps/game/app/app_hud.cpp	App::simplified_colors_now	direct_host	if (const sim::StorySession* story = session_->host().story()) {	1
 engine/apps/game/app/app_hud.cpp	App::sync_simplified_colors	indirect_helper	const galactic::GalacticSim* g = session_->galaxy();	1
-engine/apps/game/app/app_hud.cpp	App::tactical_hover	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
-engine/apps/game/app/app_hud.cpp	App::tactical_hover	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_input.cpp	App::battle_input	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_input.cpp	App::battle_input	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_input.cpp	App::battle_input	indirect_helper	if (const sim::TacticalBattle* tb = session_->battle())	1

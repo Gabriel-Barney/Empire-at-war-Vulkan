@@ -227,7 +227,11 @@ void published_hud_abilities() {
     s.units[1].owner = kEnemy;
     s.units[1].hovered = true;
     game::TacticalHudExtra extra;
-    extra.hovered = 20;
+    const std::array<uint32_t, 1> users{10};
+    extra.bribe_target = 20;
+    extra.bribe_users = users;
+    s.view.unit(10).galactic_id = 123;
+    s.v.unit_name = [](uint32_t) { return U"Confirmed"; };
     auto copy = std::make_unique<game::TacticalHudCopy>();
     CHECK(copy->capture(7, s.view, nullptr, s.v, s.units, &extra));
     const auto published = copy->clone_immutable();
@@ -237,10 +241,20 @@ void published_hud_abilities() {
     game::TacticalHudState hud;
     hud.units = s.units;
     game::TacticalHudStaticInfo info;
-    info.bribing = true;
+    info.bribe_target = 20;
+    info.pending_name = [](uint32_t id) -> std::optional<std::string_view> {
+        return id == 123 ? std::optional<std::string_view>("Pending") : std::nullopt;
+    };
     hud.hover(game::PublishedPickView{}, 20, -1, game::BattleObservers{}, frame);
     hud.assemble(*published, s.consts, info, frame);
     CHECK(frame.bribe_cost == 125);
+    CHECK(hud.units[0].name == U"Pending" && hud.units[1].name.empty());
+    info.pending_name = [](uint32_t) { return std::optional<std::string_view>(""); };
+    hud.assemble(*published, s.consts, info, frame);
+    CHECK(hud.units[0].name.empty());
+    info.pending_name = {};
+    hud.assemble(*published, s.consts, info, frame);
+    CHECK(hud.units[0].name == U"Confirmed");
     CHECK(hud.units[1].bomb);
     CHECK(published->bribe_cost(20) == 125.0f && published->bribe_cost(10) == 0.0f);
     CHECK(static_cast<bool>(frame.providers.abilities));
@@ -268,8 +282,22 @@ void published_hud_abilities() {
     CHECK(other.capture(8, s.view, nullptr, s.v, {}, &extra));
     const auto next_tick = other.clone_immutable();
     CHECK(channel.newest(published) == published);
+    game::HudFocus focus = channel.focus();
+    focus.show_path_lines = true;
+    CHECK(channel.set(focus));
+    focus.bribe_users = {10};
+    CHECK(channel.set(focus));
     channel.post(same_tick);
     CHECK(channel.newest(published) == same_tick && channel.newest(next_tick) == next_tick && !channel.newest(nullptr));
+    // The targeting group can be empty while selection still contains a briber.
+    extra.bribe_users = {};
+    CHECK(other.capture(8, s.view, nullptr, s.v, {}, &extra));
+    CHECK(other.bribe_cost(20) == 0.0f);
+    extra.reward_locked = true;
+    CHECK(other.capture(8, s.view, nullptr, s.v, {}, &extra));
+    hud.assemble(other, s.consts, info, frame);
+    CHECK(!other.meta().controls_locked && frame.order_buttons.controls_locked && frame.command_buttons.controls_locked);
+    CHECK(!frame.order_buttons.can_attack && !frame.command_buttons.reinforce_enabled && frame.bombing_run.disabled);
 }
 
 void battle_observers() {
@@ -1016,6 +1044,14 @@ void land_copied_hud_roundtrip_1934() {
     CHECK(pub_hf.objectives.size() == 1 && pub_hf.objectives[0].text == U"Take the landing zone");
     CHECK(pub_hf.command_buttons.story_enabled);  // #2180
     CHECK(pub_hf.waypoints.size() == direct_hf.waypoints.size() && !pub_hf.waypoints.empty());
+
+    // The path option is local input. Changing it while paused must invalidate this same tick.
+    s.v.show_path_lines = false;
+    CHECK(copy.capture(5, s.view, nullptr, s.v, s.units, &extra));
+    ui::TacticalHudFrame hidden;
+    reader.fill_full(copy, s.consts, sinfo, pub_units, hidden);
+    CHECK(hidden.waypoints.empty());
+    CHECK(!copy.capture(5, s.view, nullptr, s.v, s.units, &extra));
 
     // BattleObservers::fill_published sell & palette from PublishedPickView (zero live BattleReadView reads).
     game::PublishedPickView pv;

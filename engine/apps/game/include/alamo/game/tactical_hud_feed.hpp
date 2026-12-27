@@ -21,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -144,11 +145,15 @@ struct AutofireCandidate {
     std::vector<uint8_t> abilities;
 };
 
-// What the player has selected and hovers right now, for a simulation on its own thread. The battle's own selection follows
+// Input for the next HUD copy, including a refresh on a paused tick. The battle selection follows
 // a tick later, and not at all while paused.
 struct HudFocus {
     std::vector<uint32_t> selection;  // ascending
     uint32_t hovered = 0;
+    bool show_path_lines = false;
+    bool reward_locked = false;
+    uint32_t bribe_target = 0;
+    std::vector<uint32_t> bribe_users{};
     bool operator==(const HudFocus&) const = default;
 };
 class TacticalHudCopy;
@@ -183,7 +188,9 @@ std::vector<HudHero> tactical_heroes(const sim::BattleReadView& battle, const ob
                                      std::span<const ui::HudTypeInfo> hud_types, const galactic::GalacticSim* galaxy);
 
 struct TacticalHudExtra {
-    uint32_t hovered = 0;
+    uint32_t bribe_target = 0;
+    std::span<const uint32_t> bribe_users;
+    bool reward_locked = false;
     const galactic::GalacticSim* galaxy = nullptr;
     std::span<const ui::HudObjective> objectives;
     bool paused = false;
@@ -221,7 +228,8 @@ struct TacticalHudStaticInfo {
     std::span<const uint32_t> owner_factions;
     uint32_t neutral_faction = UINT32_MAX;
     ui::Rgba8 radar_neutral_color{128, 128, 128, 255};
-    bool bribing = false;
+    uint32_t bribe_target = 0;
+    std::function<std::optional<std::string_view>(uint32_t)> pending_name;
     bool reinforce_selected = false;
     bool beacon_ready = false;
     bool beacon_selected = false;
@@ -250,7 +258,7 @@ public:
     uint32_t container_of(uint32_t id) const;
     uint32_t contained_by(uint32_t id) const;
     TacticalHudMeta meta() const;
-    float bribe_cost(uint32_t target) const;  // by the copied selection; 0: refused, or not the hovered object
+    float bribe_cost(uint32_t target) const;  // by the ability users, zero on refusal or a different target
     // #2069: the local units that may autofire, sorted by id (full data only)
     std::span<const AutofireCandidate> autofire() const;
     // #2069: the local player's fleet groups (fleet_groups_on: the option and the battle allow them)
@@ -281,6 +289,8 @@ public:
     std::span<const ui::HudWing> wings() const { return wings_; }
     bool buy_bar_behind_camera() const { return buy_bar_behind_camera_; }
     std::vector<ui::HudUnit> units;
+    const std::vector<ui::HudOrderQueue>& queues() const { return queues_; }
+    const std::vector<ui::HudWaypointLine>& waypoints() const { return waypoints_; }
 
 private:
     std::vector<ui::HudOrderQueue> queues_;

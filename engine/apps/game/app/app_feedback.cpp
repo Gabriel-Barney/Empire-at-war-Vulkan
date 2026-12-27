@@ -482,11 +482,6 @@ void App::consume_published_battle_streams() {
                         battle_overlays_.ground_tints(orb->ground_tints, hud_consts_, now_s_);
 #ifdef ALAMO_GAME_HAVE_CONTROLS
                     session_ui_.battle.radar.feed.battle_tick(orb->radar, radar_.settings, observers.radar_events);
-                    const auto pv = published_pick_view(*pub);
-                    observers.capture_changes(
-                        orb->radar,
-                        [pv](int32_t owner) { return pv && pv->is_enemy(owner); },
-                        local_player(), radar_.settings);
 #endif
                 }
             }

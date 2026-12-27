@@ -48,6 +48,7 @@ struct Unit {
     bool bribed = false, bomb = false, garrison = false, keep = false;
     int8_t group = -1;
     uint8_t slots = 0, used = 0;
+    objects::ObjectId galactic_unit = objects::kNoObjectId;
     std::pmr::u32string name;
     std::pmr::string surface_icon, ability[2];
 };
@@ -68,6 +69,7 @@ struct UnitAbility {
 
 struct FullData {
     bool present = false;
+    bool show_path_lines = false;
     TacticalHudMeta meta{};
     std::vector<AutofireCandidate> autofire;  // #2069
     bool has_galaxy_stats = false;
@@ -95,7 +97,8 @@ struct FullData {
     TacticalBuildList build_list;
     std::vector<ui::HudQueueEntry> build_queue;
     std::shared_ptr<const std::vector<UnitAbility>> abilities;  // by unit, then type
-    uint32_t hovered = 0;
+    uint32_t bribe_target = 0;
+    std::vector<uint32_t> bribe_users;
     float bribe_cost = 0.0f;
 };
 
@@ -208,6 +211,7 @@ void capture_wings(const sim::BattleReadView& b, const TacticalHudView& v, std::
 size_t full_data_bytes(const FullData& f) {
     if (!f.present) return 0;
     size_t n = sizeof(FullData);
+    n += f.bribe_users.size() * sizeof(uint32_t);
     n += f.heroes.size() * sizeof(HudHero);
     n += f.sidebar_completed.size() * sizeof(int32_t);
     n += f.sidebar_building.size() * sizeof(std::pair<int32_t, float>);
@@ -287,7 +291,7 @@ uint32_t TacticalHudCopy::contained_by(uint32_t id) const {
 }
 
 float TacticalHudCopy::bribe_cost(uint32_t target) const {
-    return data_ && data_->full.present && target != 0 && target == data_->full.hovered ? std::max(0.0f, data_->full.bribe_cost) : 0.0f;
+    return data_ && data_->full.present && target != 0 && target == data_->full.bribe_target ? std::max(0.0f, data_->full.bribe_cost) : 0.0f;
 }
 
 bool HudFocusChannel::set(HudFocus focus) {
@@ -332,7 +336,7 @@ std::span<const HudHero> TacticalHudCopy::heroes() const {
 TacticalHudMeta TacticalHudCopy::meta() const {
     if (!data_) return {};
     TacticalHudMeta m = data_->full.meta;
-    m.controls_locked = data_->buttons.controls_locked;
+    if (!data_->full.present) m.controls_locked = data_->buttons.controls_locked;
     return m;
 }
 
@@ -458,6 +462,7 @@ std::shared_ptr<const TacticalHudCopy> TacticalHudCopy::clone_immutable() const 
         c.group = u.group;
         c.slots = u.slots;
         c.used = u.used;
+        c.galactic_unit = u.galactic_unit;
         c.name.assign(u.name.data(), u.name.size());
         c.surface_icon.assign(u.surface_icon.data(), u.surface_icon.size());
         c.ability[0].assign(u.ability[0].data(), u.ability[0].size());
@@ -473,8 +478,12 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
 }
 
 bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const objects::ObjectStore* store,
-                              const TacticalHudView& view, std::span<const ui::HudUnit> drawn,
+                              const TacticalHudView& source, std::span<const ui::HudUnit> drawn,
                               const TacticalHudExtra* extra) {
+    // A story reward locks the displayed controls independently of the script lock in the published session facts.
+    std::optional<TacticalHudView> locked;
+    if (extra && extra->reward_locked) locked.emplace(source).controls_locked = true;
+    const TacticalHudView& view = locked ? *locked : source;
     if (!data_) {
         data_ = std::make_unique<Data>();
         data_->storage.bytes += sizeof(Data);
@@ -483,6 +492,10 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         // Local input and the displayed units can change while the simulation is paused.
         const bool same_extra = !extra ? !data_->full.present
                                        : (data_->full.present &&
+                                          data_->full.show_path_lines == view.show_path_lines &&
+                                          data_->full.bribe_target == extra->bribe_target &&
+                                          std::ranges::equal(data_->full.bribe_users, extra->bribe_users) &&
+                                          data_->full.meta.controls_locked == source.controls_locked &&
                                           data_->full.meta.paused == extra->paused &&
                                           data_->full.meta.fast_forward == extra->fast_forward &&
                                           data_->full.meta.end_hold_active == extra->end_hold_active &&
@@ -540,6 +553,7 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
             if (holder > 0 && holder != objects::kNoObjectId) x.contained_by = static_cast<uint32_t>(holder);
         }
         x.name = name_for(view, x);
+        x.galactic_unit = x.selected && x.owner == d.me && view.unit_name ? b.galactic_unit(id) : objects::kNoObjectId;
         x.team = x.team_type = 0;
         x.team_position = {};
         if (store && !u.contained) {
@@ -620,9 +634,10 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
 
     FullData& f = d.full;
     f.present = true;
+    f.show_path_lines = view.show_path_lines;
     f.meta.paused = extra->paused;
     f.meta.fast_forward = extra->fast_forward;
-    f.meta.controls_locked = view.controls_locked;
+    f.meta.controls_locked = source.controls_locked;
     f.meta.presentation_cinematic = extra->presentation_cinematic;
     f.meta.tutorial_player = extra->tutorial_player;
     f.meta.end_hold_active = extra->end_hold_active;
@@ -764,8 +779,9 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     if (store && b.production_enabled()) f.build_list = tactical_build_list(b, *store, view);
     f.build_queue = tactical_build_queue(b, d.me, view.hud_types);
     f.abilities = capture_abilities(b, view);
-    f.hovered = extra->hovered;
-    f.bribe_cost = f.hovered != 0 ? b.bribe_cost(view.selection, static_cast<objects::ObjectId>(f.hovered)) : 0.0f;
+    f.bribe_target = extra->bribe_target;
+    f.bribe_users.assign(extra->bribe_users.begin(), extra->bribe_users.end());
+    f.bribe_cost = f.bribe_target ? b.bribe_cost(f.bribe_users, static_cast<objects::ObjectId>(f.bribe_target)) : 0.0f;
     return true;
 }
 
@@ -876,6 +892,8 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
         u.team_position = x.team_position;
         u.control_group = x.group;
         u.name = x.name;
+        if (x.galactic_unit != objects::kNoObjectId && info.pending_name)
+            if (const auto pending = info.pending_name(static_cast<uint32_t>(x.galactic_unit))) u.name = ui::utf8_to_utf32(*pending);
         if (!u.selected && !u.hovered) continue;
         u.shield = x.shield;
         u.bribed = x.bribed;

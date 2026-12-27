@@ -353,8 +353,8 @@ private:
     const std::map<std::string, uint32_t>& bought() const override { return info_ui_.purchase.bought; }
     uint64_t refused() const override { return totals_.refused; }
     uint64_t reinforce_drops() const override { return totals_.tactical.reinforce_drops; }
-    const std::vector<ui::HudWaypointLine>& waypoints() const override { return session_ui_.battle.hud.feed().waypoints(); }
-    const std::vector<ui::HudOrderQueue>& queues() const override { return session_ui_.battle.hud.feed().queues(); }
+    const std::vector<ui::HudWaypointLine>& waypoints() const override { return session_ui_.battle.hud.reader().waypoints(); }
+    const std::vector<ui::HudOrderQueue>& queues() const override { return session_ui_.battle.hud.reader().queues(); }
     uint32_t width() const override { return targets_.width; }
     uint32_t height() const override { return targets_.height; }
     bool battle_active() const override { return bview_.active(); }
@@ -913,8 +913,7 @@ private:
     void build_tactical_hud();
     bool over_tactical_ui();
     bool selection_can_repair() const;
-    void tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
-    void send_hud_focus();  // the selection and the hovered object, to a simulation on its own thread
+    void tactical_hover(ui::TacticalHudFrame& hf, const game::PublishedPickView& published);
     bool bribing() const;   // a Tactical_Bribe pick runs
     void hardpoint_tooltip(ui::TacticalHudFrame& hf) const;
     std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);

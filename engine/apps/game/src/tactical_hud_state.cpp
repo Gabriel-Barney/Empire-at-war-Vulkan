@@ -89,7 +89,7 @@ void TacticalHudState::assemble(const TacticalHudCopy& copy, const ui::HudConsta
                                 ui::TacticalHudFrame& frame) {
     reader_.fill_full(copy, constants, info, units, frame);
     frame.objectives_hidden = objectives_hidden_;
-    if (info.bribing) frame.bribe_cost = static_cast<int32_t>(copy.bribe_cost(hover_ship_));
+    if (info.bribe_target) frame.bribe_cost = static_cast<int32_t>(copy.bribe_cost(info.bribe_target));
     heroes.assign(copy.heroes().begin(), copy.heroes().end());
     frame.radar_neutral = [factions = info.owner_factions, neutral = info.neutral_faction](int32_t owner) {
         return owner < 0 || static_cast<size_t>(owner) >= factions.size() || factions[static_cast<size_t>(owner)] == neutral;

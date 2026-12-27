@@ -103,7 +103,7 @@ void App::select_like() {
 // A wing button / F2 / F3: select the wing (`add`: the selection plus the wing); a second press of the same wing within
 // 0.4 s [port], or `centre_only`, centres the camera on the wing's members.
 void App::select_wing(size_t wing, bool add, bool centre_only) {
-    const auto wings = (!session_ || bench_live_battle()) ? session_ui_.battle.hud.reader().wings() : session_ui_.battle.hud.feed().wings();
+    const auto wings = session_ui_.battle.hud.reader().wings();
     if (screen() != Screen::Battle || !bview_.active() || wing >= wings.size() || wings[wing].ids.empty()) return;
     const std::vector<uint32_t>& members = wings[wing].ids;
     const bool again = session_ui_.battle.camera.select_wing(static_cast<int32_t>(wing), now_s_);
