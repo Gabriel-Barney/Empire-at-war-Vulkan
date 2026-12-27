@@ -45,6 +45,7 @@ import xml.etree.ElementTree as ET
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUITES = ("synthetic", "retail", "vulkan", "traces")
 REQUIRED_FILE = os.path.join(ROOT, "tests", "required_synthetic.txt")
+CTEST_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 DETERMINISM = re.compile(r"(_w\d+|_wmax|_k\d+_w\d+)$|golden|_crc|crc_|replay|selfcheck|determinism|^parity_harness", re.I)
 FILTER_ARGS = {"-R", "--tests-regex", "-E", "--exclude-regex", "-L", "--label-regex", "-LE", "--label-exclude", "-I",
                "--tests-information", "-U", "--union", "--rerun-failed"}
@@ -60,7 +61,7 @@ def ctest_exe() -> str:
 def show_tests(build: str, filters: list[str]) -> dict[str, list[str]]:
     """name -> labels of the tests the filters select."""
     p = subprocess.run([ctest_exe(), "--test-dir", build, "--show-only=json-v1", *filters], capture_output=True,
-                       text=True, errors="replace")
+                       text=True, errors="replace", creationflags=CTEST_FLAGS)
     try:
         tests = json.loads(p.stdout).get("tests", [])
     except ValueError:
@@ -142,7 +143,13 @@ def write_required(build: str) -> int:
 
 def run_ctest(args: list[str], env: dict) -> int:
     print("+ " + " ".join(args), flush=True)
-    return subprocess.call(args, env=env)
+    # Forward the hidden console's output even when invoked directly from a terminal.
+    with subprocess.Popen(args, env=env, creationflags=CTEST_FLAGS, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as proc:
+        for line in proc.stdout:
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+        return proc.wait()
 
 
 def main(argv: list[str]) -> int:
@@ -512,6 +519,10 @@ def selftest() -> int:
 
 
 if __name__ == "__main__":
+    if os.name == "nt":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import dev_job
+        dev_job.start()
     if "--build" in sys.argv:
         _BUILD[0] = os.path.abspath(sys.argv[sys.argv.index("--build") + 1])
     sys.exit(main(sys.argv[1:]))
