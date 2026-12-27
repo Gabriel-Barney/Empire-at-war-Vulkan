@@ -101,11 +101,10 @@ GamePresentationSaveData App::presentation_save_data() {
     return pres;
 }
 
-void App::poll_dedicated_save() {
+void App::write_dedicated_save() {
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    if (!live || menu_.saves.dedicated_pending.empty()) return;
-    std::optional<game::SaveCheckpointResult> cp = live->poll_save_checkpoint();
-    if (!cp) return;
+    std::optional<game::SaveCheckpointResult> cp = std::exchange(menu_.saves.dedicated_checkpoint, std::nullopt);
+    if (!live || !cp) return;
     const std::string name = std::exchange(menu_.saves.dedicated_pending, std::string());
     if (cp->cancelled) return;
     std::string path, err = cp->err;
@@ -329,7 +328,10 @@ void App::dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter) {
     // #998: the linked overlay applies once this battle is visible
     const auto start = session_ui_.transition.story_start(entry, ++totals_.battles);
     story_.linked().begin(start.input_block, enter.battle_frame);
-    if (enter.autosave_written) ui_.front.refresh_saves();  // the owner's battle-entry [AutoSave]
+    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && enter.autosave) {
+        if (live->write_battle_autosave(*enter.autosave, presentation_save_data())) ui_.front.refresh_saves();
+        else std::fprintf(stderr, "autosave: %s\n", live->autosave_error().c_str());
+    }
     session_ui_.battle_plots = enter.battle_plots;
     const auto info = std::static_pointer_cast<const BattleView::StartInfo>(enter.start_info);
     begin_dedicated_battle({info, [this, info](game::LiveSessionHost& live, std::string* err) {

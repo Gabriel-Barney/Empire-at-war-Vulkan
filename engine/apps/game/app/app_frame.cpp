@@ -1081,6 +1081,7 @@ void App::frame() {
         if (bench_live_battle()) return;
         hologram_step();  // #331 the corruption talking head, every galactic frame
         story_reward_step();
+        write_dedicated_save();
     };
     story_frame_ops.scene = [this] { return bench_live_battle() ? game::StoryOverlay::Scene{} : story_scene(); };
     story_frame_ops.movies = [this] {
