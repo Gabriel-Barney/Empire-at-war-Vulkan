@@ -313,6 +313,8 @@ void start_skirmish(std::vector<ScriptStep>& s, const std::string& map) {
         return *no_buy_screen || a.ui().gui.find(ui::dlg::kBuyUnits) != nullptr;
     }, 300));
     const size_t buy = s.size();
+    add_buy_steps(s, "_CORVETTE");  // two types: a selection with two cards (add_card_click_steps)
+    add_buy_steps(s, "_SQUADRON");
     s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_NEXT_BUTTON"));
     gate_steps(s, buy, no_buy_screen);
     // #2245: the load screen waits for Begin, and the battle with it.
@@ -338,6 +340,7 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     s.push_back(step_select_all(no_units));
     const size_t unit_steps = s.size();
     add_control_group_steps(s);
+    add_card_click_steps(s);
     s.push_back(step_encyclopedia("encyclopedia over a unit"));
     s.push_back(step_hard_points());
     s.push_back(step_shot("game_smoke_dedicated_hard_points.png"));
