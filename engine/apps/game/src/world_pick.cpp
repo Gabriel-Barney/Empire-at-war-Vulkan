@@ -434,7 +434,7 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
                 }
                 if (local_player >= 0 && po.alive && po.owner == local_player) {
                     local_units.push_back(oid);
-                    for (uint8_t ab = 0; ab < 64u; ++ab) {
+                    for (uint8_t ab = 1; ab <= tactical::abilities::kMaxAbilityType; ++ab) {
                         if (!battle->has_ability(oid, ab)) continue;
                         po.has_abilities = true;
                         if (ability_shows_rings(ab)) {

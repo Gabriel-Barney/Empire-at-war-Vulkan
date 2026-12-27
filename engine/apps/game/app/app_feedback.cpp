@@ -381,6 +381,9 @@ void App::present_battle_notices(uint64_t up_to) {
                 // #479 (docs/re/RADAR_BLIPS_AND_BOX.md §3 [H]): 4 s pulsing radar_blip where base attacked.
                 battle.observers.radar_events.ping(n.position.x, n.position.y, n.seconds);
                 break;
+            case game::BattleNoticeKind::Bounty:
+                battle.observers.bounty(n.tick, n.position, n.amount);
+                break;
             case game::BattleNoticeKind::IntroCue:
                 if (audio_.active() && !bench_active()) battle.intro = {n.speech_event, n.advisor_movie};
                 break;
