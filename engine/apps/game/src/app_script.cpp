@@ -352,11 +352,12 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         }
         gate_steps(s, unit_steps, no_units);
         gate_battle_over(s, unit_steps);
-        // Battle end (time limit): the battle-end screen, then Continue.
+        // Battle end (time limit): the battle-end screen, then Esc, which is its Continue (#2272).
         s.push_back(step_wait("battle-end screen", [](AppProbe& a) { return a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd); }, 20000));
         s.push_back(step_shot(prefix + "_battle_end.png"));
         if (env_or_empty("ALAMO_SMOKE_SCREENS") == "1") s.push_back(step_victory_screen(prefix + "_screen_victory.png"));
-        s.push_back(step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"));
+        s.push_back(step_key("close the results", ui::vk::kEscape));
+        s.push_back(step_wait("on from the results", [](AppProbe& a) { return !a.battle_end_open(); }, 120));
     };
     // Skirmish buy-units screen: buy the first row, sell everything again (the default fleet stays), Start game.
     // P4 host: the space skirmish keeps a bought fleet instead, larger than the space unit cap (reinforcement pool).
