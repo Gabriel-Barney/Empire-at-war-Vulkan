@@ -241,59 +241,60 @@ ScriptStep step_start_campaign() {
     }, 10);
 }
 
-// ALAMO_SMOKE_SOAK=<seconds>[,fast]: #2260 a campaign that only runs, for the memory over time. ALAMO_SMOKE_SOAK_SAVE=<name>
-// loads that save (a battle's too); without it ALAMO_SMOKE_CAMPAIGN_SET starts and, on the inline session, invades a
-// planet. The run ends in the battle, as closing its window does.
-void add_soak_steps(std::vector<ScriptStep>& s, int seconds, bool fast, const std::string& save) {
+// ALAMO_SMOKE_SOAK=<seconds> (opt-in, #2260): a game that only runs, with its memory printed every 5 s ("soak:" lines).
+// It is the campaign of ALAMO_SMOKE_CAMPAIGN_SET, or the saves of ALAMO_SMOKE_SOAK_SAVE (names, comma-separated, each
+// played in turn; a battle's save too, which ends 5 s after the return to the map). --sim-thread inline works as well.
+// With ALAMO_SMOKE_INVADE=1 the new campaign goes on to a land battle; the order needs the inline session, and the
+// battle's [AutoSave] is a save to soak on the dedicated thread. The run ends with the session live, as a closed window.
+void add_soak_steps(std::vector<ScriptStep>& s, int seconds, const std::string& save) {
+    const bool invade = save.empty() && env_or_empty("ALAMO_SMOKE_INVADE") == "1";
     auto no_battle = std::make_shared<bool>(false);
     if (!save.empty()) {
-        s.push_back(step_wait("load the soak save", [save](AppProbe& a) {
-            ui::MenuAction act;
-            act.kind = ui::MenuAction::Kind::LoadGame;
-            act.save = save;
-            a.menu_action(act);
-            return true;
-        }, 10));
+        ui::MenuAction load;
+        load.kind = ui::MenuAction::Kind::LoadGame;
+        load.save = save;
+        s.push_back(step_menu("load " + save, load));
     } else {
         s.push_back(step_start_campaign());
         s.push_back(step_wait_owner("galaxy", [](AppProbe& a) { return a.screen() == Screen::Galactic && a.galactic_settled(); }, 300));
         close_auto_holocron(s);
-        if (env_or_empty("ALAMO_SMOKE_INVADE") == "1") {
-            s.push_back(answer_ai_attacks(step_galactic_invade(no_battle)));
-            s.push_back(step_wait("begin the invasion", [no_battle](AppProbe& a) {
-                if (*no_battle) return true;
-                if (!a.choice_open()) return false;
-                a.hud_actions({ui::HudAction(ui::hud_act::BattleBegin{})});
-                return !a.choice_open();
-            }, 6000));
-        }
     }
-    s.push_back(step_wait_owner("the game is up", [no_battle, invades = env_or_empty("ALAMO_SMOKE_INVADE") == "1"](AppProbe& a) {
-        if (invades && !*no_battle && a.screen() == Screen::Galactic) return false;  // on the way to the battle
-        return a.screen() == Screen::Galactic || a.screen() == Screen::Battle || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
+    if (invade) {
+        s.push_back(answer_ai_attacks(step_galactic_invade(no_battle)));
+        s.push_back(step_wait("begin the invasion", [no_battle](AppProbe& a) {
+            if (*no_battle) return true;
+            if (!a.choice_open()) return false;
+            a.hud_actions({ui::HudAction(ui::hud_act::BattleBegin{})});
+            return !a.choice_open();
+        }, 6000));
+    }
+    s.push_back(step_wait_owner("map or battle", [no_battle, invade](AppProbe& a) {
+        if (a.screen() == Screen::Galactic) return !invade || *no_battle;
+        return a.screen() == Screen::Battle || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
     }, 300));
     s.push_back(step_load_begin());
-    auto from = std::make_shared<std::optional<std::chrono::steady_clock::time_point>>();
-    auto at = std::make_shared<int>(-1);
-    auto battle = std::make_shared<bool>(false);
-    auto back = std::make_shared<std::optional<int>>();
-    s.push_back(step_wait_owner("soak", [=](AppProbe& a) {
-        if (a.screen() != Screen::Battle && a.screen() != Screen::Galactic) return false;
+
+    struct Soak {
+        std::optional<std::chrono::steady_clock::time_point> from;
+        int reported = -1;
+        bool battle = false;
+        std::optional<int> back;  // the second the battle was over
+    };
+    s.push_back(step_wait_owner("soak", [seconds, st = std::make_shared<Soak>()](AppProbe& a) {
+        const bool battle = a.screen() == Screen::Battle;
+        if (!battle && a.screen() != Screen::Galactic) return false;
         const auto now = std::chrono::steady_clock::now();
-        if (!*from) {
-            *from = now;
-            if (fast) a.hud_actions({ui::HudAction(ui::hud_act::ButtonPress{ui::command_button_of(a.screen() == Screen::Battle ? "b_fast_forward_t" : "b_fast_forward")})});
-        }
-        const int t = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - **from).count());
-        if (t / 5 != *at) {
-            *at = t / 5;
-            std::printf("soak: %d s, %s, frame %" PRIu64 ", clock %" PRIu64 ", units %zu, %s\n", t, screen_name(a.screen()), a.frames(),
-                        a.game_clock(), a.battle_units().size(), a.memory_report().c_str());
+        if (!st->from) st->from = now;
+        const int t = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - *st->from).count());
+        if (t / 5 != st->reported) {
+            st->reported = t / 5;
+            std::printf("soak: %d s, %s, frame %" PRIu64 ", clock %" PRIu64 ", units %zu, %s\n", t, screen_name(a.screen()),
+                        a.frames(), a.game_clock(), a.battle_units().size(), a.memory_report().c_str());
             std::fflush(stdout);
         }
-        if (a.screen() == Screen::Galactic && *battle && !*back) *back = t;  // the battle is over: 5 s of the map
-        if (a.screen() == Screen::Battle) *battle = true;
-        return t >= seconds || (*back && t >= **back + 5);
+        st->battle = st->battle || battle;
+        if (st->battle && !battle && !st->back) st->back = t;
+        return t >= seconds || (st->back && t >= *st->back + 5);
     }, seconds + 600));
 }
 
@@ -302,11 +303,10 @@ void add_soak_steps(std::vector<ScriptStep>& s, int seconds, bool fast, const st
 void add_dedicated_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_shot("game_smoke_dedicated_menu.png"));
     if (const std::string soak = env_or_empty("ALAMO_SMOKE_SOAK"); !soak.empty()) {
-        // ALAMO_SMOKE_SOAK_SAVE=a,b,a: those saves one after the other in the same run
         const std::string saves = env_or_empty("ALAMO_SMOKE_SOAK_SAVE");
         for (size_t at = 0, end = 0; end != std::string::npos; at = end + 1) {
             end = saves.find(',', at);
-            add_soak_steps(s, std::atoi(soak.c_str()), soak.find("fast") != std::string::npos, saves.substr(at, end - at));
+            add_soak_steps(s, std::atoi(soak.c_str()), saves.substr(at, end - at));
         }
         return;
     }

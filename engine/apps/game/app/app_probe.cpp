@@ -8,17 +8,15 @@
 namespace alamo_game_app {
 
 std::string App::memory_report() const {
-    const auto mib = [](uint64_t bytes) { return static_cast<unsigned long long>(bytes >> 20); };
-    PROCESS_MEMORY_COUNTERS_EX pmc{};
-    (void)GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof pmc);
+    PROCESS_MEMORY_COUNTERS_EX process{};
+    (void)GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&process), sizeof process);
     HEAP_SUMMARY heap{};
     heap.cb = sizeof heap;
     (void)HeapSummary(GetProcessHeap(), 0, &heap);
     const rhi::MemoryStats gpu = gpu_.alloc.stats();
-    char text[200];
-    std::snprintf(text, sizeof text, "private %llu MiB, heap %llu of %llu, gpu %llu of %llu", mib(pmc.PrivateUsage),
-                  mib(heap.cbAllocated), mib(heap.cbCommitted), mib(gpu.allocation_bytes), mib(gpu.block_bytes));
-    return text;
+    const auto mib = [](uint64_t bytes) { return std::to_string(bytes >> 20); };
+    return "private " + mib(process.PrivateUsage) + " MiB, heap " + mib(heap.cbAllocated) + " of " + mib(heap.cbCommitted) +
+           ", gpu " + mib(gpu.allocation_bytes) + " of " + mib(gpu.block_bytes);
 }
 
 const terrain::Terrain* App::land_terrain() const {
