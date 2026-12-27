@@ -968,13 +968,14 @@ void App::frame() {
         ui_.load.update(controls_.gui_events, lev);
         for (const ui::LoadScreenEvent& e : lev)
             if (e.kind == ui::LoadScreenEvent::Kind::Begin && session_ui_.transition.load_begin(*this)) {
-                if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && !session_)
-                    (void)live->resume_after_battle_enter();  // #2062: the dedicated battle's first tick
+                const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
+                if (live) reveal_dedicated_battle();  // #2062
                 audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
                 // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
                 // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
                 const auto b = sim::live_battle_view(battle());
-                const bool linked_battle = b && b->battle_request()->linked;
+                const auto entered = live ? live->battle_enter() : std::nullopt;
+                const bool linked_battle = entered ? entered->linked : b && b->battle_request()->linked;
                 if (camera_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
                     objects::ObjectId ship = objects::kNoObjectId;
                     if (b && session_->spec().kind == game::SessionKind::Campaign && b->battle_request()->info.attacker == local_player()) {

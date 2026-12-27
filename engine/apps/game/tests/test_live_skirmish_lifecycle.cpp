@@ -1017,6 +1017,32 @@ void test_gate_hold_and_paused_idle_2063(const Fixture& f) {
     std::printf("[ok] test_gate_hold_and_paused_idle_2063\n");
 }
 
+// #2245: a battle whose load screen waits for Begin: held before the run is released, it runs no tick until the reveal.
+void test_first_tick_waits_for_reveal(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::LiveSessionHost host;
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.make_skirmish_spec(2245);
+    cfg.start_paused = true;
+    cfg.realtime_pacing = false;
+    cfg.skip_initial_capture = true;
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+    if (!host.owner()) return;
+    game::SimOwner& owner = *host.owner();
+    owner.set_tick_hold(true);
+    host.begin_run();
+    CHECK(wait_opt([&] { return owner.is_holding_tick() ? std::optional<bool>(true) : std::nullopt; }, 2000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(owner.ticks_completed() == 0);
+    CHECK(host.resume_after_battle_enter());
+    CHECK(wait_opt([&] { return owner.ticks_completed() > 0 ? std::optional<bool>(true) : std::nullopt; }, 3000));
+    host.stop_and_join();
+    std::printf("[ok] test_first_tick_waits_for_reveal\n");
+}
+
 // --leak-gate runs the repeated restarts alone (#2074, alamo_game_session_leak_tests): the other checks have wall-clock
 // limits that the Debug build misses.
 int main(int argc, char** argv) {
@@ -1034,6 +1060,7 @@ int main(int argc, char** argv) {
         test_cancel_and_error_injection(f);
         test_land_skirmish_lifecycle_and_parity_1934(f);  // #1934
         test_gate_hold_and_paused_idle_2063(f);           // #2063
+        test_first_tick_waits_for_reveal(f);              // #2245
     }
 
     if (g_fail != 0) {

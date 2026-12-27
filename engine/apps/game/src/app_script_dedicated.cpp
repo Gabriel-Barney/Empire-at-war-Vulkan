@@ -9,10 +9,10 @@
 //   4. Save from the in-game menu's action writes a file through the owner's checkpoint, and Load of it replaces the
 //      session with a new dedicated host: the galaxy runs on from the save's tick;
 //   5. #2070: Quit to the main menu and Load of the same save from there: a dedicated host again, not an inline session;
-//   6. #2069 / #2071: a space skirmish on the dedicated sim thread, driven by the probes' published state: select all, a
-//      control group, an own object's hard points under the cursor, a move order, the forces fighting and a save; the
-//      battle cam (Movie Mode) starts and keeps running. #2187: its quit shows the results, then the skirmish setup,
-//      where the campaign's save loads again;
+//   6. #2069 / #2071: a space skirmish on the dedicated sim thread, driven by the probes' published state: its load screen
+//      waits for Begin (#2245); select all, a control group, an own object's hard points under the cursor, a move order,
+//      the forces fighting and a save; the battle cam (Movie Mode) starts and keeps running. #2187: its quit shows the
+//      results, then the skirmish setup, where the campaign's save loads again;
 //   7. the run ends with the dedicated session still running, so App::shutdown stops it (no end_session first).
 // There is no presentation-on/off check: the dedicated sim thread records no command stream (App::crc_check).
 // PNGs (--png-dir): game_smoke_dedicated_*.png. Saves: --saves-dir (default <png-dir>/saves).
@@ -157,9 +157,9 @@ ScriptStep step_hard_points() {
     });
 }
 
-void add_skirmish(std::vector<ScriptStep>& s) {
-    s.push_back(step_wait("start the skirmish", [](AppProbe& a) {
-        const std::vector<std::string> maps = skirmish_space_maps(a.data());
+void start_skirmish(std::vector<ScriptStep>& s, const std::string& map) {
+    s.push_back(step_wait("start the skirmish", [map](AppProbe& a) {
+        const std::vector<std::string> maps = map.empty() ? skirmish_space_maps(a.data()) : std::vector{map};
         if (maps.empty()) return stop(a, "skirmish", "no space skirmish map");
         ui::MenuAction act;
         act.kind = ui::MenuAction::Kind::StartSkirmish;
@@ -176,10 +176,22 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     const size_t buy = s.size();
     s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_NEXT_BUTTON"));
     gate_steps(s, buy, no_buy_screen);
-    s.push_back(step_wait_owner("skirmish battle on the dedicated sim thread", [](AppProbe& a) {
+    // #2245: the load screen waits for Begin, and the battle with it.
+    s.push_back(step_wait_owner("skirmish loaded on the dedicated sim thread", [](AppProbe& a) {
         if (a.session() != nullptr) return stop(a, "skirmish", "the skirmish started on the inline session");
-        return a.dedicated_live() && a.in_battle() && a.battle_active() && a.screen() == Screen::Battle && !a.battle_units().empty();
+        return a.dedicated_live() && a.in_battle() && a.battle_active() && a.screen() == Screen::BattleLoad && a.ui().load.ready();
     }, 200));
+    s.push_back(step_stands_still("the battle waits for Begin"));
+    s.push_back(step_shot("game_smoke_dedicated_skirmish_load.png"));
+    s.push_back(step_load_begin());
+    s.push_back(step_wait_owner("skirmish battle shown", [](AppProbe& a) {
+        return a.screen() == Screen::Battle && !a.battle_units().empty();
+    }, 60));
+    s.push_back(step_game_runs("the battle runs after Begin"));
+}
+
+void add_skirmish(std::vector<ScriptStep>& s) {
+    start_skirmish(s, {});
 
     add_game_menu_steps(s, "in a battle", "b_option_t");
 
@@ -266,6 +278,12 @@ void add_skirmish(std::vector<ScriptStep>& s) {
 
 void add_dedicated_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_shot("game_smoke_dedicated_menu.png"));
+    // ALAMO_SMOKE_SKIRMISH_MAP=<map file>, space or land: only that skirmish's load screen and start view, by eye.
+    if (const std::string map = env_or_empty("ALAMO_SMOKE_SKIRMISH_MAP"); !map.empty()) {
+        start_skirmish(s, map);
+        s.push_back(step_shot("game_smoke_dedicated_skirmish_start.png"));
+        return;
+    }
     // 1. the campaign, started as the custom staging dialog's Play does.
     s.push_back(step_wait("start the campaign", [](AppProbe& a) {
         std::error_code ec;
@@ -288,6 +306,7 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
         a.menu_action(act);
         return true;
     }, 10));
+    if (add_story_mission_shots(s)) return;  // #2235: a story's battle, its load screen first
     s.push_back(step_wait_owner("galaxy on the dedicated sim thread", [](AppProbe& a) {
         if (a.screen() != Screen::Galactic) return false;
         if (a.session() != nullptr) return stop(a, "start", "the campaign started on the inline session");
