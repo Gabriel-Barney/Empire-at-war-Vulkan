@@ -503,8 +503,8 @@ float CombatSystem::hardpoint_reach(const Unit& a, const Unit& t, bool from_hard
     const auto& sd = desc_of(a);
     const auto& td = desc_of(t);
     if (sd.weapon_projectile >= 0 || !sd.weapon_projectiles.empty()) return 0.0f;
-    // With a live targetable point, fire_hardpoint checks XY and adds the
-    // target radius. Otherwise pick_aim_point tests a 3D distance without it.
+    // With a live targetable point, fire_hardpoint checks XY and adds the target radius. Otherwise pick_aim_point tests
+    // 3D distances: to the target's bones and hard points without the radius, to its position with it (0x383f70).
     float offset = 0.0f;
     bool targetable = false, bare = td.target_bones.empty();
     for (uint32_t i = 0; i < t.hp_count; ++i) {
@@ -523,15 +523,13 @@ float CombatSystem::hardpoint_reach(const Unit& a, const Unit& t, bool from_hard
         const auto& hd = data_->hardpoints[h.desc];
         if (hd.projectile < 0 || hp_dead(h) || (hd.fire_category_restrictions & td.category_mask)) continue;
         const Vec3 ref = hd.has_bone_b ? (hd.bone_a + hd.bone_b) * 0.5f : hd.bone_a;
-        float range = fire_range(hd.fire_range, mod_r(a, ModList::FireRange));
-        if (targetable) {
-            range += td.radius;
-        } else if (bare) {
+        const float range = fire_range(hd.fire_range, mod_r(a, ModList::FireRange)), wide = range + td.radius;
+        float reach = targetable ? wide + offset : bare ? 0.0f : range + offset;
+        if (!targetable && !from_hardpoint) {
             const float dz = lob_target_point(t).z - (a.pos.z + ref.z);
-            if (range <= abs_f(dz)) continue;
-            range = dmath::sqrt(range * range - dz * dz);
+            if (wide > abs_f(dz)) reach = std::max(reach, dmath::sqrt(wide * wide - dz * dz));
         }
-        longest = std::max(longest, range + distance_xy({}, ref) + offset);
+        if (reach > 0.0f) longest = std::max(longest, reach + distance_xy({}, ref));
     }
     return longest;
 }
