@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -79,6 +80,13 @@ struct BattlePresentation {
     BattleAudioCursor audio_cursor;
     std::unique_ptr<OrderedBattleNoticeStream> notice_stream = std::make_unique<OrderedBattleNoticeStream>();
     BattleNoticeCursor notice_cursor;
+    // #2235 / #2245: a battle of the dedicated sim thread whose view starts once its load screen is up
+    // (App::start_battle_view). The owner holds its first tick until the battle is shown.
+    struct DedicatedStart {
+        std::shared_ptr<const void> info;  // the app's BattleView::StartInfo
+        std::function<bool(LiveSessionHost&, std::string* err)> attach;
+    };
+    std::optional<DedicatedStart> dedicated_start;
     BattleRadar radar;
     std::u32string win_banner;  // mcx4 t14 (0x365150): from victory declaration until battle end
     ui::Rgba8 win_banner_color{};

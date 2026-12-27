@@ -228,7 +228,7 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
         p->set_tooltip_config(info_ui_.config);
     }
     resize_panels();
-    dedicated_campaign_entered(*rt.host, rt.galactic_start);
+    dedicated_game_entered(*rt.host, rt.galactic_start.local_faction);
     flow_.on(ScreenEvent::CampaignStarted);
     if (!start.save_path.empty()) {
         dedicated_save_loaded(*rt.host, start.save_path, rt.host->snapshot());
@@ -248,10 +248,10 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
 }
 
 // What inline session_started sets for the local faction and the screen, and the owner's first story state.
-void App::dedicated_campaign_entered(game::LiveSessionHost& live, const GalacticView::StartInfo& start) {
-    ui_.set_faction(start.local_faction, data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
+void App::dedicated_game_entered(game::LiveSessionHost& live, const std::string& local_faction) {
+    ui_.set_faction(local_faction, data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
     std::string_view prefix;
-    if (const uint32_t fi = data_.rules.find_faction(start.local_faction); fi < data_.rules.factions.size())
+    if (const uint32_t fi = data_.rules.find_faction(local_faction); fi < data_.rules.factions.size())
         prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
     ui_.atlas.set_alternate_prefix(prefix);
     ui_.galactic_hud.buttons().reset_script_state();
@@ -326,10 +326,57 @@ void App::dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter) {
     entry.linked = enter.linked;
     entry.presentation_a = enter.presentation_a;
     entry.presentation_b = enter.presentation_b;
-    // #998: the linked overlay applies once this battle (counted when its view starts) is visible
-    const auto start = session_ui_.transition.story_start(entry, totals_.battles + 1);
+    // #998: the linked overlay applies once this battle is visible
+    const auto start = session_ui_.transition.story_start(entry, ++totals_.battles);
     story_.linked().begin(start.input_block, enter.battle_frame);
     if (enter.autosave_written) ui_.front.refresh_saves();  // the owner's battle-entry [AutoSave]
+    session_ui_.battle_plots = enter.battle_plots;
+    const auto info = std::static_pointer_cast<const BattleView::StartInfo>(enter.start_info);
+    begin_dedicated_battle({info, [this, info](game::LiveSessionHost& live, std::string* err) {
+                                return game::attach_dedicated_campaign_battle(live, bview_, *info, err);
+                            }},
+                           enter.planet, entry);
+}
+
+void App::begin_dedicated_battle(game::BattlePresentation::DedicatedStart start, PlanetIndex planet, const BattleTransition::Start& entry) {
+    const bool space = std::static_pointer_cast<const BattleView::StartInfo>(start.info)->space;
+    session_ui_.battle.dedicated_start = std::move(start);
+    if (session_ui_.transition.begin(*this, planet, space, entry, ui_.load.is_open())) {
+        flow_.on(ScreenEvent::BattleLoading);
+    } else if (!session_ && bview_.active()) {  // no load dialog: the view has started, and the battle shows at once
+        flow_.on(ScreenEvent::BattleShown);
+        audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
+        reveal_dedicated_battle();
+    }
+}
+
+void App::start_dedicated_battle_view() {
+    const auto start = *std::exchange(session_ui_.battle.dedicated_start, std::nullopt);
+    auto& live = *game::live_session_host_ptr(session_ui_.live_sim);
+    const auto& info = *std::static_pointer_cast<const BattleView::StartInfo>(start.info);
+    std::string err;
+    if (bview_.start_from_info(gpu_, data_, info, targets_.width, targets_.height, &err, {}, ui_.hud_types, &hud_consts_)) {
+        preload_battle_assets();
+        if (!bview_.space()) build_radar_terrain();
+        audio_.begin_battle(info.player_factions);
+        if (start.attach(live, &err)) return;
+        bview_.stop(gpu_);
+    }
+    if (live.campaign_poll()) {
+        std::fprintf(stderr, "sim_thread: campaign battle view start failed: %s\n", err.c_str());
+        if (ui_.load.is_open()) ui_.load.close();  // its progress would never fill
+        if (screen() == Screen::BattleLoad) flow_.on(ScreenEvent::BattleOver);
+        reveal_dedicated_battle();
+        return;
+    }
+    std::fprintf(stderr, "sim_thread: dedicated skirmish start failed (%s), falling back to inline\n", err.c_str());
+    const SessionSpec spec = live.spec();
+    if (!enter_session(std::make_unique<GameSession>(data_, *js_, spec, ui_.story_text_lookup()), {}, nullptr)) open_main_menu();
+}
+
+// The battle is on screen, or never will be: its owner ticks from here.
+void App::reveal_dedicated_battle() {
+    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) (void)live->resume_after_battle_enter();
 }
 
 void App::dedicated_battle_left(bool skipped_dialog) {

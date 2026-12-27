@@ -27,6 +27,11 @@ namespace alamo_game_app {
 using namespace alamo;
 using namespace alamo::game;
 
+// Clicks the battle load screen's Begin until the load screen is gone (app_script.cpp).
+ScriptStep step_load_begin();
+// #46: ALAMO_SMOKE_STORY_SHOTS: a story campaign's first mission in pictures. True when the steps were added (app_script.cpp).
+bool add_story_mission_shots(std::vector<ScriptStep>& s);
+
 namespace script {
 // A click as three frames: move, press, release (InputState: a click without a drag); true once done.
 struct ClickState {

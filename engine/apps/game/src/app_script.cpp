@@ -43,11 +43,12 @@ bool add_story_mission_shots(std::vector<ScriptStep>& s) {
     const std::vector<int> story_shots = frame_list_env("ALAMO_SMOKE_STORY_SHOTS");
     if (story_shots.empty()) return false;
     // a campaign that opens on the galaxy map (FoC's Tutorial_One) has no load screen: its frames count from the map. A
-    // campaign's first story event shows the map for a tick or two before its mission: only a map that stays counts.
+    // campaign's first story event shows the map for a tick or two before its mission: only a map that stays counts. A
+    // dedicated owner's ticks do not follow the drawn frames, so there its own ticks count.
     auto galactic = std::make_shared<bool>(false);
     s.push_back(script::step_wait("story mission load screen or galaxy map", [galactic, shown = 0](AppProbe& a) mutable {
         shown = a.screen() == Screen::Galactic ? shown + 1 : 0;
-        *galactic = shown > 10;
+        *galactic = a.dedicated_live() ? shown > 0 && a.live_tick() > 60 : shown > 10;
         return *galactic || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
     }, 6000));
     for (ScriptStep st : {script::step_shot("game_story_load.png"), step_load_begin()})
