@@ -185,6 +185,7 @@ struct HudModelDraw {
                            // screen space; the vanilla models are one 20-60 unit quad]
     float age = 0.0f;      // seconds since the event started (animation time)
     uint32_t event = 0;    // RadarEvent id
+    bool loop_idle = false;  // plays the model's idle clip, looping; else the bind pose
 };
 
 // One objective line (tactical Mission Objectives box, galactic objectives panel).
@@ -279,6 +280,7 @@ struct HudCommandButtons {
     // selected while the beacon point is being picked.
     bool beacon_enabled = false;
     bool beacon_selected = false;
+    bool story_enabled = false;      // b_story_arc_t: the battle has story objectives (0x312570 [H]); never hidden
     bool movie_mode = false;         // b_camera_t (TEXT_MOVIE_MODE) selected look
     // reinforcement_counter = number of pad entries (hidden at 0); r_pop_text = "used/cap" population (hidden
     // when there is no cap: land); r_pop_icon shown with it.
@@ -419,7 +421,7 @@ struct TacticalHudFrame {
     // garrison_respawn), drawn as the component's Build_Texture_Name dial; < 0 hides it.
     float garrison_respawn = -1.0f;
     HudCommandButtons command_buttons;  // b_retreat, b_reinforcement, beacon, movie mode, reinforcement texts
-    bool objectives_hidden = false;     // ui3 t01 [port]: the Mission Holocron key (Tab) toggles the objectives box
+    bool objectives_hidden = false;     // ui3 t01: the Mission Holocron key and b_story_arc_t toggle the objectives box
     // [port: Gabriel, original screenshot] Game Paused banner (pause_shell: yellow TEXT_GAME_PAUSED bar at the top
     // centre, red TEXT_BUTTON_RESUME_GAME button under it - a click emits HudAction::ResumeGame) while `paused`.
     bool pause_banner = true;
@@ -673,7 +675,8 @@ private:
     int32_t pb_switch_ = -1, pb_recharge_ = -1;           // pb_switch / pb_switch_recharge (#717)
     int32_t ds_switch_ = -1;                              // deathstar_switch (#718)
     float bombard_recharge_ = 0.0f;                       // the bar's fill of this frame
-    int32_t reinforce_button_ = -1, beacon_button_ = -1, beacon_t_ = -1, camera_t_ = -1;  // ui3 t03
+    int32_t reinforce_button_ = -1, camera_t_ = -1, story_t_ = -1;  // ui3 t03
+    std::array<int32_t, 2> beacon_buttons_{-1, -1};
     int32_t reinforce_counter_ = -1, r_pop_icon_ = -1, r_pop_text_ = -1;                 // ui3 t04
     int32_t reinforce_shell_ = -1, r_close_ = -1;                                        // #1485 i_main_reinforce / r_close
     int32_t planet_text_ = -1, tech_text_ = -1, pop_text_ = -1, movie_ = -1;

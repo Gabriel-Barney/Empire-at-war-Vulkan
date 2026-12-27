@@ -166,7 +166,7 @@ void fill_command_buttons(const sim::BattleReadView* b, const TacticalHudView& v
         if (reinforce_available(b, v, r.galactic_id)) c.reinforce_enabled = true;
     }
     c.reinforce_selected = v.reinforce_selected;
-    c.beacon_enabled = v.beacon_ready;
+    c.beacon_enabled = v.beacon_ready && v.standalone;  // #2180 (0x312570, 0x28afb0 [H]): off in a campaign's battle
     c.beacon_selected = v.beacon_selected;
     c.movie_mode = v.movie_mode;
     const float cap = b->population_cap(me);

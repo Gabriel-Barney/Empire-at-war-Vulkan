@@ -891,9 +891,10 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
     frame.tsw.pressed = info.tsw_pressed;
     frame.command_buttons = f.command_buttons;
     frame.command_buttons.reinforce_selected = info.reinforce_selected;
-    frame.command_buttons.beacon_enabled = info.beacon_ready;
+    frame.command_buttons.beacon_enabled = info.beacon_ready && info.standalone;  // #2180, as fill_command_buttons
     frame.command_buttons.beacon_selected = info.beacon_selected;
     frame.command_buttons.movie_mode = info.movie_mode;
+    frame.command_buttons.story_enabled = !f.objectives.empty();
 
     wings_ = f.wings;
     frame.wings = wings_;

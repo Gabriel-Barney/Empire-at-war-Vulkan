@@ -691,6 +691,7 @@ private:
     void host_request(const game::host_req::MovieModeButton& r);
     void host_request(const game::host_req::BeaconButton& r);
     void host_request(const game::host_req::OpenDroidLog& r);
+    void host_request(const game::host_req::ToggleObjectives& r);
     void host_request(const game::host_req::BombingToggle& r);
     void host_request(const game::host_req::BombardToggle& r);
     void host_request(const game::host_req::TswPress& r);

@@ -104,6 +104,7 @@ void battle_hud() {
     frame = draw();
     CHECK(!frame.objectives_hidden);
     CHECK(frame.objectives.size() == 1 && frame.objectives.front().text_key == "TEXT_TACTICAL_PRIMARY_LAND_ATTACK");
+    CHECK(!frame.command_buttons.story_enabled);  // #2180: the fallback text is no story objective
 }
 
 // Ctrl+0 comes after Ctrl+1, even when the same unit belongs to both groups.
@@ -118,7 +119,8 @@ void hud_group_digits() {
     groups[0] = both;
     groups[1] = first;
     ui::TacticalHudFrame frame;
-    hud.step(&s.view, nullptr, nullptr, s.v, frame, {}, groups);
+    hud.step(&s.view, nullptr, nullptr, s.v, frame, {{}}, groups);
+    CHECK(frame.command_buttons.story_enabled);
     CHECK(hud.units[0].control_group == 1 && hud.units[1].control_group == 0);
     groups[1] = {};
     hud.step(&s.view, nullptr, nullptr, s.v, frame, {}, groups);
@@ -286,6 +288,11 @@ void command_buttons() {
     hf = s.frame();
     CHECK(hf.command_buttons.pop_cap == -1 && hf.command_buttons.pop_used == -1);
     CHECK(!s.frame(false).command_buttons.present);
+    // #2180 (0x312570 / 0x28afb0 [H]): only a skirmish has beacons.
+    s.v.beacon_ready = true;
+    CHECK(!s.frame().command_buttons.beacon_enabled);
+    s.v.standalone = true;
+    CHECK(s.frame().command_buttons.beacon_enabled);
 }
 
 void queues_and_path_lines() {
@@ -875,6 +882,7 @@ void land_copied_hud_roundtrip_1934() {
     CHECK(pub_hf.command_buttons.reinforce_enabled == direct_hf.command_buttons.reinforce_enabled &&
           pub_hf.command_buttons.reinforce_enabled);
     CHECK(pub_hf.objectives.size() == 1 && pub_hf.objectives[0].text == U"Take the landing zone");
+    CHECK(pub_hf.command_buttons.story_enabled);  // #2180
     CHECK(pub_hf.waypoints.size() == direct_hf.waypoints.size() && !pub_hf.waypoints.empty());
 
     // BattleObservers::fill_published sell & palette from PublishedPickView (zero live BattleReadView reads).
