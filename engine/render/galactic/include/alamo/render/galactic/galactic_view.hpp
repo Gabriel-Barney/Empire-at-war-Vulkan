@@ -454,6 +454,30 @@ private:
     double offset_frames_ = 0.0, last_s_ = -1.0;
 };
 GalacticPauseClock load_galactic_pause_clock(const data::XmlNode& game_constants_root);
+// The planets' PARTICLE objects (Lua Attach_Particle_Effect, the ability particles). 0x635cb0 [H]: one ends
+// Particle_Lifetime_Frames after its start on its own mode's frame counter (GalacticSnapshot::mode_frame), which stands
+// still in a pause and under a battle (#2257).
+class GalacticParticleLifetimes {
+public:
+    void start(uint64_t system, int32_t mode_frame, int32_t lifetime_frames) { running_.push_back({system, mode_frame + lifetime_frames}); }
+    // Calls release(system) for every particle whose lifetime ran out and forgets it.
+    template <class Release>
+    void expire(int32_t mode_frame, Release&& release) {
+        std::erase_if(running_, [&](const Running& r) {
+            if (mode_frame < r.end_frame) return false;
+            release(r.system);
+            return true;
+        });
+    }
+    void clear() { running_.clear(); }
+
+private:
+    struct Running {
+        uint64_t system;
+        int32_t end_frame;
+    };
+    std::vector<Running> running_;
+};
 // #1245 the planet close-up's station spin (0x3e7840 [H], docs/re/GALACTIC_STATION_SPIN.md): while the camera is zoomed in
 // (camera state 3) on a planet with a starbase, the station's angle grows by elapsed seconds x Galactic_Zoom_In_Station_Rotation
 // (radians per second [M]; FoC 0.04) and the station is drawn turned by it about +Z. The angle is kept between close-ups
