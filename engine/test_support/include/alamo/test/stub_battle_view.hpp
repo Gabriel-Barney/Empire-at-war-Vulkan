@@ -115,6 +115,7 @@ public:
     bool groups_on = false;
     std::map<ObjectId, commands::RejectReason> reinforce_refusals;
     bool production_on = false;
+    int32_t production_price = 0;
     ObjectId tsw = objects::kNoObjectId;
     int32_t tsw_state_value = -1;
     uint32_t frame_value = 0;
@@ -291,6 +292,7 @@ public:
     std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore&, int32_t, ObjectId builder) const override {
         return u(builder) ? u(builder)->build_options : std::vector<BuildOptionInfo>{};
     }
+    int32_t tactical_price(objects::TypeIndex) const override { return production_price; }
     std::span<const tactical::hangar::BuildOrder> production_queue(int32_t p) const override {
         const auto it = players.find(p);
         return it == players.end() ? std::span<const tactical::hangar::BuildOrder>{}
@@ -316,7 +318,7 @@ public:
     int32_t tsw_state(ObjectId id) const override { return id == tsw && tsw != objects::kNoObjectId ? tsw_state_value : -1; }
     int32_t retreat_block(int32_t p) const override { return get(p).retreat_block; }
     bool retreat_cancellable(int32_t p) const override { return get(p).retreat_cancellable; }
-    float retreat_allowed_progress() const override { return retreat_allowed; }
+    float retreat_allowed_progress(int32_t) const override { return retreat_allowed; }
     float retreat_countdown_progress() const override { return retreat_countdown; }
     // #812 snapshot fill (is_space / contained_by: #811 below)
     sim::ObjectLook object_look(ObjectId id) const override {

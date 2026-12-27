@@ -82,6 +82,9 @@ ScriptStep step_victory_screen(std::string file);
 void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix);
 void add_control_group_steps(std::vector<ScriptStep>& s);
 ScriptStep step_skirmish_faction();
+// #2176: the campaign staging dialog opens on the last playable faction, which can have no campaign in the selected set:
+// picks the faction of the set's first campaign.
+ScriptStep step_staging_faction();
 ScriptStep step_select_all(std::shared_ptr<bool> none = nullptr);
 ScriptStep step_attack_enemy(const std::shared_ptr<bool>& no_enemy, bool shift = false);
 bool smoke_unit_moves(AppProbe& a, const std::string& type);
@@ -94,6 +97,10 @@ ScriptStep step_voice_playtest(uint32_t frames);
 ScriptStep step_reinforce();
 ScriptStep step_reinforce_hover(std::string file);
 ScriptStep step_ability_pick();
+// ALAMO_SMOKE_BUILDER_ROW=N with a custom campaign that opens in a battle (#1841; --smoke campaign, or dedicated for the
+// simulation's own thread): a builder with at least N options clicked in the world, its options in the command bar row, the
+// first ones bought (up to 5) and hovered.
+void add_builder_row_steps(std::vector<ScriptStep>& s, uint32_t options);
 ScriptStep step_zoom_light(std::string file);
 ScriptStep step_fleet_slots(std::string sel_file, std::string drag_file);
 ScriptStep step_galactic_invade(std::shared_ptr<bool> skip);

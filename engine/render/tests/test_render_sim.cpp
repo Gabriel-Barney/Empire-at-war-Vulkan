@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -635,6 +636,27 @@ static uint64_t presentation_digest(const render::SimSnapshot& s) {
 // fill_snapshot from a hand-built battle (StubBattleView: no campaign, no TacticalBattle) on the synthetic map: every
 // reader the view feeds without combat / ability state, and the same snapshot as the separate calls in the order the
 // game's capture made them before #812 (digest and the presentation-only fields).
+// #1841: stealth shared a bit with the death clone, so the game took every cloaked ship for a wreck. Two flags with one value
+// do not compile here (duplicate case), and neither does a flag this list leaves out (-Wswitch).
+constexpr bool own_bit(render::SnapshotFlag f) {
+    switch (f) {
+        case render::kSnapDying:
+        case render::kSnapBackground:
+        case render::kSnapDrawable:
+        case render::kSnapFogHidden:
+        case render::kSnapCorpse:
+        case render::kSnapContained:
+        case render::kSnapStealthMeshes:
+        case render::kSnapDeathClone: return std::has_single_bit(static_cast<uint8_t>(f));
+    }
+    return false;
+}
+static_assert([] {
+    for (uint32_t bit = 1; bit < 0x100; bit <<= 1)
+        if (!own_bit(static_cast<render::SnapshotFlag>(bit))) return false;
+    return true;
+}());
+
 static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
     render::SnapshotTypeTable table;
     table.build(w.types, objects::ModeKind::Space);
@@ -745,7 +767,8 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
         CHECK(render::fill_snapshot(s.host(), &v, in, visual));
         const auto* hidden = visual.find(id[0]);
         const auto* broken = visual.find(id[1]);
-        CHECK(hidden && hidden->bribed && hidden->ability_active(render::kAbilityStealth) && (hidden->flags & render::kSnapStealthMeshes));
+        CHECK(hidden && hidden->bribed && hidden->ability_active(render::kAbilityStealth) && (hidden->flags & render::kSnapStealthMeshes) &&
+              (hidden->flags & render::kSnapDeathClone) == 0);  // #1841: a cloaked ship is not a wreck
         CHECK(broken && broken->stealth_time > 0 && broken->weakness_marked);
         CHECK(visual.beams.size() == 2 && visual.beams[0].target == id[1] && visual.beams[1].fixed_end && visual.beams[1].end.z == 4);
         CHECK(visual.jamming.jammed.size() == 1 && visual.jamming.jammers.size() == 1 && visual.jamming.jammers[0].radius == 22.0f);
@@ -796,6 +819,24 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
     CHECK(snap.digest() == ref.digest() && presentation_digest(snap) == presentation_digest(ref));
     std::printf("  snapshot fill: digest %016" PRIx64 " (separate calls %016" PRIx64 "), presentation %016" PRIx64 " (%016" PRIx64 ")\n",
                 snap.digest(), ref.digest(), presentation_digest(snap), presentation_digest(ref));
+
+    {  // #1841, 0x53ddc0: without fog an enemy's cloaked ship is still not drawn, an own one is.
+        const int32_t owner = o1->owner, enemy = owner + 1;
+        v.fog_on = false;
+        v.unit(id[1]).stealthed = true;
+        v.enemies.emplace_back(owner, enemy);
+        for (const int32_t player : {owner, enemy}) {
+            in.local_player = player;
+            render::SimSnapshot clear;
+            CHECK(render::fill_snapshot(s.host(), &v, in, clear) && !clear.fog);
+            const render::SnapshotObject* cloaked = clear.find(id[1]);
+            CHECK(cloaked && ((cloaked->flags & render::kSnapFogHidden) != 0) == (player == enemy));
+        }
+        in.local_player = 0;
+        v.enemies.pop_back();
+        v.unit(id[1]).stealthed = false;
+        v.fog_on = true;
+    }
 
     {  // The next battle's tables can get a freed battle's address and size: the types follow the names, not the address.
         std::vector<tactical::combat::ProjectileDesc>& descs = v.combat_tables.projectiles;

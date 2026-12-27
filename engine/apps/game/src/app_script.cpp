@@ -36,16 +36,18 @@ ScriptStep step_load_begin() {
 }
 
 // #46: ALAMO_SMOKE_STORY_SHOTS=<frame>,<frame>,... with a story campaign or tutorial that opens on a mission (FoC's
-// Full_Story_Campaign_Underworld, EaW's story campaigns, the tutorials): the mission's load screen, Begin, then
-// game_story_mission_<frame>.png that many frames after Begin (the opening crawl, cinematic letterbox, text, fades and
-// locks by eye). True when the steps were added: the script then ends there.
+// Full_Story_Campaign_Underworld, EaW's story campaigns, the tutorials, a mod's custom set): the mission's load screen,
+// Begin, then game_story_mission_<frame>.png that many frames after Begin (the opening crawl, cinematic letterbox, text,
+// fades and locks by eye). True when the steps were added: the script then ends there.
 bool add_story_mission_shots(std::vector<ScriptStep>& s) {
     const std::vector<int> story_shots = frame_list_env("ALAMO_SMOKE_STORY_SHOTS");
     if (story_shots.empty()) return false;
-    // a campaign that opens on the galaxy map (FoC's Tutorial_One) has no load screen: its frames count from the map.
+    // a campaign that opens on the galaxy map (FoC's Tutorial_One) has no load screen: its frames count from the map. A
+    // campaign's first story event shows the map for a tick or two before its mission: only a map that stays counts.
     auto galactic = std::make_shared<bool>(false);
-    s.push_back(script::step_wait("story mission load screen or galaxy map", [galactic](AppProbe& a) {
-        *galactic = a.screen() == Screen::Galactic;
+    s.push_back(script::step_wait("story mission load screen or galaxy map", [galactic, shown = 0](AppProbe& a) mutable {
+        shown = a.screen() == Screen::Galactic ? shown + 1 : 0;
+        *galactic = shown > 10;
         return *galactic || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
     }, 6000));
     for (ScriptStep st : {script::step_shot("game_story_load.png"), step_load_begin()})
@@ -87,7 +89,8 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
                  },
                  static_cast<uint32_t>(last_shot) + 1200u});
     s.push_back(step_wait("menu shown", [](AppProbe& a) { return a.ui().gui.top() != nullptr && a.frames() > 2; }, 600));
-    if (opt.smoke == "dedicated") {
+    const int builder_row = std::atoi(env_or_empty("ALAMO_SMOKE_BUILDER_ROW").c_str());  // the fewest options to accept
+    if (opt.smoke == "dedicated" && builder_row <= 0) {
         add_dedicated_steps(s);
         return s;
     }
@@ -634,7 +637,18 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
                              },
                              2});
             } else {
+                s.push_back(step_staging_faction());
                 s.push_back(step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON"));
+            }
+            if (add_story_mission_shots(s)) return s;
+            if (builder_row > 0) {
+                s.push_back(step_wait("the campaign's battle loaded", [](AppProbe& a) {  // no load screen with the dedicated thread
+                    return a.screen() == Screen::Battle || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
+                }, 6000));
+                s.push_back(step_load_begin());
+                s.push_back(step_ticks("battle settles", 60));
+                add_builder_row_steps(s, static_cast<uint32_t>(builder_row));
+                return s;
             }
         }
         s.push_back(step_wait("galactic map", [](AppProbe& a) { return a.screen() == Screen::Galactic; }, 600));

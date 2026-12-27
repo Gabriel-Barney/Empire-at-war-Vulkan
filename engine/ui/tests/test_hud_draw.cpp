@@ -25,6 +25,7 @@
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/hud_font.hpp"
+#include "alamo/ui/hud_model_draw.hpp"
 #include "alamo/ui/hud_radar.hpp"
 #include "alamo/ui/hud_renderer.hpp"
 #include "alamo/ui/hud_shell.hpp"
@@ -358,6 +359,27 @@ void test_gpu_real(Gpu& g, [[maybe_unused]] const std::string& src_dir, bool str
     const render::TextureSource tex = [&](std::string_view n, assets::TextureRole role) { return cache.texture(n, role); };
     CHECK(drawer.upload(rr, shells, tex, &err));
     drawer.wait_uploads(g.up);
+    {  // #2183: the story arrow plays its idle clip in place; without loop_idle a model keeps its bind pose
+        ui::HudModelDrawer arrows;
+        arrows.set_loader([&](std::string_view n) { return cache.model(n); }, tex, files.get());
+        ui::HudModelDraw d;
+        d.model = "i_tutorial_arrow.alo";
+        d.center = {40, -30};
+        CHECK(arrows.prepare(rr, {&d, 1}, &err));
+        std::vector<render::Instance> bind, start, later;
+        arrows.instances({&d, 1}, bind);
+        CHECK(bind.size() == 1 && bind[0].bone_world.empty());
+        d.loop_idle = true;
+        arrows.instances({&d, 1}, start);
+        CHECK(start.size() == 1 && !start[0].bone_world.empty());
+        const std::vector<render::Mat3x4> first(start[0].bone_world.begin(), start[0].bone_world.end());
+        d.age = 0.5f;
+        arrows.instances({&d, 1}, later);
+        CHECK(later.size() == 1 && later[0].bone_world.size() == first.size() && near(later[0].transform.m[0][3], 40) &&
+              near(later[0].transform.m[1][3], -30));
+        CHECK(std::memcmp(first.data(), later[0].bone_world.data(), first.size() * sizeof(render::Mat3x4)) != 0);
+        arrows.destroy(rr);
+    }
     render::GpuModel box;
     CHECK(rr.upload_model(box_model(), tex, box, nullptr, &err));
 

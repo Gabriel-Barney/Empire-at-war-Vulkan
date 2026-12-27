@@ -317,7 +317,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         const bool space = map_state_.map.is_space();
         mode.set_model_source([cat, space](objects::TypeIndex t) {
             TacticalMode::ModelRef r;
-            r.model = cat->avoid_model(t, space);
+            r.model = cat->shared_avoid_model(t, space);
             r.known = r.model != nullptr;
             return r;
         });

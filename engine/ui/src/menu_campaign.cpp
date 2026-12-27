@@ -59,16 +59,16 @@ void FrontEnd::Campaign::fill_custom_staging(FrontEnd& host, GuiDialog& d) {
     const GuiControl* l0 = d.get("IDC_STAGING_MAP_LIST");
     const int32_t sel = l0 && l0->selected >= 0 ? l0->selected : (host.menu_.custom.empty() ? -1 : 0);
     d.set_items("IDC_STAGING_MAP_LIST", std::move(items), sel);
-    const CampaignSetInfo* s = sel >= 0 && static_cast<size_t>(sel) < host.menu_.custom.size() ? &host.menu_.custom[static_cast<size_t>(sel)]
-                                                                                        : nullptr;
+    const CampaignSetInfo* s = staged_set(host, d);
+    // #2176 (the opener 0x943c0 [H]): every Is_Playable faction in data order, whatever set is selected; without a
+    // selection the row added last is selected.
     std::vector<std::u32string> factions;
-    if (s)
-        for (const CampaignChoice& c : s->factions) factions.push_back(host.faction_label(c.faction));
+    for (const SkirmishFaction& f : host.p_.skirmish_factions) factions.push_back(host.faction_label(f.name));
     const GuiControl* fc = d.get("IDC_FACTION_COMBO");
-    const int32_t fsel = fc && fc->selected >= 0 && static_cast<size_t>(fc->selected) < factions.size() ? fc->selected : 0;
+    const auto rows = static_cast<int32_t>(factions.size());
+    const int32_t fsel = fc && fc->selected >= 0 && fc->selected < rows ? fc->selected : rows - 1;
     d.set_items("IDC_FACTION_COMBO", std::move(factions), fsel);
-    // Scripted loaders supply their own options (for example a year prompt after Start Game).
-    d.show("IDC_SELECT_OPTIONS", s && s->custom);
+    update_staging_buttons(host, d);
     d.set_text("IDC_CAMPAIGN_DESCRIPTION", s ? host.text(s->description_text) : std::u32string());
     // #1032 (retail capture retail-1032-gc-setup-dialog.jpg [M]): Custom Maps shows under Official Maps, greyed out when
     // there are no custom maps. [port] The port lists no user-made galactic maps, so it is always greyed out.
@@ -82,6 +82,33 @@ void FrontEnd::Campaign::fill_custom_staging(FrontEnd& host, GuiDialog& d) {
         if (s)
             for (const Vec2f& p : s->map_dots) img->markers.push_back({p, {}, kGalacticMapDotColor, std::string(kGalacticMapDot)});
     }
+}
+
+const CampaignSetInfo* FrontEnd::Campaign::staged_set(const FrontEnd& host, const GuiDialog& d) const {
+    const GuiControl* list = d.get("IDC_STAGING_MAP_LIST");
+    if (!list || list->selected < 0 || static_cast<size_t>(list->selected) >= host.menu_.custom.size()) return nullptr;
+    return &host.menu_.custom[static_cast<size_t>(list->selected)];
+}
+
+const CampaignChoice* FrontEnd::Campaign::staged_campaign(const FrontEnd& host, const GuiDialog& d) const {
+    const CampaignSetInfo* s = staged_set(host, d);
+    const GuiControl* fc = d.get("IDC_FACTION_COMBO");
+    if (!s || !fc || fc->selected < 0 || static_cast<size_t>(fc->selected) >= host.p_.skirmish_factions.size()) return nullptr;
+    const std::string& faction = host.p_.skirmish_factions[static_cast<size_t>(fc->selected)].name;
+    const auto it = std::find_if(s->factions.begin(), s->factions.end(),
+                                 [&](const CampaignChoice& c) { return ascii_iequals(c.faction, faction); });
+    return it != s->factions.end() ? &*it : nullptr;
+}
+
+// #2176 (0x95ca0 [H], after every selection): without a campaign for the selected faction Play and Select Options are greyed
+// and the options button stays shown or hidden as it was. With one, the options button shows only for a set that supports
+// custom settings; scripted loaders supply their own options (for example a year prompt after Start Game).
+void FrontEnd::Campaign::update_staging_buttons(const FrontEnd& host, GuiDialog& d) const {
+    const CampaignSetInfo* s = staged_set(host, d);
+    const bool playable = staged_campaign(host, d) != nullptr;
+    d.enable("IDC_PLAY_BUTTON", playable);
+    d.enable("IDC_SELECT_OPTIONS", playable && s->custom);
+    if (!s || playable) d.show("IDC_SELECT_OPTIONS", s && s->custom);
 }
 
 // IDD_SELECT_TUTORIAL_DIALOG (0xe4c70 [H], after the opener fills the list and on every selection): the selected
@@ -252,32 +279,21 @@ void FrontEnd::Campaign::event(FrontEnd& host, const GuiEvent& e, std::vector<Me
                 }
             }
         } else if (ascii_iequals(n, kCustomStaging) && d) {
-            const auto selected_campaign = [&]() -> const CampaignChoice* {
-                const GuiControl* list = d->get("IDC_STAGING_MAP_LIST");
-                if (!list || list->selected < 0 || static_cast<size_t>(list->selected) >= host.menu_.custom.size()) return nullptr;
-                const auto& factions = host.menu_.custom[static_cast<size_t>(list->selected)].factions;
-                const GuiControl* fc = d->get("IDC_FACTION_COMBO");
-                const size_t index = fc && fc->selected >= 0 ? static_cast<size_t>(fc->selected) : 0;
-                return index < factions.size() ? &factions[index] : nullptr;
-            };
+            const CampaignChoice* choice = staged_campaign(host, *d);
             const auto* options = d->get("IDC_SELECT_OPTIONS");
             if (is("IDC_CANCEL_BUTTON")) host.go(kSingle);
-            else if (is("IDC_SELECT_OPTIONS") && options && options->visible) {
+            else if (is("IDC_SELECT_OPTIONS") && choice && options && options->visible) {
                 // the tech slider range of the selected campaign and faction (MCX5_RE_ANSWERS Q3.1).
-                tech_range_ = TechSliderRange{};
-                if (const CampaignChoice* choice = selected_campaign())
-                    tech_range_ = tech_slider_range(*choice, host.p_.tech_adjustment ? host.p_.tech_adjustment(choice->faction) : 0);
+                tech_range_ = tech_slider_range(*choice, host.p_.tech_adjustment ? host.p_.tech_adjustment(choice->faction) : 0);
                 host.push(kAdvanced);
-            } else if (is("IDC_PLAY_BUTTON")) {
-                if (const CampaignChoice* choice = selected_campaign()) {
-                    MenuAction a = act(MenuAction::Kind::StartCampaign);
-                    a.campaign = choice->campaign;
-                    a.faction = choice->faction;
-                    a.difficulty = host.difficulty_of(*d);
-                    if (options && options->visible) a.game_options = game_options_;
-                    game_options_.set = false;       // retail clears flag 0x20 after the campaign start's copy
-                    out.push_back(std::move(a));
-                }
+            } else if (is("IDC_PLAY_BUTTON") && choice) {
+                MenuAction a = act(MenuAction::Kind::StartCampaign);
+                a.campaign = choice->campaign;
+                a.faction = choice->faction;
+                a.difficulty = host.difficulty_of(*d);
+                if (options && options->visible) a.game_options = game_options_;
+                game_options_.set = false;       // retail clears flag 0x20 after the campaign start's copy
+                out.push_back(std::move(a));
             }
         } else if (ascii_iequals(n, kAdvanced) && d) {  // ui1 t06
             if (is("IDC_BUTTON_ACCEPT")) {
@@ -314,6 +330,7 @@ void FrontEnd::Campaign::event(FrontEnd& host, const GuiEvent& e, std::vector<Me
         e.kind != GuiEvent::Kind::DoubleClicked && e.kind != GuiEvent::Kind::ValueChanged) return;
     if (ascii_iequals(n, kCampaignSelect)) fill_campaign_select(host, *d);
     else if (ascii_iequals(n, kCustomStaging) && e.control == "IDC_STAGING_MAP_LIST") fill_custom_staging(host, *d);
+    else if (ascii_iequals(n, kCustomStaging) && e.control == "IDC_FACTION_COMBO") update_staging_buttons(host, *d);
     else if (ascii_iequals(n, kTutorial) && e.control == "IDC_STAGING_MAP_LIST") fill_tutorial_description(host, *d);
     else if (ascii_iequals(n, kAdvanced) && e.kind == GuiEvent::Kind::ValueChanged) {  // ui1 t06
         options_changed_ = true;  // every slider event sets flag 0x20

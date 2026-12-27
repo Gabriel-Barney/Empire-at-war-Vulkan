@@ -55,7 +55,7 @@ bool BattleTransition::auto_result(PlanetIndex planet, bool involved) {
 
 void BattleTransition::fight(Dolly& camera, View& view, PlanetIndex planet, bool space) {
     if (!camera.start_battle_dolly(planet)) {
-        view.open_battle_load(planet, space, false);
+        view.open_battle_load(planet, space, {});
         return;
     }
     dolly_ = Destination{planet, space};
@@ -67,7 +67,7 @@ void BattleTransition::step(Dolly& camera, View& view) {
     const Destination dest = *dolly_;
     dolly_.reset();
     camera.end_battle_dolly();
-    view.open_battle_load(dest.planet, dest.space, false);
+    view.open_battle_load(dest.planet, dest.space, {});
 }
 
 void BattleTransition::load_opened(uint64_t tick) {
@@ -85,9 +85,13 @@ uint32_t BattleTransition::present(bool textures_pending) {
 }
 
 bool BattleTransition::begin(View& view, PlanetIndex planet, bool space, const Start& start, bool already_open) {
-    const bool mission = ui::mission_load_screen(start.story_map, start.from_save, start.map);
-    if (already_open) remaining_ = 1;
-    pending_ = already_open || view.open_battle_load(planet, space, mission);
+    const bool mission = ui::mission_load_screen(start.story_map, start.linked, start.from_save, start.map);
+    if (already_open && !mission) {
+        remaining_ = 1;
+        pending_ = true;
+    } else {
+        pending_ = view.open_battle_load(planet, space, mission ? start.map : std::string_view());
+    }
     if (!pending_) view.start_battle_view();  // missing dialog
     return pending_;
 }

@@ -159,7 +159,7 @@ fn status_card(runner: &Runner, can_hunt: bool, ui: &mut Ui, act: &mut Option<Ac
                 ui.label(RichText::new("Running").family(theme::semibold()).color(theme::GOOD));
                 ui.label(theme::muted(clock(runner.elapsed())));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if theme::danger_button(ui, "Stop").on_hover_text("Ends the game right away, without saving").clicked() {
+                    if theme::danger_button(ui, "Stop").on_hover_text("Ask to end the game without saving").clicked() {
                         out.push(Action::StopGame);
                     }
                 });

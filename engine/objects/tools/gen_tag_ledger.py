@@ -239,7 +239,6 @@ RETAIL_UNUSED = {
     ("GameObjectType", "Turret_Targets_Anything_Else"): "docs/re/xml_reference_index.md GameObjectType.Turret_Targets_Anything_Else",
     ("GameObjectType", "Turret_Targets_Ground_Infantry"): "docs/re/xml_reference_index.md GameObjectType.Turret_Targets_Ground_Infantry",
     ("GameObjectType", "Turret_Targets_Ground_Vehicles"): "docs/re/xml_reference_index.md GameObjectType.Turret_Targets_Ground_Vehicles",
-    ("HardPoint", "Tooltip_Text"): "docs/re/xml_reference_index.md HardPoint.Tooltip_Text",
     ("Infection_Ability", "Shoot_Anim"): "docs/re/xml_reference_index.md Infection_Ability.Shoot_Anim",
     ("Laser_Defense_Ability", "Lightning_Effect_Name"): "docs/re/xml_reference_index.md Laser_Defense_Ability.Lightning_Effect_Name",
     ("LightSource", "Blob_Color"): "docs/re/xml_reference_index.md LightSource.Blob_Color",
@@ -274,7 +273,6 @@ OUT_OF_SCOPE = {
     ("GameObjectType", "Cinematic_Anim_Blend_Seconds"): _MP,
     ("GameObjectType", "Cinematic_Anim_Speed"): _MP,
     ("GameObjectType", "Pause_During_Cinematic_Anim"): _MP,
-    ("Faction", "Multiplayer_Map_Preview_Icon"): _MP,
     ("Faction", "SFXEvent_Player_Taunt"): _MP,
     ("GameConstants", "Battle_Pending_Timeout_Seconds"): _MP,  # GALACTIC_DIALOGS §1.1: MP banner countdown only
     ("GameConstants", "Debug_Hot_Key_Load_Campaign"): _DBG,

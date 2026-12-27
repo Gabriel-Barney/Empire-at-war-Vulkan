@@ -780,11 +780,7 @@ void App::step_dedicated_live_session() {
             show_battle_end(end->facts, true);
             flow_.on(ScreenEvent::MainMenu);
             ui_.front.set_in_game(false);
-            if (!session_ui_.transition.end_open()) {
-                session_ui_.transition.skirmish_ended = true;
-                end_session();
-                open_main_menu();
-            }
+            if (!session_ui_.transition.end_open()) leave_skirmish();
         }
         return;
     }
@@ -1287,18 +1283,24 @@ void App::end_battle() {
     }
     show_battle_end();  // IDD_BATTLE_END_DIALOG; ticks wait for Continue (presentation-only hold)
     if (end == BattleTransition::End::Skirmish) {
-        flow_.on(ScreenEvent::MainMenu);  // the battle-end screen's Continue goes back to the main menu
+        flow_.on(ScreenEvent::MainMenu);  // the battle-end screen's Continue goes back to the skirmish setup
         ui_.front.set_in_game(false);
-        if (!session_ui_.transition.end_open()) {
-            session_ui_.transition.skirmish_ended = true;
-            if (opt_.smoke.empty()) session_.reset();
-            open_main_menu();
-        }
+        if (!session_ui_.transition.end_open()) leave_skirmish();
         return;
     }
     flow_.on(ScreenEvent::BattleOver);
     capture_galactic_view();
     audio_.music(MusicScene::Galactic, local_faction());
+}
+
+// The skirmish's results are closed: back to its setup over the main menu (0x884c0 -> 0xf1230(1) [H]).
+void App::leave_skirmish() {
+    session_ui_.transition.skirmish_ended = true;
+    if (!session_) end_session();
+    else if (opt_.smoke.empty()) session_.reset();  // smoke runs keep it for the CRC check
+    flow_.on(ScreenEvent::MainMenu);
+    open_main_menu();
+    ui_.front.show_skirmish_setup();
 }
 
 // --- The GPU device is lost (#1961, #1963) ---

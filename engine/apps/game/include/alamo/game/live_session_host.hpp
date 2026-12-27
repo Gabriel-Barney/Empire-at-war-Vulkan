@@ -67,7 +67,8 @@ struct LiveBattleEndSnapshot {
     BattleEndFacts facts;  // #2044: the battle-end screen's summary
 };
 
-// #2044: the battle-end facts of the session's last ended battle for `local_player` (owner or inline host thread).
+// #2044: the battle-end facts of the session's last ended battle for `local_player` (owner or inline host thread). A
+// skirmish that still runs is one the player quits: lost.
 BattleEndFacts capture_battle_end_facts(const GameSession& session, int32_t local_player);
 
 // Immutable story/presentation state snapshot captured strictly on the simulation owner thread.
@@ -331,6 +332,8 @@ public:
     std::optional<LiveCampaignEndSnapshot> campaign_end() const;
     std::shared_ptr<const render::GalacticPanelSnapshot> latest_galactic_panels() const;
     bool resume_galaxy_after_battle_end();
+    // The player quits the running skirmish: the owner stops ticking and battle_end() gives its results.
+    bool quit_skirmish();
     bool in_battle() const;
 
     // Pops any snapshot captured during a paused SingleStep executed via wake_controls().

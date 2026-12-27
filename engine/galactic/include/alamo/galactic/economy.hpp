@@ -181,6 +181,7 @@ struct FactionRules {
     // Tech_Tree_Dialog_Name (+0x2698: IDD_TECH_TREE_REBEL / _EMPIRE / _BLACKMARKET), Tech_Level_Icon_Name (+0x138:
     // i_button_r_tech_upgrade_ / _e_), all trimmed as written; "" = none.
     std::string text_id, tech_tree_dialog, tech_level_icon;
+    std::string map_preview_icon;           // Multiplayer_Map_Preview_Icon (+0x3098): the skirmish setup map's symbol
     // [port: Gabriel] the faction's emblem for the saved games list: Icon_Name, else Alternate_Icon_Name (trimmed; "" = none).
     std::string icon;
     // Land_ / Space_Mode_Selection_Blob_Material_Name (+0x2818 / +0x2840; legacy docs/re/UI.md selection circle's faction default).

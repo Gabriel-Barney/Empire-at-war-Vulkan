@@ -199,7 +199,9 @@ struct StripGeom {
 }
 
 /// What the launcher remembers about the game run in progress.
+#[derive(Default)]
 struct Run {
+    stop_in: Option<ViewportId>,
     /// Started with the profile's own mods (not a one-off list from the crash hunt).
     normal: bool,
     /// The launcher minimised itself for this run.
@@ -209,6 +211,42 @@ struct Run {
     next_checkpoint: Option<Instant>,
     checkpoint_error_shown: bool,
     watch: Option<notify::ExitWatch>,
+}
+
+impl Run {
+    fn confirm_stop(&mut self, ctx: &egui::Context) -> bool {
+        if self.stop_in != Some(ctx.viewport_id()) {
+            return false;
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.stop_in = None;
+            return false;
+        }
+        let modal = egui::Modal::new(Id::new("stop_game")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(theme::title("Stop the game?"));
+            ui.label(theme::text("You’ll lose all progress since your last save."));
+            ui.add_space(8.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let stop = theme::danger_button(ui, "Stop game");
+                let keep = theme::primary_button(ui, "Keep playing");
+                if !stop.has_focus() {
+                    keep.request_focus();
+                }
+                (stop.clicked(), keep.clicked())
+            }).inner
+        });
+        // The opening Enter belongs to the page button until the dialog owns input.
+        if !modal.is_top_modal {
+            return false;
+        }
+        let (stop, keep) = modal.inner;
+        let dismiss = keep || modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Enter));
+        if dismiss || stop {
+            self.stop_in = None;
+        }
+        stop && !dismiss
+    }
 }
 
 type CheckpointResult = Result<Option<saves::Checkpoint>, String>;
@@ -533,7 +571,7 @@ impl App {
                 }
                 Action::Navigate(page) => self.page = page,
                 Action::Launch(mods) => self.launch_with(ctx, mods),
-                Action::StopGame => self.runner.stop(),
+                Action::StopGame => self.request_stop(ctx),
                 Action::ClearOutput => self.runner.clear(),
                 Action::RescanMods => self.rescan_mods(),
                 Action::WorkshopTitles => crate::mods::apply_workshop_titles(&mut self.mods, self.workshop.titles()),
@@ -686,14 +724,7 @@ impl App {
         }
         self.touch();
 
-        let mut run = Run {
-            normal,
-            minimized: false,
-            close_at: None,
-            next_checkpoint: None,
-            checkpoint_error_shown: false,
-            watch: None,
-        };
+        let mut run = Run { normal, ..Default::default() };
         match self.cfg.settings.while_running {
             WhileRunning::Stay => {}
             WhileRunning::Minimize => {
@@ -715,6 +746,25 @@ impl App {
             })
         });
         self.run = Some(run);
+    }
+
+    pub fn request_stop(&mut self, ctx: &egui::Context) {
+        if let Some(run) = &mut self.run {
+            run.stop_in = Some(ctx.viewport_id());
+        }
+    }
+
+    fn show_overlays(&mut self, ctx: &egui::Context) {
+        let id = ctx.viewport_id();
+        if self.palette.is_open_in(id) {
+            crate::palette::show(self, ctx);
+        }
+        if self.run.as_mut().is_some_and(|run| run.confirm_stop(ctx)) {
+            self.runner.stop();
+        }
+        if self.toast_viewport == id {
+            self.draw_toasts(ctx);
+        }
     }
 
     /// Ctrl+Enter and the palette: launch, or say why not.
@@ -1683,12 +1733,7 @@ impl App {
                     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("page", page)));
                     self.draw_page(page, &mut child, None);
                 });
-                if self.palette.is_open_in(id) {
-                    crate::palette::show(self, ctx);
-                }
-                if self.toast_viewport == id {
-                    self.draw_toasts(ctx);
-                }
+                self.show_overlays(ctx);
                 // Remember where the window is and how big, for the next time it opens.
                 let (outer, inner, minimized, close) = ctx.input(|i| {
                     let v = i.viewport();
@@ -1819,12 +1864,7 @@ impl eframe::App for App {
         self.sidebar(ctx);
         self.main_area(ctx);
         self.show_popouts(ctx);
-        if self.palette.is_open_in(ViewportId::ROOT) {
-            crate::palette::show(self, ctx);
-        }
-        if self.toast_viewport == ViewportId::ROOT {
-            self.draw_toasts(ctx);
-        }
+        self.show_overlays(ctx);
         self.finish_frame(ctx);
 
         if let Some(since) = self.dirty_since {
@@ -1850,6 +1890,52 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stop_frame(run: &mut Run, ctx: &egui::Context, events: Vec<egui::Event>) -> (bool, egui::FullOutput) {
+        let mut stop = false;
+        let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+            stop |= run.confirm_stop(ctx);
+        });
+        (stop, output)
+    }
+
+    #[test]
+    fn stop_prompt_defaults_to_keep_playing() {
+        for key in [egui::Key::Enter, egui::Key::Escape, egui::Key::Space] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut run = Run { stop_in: Some(ViewportId::ROOT), ..Default::default() };
+            let press = |key| egui::Event::Key {
+                key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default(),
+            };
+            // The button that requested Stop leaves its Enter event in this frame.
+            assert!(!stop_frame(&mut run, &ctx, vec![press(egui::Key::Enter)]).0);
+            assert_eq!(run.stop_in, Some(ViewportId::ROOT));
+            assert!(ctx.memory(|m| m.focused().is_some()));
+            assert!(!stop_frame(&mut run, &ctx, vec![press(key)]).0);
+            assert!(run.stop_in.is_none());
+        }
+    }
+
+    #[test]
+    fn only_an_explicit_stop_click_confirms_the_current_run() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut run = Run { stop_in: Some(ViewportId::ROOT), ..Default::default() };
+        assert!(!stop_frame(&mut run, &ctx, vec![]).0);
+        let (_, output) = stop_frame(&mut run, &ctx, vec![]);
+        let pos = output.shapes.iter().find_map(|item| match &item.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Stop game" => Some(t.pos + t.galley.size() * 0.5),
+            _ => None,
+        }).expect("Stop game button");
+        let click = |pressed| egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+        };
+        assert!(!stop_frame(&mut run, &ctx, vec![egui::Event::PointerMoved(pos), click(true)]).0);
+        assert!(stop_frame(&mut run, &ctx, vec![click(false)]).0);
+        assert!(run.stop_in.is_none());
+        assert!(!stop_frame(&mut Run::default(), &ctx, vec![]).0);
+    }
 
     #[test]
     fn layout_env_variables_build_the_screenshot_layout() {
