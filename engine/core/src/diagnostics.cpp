@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <charconv>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -76,18 +77,35 @@ struct LiveSession {
     const void* owner;
     std::string text;
     uint64_t parked_tick;
+    SessionStatus status;
 };
 std::vector<LiveSession> live;
+
+// Keep the last session visible to Command Center after exit. A new game or a
+// failed dedicated load can replace it, even when the log channels are filtered.
+void publish_session() {
+    const LiveSession& current = live.back();
+    session.append(current.text);
+    // A menu demo owns crash context, but leaves the last player's bug report intact.
+    if (current.status == SessionStatus::Demo) return;
+    static SessionStatus reported = SessionStatus::Clean;
+    if (reported != current.status) {
+        reported = current.status;
+        std::puts(reported == SessionStatus::Cheated ? "alamo: cheated session" : "alamo: clean session");
+        std::fflush(stdout);
+    }
+}
 }  // namespace
 
-void set_session(const void* owner, uint32_t seed, std::string_view mode, std::string_view map) {
-    std::string text = "seed: " + std::to_string(seed) + "\nmode: ";
+void set_session(const void* owner, uint32_t seed, std::string_view mode, std::string_view map, SessionStatus status) {
+    std::string text = status == SessionStatus::Cheated ? "cheated: yes\n" : "";
+    text += "seed: " + std::to_string(seed) + "\nmode: ";
     text.append(mode).append("\nmap: ").append(map.empty() ? "none" : map);
     std::lock_guard lock(publishers);
     if (!live.empty()) live.back().parked_tick = log::current_tick();
     std::erase_if(live, [owner](const auto& s) { return s.owner == owner; });
-    live.push_back({owner, std::move(text), 0});
-    session.append(live.back().text);
+    live.push_back({owner, std::move(text), 0, status});
+    publish_session();
 }
 
 void end_session(const void* owner) {
@@ -99,7 +117,7 @@ void end_session(const void* owner) {
         session.append("session: none");
         log::publish_tick(0);
     } else {
-        session.append(live.back().text);
+        publish_session();
         log::publish_tick(live.back().parked_tick);
     }
 }

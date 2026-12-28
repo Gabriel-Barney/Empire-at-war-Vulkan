@@ -19,6 +19,7 @@ inline constexpr uint16_t kPause = 0x5041;               // "PA" pause / resume 
 inline constexpr uint16_t kBattleChoice = 0x4243;        // "BC" the answer to a pending conflict (game_session.hpp)
 inline constexpr uint16_t kTacticalAutoResolve = 0x5441; // "TA" the retreat dialog's Autoresolve (game_session.hpp)
 inline constexpr uint16_t kAiDifficulty = 0x4144;        // "AD" the Gameplay options difficulty (game_session.hpp)
+inline constexpr uint16_t kCheat = 0x4348;               // "CH" developer command (game battle_orders.cpp)
 inline constexpr uint16_t kStoryUi = 0x5355;             // "SU" a story UI notification (game story_ui.hpp)
 inline constexpr uint16_t kStoryEsc = 0x5345;            // "SE" the story cinematic Esc (sim story_session.hpp)
 inline constexpr uint16_t kLaneGlobal = 0x4147;          // "AG" an AI GlobalValue.Set (sim battle_ai.cpp)
@@ -38,7 +39,7 @@ struct PortSubtype {
     std::string_view name;
 };
 // Every single subtype (the Lua order range is apart: port_subtype::kLuaOrderBase .. kLuaOrderLast).
-inline constexpr std::array<PortSubtype, 15> kPortSubtypes{{
+inline constexpr std::array<PortSubtype, 16> kPortSubtypes{{
     {port_subtype::kRename, "Rename"},
     {port_subtype::kFleetCohesion, "FleetCohesion"},
     {port_subtype::kFleetGroup, "FleetGroup"},
@@ -46,6 +47,7 @@ inline constexpr std::array<PortSubtype, 15> kPortSubtypes{{
     {port_subtype::kBattleChoice, "BattleChoice"},
     {port_subtype::kTacticalAutoResolve, "TacticalAutoResolve"},
     {port_subtype::kAiDifficulty, "AiDifficulty"},
+    {port_subtype::kCheat, "Cheat"},
     {port_subtype::kStoryUi, "StoryUi"},
     {port_subtype::kStoryEsc, "StoryEsc"},
     {port_subtype::kLaneGlobal, "LaneGlobal"},

@@ -65,6 +65,7 @@ bool Console::execute(std::string_view line) {
     for (const auto& e : entries_) {
         if (name != e.name) continue;
         if (e.run(line, response_)) return true;
+        if (e.flag == Flag::Cheat && !response_.empty()) return false;
         response_ = "Usage: " + e.name + (e.type == Type::Boolean ? " [on/off] " : " ") + e.help;
         return false;
     }

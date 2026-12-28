@@ -201,6 +201,10 @@ void test_patch_game_chunk_preserves_sim_fields_and_round_trips(const Fixture& f
     std::vector<std::string> diag;
     CHECK(s.start(&diag));
     for (int i = 0; i < 3; ++i) CHECK(s.tick());
+    const auto grant = game::cheat_event(true, "credits", "1000");
+    CHECK(grant && s.submit(*grant).ok());
+    for (int i = 0; i < 2; ++i) CHECK(s.tick());
+    CHECK(s.port_stats().cheated);
     const bool pause_submitted = s.set_paused(true);
     if (pause_submitted) {
         CHECK(s.tick());
@@ -237,10 +241,12 @@ void test_patch_game_chunk_preserves_sim_fields_and_round_trips(const Fixture& f
     CHECK(game::GameSession::spec_from_save(loaded_sf, loaded_spec, &err));
     game::GameSession restored(f.data, js, loaded_spec);
     CHECK(restored.start_from_save(loaded_sf, &err));
+    CHECK(restored.port_stats().cheated);
     CHECK(alamo::log::current_tick() == cp.save_tick);
     std::string report(alamo::diagnostics::kSnapshotBytes, '\0');
     report.resize(alamo::diagnostics::copy_snapshot(std::span(report).first<alamo::diagnostics::kSnapshotBytes>()));
     CHECK(report.find("seed: 77\nmode: galactic\nmap: GC_CP\n") != std::string::npos);
+    CHECK(report.find("cheated: yes") != std::string::npos);
     if (pause_submitted) CHECK(restored.paused());
     const auto got_pres = restored.take_loaded_presentation();
     const auto got_overlay = restored.take_loaded_overlay();

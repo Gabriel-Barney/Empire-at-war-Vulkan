@@ -170,6 +170,8 @@ pub struct Runner {
     pub last_run: Option<RunInfo>,
     /// How many times the game has been started this session; identifies a run.
     pub runs: u64,
+    /// The current or last session, even after the console is cleared or its lines roll off.
+    pub cheated: bool,
 }
 
 pub fn logs_dir() -> PathBuf {
@@ -205,6 +207,13 @@ impl Runner {
                 LineKind::Launcher => '#',
             };
             let _ = writeln!(log, "[{at:9.3}]{tag} {text}");
+        }
+        if kind == LineKind::Out {
+            match text.as_str() {
+                "alamo: cheated session" => self.cheated = true,
+                "alamo: clean session" => self.cheated = false,
+                _ => {}
+            }
         }
         self.lines.push_back(ConsoleLine { kind, text, at });
         if self.lines.len() > MAX_LINES {
@@ -275,6 +284,7 @@ impl Runner {
         }
 
         self.lines.clear();
+        self.cheated = false;
         self.child = Some(child);
         self.rx = Some(rx);
         self.started = Some(Instant::now());
@@ -565,6 +575,7 @@ pub struct ReportInput {
     pub lines: Vec<ConsoleLine>,
     /// How many lines the run has printed in all.
     pub total_lines: usize,
+    pub cheated: bool,
 }
 
 fn minutes(d: Duration) -> String {
@@ -618,6 +629,9 @@ pub fn build_report(r: &ReportInput) -> String {
     line(String::new());
     line("Last run".into());
     line(format!("  Started: {}", r.started));
+    if r.cheated {
+        line("  Cheated session: yes".into());
+    }
     match (&r.exit, r.running_for) {
         (Some(e), _) => {
             line(format!("  Result: {}", e.summary));
@@ -800,7 +814,21 @@ mod tests {
                 l(LineKind::Err, 74.25, r"error: can't open C:\Users\gabriel\My Mods\Patch\Data\x.xml"),
             ],
             total_lines: 950,
+            cheated: false,
         }
+    }
+
+    #[test]
+    fn bug_report_keeps_cheat_mark_after_output_is_cleared() {
+        let mut runner = Runner::default();
+        runner.push(LineKind::Out, "alamo: cheated session".into());
+        runner.clear();
+        let mut report = sample_report();
+        report.cheated = runner.cheated;
+        assert!(build_report(&report).contains("Cheated session: yes"));
+        runner.push(LineKind::Out, "alamo: clean session".into());
+        report.cheated = runner.cheated;
+        assert!(!build_report(&report).contains("Cheated session: yes"));
     }
 
     #[test]
