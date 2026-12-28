@@ -4502,6 +4502,79 @@ void replacement_globals_test(const game::GameData& data, const game::SessionSpe
 }
 #endif
 
+void cheat_test(const game::GameData& data, game::SessionSpec spec, bool win) {
+    spec.animation = false;
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    commands::CommandRecording rec;
+    game::GameSession s(data, js, spec);
+    CHECK(s.start(nullptr, nullptr, &rec));
+    if (!s.started()) return;
+    for (int i = 0; i < 20; ++i) s.tick();
+    CHECK(!s.port_stats().cheated);
+    CHECK(!game::cheat_event(true, "spawn", ""));
+    CHECK(!game::cheat_event(true, "invulnerable", "0"));
+    CHECK(!game::cheat_event(true, "win", "extra"));
+    CHECK(!game::cheat_event(false, "credits", "500"));
+    CHECK(!game::cheat_event(true, "credits", "-1"));
+    CHECK(!game::cheat_event(true, "credits", "42 bad"));
+    const float balance = s.galaxy()->credits(s.local_player());
+    auto grant = game::cheat_event(true, "credits", "500");
+    CHECK(grant && s.submit(*grant).ok());
+    CHECK(!s.port_stats().cheated && s.galaxy()->credits(s.local_player()) == balance);
+    s.tick();
+    s.tick();
+    CHECK(s.port_stats().cheated && s.galaxy()->credits(s.local_player()) == balance + 500);
+
+    auto send = [&](std::string_view name, std::string_view args = {}) {
+        CHECK(!game::cheat_event(false, name, args));
+        const auto command = game::cheat_event(true, name, args);
+        CHECK(command && s.submit(*command).ok());
+        s.tick();
+        s.tick();
+    };
+    for (int i = 0; i < 4000 && !s.in_battle(); ++i) {
+        if (s.battle_choice_pending()) CHECK(s.choose_battle(galactic::BattleChoice::Fight));
+        s.tick();
+    }
+    CHECK(s.in_battle());
+    if (!s.in_battle()) return;
+    for (int i = 0; i < 60; ++i) s.tick();
+    const auto& b = *s.battle();
+    const size_t before = b.units().size();
+    send("spawn", "GS_Corvette");
+    CHECK(b.units().size() == before + 1);
+    if (b.units().size() <= before) return;
+    const auto id = b.units()[before].id;
+    CHECK(b.units()[before].type == data.rules.find_type("GS_Corvette"));
+    CHECK(b.combat().owner(id) == s.local_player());
+    CHECK(!(b.combat().flags(id) & tactical::combat::kUnitInvulnerable));
+    send("invulnerable", std::to_string(id));
+    CHECK(b.combat().flags(id) & tactical::combat::kUnitInvulnerable);
+    send(win ? "win" : "lose");
+    CHECK(b.victory_declared());
+    CHECK(b.victory_declared_player() == (win ? 0 : 1));
+
+    commands::CommandRecording decoded;
+    CHECK(commands::CommandRecording::from_bytes(rec.to_bytes(), decoded));
+    const auto& live = s.host().crc_log();
+    CHECK(!live.records.empty());
+    const auto report = jobs::check_worker_counts([&](int32_t workers) {
+        jobs::JobSystem replay_jobs(jobs::JobSystemConfig{workers});
+        game::GameSession replay(data, replay_jobs, spec);
+        CHECK(replay.start(nullptr, &decoded));
+        for (uint64_t tick = 0; tick < s.host().frame(); ++tick) replay.tick();
+        CHECK(replay.port_stats().cheated);
+        return replay.host().crc_log();
+    });
+    CHECK(report.ok());
+    CHECK(report.first.records.size() == live.records.size() && !first_divergence(live, report.first).diverged);
+    for (const auto& r : report.runs)
+        std::printf("cheats (%s), %d workers: %s\n", win ? "win" : "lose", r.workers, r.vs_first.message.c_str());
+    if (!live.records.empty())
+        std::printf("cheats (%s), %zu records through tick %" PRIu64 ", CRC %016" PRIx64 "\n",
+                    win ? "win" : "lose", live.records.size(), live.records.back().tick, live.records.back().combined);
+}
+
 // A skirmish saved through the menus' path (save_game) on the galactic map, loaded into a new session: the load continues
 // the saving run bit for bit; another seed / fleet / a non-game save / a corrupt file / a system without a save are
 // refused with a reason.
@@ -4581,6 +4654,7 @@ void save_load_test(const game::GameData& data, game::SessionSpec spec) {
     {
         game::GameSession b(data, js, back);
         CHECK(b.start_from_save(f, &err, &rec));
+        CHECK(!b.port_stats().cheated);
         commands::CommandRecording replayed;
         std::vector<std::string> entry_diag;
         CHECK(game::enter_game_session(b, replayed, &rec, {}, entry_diag));
@@ -5990,6 +6064,8 @@ int main(int argc, char** argv) {
         attract_demo_real_test();
         // N1 / t09: saved games and GameSession save / load.
         save_files_test();
+        cheat_test(data, spec, true);
+        cheat_test(data, spec, false);
         save_load_test(data, spec);
         save_crc_record_test(data, spec);     // #957
         cohesion_load_test(data, spec);       // #912

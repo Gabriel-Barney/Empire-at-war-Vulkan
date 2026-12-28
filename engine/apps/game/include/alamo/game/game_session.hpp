@@ -71,6 +71,9 @@
 
 namespace alamo::game {
 
+// Developer mode gates new requests only. Replay and saved commands must work without it.
+std::optional<commands::EventData> cheat_event(bool developer, std::string_view name, std::string_view args);
+
 // The human's answer to a pending conflict as a port-only command (PortExtension subtype kBattleChoiceSubtype, one byte
 // = galactic::BattleChoice); GameSession's port hook hands it to ConflictManager::choose at the command phase.
 inline constexpr uint16_t kBattleChoiceSubtype = commands::port_subtype::kBattleChoice;  // "BC"
@@ -103,6 +106,7 @@ struct PortEventStats {
     uint64_t story_esc = 0;  // story Esc commands applied (Story_Handle_Esc offered to the plots)
     uint64_t story_ui = 0, story_ui_dropped = 0;  // L1/S4 wave 1: story UI events applied / dropped (no story, bad payload)
     uint64_t ai_difficulty = 0;  // kAiDifficultySubtype commands applied
+    bool cheated = false;  // sticky across save/load, unlike the diagnostic counts
 };
 
 // P4 host: the FoC galactic special dialogs (legacy docs/re/P4_SIM_SYSTEMS.md §1-§5). A human's Ground_Activated hero ability
@@ -458,6 +462,7 @@ private:
     bool choice_sent_ = false;  // a battle choice is in flight for the pending conflict
     bool banner_sent_ = false;  // the linked banner's Begin is in flight (cleared once the banner is down)
     PortEventStats port_stats_;
+    bool apply_cheat(std::span<const uint8_t> payload);
     commands::RejectReason port_event(uint8_t player, const commands::EventData& ev);
     void land_skirmish_invade();
     // P4 host: galactic special events (presentation tap) and the open dialog.

@@ -645,6 +645,27 @@ bool App::init() {
                                   if (!on) bview_.debug->inspect_id = 0;
                               });
 #endif
+        auto cheat = [this](std::string name, std::string help) {
+            tools_.console.command(name, std::move(help), [this, name](std::string_view args, std::string& reply) {
+                auto event = game::cheat_event(opt_.developer, name, args);
+                if (!event) return false;
+                if (screen() != Screen::Battle && (screen() != Screen::Galactic || name != "credits")) {
+                    reply = name == "credits" ? "Start a game first" : "Enter a battle first";
+                    return false;
+                }
+                if (!admitted(submit_correlated(std::move(*event), false))) {
+                    reply = "Command refused";
+                    return false;
+                }
+                reply = name + " queued. Using cheats marks the session.";
+                return true;
+            }, Console::Flag::Cheat);
+        };
+        cheat("credits", "<amount> Give your faction credits");
+        cheat("spawn", "<type> Spawn a unit at map centre");
+        cheat("invulnerable", "<object id> Protect a battle unit");
+        cheat("win", "Win the battle");
+        cheat("lose", "Lose the battle");
         // [port-text-end]
         for (const auto& line : opt_.console_commands) {
             if (!tools_.console.execute(line)) {

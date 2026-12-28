@@ -98,6 +98,23 @@ With `inspect on` the panel follows the first selected unit. Left-click a unit i
 instead, including an enemy. While inspecting, these clicks do not issue orders. A destroyed unit stays
 marked as gone until another pick. Use `inspect off` to return to normal controls.
 
+### Gameplay commands
+
+These commands require `--developer` and an active game. They run through the same command queue as
+orders. A queued command takes effect when the simulation advances.
+
+| Command | Effect |
+| --- | --- |
+| `credits 500` | Give your faction 500 credits in a campaign or battle |
+| `spawn <type>` | Spawn a unit for your side at the centre of the battle map using its XML type name |
+| `invulnerable <id>` | Protect a unit by its tactical object ID |
+| `win` or `lose` | Award battle victory to you or to the first enemy in battle order |
+
+The first successful command marks the session as cheated. The mark follows a saved game, appears in
+crash reports and stays in Command Center's bug report for that session, even after clearing its console
+or watching an automatic menu demo. Starting a clean game clears the report flag.
+Replays and pending orders in saves still run without `--developer`.
+
 ## Crash reports
 
 By default, look in %LOCALAPPDATA%\alamo\crashes. ALAMO_CRASHDUMP_DIR overrides the directory.

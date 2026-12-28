@@ -13,7 +13,7 @@ class Console {
 public:
     using Action = std::function<bool(std::string_view, std::string&)>;
     enum class Type { Command, Boolean };
-    enum class Flag { Display, Logging };
+    enum class Flag { Display, Logging, Cheat };
     struct Entry {
         std::string name, help;
         Type type;

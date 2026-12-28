@@ -5,9 +5,12 @@
 
 namespace alamo::diagnostics {
 
+enum class SessionStatus { Clean, Cheated, Demo };
+
 // Host updates on successful session or mode changes. The opaque owner is only
 // compared, so retiring a replaced session cannot clear the new one.
-void set_session(const void* owner, uint32_t seed, std::string_view mode, std::string_view map);
+void set_session(const void* owner, uint32_t seed, std::string_view mode, std::string_view map,
+                 SessionStatus status = SessionStatus::Clean);
 void end_session(const void* owner);
 void set_mods(std::string_view load_order);
 

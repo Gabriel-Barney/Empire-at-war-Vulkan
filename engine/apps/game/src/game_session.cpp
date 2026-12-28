@@ -700,11 +700,13 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
 
 void GameSession::publish_diagnostics(uint64_t previous_mode) const {
     if (previous_mode != active_mode_instance()) {
+        using Status = diagnostics::SessionStatus;
+        const auto status = spec_.attract ? Status::Demo : port_stats_.cheated ? Status::Cheated : Status::Clean;
         if (in_battle()) {
             const auto& map = spec_.kind == SessionKind::Skirmish ? spec_.skirmish_map : battle()->request().map;
-            diagnostics::set_session(this, spec_.seed, battle()->is_space() ? "space" : "land", map);
+            diagnostics::set_session(this, spec_.seed, battle()->is_space() ? "space" : "land", map, status);
         } else {
-            diagnostics::set_session(this, spec_.seed, "galactic", spec_.campaign);
+            diagnostics::set_session(this, spec_.seed, "galactic", spec_.campaign, status);
         }
     }
     log::publish_tick(host_->frame());
@@ -1284,6 +1286,14 @@ commands::RejectReason GameSession::port_event(uint8_t player, const commands::E
         sim::TacticalMode* tm = host_ ? host_->tactical() : nullptr;
         if (!battle || !tm) return R::NotAllowed;
         return battle->fleet_group_command(*tm, player, ev.bytes_view("data"), host_->selection(player));
+    }
+    if (sub == commands::port_subtype::kCheat) {
+        if (!local || !apply_cheat(ev.bytes_view("data"))) return R::NotAllowed;
+        if (!port_stats_.cheated) {
+            port_stats_.cheated = true;
+            publish_diagnostics();
+        }
+        return R::None;
     }
     if (sub == kBattleChoiceSubtype) {  // the pending-battle choice (local player, Vote state only)
         const std::span<const uint8_t> b = ev.bytes_view("data");

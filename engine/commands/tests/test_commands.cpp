@@ -937,6 +937,7 @@ void test_port_subtypes() {
     CHECK(ps::kBattleChoice == 0x4243);
     CHECK(ps::kTacticalAutoResolve == 0x5441);
     CHECK(ps::kAiDifficulty == 0x4144);
+    CHECK(ps::kCheat == 0x4348);
     CHECK(ps::kStoryUi == 0x5355);
     CHECK(ps::kStoryEsc == 0x5345);
     CHECK(ps::kLaneGlobal == 0x4147);

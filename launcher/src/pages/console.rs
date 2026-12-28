@@ -278,6 +278,7 @@ fn report_text(cx: &Ctx) -> Option<String> {
         running_for: running.then(|| cx.runner.elapsed()),
         lines: cx.runner.lines.iter().skip(total.saturating_sub(runner::REPORT_LINES)).cloned().collect(),
         total_lines: total,
+        cheated: cx.runner.cheated,
     };
     Some(runner::build_report(&input))
 }
