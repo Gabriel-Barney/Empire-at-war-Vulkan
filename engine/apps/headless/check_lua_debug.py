@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""#2210: a replay that stops at Lua breakpoints has the CRC log of one that does not.
+"""#2210, #2211: a replay that is stopped, stepped and watched in Lua scripts has the CRC log of one that is not.
 
   python -I check_lua_debug.py --host alamo_headless.exe --out DIR [--session NAME]... [--campaign NAME]
                                [--script PATH]... [--stops N] [--ticks N] [--game DIR] [MODPATH=...]...
 
 For each session: save a running game and record its orders, replay them, then replay them again with --lua-debug-wait
-and a debugger client attached. The client sets breakpoints on every line of a few scripts, reads the stack and the
-variables at each stop, and clears a script's breakpoints after N stops so that the run finishes at full speed. Each
-script has to stop at least once.
+and a debugger client attached. The client sets breakpoints on every fourth line of a few scripts, reads the stack and the
+variables at each stop, evaluates expressions, and then steps or continues. It clears a script's breakpoints after N stops
+so that the run finishes at full speed. Each script has to stop at least once.
 
 Sessions: skirmish and story need no game data (save_run.hpp "synthetic"). foc and galactic need it. The scripts of
 another campaign or a mod are named with --script: a file, or a path below Data\\Scripts that the game's data holds.
@@ -26,6 +26,7 @@ from pathlib import Path
 LISTENING = re.compile(r"Lua debugger: listening on 127\.0\.0\.1:(\d+)")
 REPLY_SECONDS = 30
 EXIT_SECONDS = 30         # from the end of the run to the end of the process, with the client still connected
+LINES_PER_BREAKPOINT = 4  # steps reach the lines between
 STOPS_PER_LINE = 3        # a loop must not use up the stops of the lines after it
 UNREAD_SCRIPT_LINES = 2000  # lines to ask for when the script is not a file here
 TABLES_PER_SCOPE = 5      # tables opened one level down
@@ -46,6 +47,10 @@ SESSIONS = {
 
 
 class Failure(Exception):
+    pass
+
+
+class Refused(Failure):
     pass
 
 
@@ -96,7 +101,7 @@ class Client:
                 self.events.append(message)
                 continue
             if message["request_seq"] != self.sequence or not message["success"]:
-                raise Failure(f"'{command}' failed: {message.get('message', message)}")
+                raise Refused(f"'{command}' failed: {message.get('message', message)}")
             return message.get("body", {})
 
     def event(self, name):
@@ -112,7 +117,7 @@ class Client:
 
 
 class Script:
-    """The breakpoints of one script: every line, until enough stops."""
+    """The breakpoints of one script, until enough stops."""
 
     def __init__(self, path, stops):
         self.path = path
@@ -122,10 +127,11 @@ class Script:
         self.functions = collections.Counter()
         self.on_disk = Path(path).is_file()
         count = len(Path(path).read_bytes().splitlines()) if self.on_disk else UNREAD_SCRIPT_LINES
-        self.lines = set(range(1, count + 1))
+        self.lines = set(range(1, count + 1, LINES_PER_BREAKPOINT))
 
     def set_breakpoints(self, client):
-        wanted = [{"line": n} for n in sorted(self.lines)]
+        # every other one has a condition, which is true
+        wanted = [{"line": n, "condition": "missing == nil" if i % 2 else ""} for i, n in enumerate(sorted(self.lines))]
         given = client.ask("setBreakpoints", source={"path": self.path}, breakpoints=wanted)["breakpoints"]
         if len(given) != len(wanted):
             raise Failure(f"asked for {len(wanted)} breakpoints in {self.path}, got {len(given)}")
@@ -163,9 +169,20 @@ def read_stop(client):
     return frames, read
 
 
+def evaluate(client, frame):
+    """A watch and a condition's worth of reading, and two expressions that would change the run."""
+    client.ask("evaluate", expression="missing == nil and 1 + 1 .. ''", frameId=frame["id"], context="watch")
+    for refused in ("missing = 1", "tostring(1)"):
+        try:
+            client.ask("evaluate", expression=refused, frameId=frame["id"], context="repl")
+        except Refused:
+            continue
+        raise Failure(f"the debugger evaluated '{refused}'")
+
+
 def go_on(client, stop):
-    """Leave stop number `stop`. #2211: step here instead of continuing."""
-    client.ask("continue", threadId=1)
+    """Leave stop number `stop`: every kind of step in turn, then on to the next breakpoint."""
+    client.ask(("stepIn", "next", "stepOut", "continue")[stop % 4], threadId=1)
 
 
 def debug_run(client, scripts):
@@ -176,20 +193,26 @@ def debug_run(client, scripts):
     client.ask("attach")
     for script in scripts:
         script.set_breakpoints(client)
+    client.ask("setExceptionBreakpoints", filters=["all"])
     client.ask("configurationDone")
-    stops = variables = 0
-    while client.event("stopped") is not None:
+    reasons = collections.Counter()
+    variables = 0
+    while (stop := client.event("stopped")) is not None:
         frames, read = read_stop(client)
-        stops += 1
+        evaluate(client, frames[0])
+        reasons[stop["reason"]] += 1
         variables += read
+        if stop["reason"] != "breakpoint":  # anywhere
+            go_on(client, reasons.total())
+            continue
         top = frames[0]
         name = top.get("source", {}).get("name", "").rsplit(".", 1)[0].lower()
         script = next((s for s in scripts if s.name == name), None)
         if script is None:
             raise Failure(f"stopped outside the scripts with breakpoints: {top}")
         script.stopped(client, top["line"], top["name"])
-        go_on(client, stops)
-    return stops, variables
+        go_on(client, reasons.total())
+    return reasons, variables
 
 
 class Check:
@@ -283,17 +306,19 @@ class Check:
         self.scripts = [Script(self.find_script(path), self.stops) for path in self.script_paths]
         replay = ["--load", save, "--replay", orders, "--ticks", self.ticks, "--workers", 4, "--crc-out"]
         self.run_host("plain", *replay, plain)
-        stops, variables = self.run_debugged(*replay, debugged)
+        reasons, variables = self.run_debugged(*replay, debugged)
 
         for script in self.scripts:
             hit = ", ".join(f"{function} {count}" for function, count in script.functions.items())
             print(f"{self.name}: {script.path}: {sum(script.functions.values())} stops ({hit or 'none'})")
         if missed := [s.path for s in self.scripts if not s.functions]:
             raise Failure(f"no breakpoint was hit in {', '.join(missed)}")
+        if not reasons["step"]:
+            raise Failure("no step ended in a script")
         if not variables:
             raise Failure("no stop had a variable to read")
         records = self.compare(plain, debugged)
-        print(f"{self.name}: ok, {stops} stops, {variables} variables read, {records} CRC records the same")
+        print(f"{self.name}: ok, {', '.join(f"{n} {reason}" for reason, n in reasons.items())} stops, {variables} variables read, {records} CRC records the same")
 
     def compare(self, plain, debugged):
         """The CRC logs without their comments, which name files. Returns the number of tick records."""

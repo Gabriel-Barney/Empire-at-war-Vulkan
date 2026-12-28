@@ -158,6 +158,8 @@ alamo_landing_gate_selftest
 alamo_lua_binding_args_tests
 alamo_lua_binding_arity_tests
 alamo_lua_binding_effects_tests
+alamo_lua_debug_expr_tests
+alamo_lua_debug_step_tests
 alamo_lua_debug_tests
 alamo_lua_fog_tests
 alamo_lua_gc_tests

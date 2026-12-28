@@ -301,11 +301,18 @@ Start the game with the mod, or a headless replay. The replay uses the files fro
 .\build\bin\alamo_headless.exe --load build/kuat.alsv --replay build/kuat.acmd --ticks 600 --crc-out build/kuat.crc --lua-debug-wait 4711
 ```
 
-Set breakpoints in the scripts and press F5 in VS Code.
+Set breakpoints in the scripts and press F5 in VS Code. At a stop you can step and hover over names or add watches.
 
+- **Steps** go into script functions and coroutines, and over engine calls. A step that reaches a yield ends in the script
+  that resumed the coroutine, or at the thread's next line in a later tick when the engine resumed it.
+- **Conditions and watches** are Lua 5.0 expressions that only read values. What would call a function, assign a variable
+  or create a table is refused, because it would change the run. A condition that fails while the script runs stops there
+  and says why.
+- **Script errors** stop where they are raised, with the stack intact. "Uncaught Script Errors" is on by default. "All
+  Script Errors" adds those the script catches with `pcall`.
 - **The game freezes at a breakpoint.** A stopped script blocks its thread, so the window can stop responding until you
   continue. Disconnecting also lets the script run on.
-- **Debugging does not change the run.** A replay that stops at breakpoints writes the same CRC log as one that does not.
+- **Debugging does not change the run.** A replay that is stopped, stepped and watched writes the same CRC log as one that is not.
 - **Scripts you have no copy of** open read-only from the game's data. To set a breakpoint in one, pause first and open it
   from the stack. VS Code keeps the breakpoint for later sessions. Compiled `.lc` scripts have no text to show.
 - **Engine functions** appear in the stack without a source.

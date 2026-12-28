@@ -262,7 +262,9 @@ alamo_lua_patch(lvm.c
 # The Lua debugger (src/debugger.cpp), development builds only:
 #   * a line hook gets no stack room of its own. It pushes nothing, and growing the stack would change Lua's byte count
 #     and so the moment of the next collection: a debugged run must stay the same run;
-#   * coroutine.resume and coroutine.wrap go through alamo_lua_coresume, since a coroutine a script makes has no hook.
+#   * coroutine.resume and coroutine.wrap go through alamo_lua_coresume, since a coroutine a script makes has no hook;
+#   * alamo_lua_raised hears of an error before it unwinds. alamo_lua_catches knows pcall and xpcall, and
+#     alamo_lua_rethrows the function coroutine.wrap returns.
 if(ALAMO_DEV_TOOLS)
   alamo_lua_patch(ldo.c
     "    luaD_checkstack(L, LUA_MINSTACK);  /* ensure minimum stack size */\n    L->ci->top = L->top + LUA_MINSTACK;\n    L->allowhook = 0;"
@@ -270,6 +272,10 @@ if(ALAMO_DEV_TOOLS)
   alamo_lua_patch(lbaselib.c "static int auxresume (lua_State *L, lua_State *co, int narg) {\n"
     "int (*alamo_lua_coresume) (lua_State *co, int narg) = lua_resume;\n\nstatic int auxresume (lua_State *L, lua_State *co, int narg) {\n")
   alamo_lua_patch(lbaselib.c "  status = lua_resume(co, narg);\n" "  status = alamo_lua_coresume(co, narg);\n")
+  alamo_lua_patch(ldebug.c "void luaG_errormsg (lua_State *L) {\n"
+    "void (*alamo_lua_raised) (lua_State *L) = NULL;\n\nvoid luaG_errormsg (lua_State *L) {\n  if (alamo_lua_raised) alamo_lua_raised(L);\n")
+  alamo_lua_patch(lbaselib.c "static const luaL_reg co_funcs[] = {\n"
+    "int alamo_lua_catches (lua_CFunction f) { return f == luaB_pcall || f == luaB_xpcall; }\nint alamo_lua_rethrows (lua_CFunction f) { return f == luaB_auxwrap; }\n\nstatic const luaL_reg co_funcs[] = {\n")
 endif()
 
 file(GLOB _lua_all_src RELATIVE "${ALAMO_LUA_DIR}/src" "${ALAMO_LUA_DIR}/src/*.c" "${ALAMO_LUA_DIR}/src/*.h")
@@ -400,10 +406,10 @@ target_include_directories(alamo_lua SYSTEM PRIVATE "${_lua_out}")
 # q6 t19 (legacy docs/re/LUA_SAVE.md): the per-owner script block (include/alamo/lua/script_save.hpp) on top of LuaVm::write /
 # read, shared by the story, GameScoring and object-script saves. Test exe alamo_lua_script_save_tests (family loop).
 target_sources(alamo_lua PRIVATE src/script_save.cpp)
-# The Lua debugger (docs/DEVELOPMENT.md "Debug a Lua script"). debugger.cpp and debug_inspect.cpp read Lua's internal
-# structures. Test exe alamo_lua_debug_tests (family loop).
+# The Lua debugger (docs/DEVELOPMENT.md "Debug a Lua script"). All but debug_server.cpp read Lua's internal structures.
+# Test exes alamo_lua_debug_tests, alamo_lua_debug_expr_tests and alamo_lua_debug_step_tests (family loop).
 if(ALAMO_DEV_TOOLS)
-  target_sources(alamo_lua PRIVATE src/debugger.cpp src/debug_inspect.cpp src/debug_server.cpp)
+  target_sources(alamo_lua PRIVATE src/debugger.cpp src/debug_expr.cpp src/debug_inspect.cpp src/debug_server.cpp)
   target_link_libraries(alamo_lua PRIVATE ws2_32)
 endif()
 # --- end N1 save / load ---
@@ -442,7 +448,7 @@ set_tests_properties(alamo_lua_tests PROPERTIES TIMEOUT 120)
 # One test exe per binding family (L1 stage 2): tests/test_lua_<family>.cpp.
 set(_lua_debug_tests "")
 if(ALAMO_DEV_TOOLS)
-  set(_lua_debug_tests debug)
+  set(_lua_debug_tests debug debug_expr debug_step)
 endif()
 foreach(_fam objects players story presentation tactical script_gaps fog script_remaining save gc script_save binding_effects binding_args binding_arity runaway ${_lua_debug_tests})
   add_executable(alamo_lua_${_fam}_tests tests/test_lua_${_fam}.cpp)

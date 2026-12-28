@@ -26,6 +26,7 @@
 #include "alamo/core/json.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/lua/script_loader.hpp"
+#include "debug_expr.hpp"
 #include "debug_inspect.hpp"
 #include "debugger.hpp"
 #include "vm_internal.hpp"
@@ -169,7 +170,12 @@ private:
         if (command == "configurationDone") return configuration_done();
         if (command == "threads") return threads();
         if (command == "pause") return debug::pause(), Reply{};
-        if (command == "continue") return resume();
+        if (command == "continue") return resume(debug::Step::None);
+        if (command == "next") return resume(debug::Step::Over);
+        if (command == "stepIn") return resume(debug::Step::In);
+        if (command == "stepOut") return resume(debug::Step::Out);
+        if (command == "setExceptionBreakpoints") return set_exception_breakpoints(arguments);
+        if (command == "evaluate") return evaluate(arguments);
         if (command == "stackTrace") return stack_trace(arguments);
         if (command == "scopes") return scopes(arguments);
         if (command == "variables") return variables(arguments);
@@ -181,7 +187,15 @@ private:
 
     Reply initialize() {
         Reply reply;
-        reply.body.set("supportsConfigurationDoneRequest", Json::boolean(true));
+        for (const char* capability : {"supportsConfigurationDoneRequest", "supportsConditionalBreakpoints", "supportsEvaluateForHovers"})
+            reply.body.set(capability, Json::boolean(true));
+        Json& filters = reply.body.set("exceptionBreakpointFilters", Json::array());
+        for (const auto& [filter, label] : {std::pair{"all", "All Script Errors"}, std::pair{"uncaught", "Uncaught Script Errors"}}) {
+            Json& entry = filters.push(Json::object());
+            entry.set("filter", Json::string(filter));
+            entry.set("label", Json::string(label));
+            entry.set("default", Json::boolean(filter == std::string_view("uncaught")));
+        }
         reply.then = [this] { event("initialized"); };
         return reply;
     }
@@ -232,13 +246,23 @@ private:
                 if (at != lines.end()) line = *at;
                 else problem = "no code on or after this line";
             }
+            bool usable = problem.empty() || !found;
+            std::shared_ptr<const debug::Expression> condition;
+            if (const std::string wanted_when = text(b, "condition"); !wanted_when.empty()) {
+                try {
+                    condition = std::make_shared<const debug::Expression>(wanted_when);
+                } catch (const std::runtime_error& e) {
+                    problem = e.what();
+                    usable = false;
+                }
+            }
             Json& result = results.push(Json::object());
             const int id = ++last_breakpoint_;
             result.set("id", Json::number(id));
             result.set("verified", Json::boolean(problem.empty()));
             result.set("line", Json::number(line));
             if (!problem.empty()) result.set("message", Json::string(debug::to_utf8(problem)));
-            if (problem.empty() || !found) set.push_back({id, line});
+            if (usable) set.push_back({id, line, std::move(condition)});
         }
         debug::set_breakpoints(path, std::move(set));
         return reply;
@@ -254,11 +278,22 @@ private:
         return reply;
     }
 
-    Reply resume() {
+    Reply set_exception_breakpoints(const Json& arguments) {
+        debug::StopOnError when = debug::StopOnError::Never;
+        const Json* filters = arguments.find("filters");
+        for (const Json& f : filters ? filters->items() : std::vector<Json>{}) {
+            if (f.as_string() == "all") when = debug::StopOnError::Always;
+            else if (when == debug::StopOnError::Never) when = debug::StopOnError::Uncaught;
+        }
+        debug::set_stop_on_error(when);
+        return {};
+    }
+
+    Reply resume(debug::Step step) {
         if (!debug::stopped()) throw std::runtime_error("no script is stopped");
         Reply reply;
         reply.body.set("allThreadsContinued", Json::boolean(true));
-        reply.then = [] { debug::resume(); };  // the next stop must not overtake this reply
+        reply.then = [step] { debug::resume(step); };  // the next stop must not overtake this reply
         return reply;
     }
 
@@ -309,6 +344,17 @@ private:
                 variable.set("type", Json::string(v.type));
                 variable.set("variablesReference", Json::number(v.children));
             }
+        });
+        return reply;
+    }
+
+    Reply evaluate(const Json& arguments) {
+        Reply reply;
+        inspect([&](debug::Inspector& stopped) {
+            const debug::Variable v = stopped.evaluate(integer(arguments, "frameId") - 1, text(arguments, "expression"));
+            reply.body.set("result", Json::string(debug::to_utf8(v.value)));
+            reply.body.set("type", Json::string(v.type));
+            reply.body.set("variablesReference", Json::number(v.children));
         });
         return reply;
     }
@@ -364,6 +410,8 @@ private:
         body.set("reason", Json::string(why.reason));
         body.set("threadId", Json::number(kThread));
         body.set("allThreadsStopped", Json::boolean(true));
+        // VS Code shows the text of an exception, and of any other stop only the description.
+        if (!why.text.empty()) body.set(why.reason == "exception" ? "text" : "description", Json::string(debug::to_utf8(why.text)));
         Json& ids = body.set("hitBreakpointIds", Json::array());
         for (const int id : why.breakpoints) ids.push(Json::number(id));
         event("stopped", std::move(body));

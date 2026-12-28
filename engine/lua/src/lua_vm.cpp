@@ -20,7 +20,9 @@
 #include "vm_internal.hpp"
 #ifdef ALAMO_DEV_TOOLS
 #include "debugger.hpp"
-extern int (*alamo_lua_coresume)(lua_State* co, int narg);  // CMakeLists.txt patch on lbaselib.c
+// CMakeLists.txt patches on lbaselib.c and ldebug.c
+extern int (*alamo_lua_coresume)(lua_State* co, int narg);
+extern void (*alamo_lua_raised)(lua_State* L);
 #endif
 
 #include "ldebug.h"  // luaG_inithooks (run coverage)
@@ -287,6 +289,9 @@ void install_lua_hooks() {
         alamo_lua_gc_hook = gc_hook;
 #ifdef ALAMO_DEV_TOOLS
         alamo_lua_coresume = resume_coroutine;
+        alamo_lua_raised = [](lua_State* L) {
+            if (debug::attached()) debug::raised(L);
+        };
 #endif
         return true;
     }();

@@ -231,7 +231,8 @@ int tactical_evaluate_type_list(Call& c, int32_t player, int target_index,
                                 const std::vector<AiTacticalScriptHost::TypeListQuery>& entries, std::vector<uint8_t>& out);
 // lua_vm.cpp: the process-wide hooks of the patched Lua. Call before the first lua_State of a thread.
 void install_lua_hooks();
-// bindings.cpp: how tostring() prints an engine userdata. Reads only, runs no Lua code.
+// bindings.cpp: == and tostring() of engine userdata. They read only and run no Lua code.
+bool same_userdata(const Ud& a, const Ud& b);
 void describe_userdata(LuaVm::Impl& vm, const Ud& ud, char* buf, size_t cap);
 // refixf t03, bind_fog.cpp: FOW_Object_Hidden 0x35f470(player, object, force) through the attached fog hooks
 // (fog_bridge.hpp FogScriptHooks::object_hidden); false without fog.
