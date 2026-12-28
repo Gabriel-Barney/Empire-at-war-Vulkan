@@ -7,13 +7,17 @@
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <future>
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #include "alamo/core/json.hpp"
+#include "alamo/lua/debug_server.hpp"
 #include "alamo/test/support.hpp"
 
 namespace alamo::test {
@@ -145,6 +149,19 @@ public:
     }
     static int reference(const Json& v) { return static_cast<int>(v.find("variablesReference")->as_number()); }
     void resume() { ask("continue", object({{"threadId", Json::number(1)}})); }
+    // "next", "stepIn" or "stepOut": the frame it ends in, as stack_text shows it.
+    std::string step(const std::string& how) {
+        ask(how, object({{"threadId", Json::number(1)}}));
+        CHECK(event("stopped").find("reason")->as_string() == "step");
+        const std::string all = stack_text();
+        return all.substr(0, all.find(' ', all.find(':')));
+    }
+    // The result of a watch in the innermost frame, or why it has none.
+    std::string evaluate(const std::string& expression) {
+        const Json response = send("evaluate", object({{"expression", Json::string(expression)}, {"frameId", Json::number(1)}}));
+        if (!response.find("success")->as_bool()) return "refused: " + response.find("message")->as_string();
+        return response.at("body.result")->as_string();
+    }
 
 private:
     void receive() {
@@ -175,5 +192,32 @@ private:
     std::string received_;
     std::deque<Json> events_;
 };
+
+
+// Runs `client`, which begins with DapClient::start, beside `script`, which blocks at the stops.
+inline void debugged(lua::DebugServer& server, const std::function<void(DapClient&)>& client, const std::function<void()>& script) {
+    auto c = std::make_unique<DapClient>(server.port());
+    std::future<void> started = c->started.get_future();
+    std::thread other([&] {
+        client(*c);
+        c.reset();  // the connection ends here, with the script perhaps still stopped
+    });
+    started.wait();
+    script();
+    other.join();
+}
+
+inline std::unique_ptr<lua::DebugServer> listen() {
+    std::string err;
+    std::unique_ptr<lua::DebugServer> server = lua::DebugServer::listen(0, &err);
+    CHECK(server != nullptr && err.empty());
+    if (!server) std::exit(report("alamo_lua_debug_tests"));
+    return server;
+}
+
+inline void expect(const std::string& actual, const std::string& wanted) {
+    CHECK(actual == wanted);
+    if (actual != wanted) std::printf("  '%s', not '%s'\n", actual.c_str(), wanted.c_str());
+}
 
 }  // namespace alamo::test

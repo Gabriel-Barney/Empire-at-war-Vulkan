@@ -44,6 +44,8 @@ public:
     const std::vector<Frame>& frames() const { return frames_; }  // innermost first
     std::vector<Scope> scopes(int frame);
     std::vector<Variable> variables(int reference);
+    // In a frame, or in the globals of the innermost one (-1). std::runtime_error says why there is no value.
+    Variable evaluate(int frame, const std::string& expression);
 
 private:
     using List = std::function<std::vector<Variable>()>;

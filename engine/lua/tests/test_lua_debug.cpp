@@ -25,39 +25,16 @@ using alamo::lua::LuaHost;
 using alamo::lua::LuaVm;
 using alamo::lua::LuaVmOptions;
 using alamo::test::DapClient;
+using alamo::test::debugged;
+using alamo::test::expect;
 using alamo::test::Json;
+using alamo::test::listen;
 using alamo::test::object;
 
 namespace {
 
 constexpr const char* kPlan = "Data\\Scripts\\AI\\Plan.lua";
 constexpr const char* kMyPlan = "C:/mods/My Mod/data/scripts/ai/plan.lua";  // the client's copy, another spelling
-
-// Runs `client`, which begins with DapClient::start, beside `script`, which blocks at the stops.
-void debugged(DebugServer& server, const std::function<void(DapClient&)>& client, const std::function<void()>& script) {
-    auto c = std::make_unique<DapClient>(server.port());
-    std::future<void> started = c->started.get_future();
-    std::thread other([&] {
-        client(*c);
-        c.reset();  // the connection ends here, with the script perhaps still stopped
-    });
-    started.wait();
-    script();
-    other.join();
-}
-
-std::unique_ptr<DebugServer> listen() {
-    std::string err;
-    std::unique_ptr<DebugServer> server = DebugServer::listen(0, &err);
-    CHECK(server != nullptr && err.empty());
-    if (!server) std::exit(alamo::test::report("alamo_lua_debug_tests"));
-    return server;
-}
-
-void expect(const std::string& actual, const std::string& wanted) {
-    CHECK(actual == wanted);
-    if (actual != wanted) std::printf("  '%s', not '%s'\n", actual.c_str(), wanted.c_str());
-}
 
 double number(LuaVm& vm, const char* name) {
     double v = -1;
@@ -317,7 +294,7 @@ void test_leaving() {
             [&](DapClient& c) {
                 c.start(kPlan, {3});
                 c.event("stopped");
-                CHECK(!c.send("evaluate").find("success")->as_bool());
+                CHECK(!c.send("restart").find("success")->as_bool());
                 CHECK(!c.send("launch").find("success")->as_bool());
                 if (polite) c.ask("disconnect");
             },

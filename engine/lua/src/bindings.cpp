@@ -10,6 +10,9 @@
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "vm_internal.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "debugger.hpp"
+#endif
 
 #include "lobject.h"
 #include "lstate.h"
@@ -369,6 +372,9 @@ int Call::script_error_stop(const char* fmt, ...) {
     va_start(ap, fmt);
     std::vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
+#ifdef ALAMO_DEV_TOOLS
+    if (debug::attached()) debug::script_stopped(buf);
+#endif
     vm->message(std::string("SCRIPT ERROR: ") + buf);
     vm->exit_requested = true;
     return 0;
@@ -676,7 +682,7 @@ int mt_eq(lua_State* L) {
         uvalue(L->base)->uv.len == sizeof(Ud) && uvalue(L->base + 1)->uv.len == sizeof(Ud)) {
         const auto* a = static_cast<const Ud*>(static_cast<const void*>(uvalue(L->base) + 1));
         const auto* b = static_cast<const Ud*>(static_cast<const void*>(uvalue(L->base + 1) + 1));
-        eq = a->cls == b->cls && a->binding == b->binding && a->value == b->value && a->id == b->id && a->reserved == b->reserved;
+        eq = same_userdata(*a, *b);
     }
     setbvalue(L->top, eq ? 1 : 0);
     L->top++;
@@ -696,6 +702,10 @@ void push_registry_table(lua_State* L, const char* key) {
 }
 
 }  // namespace
+
+bool same_userdata(const Ud& a, const Ud& b) {
+    return a.cls == b.cls && a.binding == b.binding && a.value == b.value && a.id == b.id && a.reserved == b.reserved;
+}
 
 void describe_userdata(LuaVm::Impl& vm, const Ud& ud, char* buf, size_t cap) {
     const auto* types = vm.host.types;

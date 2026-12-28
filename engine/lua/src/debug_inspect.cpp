@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "alamo/core/utf8.hpp"
+#include "debug_expr.hpp"
 #include "vm_internal.hpp"
 
 // Lua internals (the patched copies in the build dir). Included last, as in vm_persist.cpp.
@@ -30,17 +31,6 @@ const LClosure* lua_function(const Frame& f) {
     if (f.ci == 0) return nullptr;  // lost to a tail call
     const Closure* c = ci_func(&call_info(f));
     return c->c.isC ? nullptr : &c->l;
-}
-
-int current_pc(const CallInfo& ci, const Proto* p) {
-    const Instruction* pc = (ci.state & CI_HASFRAME) ? *ci.u.l.pc : ci.u.l.savedpc;
-    return pcRel(pc, p);
-}
-
-std::string number_text(lua_Number v) {
-    char buf[40];
-    std::snprintf(buf, sizeof buf, "%.14g", v);  // LUA_NUMBER_FMT
-    return buf;
 }
 
 std::string quoted(std::string_view s) {
@@ -154,6 +144,16 @@ std::vector<Variable> Inspector::variables(int reference) {
     return list();
 }
 
+Variable Inspector::evaluate(int frame, const std::string& expression) {
+    const Frame& f = frames_.at(static_cast<size_t>(std::max(frame, 0)));
+    const Value v = Expression(expression).evaluate({f.L, frame < 0 ? 0 : f.ci});
+    if (v.object) return describe({}, *v.object, *f.vm);
+    if (v.type() == LUA_TSTRING) return {{}, quoted(v.string()), "string", 0};
+    TObject computed;
+    v.store(computed);
+    return describe({}, computed, *f.vm);
+}
+
 Variable Inspector::describe(std::string name, const TObject& value, LuaVm::Impl& vm) {
     Variable v{std::move(name), {}, lua_typename(vm.L, ttype(&value)), 0};
     switch (ttype(&value)) {
@@ -196,7 +196,7 @@ std::vector<Variable> Inspector::locals(const Frame& f) {
     std::vector<Variable> out;
     const CallInfo& ci = call_info(f);
     const Proto* p = lua_function(f)->p;
-    const int pc = current_pc(ci, p);
+    const int pc = current_pc(ci);
     for (int n = 1; const char* name = luaF_getlocalname(p, n, pc); ++n) {
         if (*name == '(') continue;  // a loop's internal state
         std::erase_if(out, [&](const Variable& v) { return v.name == name; });  // hidden by this one
