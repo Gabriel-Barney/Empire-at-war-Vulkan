@@ -22,6 +22,7 @@ if exist gfxreconstruct\VERSION.txt (
 )
 
 where git >nul 2>&1 || (echo Install Git for Windows first.& exit /b 1)
+if not exist msvc\setup_x64.bat (echo Run toolchain\2_setup.cmd first.& exit /b 1)
 call "%TC%\msvc\setup_x64.bat"
 set PATH=%TC%\cmake\bin;%TC%\venv\Scripts;%PATH%
 rem git config for this process only (deep dependency paths can exceed MAX_PATH).
@@ -36,7 +37,6 @@ echo Building GFXReconstruct %GFXR_TAG% (log: toolchain\gfxreconstruct.log)
   echo === source %GFXR_TAG%
   if exist "%GFXR_SRC%" rmdir /s /q "%GFXR_SRC%"
   if exist "%GFXR_BLD%" rmdir /s /q "%GFXR_BLD%"
-  if exist "%GFXR_INS%" rmdir /s /q "%GFXR_INS%"
   git clone --depth 1 --branch %GFXR_TAG% --recurse-submodules --shallow-submodules %GFXR_URL% "%GFXR_SRC%" 2>&1 || goto :fail
   git -C "%GFXR_SRC%" rev-parse HEAD | findstr /b /c:"%GFXR_SHA%" || (
     echo %GFXR_TAG% is no longer %GFXR_SHA%
@@ -48,6 +48,7 @@ echo Building GFXReconstruct %GFXR_TAG% (log: toolchain\gfxreconstruct.log)
   echo === build
   cmake --build "%GFXR_BLD%" 2>&1 || goto :fail
   echo === install
+  if exist "%GFXR_INS%" rmdir /s /q "%GFXR_INS%"
   cmake --install "%GFXR_BLD%" 2>&1 || goto :fail
   >"%GFXR_INS%\VERSION.txt" echo %GFXR_SHA%
   rmdir /s /q "%GFXR_SRC%" 2>&1
@@ -56,6 +57,8 @@ echo Building GFXReconstruct %GFXR_TAG% (log: toolchain\gfxreconstruct.log)
   rmdir build 2>nul
   echo gfxreconstruct exit 0
 )
+rem cmd skips the whole block when it cannot open the log.
+findstr /b /c:"%GFXR_SHA%" gfxreconstruct\VERSION.txt >nul 2>&1 || goto :fail
 echo GFXReconstruct %GFXR_TAG% is ready in toolchain\gfxreconstruct.
 exit /b 0
 
