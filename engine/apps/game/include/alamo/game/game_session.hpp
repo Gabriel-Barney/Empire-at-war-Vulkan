@@ -162,6 +162,10 @@ public:
     void set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn);
 
     bool tick();
+#ifdef ALAMO_DEV_TOOLS
+    // The visual log viewer rebuilds from the starting save for backwards seeks.
+    bool advance_replay_to(uint64_t target);
+#endif
     // #1915 (06): advances exactly one tick while stopped() (it stays stopped). False otherwise and in a replay.
     bool single_step_tick();
     bool loop_iteration(uint32_t now_ms);

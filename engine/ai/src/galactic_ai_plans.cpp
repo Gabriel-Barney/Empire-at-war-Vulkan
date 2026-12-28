@@ -1,7 +1,10 @@
 #include "galactic_ai_impl.hpp"
 
+#include <format>
+
 #include "alamo/core/frames.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/core/visual_log.hpp"
 
 namespace alamo::ai {
 
@@ -104,8 +107,15 @@ int32_t GalacticAiWorld::Impl::instantiate(PlayerAi& p, Goal& g) {
     char cost[64];
     std::snprintf(cost, sizeof cost, " net %.0f gross %.0f eta %.1f", static_cast<double>(pp.net), static_cast<double>(pp.gross),
                   static_cast<double>(pp.eta));
-    decide(p.player, "plan " + std::to_string(pi.id) + " " + def.name + " for " + defs.goals[g.type].name + " @" +
-                         (g.target >= 0 ? planet_name(static_cast<PlanetIndex>(g.target)) : std::string("global")) + tf_names + cost);
+    std::string started = "plan " + std::to_string(pi.id) + " " + def.name + " for " + defs.goals[g.type].name + " @" +
+                          (g.target >= 0 ? planet_name(static_cast<PlanetIndex>(g.target)) : std::string("global")) + tf_names + cost;
+    ALAMO_VISUAL_LOG(
+        const ObjectHandle target = g.target >= 0 ? sim.planets()[static_cast<size_t>(g.target)].object : ObjectHandle{};
+        const auto object = store.alive(target) ? store.id(target) : 0;
+        visual_log::note(object, "goal", std::format("Player {} executing {} desire {} priority {}", p.player, defs.goals[g.type].name,
+                                                     g.desire, g.priority));
+        visual_log::note(object, "plan", std::format("Player {} {}", p.player, started)));
+    decide(p.player, std::move(started));
     const int32_t id = pi.id;
     plans.emplace(id, std::move(pi));
     return id;
@@ -143,8 +153,10 @@ void GalacticAiWorld::Impl::end_plan(int32_t id, bool by_goal_system) {
         if (!by_goal_system) pa->ctx.goals.plan_ended(id);
     }
     if (pi.pp >= 0) release_pp(pi.pp);  // 0x6c2520 queue slots, 0x6c2320 free-store entries
-    decide(pi.player, "plan " + std::to_string(id) + " " + library.plans[pi.plan].name + " ended " +
-                          (pi.result ? "success" : "failure") + (by_goal_system ? " (released)" : ""));
+    std::string ended = "plan " + std::to_string(id) + " " + library.plans[pi.plan].name + " ended " +
+                        (pi.result ? "success" : "failure") + (by_goal_system ? " (released)" : "");
+    ALAMO_VISUAL_LOG(visual_log::note(0, "plan", std::format("Player {} {}", pi.player, ended)));
+    decide(pi.player, std::move(ended));
     if (pi.vm) {
         append_script_errors(*pi.vm, library.plans[pi.plan].name + ": ", errors);  // with SCRIPT ERROR lines
         lua::attach_markup_host(*pi.vm, nullptr);

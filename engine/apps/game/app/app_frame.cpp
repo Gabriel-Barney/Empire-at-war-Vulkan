@@ -648,6 +648,13 @@ bool App::render_frame() {
         tools_.overlay.build(dialogs, *canvas, *ui_.fonts, now_s_, overlay_hud_boxes(*canvas));
     }
 #ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline && !tools_.console.open()) {
+        if (battle_view && screen() == Screen::Battle) {
+            const auto view = ui::make_view(debug_camera, canvas->screen_width, canvas->screen_height);
+            draw_debug(tools_.timeline->shapes(view), debug_camera, hud_list, *canvas, *ui_.fonts);
+        }
+        tools_.timeline->draw(dialogs, *canvas, *ui_.fonts);
+    }
     if (battle_view && screen() == Screen::Battle && bview_.debug) {
         if (const auto& pub = bview_.drawn_publication()) {
             const auto* frame = static_cast<const BattleDebugFrame*>(pub->debug_payload.get());
@@ -679,7 +686,7 @@ bool App::render_frame() {
 #endif
     if (tools_.console.open()) draw_console(dialogs, *canvas);
     ui::HudDrawList cursor_list;
-    if (!bench_active()) update_cursor(cursor_list);  // BM2a: no cursor
+    if (!bench_active() && (opt_.visual_log.empty() || opt_.png_dir.empty())) update_cursor(cursor_list);
     if (drawer) drawer->make_resident(gpu_.renderer);
     if (ui_.panel_shells_ok) ui_.panel_drawer.make_resident(gpu_.renderer);
     // Radar event models (tactical HUD only): uploaded the first time a ping names them, drawn at the Models2 step.
@@ -933,6 +940,12 @@ void App::frame() {
     std::u32string typed = printable(win_.take_text());
     if (bench_active()) typed.clear();
     if (opt_.developer && live_input()) tools_.console.input(raw, typed);
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline) {
+        timeline_input(raw);
+        if (screen() == Screen::Quit) return;
+    }
+#endif
     if (raw.keys_pressed.test(kVkF11)) {  // F11 toggles the frame-time overlay, Shift+F11 a live capture window; Ctrl+F11 moves the overlay
         const auto f11_0 = Clock::now();
         const bool shift = raw.keys_down.test(ui::vk::kShift) || raw.keys_down.test(0xA0) || raw.keys_down.test(0xA1);
@@ -1010,15 +1023,17 @@ void App::frame() {
     }
     controls_.route(raw, hooks);
 #ifdef ALAMO_DEV_TOOLS
-    if (tools_.inspect && live_input() && screen() == Screen::Battle && !menu_.paused && !ui_.gui.has_focus() &&
+    if ((tools_.inspect || tools_.timeline) && live_input() && screen() == Screen::Battle && !menu_.paused && !ui_.gui.has_focus() &&
         !session_ui_.battle.targeting.picks().any() && take_inspector_click(controls_.routed.world) && !tools_.console.open()) {
         const auto& pub = bview_.drawn_publication();
         if (const auto pick = pub ? published_pick_view(*pub) : nullptr) {
             const auto w = targets_.width, h = targets_.height;
             const auto camera = ui::make_view(bview_.camera_params(w, h), w, h);
             const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-            if (const auto hit = pick_displayed_world(*pick, poses, camera, ui::pixel_ray(camera, raw.mouse_x, raw.mouse_y)))
+            if (const auto hit = pick_displayed_world(*pick, poses, camera, ui::pixel_ray(camera, raw.mouse_x, raw.mouse_y))) {
+                if (tools_.timeline) tools_.timeline->select(static_cast<int32_t>(hit->id));
                 bview_.debug->inspect_id = static_cast<objects::ObjectId>(hit->id);
+            }
         }
     }
 #endif
@@ -1139,7 +1154,20 @@ void App::frame() {
     // #2035: the dedicated SimOwner answered last frame's gameplay feedback (story_ui_step's clicks, planet selections,
     // movie / speech ends) after this thread reconciled. Take those replies before input submits player orders.
     if (!session_ && game::live_session_host_ptr(session_ui_.live_sim)) drain_and_reconcile_admission();
-    if (has_session && !menu_.paused) {
+    bool gameplay_input = has_session && !menu_.paused;
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline) {
+        gameplay_input = false;
+        if (live_input() && !tools_.console.open()) {
+            if (screen() == Screen::Battle) bview_.camera().update(controls_.world, ui_.bindings, dt_);
+            if (screen() == Screen::Galactic) {
+                gview_.camera().update(controls_.world, ui_.bindings, dt_);
+                gview_.camera().step(dt_);
+            }
+        }
+    }
+#endif
+    if (gameplay_input) {
         if (screen() == Screen::Galactic) galactic_input();
         else if (screen() == Screen::Battle) battle_input();
     }
@@ -1205,6 +1233,10 @@ void App::frame() {
     ft_.story = std::max(0.0f, static_cast<float>(ms_since(story0)) - ft_.sim);
     // 4. Render, 5. audio (listener from the camera).
     if (screen() == Screen::Quit) return;
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline && !opt_.png_dir.empty() && frames_ + 1 == static_cast<uint64_t>(opt_.frames))
+        script_.control.shot_path = opt_.png_dir + "/visual_log.png";
+#endif
     // BM2a: a PNG of every Nth counted frame (named by its index; an unsettled frame is drawn again under the same name).
     if (bench_measuring() && opt_.bench.png_every && script_.control.shot_path.empty()) {
         const uint64_t idx = bench_fixed() ? driver_.bench.clock.frames() : static_cast<uint64_t>(driver_.bench.frame_ms.size());

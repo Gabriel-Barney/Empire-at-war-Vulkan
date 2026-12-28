@@ -1,5 +1,7 @@
 #include "tactical_ai_impl.hpp"
 
+#include "alamo/core/visual_log.hpp"
+
 namespace alamo::ai::tactical {
 
 // ================================================================ plans
@@ -69,11 +71,14 @@ int32_t TacticalAiWorld::Impl::instantiate(PlayerAi& p, Goal& g) {
     }
     pi.vm = std::move(vm);
     pi.live_threads = static_cast<uint32_t>(pi.tfs.size());
-    decide(p.player, [&] {
+    const auto started = [&] {
         std::string text = "plan " + std::to_string(pi.id) + " " + def.name + " for " + defs.goals[g.type].name + " @" + (s ? s->t.name : "global");
         for (const int32_t tf : pi.tfs) text += " " + tfs.at(tf).name;
         return text;
-    });
+    };
+    decide(p.player, started);
+    ALAMO_VISUAL_LOG(visual_log::note(s && s->t.is_unit() ? s->t.object_id : 0, "plan",
+                                     "Player " + std::to_string(p.player) + " " + started(), static_cast<uint64_t>(now)));
     const int32_t id = pi.id;
     plans.emplace(id, std::move(pi));
     return id;
@@ -101,8 +106,14 @@ void TacticalAiWorld::Impl::end_plan(int32_t id, bool by_goal_system) {
         pa->ctx.learning.record_goal_outcome(pi.goal_type, pi.slot, pi.plan, pi.result, dur, now);
         if (!by_goal_system) pa->ctx.goals.plan_ended(id);
     }
-    decide(pi.player, [&] { return "plan " + std::to_string(id) + " " + library.plans[pi.plan].name + " ended " + (pi.result ? "success" : "failure") +
-                          (by_goal_system ? " (released)" : ""); });
+    const auto ended = [&] {
+        return "plan " + std::to_string(id) + " " + library.plans[pi.plan].name + " ended " +
+               (pi.result ? "success" : "failure") + (by_goal_system ? " (released)" : "");
+    };
+    decide(pi.player, ended);
+    // The host can end a battle between AI updates. Use the snapshot tick only inside a lane job.
+    ALAMO_VISUAL_LOG(visual_log::note(0, "plan", "Player " + std::to_string(pi.player) + " " + ended(),
+                                     battle().snapshot() ? static_cast<uint64_t>(now) : 0));
     if (pi.vm) {
         append_script_errors(*pi.vm, library.plans[pi.plan].name + ": ", errors);  // with SCRIPT ERROR lines
         runtime->release(pi.plan, std::move(pi.vm));

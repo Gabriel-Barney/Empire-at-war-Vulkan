@@ -5,7 +5,7 @@
 #include <cstdlib>
 
 #include "alamo/core/ascii.hpp"
-#include "alamo/core/sim_crc.hpp"
+#include "alamo/core/crc_dump.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/jobs/job_system.hpp"  // #109: the battle setup's background job
 #include "alamo/objects/game_object_types.hpp"
@@ -1405,12 +1405,12 @@ void CampaignBattles::hash_state(StateHasher& h) const {
 }
 
 void CampaignBattles::hash_movement(StateHasher& h) const {
-    h.boolean(battle_ != nullptr);
+    crc_presence(h, "battle", battle_ != nullptr);
     if (battle_) battle_->movement().hash_units(h);
 }
 
 void CampaignBattles::hash_combat(StateHasher& h) const {
-    h.boolean(battle_ != nullptr);
+    crc_presence(h, "battle", battle_ != nullptr);
     if (!battle_) return;
     const tactical::combat::CombatSystem& c = battle_->combat();
     c.hash_units(h);

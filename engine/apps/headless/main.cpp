@@ -96,27 +96,13 @@
 //       Prints and writes the fired-event log (frame, plot set:sequence, plot, event, type, params,
 //       reward, cause) with the game-side trigger stream, and per-tick CRCs incl. "story". Campaign
 //       default Full_Story_Campaign_Underworld.
-// N1 save / load (save_run.hpp, engine/apps/sim save_session.hpp):
-//   alamo_headless --save-session synthetic|hotm|galactic|skirmish [--campaign NAME] --save-at T FILE [--ticks K] [--crc-out F]
-//       [--battles auto|fight|fight-all[+anim]] [--story] [--map M] [--save-when any|battle|galactic|pending|scheduled]   (stage 2, save_run.hpp)
-//       Runs a session to tick T, saves it to FILE, runs K more ticks.
-//   alamo_headless --load FILE [--ticks K] [--crc-out F] [--replay STREAM.acmd] [--record-orders OUT.acmd]
-//       Rebuilds the saved session from its descriptor, loads it and runs K ticks (replaying / recording orders).
-//   alamo_headless --save-session KIND --save-check --save-at T FILE --ticks K
-//       N1 done-check: save at T, continue to T+K; load in this process, in a fresh process and with replays, all
-//       must give the original's per-tick CRCs.
+// See save_run.hpp for --save-session, --load and --save-check, and docs/DEVELOPMENT.md for replay diagnostics.
 // any mode takes --svc-mode serial|parallel|reverse (the battle services graph; same results, reverse = order check)
 // and --svc-check (debug write check of the services' declared sets; violations printed to stderr), and
 // --svc-streams hangar,reinforce,landing,garrison,pads,weapons,queues|none (those services draw from
 // counter-based streams; this MOVES per-seed outcomes), and
 // --svc-parallel-min N (the per-unit service loops fork from N units, default 256; same results, a check of the forks).
-// BM1 benchmark (bench_run.hpp; scenario format alamo/sim/bench_scenario.hpp):
-//   alamo_headless --bench SCENARIO.abench [--runs R] [--warmup W] [--workers N] [--ticks K] [--bench-json FILE|-]
-//                  [--bench-baseline OLD.json] [--crc-out F] [--golden F] [--bench-allow-changed]
-//       Sim-only mode: the scenario's save + recorded orders, its ticks as fast as possible; median / p99 / worst tick, OPT1
-//       zones, CRCs against the scenario fingerprint (exit 3 "scenario changed, not comparable" on a mismatch).
-//   alamo_headless --bench-make SCENARIO.abench --save-session KIND [...] --bench-save-at T --ticks K [--bench-every N]
-//   alamo_headless --bench-regen SCENARIO.abench    (remake with the manifest's recorded arguments)
+// See bench_run.hpp for benchmark creation, replay and fingerprint checks.
 //
 // --data takes a loose folder containing Data\XML (e.g. extracted foc_data_text.zip). --game uses the real VFS (loose dirs +
 // MEGs + EaW fallback). AI inputs come from S2 perception (engine/ai): a campaign's starting-state snapshot (--data/--game)
@@ -127,6 +113,7 @@
 #include "alamo/crash/crash_handler.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cinttypes>
 #include <cmath>
@@ -181,6 +168,7 @@
 #include "alamo/vfs/vfs.hpp"
 #include "audit_out.hpp"  // #1666 --audit-out
 #include "crc_out.hpp"  // header-only (core): the --crc-checkpoint options parse without the sim too
+#include "headless_usage.hpp"
 #include "sweep_run.hpp"  // #1668 --sweep (a stub without the sim)
 #ifdef ALAMO_HEADLESS_HAVE_SIM
 #include "ai_run.hpp"  // A2
@@ -793,37 +781,7 @@ void print_result(const RunResult& r, int32_t workers) {
 }
 
 int usage() {
-    std::fprintf(stderr,
-                 "usage: alamo_headless (--data DIR | --game DIR [MODPATH=..] [FALLBACKPATH=..] | --synthetic N | --selfcheck)\n"
-                 "                      [--campaign NAME | --list | --all] [--frames N] [--workers N] [--ais K] [--latency F]\n"
-                 "       alamo_headless --replay STREAM [--workers N] [--frames N] [--crc-out FILE] [--golden FILE] [--check-workers]\n"
-                 "       alamo_headless --record-stream FILE [--seed S] [--frames N] [--synthetic P] [--ais K] [--latency F]\n"
-                 "       alamo_headless --compare EXPECTED.crc ACTUAL.crc\n"
-                 "       alamo_headless --crc-convert IN.crc OUT.crc [--crc-checkpoint N] [--crc-keep T,T,...]\n"
-                 "       (any run with --crc-out FILE also takes --crc-checkpoint N [--crc-keep T,T,...]: write the checkpoint log)\n"
-                 "       (session runs without --crc-out, --golden or --check-workers also take --crc-ring N: keep the newest N records)\n"
-                 "       (--skirmish-ai and --galactic-ai runs also take --audit-out FILE: the alamo.run_coverage document)\n"
-                 "       alamo_headless --sweep space|land|synthetic [--game DIR] [--map NAME] [--sweep-out FILE] [...] (sweep_run.hpp)\n"
-                 "       alamo_headless --map NAME [--game DIR] [--ticks N] [--workers W] [--seed S] [--no-ai] [--realtime]\n"
-                 "                      [--record-orders FILE | --replay FILE] [--crc-out FILE] [--golden FILE] [--check-workers]\n"
-                 "       alamo_headless --economy | --story (--game DIR | --data DIR) [--campaign NAME] [--ticks N] [--workers W]\n"
-                 "                      [--seed S] [--check-workers] [--story-out FILE] [--story-golden FILE] [--crc-out FILE]\n"
-                 "                      [--scoring] (run the GameScoring script at the session start, as the game does)\n"
-                 "                      [--outcome-crc] (--skirmish-ai: checkpoint every 64 ticks and capture the final CRC)\n"
-                 "                      [--no-object-scripts] (--skirmish-ai: game-object Lua scripts and the GameScoring\n"
-                 "                      script run by default, as the game does; this turns both off. legacy docs/re/OBJECT_SCRIPTS.md)\n"
-                 "       alamo_headless --economy --battles auto|fight|fight-all [--aggressor FRAMES] [--battle-retreat R]\n"
-                 "                      [--battle-max-frames N] (+ the --economy options)\n"
-                 "       alamo_headless --save-session synthetic|hotm|galactic|skirmish [--campaign NAME] --save-at T FILE [--ticks K]\n"
-                 "         [--battles auto|fight|fight-all[+anim]] [--story] [--map M] [--save-when any|battle|galactic|pending|scheduled]\n"
-                 "                      [--crc-out F] [--record-orders F] [--seed S] [--workers W]\n"
-                 "       alamo_headless --load FILE [--ticks K] [--crc-out F] [--replay STREAM] [--record-orders F] [--workers W]\n"
-                 "       alamo_headless --save-session KIND --save-check --save-at T FILE --ticks K\n"
-                 "       alamo_headless --bench SCENARIO.abench [--runs R] [--warmup W] [--workers N] [--ticks K] [--bench-json FILE|-]\n"
-                 "                      [--bench-baseline OLD.json] [--crc-out F] [--golden F] [--bench-allow-changed]\n"
-                 "       alamo_headless --bench-make SCENARIO.abench --save-session KIND [--campaign C] [--map M] [--battles B] [--story]\n"
-                 "                      [--seed S] --bench-save-at T [--save-when W] --ticks K [--workers N] [--bench-every N] [--bench-desc TEXT]\n"
-                 "       alamo_headless --bench-regen SCENARIO.abench\n");
+    std::fputs(alamo_headless::kUsage, stderr);
     return 2;
 }
 
@@ -973,6 +931,9 @@ int replay_mode(const Options& opt) {
 static int headless_main(int argc, char** argv) {
     if (argc > 1 && std::string_view(argv[1]) == "--sweep") return sweep_main(argc, argv);  // #1668 directed sweep
     Options opt;
+#if defined(ALAMO_DEV_TOOLS) && defined(ALAMO_HEADLESS_HAVE_SIM)
+    ReplayDiagnostics diagnostics;
+#endif
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
@@ -996,6 +957,18 @@ static int headless_main(int argc, char** argv) {
         else if (a == "--selfcheck") opt.selfcheck = true;
         else if (a == "--quiet") opt.quiet = true;
         else if (a == "--replay") opt.replay = next();
+#if defined(ALAMO_DEV_TOOLS) && defined(ALAMO_HEADLESS_HAVE_SIM)
+        else if (a == "--visual-log" || a == "--divergence") {
+            auto& path = a == "--visual-log" ? diagnostics.visual_log : diagnostics.divergence;
+            path = next();
+            if (path.empty() || path.starts_with("--")) return usage();
+        } else if (a == "--against-workers") {
+            const std::string count = next();
+            auto& workers = diagnostics.against_workers;
+            const auto [end, ec] = std::from_chars(count.data(), count.data() + count.size(), workers);
+            if (ec != std::errc{} || end != count.data() + count.size() || workers < 0) return usage();
+        } else if (a == "--test-inject-health") diagnostics.inject_health = true;
+#endif
         else if (a == "--crc-out") opt.crc_out = next();
         else if (a == "--audit-out") alamo_headless::audit_out_path() = next();  // #1666
         else if (a == "--golden") opt.golden = next();
@@ -1099,6 +1072,27 @@ static int headless_main(int argc, char** argv) {
     }
 
 #ifdef ALAMO_HEADLESS_HAVE_SIM
+#ifdef ALAMO_DEV_TOOLS
+    if ((!diagnostics.visual_log.empty() || !diagnostics.divergence.empty()) &&
+        (!opt.bench.empty() || !opt.bench_make.empty() || !opt.bench_regen.empty() || !opt.golden.empty() ||
+         opt.check_workers || !opt.compare_a.empty() || !opt.record_stream.empty())) return usage();
+    if (!diagnostics.visual_log.empty() &&
+        (opt.load_file.empty() || opt.replay.empty() || opt.save_check || !opt.save_session.empty() ||
+         !diagnostics.divergence.empty() || (opt.ticks_set && !opt.ticks))) {
+        std::fprintf(stderr, "--visual-log FILE needs --load SAVE --replay STREAM and at least one tick\n");
+        return 2;
+    }
+    if (!diagnostics.divergence.empty() || diagnostics.against_workers >= 0 || diagnostics.inject_health) {
+        const bool reload = !opt.save_session.empty() && opt.load_file.empty() && opt.replay.empty() && diagnostics.against_workers < 0;
+        const bool workers = opt.save_session.empty() && !opt.load_file.empty() && diagnostics.against_workers >= 0;
+        if (diagnostics.divergence.empty() || (!reload && !workers) || (diagnostics.inject_health && opt.save_session != "synthetic") ||
+            opt.save_check || crc_ring || !opt.record_orders.empty() || !opt.crc_out.empty()) {
+            std::fprintf(stderr, "--divergence PREFIX takes --load SAVE [--replay FILE] --against-workers N or --save-session KIND "
+                                 "--save-at T FILE, without other checks, recording or CRC output\n");
+            return 2;
+        }
+    }
+#endif
     if (crc_ring > 0) alamo::sim::SimHost::set_default_crc_cadence(1, static_cast<size_t>(crc_ring));
     if (!opt.bench_regen.empty()) {  // remake a scenario with the arguments its manifest recorded
         alamo::sim::bench::Scenario sc;
@@ -1185,6 +1179,9 @@ static int headless_main(int argc, char** argv) {
     if (!opt.save_session.empty() || !opt.load_file.empty()) {  // N1 save / load
 #ifdef ALAMO_HEADLESS_HAVE_SIM
         SaveRunOptions s;
+#ifdef ALAMO_DEV_TOOLS
+        s.diagnostics = diagnostics;
+#endif
         s.session = opt.save_session;
         s.campaign = opt.campaign;
         s.save_file = opt.save_file;
@@ -1193,6 +1190,9 @@ static int headless_main(int argc, char** argv) {
         s.load_file = opt.load_file;
         s.check = opt.save_check;
         s.ticks = opt.ticks_set ? opt.ticks : (opt.save_session.empty() || opt.save_check ? 600 : 0);
+#ifdef ALAMO_DEV_TOOLS
+        if (!opt.ticks_set && !diagnostics.divergence.empty()) s.ticks = 600;
+#endif
         s.crc_out = opt.crc_out;
         s.replay = opt.replay;
         s.record_orders = opt.record_orders;

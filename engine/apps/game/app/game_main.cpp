@@ -29,6 +29,7 @@
 #include "alamo/game/app_script.hpp"  // script::make_script
 #include "alamo/sim/battle_ai.hpp"
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 
 #include "alamo/assets/texture.hpp"
@@ -79,8 +80,121 @@ static int export_save_main(const Options& opt, const std::string& save, const s
     return 0;
 }
 
+#ifdef ALAMO_DEV_TOOLS
+namespace {
+
+template <class T>
+bool number(std::string_view text, T& value) {
+    if (text.empty()) return false;
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value);
+    return result.ec == std::errc{} && result.ptr == end;
+}
+
+}  // namespace
+
+bool App::open_timeline() {
+    visual_log::Log entries;
+    std::string error;
+    if (!commands::CommandRecording::load(opt_.replay, tools_.replay_orders, &error) ||
+        !visual_log::load(opt_.visual_log, tools_.replay_orders.to_bytes(), entries, error)) {
+        log::errorf("replay", "%s", error.c_str());
+        return false;
+    }
+    auto& timeline = tools_.timeline.emplace(std::move(entries));
+    // [port-text-begin: developer console help for visual log replay]
+    tools_.console.command("tick", "<number> Jump to a recorded tick", [&timeline](std::string_view arg, std::string& reply) {
+        uint64_t tick;
+        reply = "tick " + std::string(arg);
+        return number(arg, tick) && timeline.seek(tick);
+    });
+    tools_.console.command("unit", "<id|all> Filter visual notes and shapes", [&timeline](std::string_view arg, std::string& reply) {
+        int32_t object;
+        if (arg == "all") timeline.select(std::nullopt);
+        else if (number(arg, object) && object >= 0) timeline.select(object);
+        else return false;
+        reply = "unit " + std::string(arg);
+        return true;
+    });
+    tools_.console.command("channel", "<name|all> Filter visual notes and shapes", [&timeline](std::string_view arg, std::string& reply) {
+        reply = "channel " + std::string(arg);
+        return timeline.channel(arg);
+    });
+    // [port-text-end]
+    if (!opt_.png_dir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(host_path(opt_.png_dir), ec);
+        if (ec) {
+            log::errorf("replay", "Cannot create %s", opt_.png_dir.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+
+// A rewind rebuilds from the checkpoint, so snapshots, selection and HUD state all belong to this recording.
+bool App::seek_timeline() {
+    const uint64_t target = tools_.timeline->tick();
+    const uint64_t current = session_ ? session_->load_point().tick + session_->ticks() : 0;
+    if (session_ && target == current) return true;
+    std::unique_ptr<GameSession> fresh;
+    if (!session_ || target < current) {
+        std::string error;
+        fresh = load_game(data_, *js_, opt_.replay_save, &error, &tools_.replay_orders, nullptr, nullptr, false, nullptr, ui_.story_text_lookup());
+        if (!fresh) {
+            log::errorf("replay", "%s", error.c_str());
+            return false;
+        }
+        const auto point = fresh->load_point();
+        if (!tools_.timeline->matches_save(point.digest, point.tick)) {
+            log::errorf("replay", "Visual log belongs to a different save");
+            return false;
+        }
+    }
+    auto& game = fresh ? *fresh : *session_;
+    const auto mode = game.active_mode_instance();
+    if (!game.advance_replay_to(target)) {
+        log::errorf("replay", "Unable to replay to tick %" PRIu64, target);
+        return false;
+    }
+    if (fresh || game.active_mode_instance() != mode) {
+        if (!enter_session(fresh ? std::move(fresh) : std::move(session_), opt_.replay_save, &tools_.replay_orders)) return false;
+    } else if (game.in_battle()) {
+        bview_.capture(game);
+    } else {
+        capture_galactic_view();
+    }
+    if (session_->in_battle() && tools_.timeline->selected()) {
+        for (const auto* e : tools_.timeline->notes()) {
+            if (!e->line) continue;
+            bview_.camera().jump_to({e->from.x, e->from.y, e->from.z});
+            break;
+        }
+    }
+    motion_.restart();
+    return true;
+}
+
+void App::timeline_input(ui::InputFrame& frame) {
+    if (frame.keys_pressed.test(ui::vk::kEscape)) flow_.on(ScreenEvent::Quit);
+    if (!tools_.console.open()) {
+        auto view_frame = frame;
+        view_frame.width = targets_.width;  // mouse_x has already been scaled to the game view
+        if (tools_.timeline->input(view_frame)) frame.buttons_released &= ~ui::button_bit(ui::Button::Left);
+    }
+    frame.keys_pressed = frame.keys_down = {};
+    if (!seek_timeline()) {
+        script_.control.smoke_ok = false;
+        flow_.on(ScreenEvent::Quit);
+    }
+}
+#endif
+
 // ------------------------------------------------------------------------------------------------ init
 bool App::init() {
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt_.visual_log.empty() && !open_timeline()) return false;
+#endif
     std::string root = game::game_data_root(opt_.game);
     if (root.empty()) {
         // #342: started with no --game and no ALAMO_FOC_DATA - look for the game (game_path.txt, Steam, the registry, the
@@ -116,8 +230,24 @@ bool App::init() {
         return false;
     }
     if (opt_.live_play_modes) data_.enable_live_play_modes();
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline) {
+        const auto& settings = tools_.timeline->settings();
+        data_.battle_settings.streams = settings.streams;
+        data_.battle_settings.space_steering = settings.space_steering;
+        data_.battle_settings.parallel_combat = settings.parallel_combat;
 #if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
-    if (opt_.ai_lane && data_.ai && data_.ai->tactical) data_.ai->tactical->ai_lane = true;
+        if (data_.ai && data_.ai->tactical) {
+            auto& ai = *data_.ai->tactical;
+            ai.amortize_ai = settings.amortize_ai;
+            ai.ai_lane = settings.ai_lane;
+            if (settings.k_ai >= 0) ai.k_ai = static_cast<uint32_t>(settings.k_ai);
+        }
+#endif
+    }
+#endif
+#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
+    if (opt_.visual_log.empty() && opt_.ai_lane && data_.ai && data_.ai->tactical) data_.ai->tactical->ai_lane = true;
 #endif
     std::printf("data: %zu object types, %zu factions, %zu campaigns in %.0f ms\n", data_.types.size(), data_.rules.factions.size(),
                 data_.db.campaigns().size(), ms_since(t0));
@@ -647,6 +777,10 @@ bool App::init() {
 #endif
         auto cheat = [this](std::string name, std::string help) {
             tools_.console.command(name, std::move(help), [this, name](std::string_view args, std::string& reply) {
+                if (!opt_.visual_log.empty()) {
+                    reply = "Replay is read-only";
+                    return false;
+                }
                 auto event = game::cheat_event(opt_.developer, name, args);
                 if (!event) return false;
                 if (screen() != Screen::Battle && (screen() != Screen::Galactic || name != "credits")) {
@@ -675,6 +809,9 @@ bool App::init() {
             log::infof("console", "%s", tools_.console.response().c_str());
         }
     }
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline) return seek_timeline();
+#endif
     if (!opt_.smoke.empty()) script_.start(script::make_script(options(), *this));
     if (bench_active()) return bench_start();  // BM2a: straight into the save, no intro or menus
     if (!opt_.movies.empty() && next_movie()) flow_.on(ScreenEvent::IntroMovies);
@@ -814,6 +951,9 @@ int App::run() {
         const bool crc = finished && (opt_.smoke == "dedicated" || crc_check());
         if (!finished || !crc || !script_.control.smoke_ok) rc = 1;
     }
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline && (!script_.control.smoke_ok || (!opt_.png_dir.empty() && !script_.control.shot_done))) rc = 1;
+#endif
     (void)ctx_.wait_idle();  // the last frames can still report the loss
     if (ctx_.device_lost()) end_on_device_loss();
     shutdown();
@@ -830,6 +970,31 @@ int App::run() {
 }  // namespace alamo_game_app
 
 using namespace alamo_game_app;
+
+// [port-text-begin: command-line usage printed before the game loads text resources]
+const char* alamo_game_app::usage_text() {
+    return
+        "usage: alamo_game [--game DIR] [--width W] [--height H] [--hidden] [--audio device|null|off] [--seed S]\n"
+        "                  [--log ai=debug,vk=warn] [--log-flush] [--developer [--console-command LINE]...]\n"
+        "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--vsync|--mailbox|--immediate]\n"
+        "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
+        "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
+        "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-trace FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
+        "                  [--sim-thread dedicated|inline] [--present-latency-out FILE] [--inject-device-lost FRAME] [--hang-gpu FRAME]\n"
+#ifdef ALAMO_DEV_TOOLS
+        "       alamo_game --developer --load SAVE --replay STREAM --visual-log LOG [--console-command \"tick N\"]\n"
+#endif
+        "       alamo_game --benchmark realtime|fixed --bench-save FILE [--bench-preset NAME] [--bench-ticks N]\n"
+        "                  [--bench-frames-per-tick K] [--bench-settle N] [--bench-max-unsettled N] [--bench-report FILE]\n"
+        "                  [--bench-crc-out FILE] [--bench-png-dir DIR --bench-png-every N] [--bench-no-verify]\n"
+        "                  presets: bm-low, bm-medium, bm-high (default), bm-ultra, bm-smoke\n"
+        "       alamo_game --bench-scenario S.abench [--bench-* flags]     a BM1/BM2 scenario (host game); flags win over the file\n"
+        "       alamo_game --bench-make S.abench --bench-save FILE [...]   run from the save, then write the scenario S\n"
+        "       alamo_game --export-save SAVE.alsv --out FILE.json [--game DIR] [MODPATH=..]   (a save as JSON, no window)\n"
+        "       game data: --game DIR or ALAMO_FOC_DATA (the corruption folder)\n";
+}
+
+// [port-text-end]
 
 // SIMP sp2: the live game's CRC cadence (main below).
 static constexpr uint32_t kGameCrcCheckpoint = 64;  // the goldens' v2 checkpoint cadence
@@ -998,6 +1163,10 @@ static const GameFlag kGameFlags[] = {
     {"--video-options", true, "", false, [](FT& t, const GF&, FV v) { t.opt.video_options = v; return true; }},
     {"--saves-dir", true, "", false, [](FT& t, const GF&, FV v) { t.opt.saves_dir = v; return true; }},
     {"--developer", false, "", false, [](FT& t, const GF&, FV) { t.opt.developer = true; return true; }},
+    // The launcher's flag document is common to all builds. Packages reject these options below.
+    {"--load", true, "", false, [](FT& t, const GF&, FV v) { t.opt.replay_save = v; return !v.empty(); }},
+    {"--replay", true, "", false, [](FT& t, const GF&, FV v) { t.opt.replay = v; return !v.empty(); }},
+    {"--visual-log", true, "", false, [](FT& t, const GF&, FV v) { t.opt.visual_log = v; return !v.empty(); }},
     {"--console-command", true, "", false, [](FT& t, const GF&, FV v) { t.opt.console_commands.push_back(v); return !v.empty(); }},
     {"--frame-overlay", false, "", false, [](FT& t, const GF&, FV) { t.opt.frame_overlay = true; return true; }},
     {"--profile", false, "", false, [](FT& t, const GF&, FV) { t.opt.profile = true; return true; }},
@@ -1166,6 +1335,22 @@ int main(int argc, char** argv) {
         option_error("--console-command requires --developer");
         return 2;
     }
+    if (!opt.replay_save.empty() || !opt.replay.empty() || !opt.visual_log.empty()) {
+#ifdef ALAMO_DEV_TOOLS
+        if (!opt.developer || opt.replay_save.empty() || opt.replay.empty() || opt.visual_log.empty() ||
+            !opt.smoke.empty() || opt.bench.active() || opt.bench_new.active() || !export_in.empty() || opt.sim_thread != "inline") {
+            option_error("Use --developer --load SAVE --replay STREAM --visual-log LOG in a standalone inline session");
+            return 2;
+        }
+        if (!opt.png_dir.empty() && opt.frames <= 0) {
+            option_error("A visual log screenshot needs --frames N and --png-dir DIR");
+            return 2;
+        }
+#else
+        option_error("The visual log viewer requires a development build");
+        return 2;
+#endif
+    }
     if (!export_in.empty()) return export_save_main(opt, export_in, export_out);
     if (opt.bench_new.active()) return bench_new_main(opt);  // no window, no renderer
     if (opt.width == 0 || opt.height == 0) return usage();
@@ -1242,7 +1427,8 @@ int main(int argc, char** argv) {
     // 2D static/threat navgrid + ORCA space steering, parallel hardpoint combat with per-unit counter RNG, and
     // deterministic FreeStore/plan AI amortization. Only live_space recipes opt in among benchmarks.
     // App::init gives them to every session through its GameData (#1515).
-    opt.live_play_modes = opt.smoke.empty() && (!opt.bench.active() || (opt.bench.scenario_data && opt.bench.scenario_data->is_live_battle()));
+    opt.live_play_modes = opt.visual_log.empty() && opt.smoke.empty() &&
+                          (!opt.bench.active() || (opt.bench.scenario_data && opt.bench.scenario_data->is_live_battle()));
     const bool above = opt.priority >= 0 ? opt.priority == 1 : opt.smoke.empty();
     set_process_priority(above);
     // SIMP sp1 (design 4.1): no power throttling of the process; the sim thread (this one) one priority step up with the

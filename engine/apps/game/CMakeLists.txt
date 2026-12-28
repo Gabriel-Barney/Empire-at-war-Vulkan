@@ -605,6 +605,13 @@ function(alamo_game_add_exe)
     add_test(NAME alamo_game_${_tool}_tests COMMAND alamo_game_${_tool}_tests)
   endforeach()
 
+  if(ALAMO_DEV_TOOLS)
+    target_sources(alamo_game PRIVATE ${_dir}/app/visual_timeline.cpp)
+    add_executable(alamo_game_visual_timeline_tests ${_dir}/app/visual_timeline.cpp ${_dir}/tests/test_visual_timeline.cpp)
+    target_link_libraries(alamo_game_visual_timeline_tests PRIVATE alamo_core alamo_ui_hud alamo_engine_flags alamo_test_support)
+    add_test(NAME alamo_game_visual_timeline_tests COMMAND alamo_game_visual_timeline_tests)
+  endif()
+
   add_executable(alamo_game_console_tests ${_dir}/app/console.cpp ${_dir}/tests/test_console.cpp)
   target_link_libraries(alamo_game_console_tests PRIVATE alamo_core alamo_ui_hud alamo_engine_flags alamo_test_support)
   add_test(NAME alamo_game_console_tests COMMAND alamo_game_console_tests)

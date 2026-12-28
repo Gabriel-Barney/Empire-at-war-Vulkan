@@ -1016,6 +1016,9 @@ void App::begin_battle(bool from_save) {
     BattleTransition::Start entry;
     entry.from_save = from_save;
     entry.autosave = from_save && session_->battle_at_start();
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline) entry.autosave = false;  // a seek never waits for Begin
+#endif
     if (request) {
         entry.story_map = request->story_map;
         entry.map = request->map;

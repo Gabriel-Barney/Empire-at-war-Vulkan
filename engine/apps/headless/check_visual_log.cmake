@@ -1,0 +1,20 @@
+file(MAKE_DIRECTORY "${OUT}")
+execute_process(COMMAND "${HOST}" --save-session skirmish --campaign synthetic --save-at 25 "${OUT}/start.alsv"
+                        --save-when battle --ticks 500 --record-orders "${OUT}/orders.acmd" --workers 0 COMMAND_ERROR_IS_FATAL ANY)
+set(replay --load "${OUT}/start.alsv" --replay "${OUT}/orders.acmd" --ticks 500)
+execute_process(COMMAND "${HOST}" ${replay} --workers 0 --crc-out "${OUT}/baseline.crc" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${HOST}" ${replay} --visual-log "${OUT}/./same.tsv" --crc-out "${OUT}/SAME.tsv"
+                RESULT_VARIABLE alias ERROR_QUIET)
+if(NOT alias EQUAL 2)
+  message(FATAL_ERROR "Diagnostic output would replace the CRC log")
+endif()
+foreach(workers 0 4)
+  execute_process(COMMAND "${HOST}" ${replay} --workers ${workers} --visual-log "${OUT}/${workers}.tsv"
+                          --crc-out "${OUT}/${workers}.crc" COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${OUT}/baseline.crc" "${OUT}/${workers}.crc" COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${OUT}/0.tsv" "${OUT}/4.tsv" COMMAND_ERROR_IS_FATAL ANY)
+file(READ "${OUT}/0.tsv" log)
+if(NOT log MATCHES "\ttarget\t")
+  message(FATAL_ERROR "Replay did not explain any targets")
+endif()

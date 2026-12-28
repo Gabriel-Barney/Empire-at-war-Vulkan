@@ -6,7 +6,7 @@ namespace alamo_game_app {
 
 void App::load_game_options() {
     // Live play only: smoke, replay and benchmark runs keep the defaults (machine and profile independent).
-    menu_.options_path = live_input() && !bench_active() ? default_options_profile_path() : std::string();
+    menu_.options_path = live_input() && !bench_active() && opt_.visual_log.empty() ? default_options_profile_path() : std::string();
     if (!load_options_profile(menu_.options_path, menu_.options)) return;
     std::printf("options: %s\n", menu_.options_path.c_str());
     if (!menu_.options.keys.empty()) ui_.hotkeys.load(menu_.options.keys);
@@ -39,6 +39,7 @@ void App::save_game_options() {
 }
 
 void App::apply_gameplay_options() {
+    if (!opt_.visual_log.empty()) return;
     // IDC_ALTERNATE_MOUSE_CONTROLS (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §1.2): ground orders on the left button.
     session_ui_.orders.set_alternate_mouse(menu_.options.gameplay.alternate_mouse);
     // IDC_GAME_SPEED_SLIDER / IDC_STRATEGIC_GAME_SPEED_SLIDER (legacy docs/re/MAIN_LOOP.md §1.5): the speed table indices; wall-clock

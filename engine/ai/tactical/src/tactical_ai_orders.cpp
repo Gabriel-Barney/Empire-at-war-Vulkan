@@ -1,5 +1,9 @@
 #include "tactical_ai_impl.hpp"
 
+#include <format>
+
+#include "alamo/core/visual_log.hpp"
+
 namespace alamo::ai::tactical {
 
 namespace {
@@ -254,6 +258,19 @@ int32_t TacticalAiWorld::Impl::issue_move(TfRec& t, AiTacticalOrder kind, const 
         for (const uint32_t m : ids)
             if (std::find(refused.begin(), refused.end(), static_cast<int32_t>(m)) == refused.end())
                 s.pending.push_back(static_cast<int32_t>(m));
+        ALAMO_VISUAL_LOG(
+            if (target_object >= 0) {
+                const auto plan = plans.find(t.plan);
+                auto text = std::format("{} {} #{} for plan {}", t.name, what, target_object, t.plan);
+                if (plan != plans.end() && plan->second.goal_type < defs.goals.size())
+                    text += " " + defs.goals[plan->second.goal_type].name;
+                for (const auto member : s.pending) {
+                    const auto unit = store.find(member);
+                    if (!store.alive(unit)) continue;
+                    const auto p = pos_of(unit);
+                    visual_log::line(member, "target", {p.x, p.y, p.z}, {dest.x, dest.y, dest.z}, text, static_cast<uint64_t>(now));
+                }
+            });
     }
     return id;
 }

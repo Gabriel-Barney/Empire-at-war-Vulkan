@@ -124,6 +124,69 @@ build identifier (PE timestamp and image size), seed, mode, map, last tick, mods
 2,304 bytes per line, 4 KiB for session details and 32 KiB for mods. Longer entries end in an ellipsis.
 Command Center’s **Copy bug report** includes the newest dump filename for that process and launch window.
 
+## Replay diagnostics
+
+Use the development build. A replay starts with a save and its command recording. A CRC checkpoint
+only contains checksums and cannot restore the world. For a self-contained example with no game data,
+run these commands from the root in PowerShell.
+
+```powershell
+$hostExe = '.\build\bin\alamo_headless.exe'
+& $hostExe --save-session skirmish --campaign synthetic --save-at 25 build/start.alsv --save-when battle --ticks 500 --record-orders build/orders.acmd
+& $hostExe --load build/start.alsv --replay build/orders.acmd --ticks 500 --visual-log build/battle.tsv --crc-out build/battle.crc
+& $hostExe --load build/start.alsv --replay build/orders.acmd --ticks 500 --workers 0 --against-workers 4 --divergence build/workers
+& $hostExe --save-session synthetic --save-at 30 build/check.alsv --ticks 100 --divergence build/continue
+```
+
+The last command compares the uninterrupted run with a reload at the save tick. A difference exits
+with a failure and names the first tick and system. The tool reruns both sides through that tick and
+writes `.left.txt`, `.right.txt` and `.diff.txt` beside the specified prefix. Look for stable IDs and
+field values in `objects`, `battle.movement` and `battle.combat`. Other systems say they lack a dump.
+Matching dumps despite different CRCs indicate missing diagnostic coverage.
+
+The TSV begins with the format version, save and recording fingerprints, inclusive tick range, row count
+and battle settings.
+Subsequent rows give tick, object ID (0 for global notes), channel, shape, start XYZ, end XYZ and text.
+For example, use the first three columns to isolate a decision in the synthetic battle.
+
+```powershell
+Get-Content build/battle.tsv | Where-Object {
+    $row = $_ -split "`t"
+    $row[1] -eq '23' -and $row[2] -eq 'target' -and [long]$row[0] -in 500..520
+}
+```
+
+### View a recorded game
+
+Use an **alamo_game save** for the viewer. The synthetic headless harness has no corresponding game map.
+Set `ALAMO_FOC_DATA` in this shell or pass `--game DIR` to each command. Use the same mod arguments throughout.
+For a live-play save, include `--space-steering --parallel-combat --ai-amortize` on both headless
+commands. The save leaves those modes to the host. The viewer takes them from the log and ignores
+local gameplay preferences. This example uses the default benchmark settings to make a Kuat skirmish
+and record the next 600 ticks. Skip the first two commands for an
+existing game save and matching recording.
+
+```powershell
+.\build\bin\alamo_game.exe --bench-new-save build/kuat.alsv --bench-map _MP_SPACE_KUAT --bench-human Empire --bench-ai Rebel --bench-scale 6 --bench-save-after 1000 --bench-seed 1
+.\build\bin\alamo_headless.exe --load build/kuat.alsv --ticks 600 --record-orders build/kuat.acmd
+.\build\bin\alamo_headless.exe --load build/kuat.alsv --replay build/kuat.acmd --ticks 600 --visual-log build/kuat.tsv
+.\build\bin\alamo_game.exe --developer --load build/kuat.alsv --replay build/kuat.acmd --visual-log build/kuat.tsv --console-command "tick 1004" --console-command "unit 204" --console-command "channel target"
+```
+
+Click the timeline or use Left/Right to step, Up/Down to visit matching marks and Home/End to reach
+the bounds. Page Up/Down scroll notes. Click a unit or enter `unit 204`, and use Backspace or `unit all`
+to clear the selection. Use `channel goal`, `channel plan`, `channel move`, `channel target` or `channel all`
+and `tick 1004` in the console. The same filters apply to marks, notes and world lines. Escape exits.
+Rewinding rebuilds from the starting save. Keep the replay short for faster seeks and lower capture memory.
+Append `--hidden --audio null --frames 100 --png-dir build/view` to save `build/view/visual_log.png`.
+
+### Profile a tick and debug a replay
+
+- **Perfetto.** Create `build/evidence` first. Run `build\bin\alamo_game.exe --smoke saveload --hidden --audio null --png-dir build/evidence --saves-dir build/evidence/saves --profile-trace build/evidence/ticks.json`. Choose **Open trace file** in [Perfetto](https://ui.perfetto.dev/) and open that JSON locally. Expand **alamo_game**, find the slow slice on **Sim Ticks** and compare **Host Frame** and **GPU** at the same time. The local smoke loaded all three tracks. Import Errors reported overlapping slices, including a 100 ns overlap between blit and HUD. Check the source JSON before relying on exact boundaries.
+- **PIX timing capture (unverified locally, PIX absent).** In [PIX for Windows](https://learn.microsoft.com/en-us/windows/pix/timing-captures/timing-captures-overview), choose **Launch Process**, select `build\bin\alamo_game.exe` and **Timing Capture**. Launch, start timing capture just before the slow interval, stop and inspect CPU threads on the timeline. This recipe covers CPU scheduling and timing only.
+- **Crash dump.** Keep the PDB and executable from the exact build. In [WinDbg](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/analyzing-a-user-mode-dump-file), open the `.dmp` from [Crash reports](#crash-reports), run `.sympath+ D:\path\to\matching\symbols`, `.reload /f`, `.ecxr`, then `k`. Look for named engine frames. Verified with WinDbg's CDB command-line debugger on the crash test fixture and matching debug PDB.
+- **Time Travel Debugging (recording blocked locally by the first-run license prompt).** Save immediately before the suspect tick and verify the short replay without tracing. For the synthetic example above, create `build\ttd`, then use [TTD](https://learn.microsoft.com/en-us/windows-hardware/drivers/debuggercmds/time-travel-debugging-ttd-exe-command-line-util) from an administrator prompt with `TTD.exe -out build\ttd -launch build\bin\alamo_headless.exe --load build/start.alsv --replay build/orders.acmd --workers 0 --ticks 10`. Adjust the count to reach the suspect tick from the actual save tick. Open the resulting `.run` in WinDbg and step backward from the failure. Keep traces private and short because recording adds overhead and captures process memory.
+
 ## Automatic landing
 
 For implementation work, continue through merge and sync unless the user sets an earlier stopping point

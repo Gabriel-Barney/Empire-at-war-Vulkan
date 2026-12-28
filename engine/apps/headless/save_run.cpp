@@ -1,5 +1,10 @@
 // alamo_headless N1 save / load (owner: n1-host): see save_run.hpp.
 #include "save_run.hpp"
+#include "bench_run.hpp"
+#include "alamo/core/visual_log.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "replay_diagnostics.hpp"
+#endif
 #include "crc_out.hpp"
 #include "speech_frames.hpp"  // #655
 
@@ -19,7 +24,6 @@
 
 #include "alamo/commands/recording.hpp"
 #include "alamo/core/file_provider.hpp"
-#include "alamo/core/host_fs.hpp"
 #include "alamo/core/save_compare.hpp"  // #963: the check's saves compared chunk by chunk
 #include "alamo/core/save_file.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -1018,53 +1022,63 @@ std::unique_ptr<Harness> harness_for_save(const sim::SessionDescriptor& d, const
 // --load FILE [--ticks K] [--crc-out F] [--replay F] [--record-orders F]
 int load_mode(const SaveRunOptions& opt) {
     std::string err;
-    SaveFile save;
-    if (!SaveFile::read_file(opt.load_file, save, &err)) {
-        std::fprintf(stderr, "load: %s\n", err.c_str());
+    std::unique_ptr<SaveSessionSource> src;
+    const int opened = open_save_source(opt.load_file, opt.game_dir, opt.game_args, opt.flags, src, err);
+    if (opened != 1) {
+        std::fprintf(stderr, "load: %s%s\n", err.c_str(), opened == 0 ? ": skipped" : "");
+#ifdef ALAMO_DEV_TOOLS
+        if (!opt.diagnostics.visual_log.empty() || !opt.diagnostics.divergence.empty()) return 1;
+#endif
+        return opened == 0 ? 0 : 1;
+    }
+    std::printf("load: %s (tick %" PRIu64 "): %s\n", opt.load_file.c_str(), src->save_tick(), src->describe().c_str());
+    commands::CommandRecording replay, record;
+    if (!opt.replay.empty() && !commands::CommandRecording::load(opt.replay, replay, &err)) {
+        std::fprintf(stderr, "replay: %s\n", err.c_str());
         return 1;
     }
-    sim::SessionDescriptor d;
-    if (!sim::read_session(save, d, &err)) {
-        std::fprintf(stderr, "load: %s\n", err.c_str());
-        return 1;
+    const auto* orders = opt.replay.empty() ? nullptr : &replay;
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.divergence.empty()) {
+        return compare_sessions(opt, [&](bool right, std::string& why) {
+            return src->load(right ? opt.diagnostics.against_workers : opt.workers, orders, nullptr, why);
+        });
     }
-    std::printf("load: %s (tick %" PRIu64 "): %s session '%s', seed %u, written by %s\n", opt.load_file.c_str(), save.tick, d.kind.c_str(),
-                d.campaign.c_str(), d.seed, d.writer.c_str());
-    bool skip = false;
-    auto hz = harness_for_save(d, opt.game_dir, opt.game_args, opt.flags, skip, err);
-    if (!hz) {
-        std::printf("load: %s%s\n", err.c_str(), skip ? ": skipped" : "");
-        return skip ? 0 : 1;
-    }
-    auto s = hz->build(d.seed, opt.workers, err);
+    visual_log::Capture capture;
+#endif
+    auto s = src->load(opt.workers, orders, opt.record_orders.empty() ? nullptr : &record, err);
     if (!s) {
         std::fprintf(stderr, "load: %s\n", err.c_str());
         return 1;
     }
-    sim::LoadReport rep;
-    const bool ok = s->host->load(save, &err, &rep);
-    std::printf("load: %s\n", rep.text().c_str());
-    if (!ok) return 1;
-    const commands::SavePoint at = save_point(save);
-    commands::CommandRecording replay, record;
-    if (!opt.replay.empty()) {
-        if (!commands::CommandRecording::load(opt.replay, replay, &err) || !s->host->replay_after_load(&replay, at, &err)) {
-            std::fprintf(stderr, "replay: %s\n", err.c_str());
+    if (orders)
+        std::printf("replaying %s (%zu commands%s)\n", opt.replay.c_str(), replay.command_count(), replay.from_save ? ", from this save" : "");
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.visual_log.empty()) capture.start(replay_settings(opt.flags));
+#endif
+    for (uint64_t i = 0; i < opt.ticks; ++i) {
+        ALAMO_VISUAL_LOG(visual_log::set_tick(s->frame() + 1));
+        if (!s->tick(err)) {
+            std::fprintf(stderr, "load: %s\n", err.c_str());
             return 1;
         }
-        std::printf("replaying %s (%zu commands%s)\n", opt.replay.c_str(), replay.command_count(), replay.from_save ? ", from this save" : "");
     }
-    if (!opt.record_orders.empty()) s->host->record_after_load(&record, at);
-    if (!run_ticks(*s, opt.ticks, err)) {
-        std::fprintf(stderr, "load: %s\n", err.c_str());
+    std::printf("load: ran %" PRIu64 " ticks to %" PRIu64 ", final CRC %016" PRIx64 "\n", opt.ticks, s->frame(),
+                final_crc(s->crc_log()));
+    if (s->replay_failures()) {
+        std::fprintf(stderr, "replay: %zu recorded commands failed to insert\n", s->replay_failures());
         return 1;
     }
-    std::printf("load: ran %" PRIu64 " ticks to %" PRIu64 ", final CRC %016" PRIx64 "\n", opt.ticks, s->host->frame(),
-                final_crc(s->host->crc_log()));
-    if (!opt.replay.empty() && s->host->pipeline().replay_failures() != 0) {
-        std::fprintf(stderr, "replay: %zu recorded commands failed to insert\n", s->host->pipeline().replay_failures());
-        return 1;
+    if (!write_crc(s->crc_log(), opt.crc_out, "loaded " + opt.load_file + " at tick " + std::to_string(src->save_tick()))) return 1;
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.visual_log.empty()) {
+        s.reset();  // join background AI before sealing the log
+        if (!capture.save(opt.diagnostics.visual_log, src->save_digest(), replay.to_bytes(), err)) {
+            std::fprintf(stderr, "visual-log: %s\n", err.c_str());
+            return 1;
+        }
     }
+#endif
     if (!opt.record_orders.empty()) {
         if (!record.save(opt.record_orders, &err)) {
             std::fprintf(stderr, "record-orders: %s\n", err.c_str());
@@ -1072,7 +1086,7 @@ int load_mode(const SaveRunOptions& opt) {
         }
         std::printf("wrote %s (%zu commands, continues the save)\n", opt.record_orders.c_str(), record.command_count());
     }
-    return write_crc(s->host->crc_log(), opt.crc_out, "loaded " + opt.load_file + " at tick " + std::to_string(save.tick)) ? 0 : 1;
+    return 0;
 }
 
 std::string quoted(const std::string& s) {
@@ -1359,6 +1373,7 @@ namespace {
 class LoadedSessionImpl final : public LoadedSession {
 public:
     explicit LoadedSessionImpl(std::unique_ptr<Session> s) : s_(std::move(s)) {}
+    sim::SimHost& host() override { return *s_->host; }
     bool tick(std::string& err) override { return run_ticks(*s_, 1, err); }
     const CrcLog& crc_log() const override { return s_->host->crc_log(); }
     uint64_t frame() const override { return s_->host->frame(); }
@@ -1378,6 +1393,7 @@ public:
     commands::SavePoint at;
 
     uint64_t save_tick() const override { return save.tick; }
+    uint64_t save_digest() const override { return at.digest; }
     std::string describe() const override {
         const std::string map = d.option("map");
         return d.kind + " '" + d.campaign + "' seed " + std::to_string(d.seed) + (map.empty() ? std::string() : " map " + map);
@@ -1407,6 +1423,10 @@ int open_save_source(const std::string& save_path, const std::string& game_dir, 
     auto src = std::make_unique<SaveSessionSourceImpl>();
     if (!SaveFile::read_file(save_path, src->save, &err) || !sim::read_session(src->save, src->d, &err)) return -1;
     bool skip = false;
+#ifdef ALAMO_HEADLESS_HAVE_GAME_CORE
+    if (src->d.kind.starts_with("game."))
+        return open_game_save_source(save_path, game_dir, game_args, flags, out, err);
+#endif
     src->hz = harness_for_save(src->d, game_dir, game_args, flags, skip, err);
     if (!src->hz) return skip ? 0 : -1;
     src->at = save_point(src->save);
@@ -1432,6 +1452,9 @@ int make_save(const SaveRunOptions& opt, uint64_t& saved_tick, std::string& err)
 }
 
 int save_run(const SaveRunOptions& opt) {
+#ifdef ALAMO_DEV_TOOLS
+    if (!valid_diagnostic_paths(opt)) return 2;
+#endif
     if (!opt.load_file.empty() && !opt.check) return load_mode(opt);
     if (opt.session.empty() || !opt.save_at_set || opt.save_file.empty()) {
         std::fprintf(stderr, "save: --save-session KIND needs --save-at TICK FILE (or use --load FILE)\n");
@@ -1442,7 +1465,26 @@ int save_run(const SaveRunOptions& opt) {
     auto hz = make_harness(opt.session, harness_options(opt), skip, err);
     if (!hz) {
         std::printf("save-session %s: %s%s\n", opt.session.c_str(), err.c_str(), skip ? ": skipped" : "");
+#ifdef ALAMO_DEV_TOOLS
+        if (!opt.diagnostics.divergence.empty()) return 1;
+#endif
         return skip ? 0 : 1;
     }
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.divergence.empty()) {
+        SaveFile save;
+        return compare_sessions(opt, [&](bool reload, std::string& why) -> std::unique_ptr<LoadedSession> {
+            auto s = hz->build(opt.seed, opt.workers, why);
+            if (!s) return nullptr;
+            if (reload) {
+                if (!s->host->load(save, &why)) return nullptr;
+            } else {
+                if (!run_to_save(*s, opt.save_at, opt.save_when, save, why) || !save.write_file(opt.save_file, &why)) return nullptr;
+                s->host->crc_log() = records_from(s->host->crc_log(), save.tick);
+            }
+            return std::make_unique<LoadedSessionImpl>(std::move(s));
+        });
+    }
+#endif
     return opt.check ? check_mode(*hz, opt) : save_mode(*hz, opt);
 }

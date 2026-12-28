@@ -1,5 +1,5 @@
 #include "alamo/tactical/movement/collision.hpp"
-#include "alamo/core/sim_crc.hpp"
+#include "alamo/core/crc_dump.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -434,38 +434,42 @@ void CollisionLayer::clear() {
 }
 
 void CollisionLayer::hash(StateHasher& h) const {
-    h.u8(0xc7);  // section tag
-    h.u32(next_seq_);
-    h.u32(static_cast<uint32_t>(list_.size()));
-    for (const CollisionObject& c : list_) {
-        h.u32(c.seq);
-        h.u8(static_cast<uint8_t>(c.kind));
-        h.u8(static_cast<uint8_t>(c.state));
-        h.u8(c.participants);
-        h.i32(c.a);
-        h.i32(c.b);
-        h.u32(c.created);
-        h.u32(c.crowd_frame);
-        h.f32(c.crowd);
-        h.f32(c.priority);
-        h.u32(c.retry);
-        h.f32(c.speed_a);  // s78n t18
-        h.f32(c.speed_b);
-        h.boolean(c.now_a);
-        h.boolean(c.now_b);
-        h.u8(c.master);
-        h.u32(c.failures);  // s78n t23
-        h.boolean(c.early_pop);
-        h.f32(c.line_a.x);
-        h.f32(c.line_a.y);
-        h.f32(c.line_b.x);
-        h.f32(c.line_b.y);
-        h.f32(c.line_dir.x);
-        h.f32(c.line_dir.y);
-        h.u8(c.starve_next);
-        h.u8(c.starve);
-        h.u32(c.redecide);
-    }
+    crc_fields(h, [&](auto fields) {
+        fields.item("movement", 0);
+        fields.u8("collision_tag", 0xc7);  // section tag
+        fields.u32("next_seq", next_seq_);
+        fields.u32("collision_count", static_cast<uint32_t>(list_.size()));
+        for (const CollisionObject& c : list_) {
+            fields.item("collision", c.seq);
+            fields.u32("seq", c.seq);
+            fields.u8("kind", static_cast<uint8_t>(c.kind));
+            fields.u8("state", static_cast<uint8_t>(c.state));
+            fields.u8("participants", c.participants);
+            fields.i32("a", c.a);
+            fields.i32("b", c.b);
+            fields.u32("created", c.created);
+            fields.u32("crowd_frame", c.crowd_frame);
+            fields.f32("crowd", c.crowd);
+            fields.f32("priority", c.priority);
+            fields.u32("retry", c.retry);
+            fields.f32("speed_a", c.speed_a);  // s78n t18
+            fields.f32("speed_b", c.speed_b);
+            fields.boolean("now_a", c.now_a);
+            fields.boolean("now_b", c.now_b);
+            fields.u8("master", c.master);
+            fields.u32("failures", c.failures);  // s78n t23
+            fields.boolean("early_pop", c.early_pop);
+            fields.f32("line_a.x", c.line_a.x);
+            fields.f32("line_a.y", c.line_a.y);
+            fields.f32("line_b.x", c.line_b.x);
+            fields.f32("line_b.y", c.line_b.y);
+            fields.f32("line_dir.x", c.line_dir.x);
+            fields.f32("line_dir.y", c.line_dir.y);
+            fields.u8("starve_next", c.starve_next);
+            fields.u8("starve", c.starve);
+            fields.u32("redecide", c.redecide);
+        }
+    });
 }
 
 }  // namespace alamo::tactical::movement
