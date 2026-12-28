@@ -664,11 +664,10 @@ private:
     commands::RejectReason execute_live(uint8_t player, const commands::EventData& ev);  // execute_order + signals + count
     std::map<std::string, std::pair<uint32_t, uint32_t>> executed_;  // event name -> (applied, rejected) [diagnostic]
     std::vector<std::pair<uint64_t, int32_t>> opp_prev_;  // battle host: (unit id << 8 | hp, target), ascending key
-    // UnitAI data-pack re-projection stamps (A1_READINGS §14) of the listed UNIT_AI objects, drawn once per object
-    // (draw_unit_ai_stamps, two synced draws) when fill() first lists it; ascending id.
+    // UnitAI data-pack stamps (A1_READINGS §14), saved and hashed by object id from map load
+    // or the first perception fill that lists a later spawn.
     std::map<objects::ObjectId, int32_t> unit_ai_stamps_;
     // the second draw of the same pack (+0x34, UnitAiStamps::second: the attack-positioning stamp), same keys.
-    // Not hashed (it is read only through the AI world's attack-positioning records, which are); saved (battle.ai 7 / 8).
     std::map<objects::ObjectId, int32_t> unit_ai_second_;
     // signal 0xb (a new order replaces the unit's order) on every unit an executed AI / script order took.
     void order_signals(uint8_t player, const commands::EventData& ev);

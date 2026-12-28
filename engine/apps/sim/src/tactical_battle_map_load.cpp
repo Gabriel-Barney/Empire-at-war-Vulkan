@@ -77,15 +77,6 @@ std::vector<std::pair<bool, Vec3>> TacticalBattle::bt_start_markers() const {
     return out;
 }
 
-std::optional<TacticalBattle::MapUnitAiStamps> TacticalBattle::take_unit_ai_stamps(objects::ObjectId id) {
-    const auto it = std::lower_bound(map_state_.map_unit_ai_stamps.begin(), map_state_.map_unit_ai_stamps.end(), id,
-                                     [](const MapUnitAiStamps& e, objects::ObjectId v) { return e.id < v; });
-    if (it == map_state_.map_unit_ai_stamps.end() || it->id != id) return std::nullopt;
-    const MapUnitAiStamps out = *it;
-    map_state_.map_unit_ai_stamps.erase(it);
-    return out;
-}
-
 bool TacticalBattle::bt_owner_valid(int32_t owner) const {
     return owner >= 0 && static_cast<size_t>(owner) < galaxy_->players().size() && static_cast<uint32_t>(owner) < bt_.players;
 }
@@ -519,10 +510,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
                 const int32_t reproj = f + rng.range_int(0, 300) - 300;
                 const int32_t second = f + rng.range_int(0, 150) - 150;
 #endif
-                const objects::ObjectId oid = st.id(h);
-                const auto it = std::lower_bound(map_state_.map_unit_ai_stamps.begin(), map_state_.map_unit_ai_stamps.end(), oid,
-                                                 [](const MapUnitAiStamps& e, objects::ObjectId v) { return e.id < v; });
-                if (it == map_state_.map_unit_ai_stamps.end() || it->id != oid) map_state_.map_unit_ai_stamps.insert(it, {oid, reproj, second});
+                map_state_.map_unit_ai_stamps.push_back({st.id(h), reproj, second});
             } else if (id == objects::beh::Idle) {
 #ifdef ALAMO_SIM_HAVE_ANIM
                 if (anim_) anim_->attach_idle_on_load(mode, st.id(h), rng, events_.oi_global_frame);
