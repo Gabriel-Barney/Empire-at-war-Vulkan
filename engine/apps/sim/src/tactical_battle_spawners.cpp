@@ -207,15 +207,10 @@ void TacticalBattle::sp_wander(TacticalMode& mode, SimRng& rng) {
 bool TacticalBattle::sp_idle_clip(objects::ObjectId id) const {
     // 0x3956a0 -> 0x27b5e0: the current animation type is one of 0, 1, 0x47, 0x4d - 0x52. [port] Without the animation
     // service (headless, no clip for the object) the unit counts as idle.
-#ifdef ALAMO_SIM_HAVE_ANIM
     const anim::AnimWorld* w = hooks_ ? hooks_->world() : nullptr;
     if (!w || !w->contains(id)) return true;
     const int32_t t = w->current_type(id);
     return t == 0 || t == 1 || t == 0x47 || (t >= 0x4d && t <= 0x52);
-#else
-    (void)id;
-    return true;
-#endif
 }
 
 void TacticalBattle::sp_wander_one(TacticalMode& mode, SimRng& rng, objects::ObjectHandle h) {

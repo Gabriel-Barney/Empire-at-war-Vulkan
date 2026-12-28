@@ -9,9 +9,7 @@
 #include "alamo/lua/presentation.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"
-#endif
 
 namespace alamo::sim {
 
@@ -45,9 +43,7 @@ struct StorySession::Script {
 };
 
 struct StorySession::Families {
-#if defined(ALAMO_LUA_PLAYERS)
     lua::LuaPlayerWorld players;
-#endif
     lua::ObjectBridge bridge;
     lua::PresentationLog presentation;
     // the galactic mode's plot table over the galactic sets' models in load order (legacy docs/re/STORY.md §2.4: Get_Story_Plot,

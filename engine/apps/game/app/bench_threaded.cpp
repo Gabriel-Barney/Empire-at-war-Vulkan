@@ -83,7 +83,6 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
     SimOwnerHooks hooks;
     hooks.on_session_ready = [this, data, rec, expect_lane, expect_land, label](GameSession& s, std::string& ready_err) -> bool {
         bool ready = false;
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
         const auto* ai = s.battles() ? s.battles()->tactical_ai() : nullptr;
         const auto* mode = s.host().modes().top_tactical();
         if (expect_land) {
@@ -98,11 +97,6 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
                     ai->world().ai_lane() == expect_lane;
         }
         if (ai) ai_lane_ = ai->world().ai_lane();
-#else
-        (void)data;
-        (void)expect_lane;
-        (void)expect_land;
-#endif
         if (!ready) {
             ready_err = std::string(label) + (expect_land ? " requires tactical AI on land with live settings and the AI lane "
                                                           : " requires two tactical AIs in space with live settings and the AI lane ") +
@@ -121,14 +115,12 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
         crc_cadence_ = s.host().crc_cadence();
         initial_pres_events_ = 0;
         initial_holocron_entries_ = 0;
-#ifdef ALAMO_SIM_HAVE_STORY
         if (const sim::StorySession* story = s.host().story()) {
             if (const lua::PresentationLog* pl = const_cast<sim::StorySession*>(story)->presentation())
                 initial_pres_events_ = pl->events().size();
             if (const lua::StoryHolocron* h = story->holocron())
                 initial_holocron_entries_ = h->entries().size();
         }
-#endif
         return true;
     };
 
@@ -149,7 +141,6 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
             after_err = std::string(label) + " dedicated replay: unsupported special dialog";
             return false;
         }
-#ifdef ALAMO_SIM_HAVE_STORY
         if (const sim::StorySession* story = s.host().story()) {
             if (const lua::StoryHolocron* h = story->holocron(); h && h->entries().size() > initial_holocron_entries_) {
                 after_err = std::string(label) + " dedicated replay: unsupported story summary or holocron popup";
@@ -179,7 +170,6 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
                 initial_pres_events_ = evs.size();
             }
         }
-#endif
         return true;
     };
 

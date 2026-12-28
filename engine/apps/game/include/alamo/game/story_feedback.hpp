@@ -27,10 +27,8 @@
 #include "alamo/game/command_admission.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/story_ui.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/presentation.hpp"
 #include "alamo/lua/story_model.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -66,11 +64,9 @@ struct StoryCallbackInventoryEntry {
 // MULTIMEDIA, and blocking SPEECH waits classify as TickGating; otherwise PresentationOnly.
 StoryCallbackClass classify_story_reward(std::string_view reward_type, bool movie_pauses_game = false) noexcept;
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // Classifies a Lua presentation op. StartCinematicMode / EndCinematicMode (cinematic_rate_lock) and
 // PlayBinkMovie (when `movie_pauses_game` is true) classify as TickGating; all others are PresentationOnly.
 StoryCallbackClass classify_lua_presentation_op(lua::PresentationOp op, bool movie_pauses_game = false) noexcept;
-#endif
 
 // Classifies a host->sim StoryUiEvent notification (all valid kinds are GameplayNotification).
 StoryCallbackClass classify_story_ui_kind(sim::StoryUiEvent kind) noexcept;
@@ -113,14 +109,12 @@ struct CopiedStoryReward {
     bool operator==(const CopiedStoryReward& other) const;
 };
 
-#ifdef ALAMO_SIM_HAVE_STORY
 struct CopiedStoryLuaEvent {
     lua::PresentationEvent event;  // fully owned value copy
     StoryCallbackClass callback_class = StoryCallbackClass::PresentationOnly;
     CopiedStoryText resolved_text;  // resolved text ID for GameMessage / GuiComponentText
     friend bool operator==(const CopiedStoryLuaEvent&, const CopiedStoryLuaEvent&) = default;
 };
-#endif
 
 struct StoryPresentationBatch {
     uint64_t batch_seq = 0;  // monotonic capture sequence
@@ -131,9 +125,7 @@ struct StoryPresentationBatch {
     bool stop_advisor = false;
     bool cinematic_rate_lock = false;
     std::vector<CopiedStoryReward> rewards;
-#ifdef ALAMO_SIM_HAVE_STORY
     std::vector<CopiedStoryLuaEvent> lua_events;
-#endif
     bool empty() const noexcept;
 };
 
@@ -148,7 +140,6 @@ struct StoryBatchCaptureContext {
     std::function<bool(std::string_view movie_name)> movie_pauses_game;
 };
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // Copies a fired story reward into owned data, resolving any text ID through pinned immutable `text_lookup`.
 CopiedStoryReward capture_story_reward_copy(const lua::StoryFired& fired, uint8_t mode,
                                             const StoryTextLookup& text_lookup, bool movie_pauses_game = false,
@@ -167,7 +158,6 @@ StoryPresentationBatch capture_story_presentation_batch(
     std::span<const lua::StoryFired> tactical_rewards,
     std::span<const lua::PresentationEvent> lua_events,
     const StoryTextLookup& text_lookup);
-#endif
 
 // ---- 3. Gameplay notification router ----
 

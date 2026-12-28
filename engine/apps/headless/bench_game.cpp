@@ -110,9 +110,7 @@ int open_game_save_source(const std::string& save_path, const std::string& game_
 #ifdef ALAMO_SIM_HAVE_BATTLES
     src->data.battle_settings = flags.battle;
 #endif
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
     if (src->data.ai && src->data.ai->tactical) flags.apply_ai(*src->data.ai->tactical);
-#endif
     out = std::move(src);
     return 1;
 }

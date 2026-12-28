@@ -730,6 +730,13 @@ header (`game_app.hpp`) is in scope, by moving value types to their own headers,
 read view (#1684, #1691, #1697). Each pull request records the Ninja dependency count before and after. Other header
 refactoring stays out of scope.
 
+Reopened 2026-12-28 (Gabriel, #2331): story, animation, Lua and AI are plain dependencies of the simulation. A module
+list that selects everything `alamo_sim` is built from gets `anim`, `lua` and `ai` as well, and `engine/apps` has no
+branch for a build without them. The 2026-11 rejection was about configure time and still stands. The cost that decided
+this is reading and changing the simulation's busiest files, whose fallback paths no preset builds and no test covers.
+`ALAMO_ENGINE_MODULES` stays for builds that do not select the simulation, and so do the toolchain switches (audio,
+FFmpeg, upscalers).
+
 ## One development entry point
 
 Gabriel, 2026-11-21.

@@ -26,9 +26,7 @@
 #include "alamo/sim/session_assembly.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
 #endif
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
@@ -45,12 +43,6 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
         anim = true;
         bopt.mode = bopt.mode.substr(0, plus);
     }
-#ifndef ALAMO_SIM_HAVE_ANIM
-    if (anim) {
-        std::fprintf(stderr, "--battles %s: this build has no engine/anim\n", bopt_in.mode.c_str());
-        return 2;
-    }
-#endif
     std::unique_ptr<FileProvider> files;
     const vfs::Vfs* vfs_files = nullptr;  // = files when it is a VFS (map listing)
     std::string err;
@@ -121,10 +113,8 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
         bo.battle.max_frames = bopt.max_frames;
         bo.battle.settings = opt.flags.battle;  // #1515
         so.map_loader = sim::CampaignBattles::file_map_loader(*files);
-#ifdef ALAMO_SIM_HAVE_ANIM
         so.animation = anim;
         so.animation_crc = true;
-#endif
         sim::SessionHooks hooks;
         hooks.after_galactic = [](sim::SimHost&, galactic::GalacticSim& g) {
             g.set_emit_events(true);
@@ -141,16 +131,12 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
             return true;
         };
         std::unique_ptr<sim::SimHost> host_holder;
-#ifdef ALAMO_SIM_HAVE_ANIM
         std::unique_ptr<sim::SimAnimation> animation;  // before the battles glue that points at it
-#endif
         std::unique_ptr<sim::CampaignBattles> battles_holder;
         sim::SessionParts parts;
         parts.host = &host_holder;
         parts.battles = &battles_holder;
-#ifdef ALAMO_SIM_HAVE_ANIM
         parts.animation = &animation;
-#endif
         sim::SessionInputs in;
         in.types = &types;
         in.js = &js;

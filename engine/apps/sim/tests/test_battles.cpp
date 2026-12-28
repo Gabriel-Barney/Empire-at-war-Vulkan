@@ -118,12 +118,10 @@ void test_land_battle(const Data& d) {
     CHECK(land_logged);
     // Whoever won holds the surface alone.
     CHECK((a.under_surface > 0) != (a.empire_surface > 0));
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // AI attacker (Underworld): credits halved for the land battle, the leftovers returned afterwards.
     std::printf("  credits: before %.1f, in battle %.1f, after %.1f\n", static_cast<double>(a.credits_before),
                 static_cast<double>(a.credits_in_battle), static_cast<double>(a.credits_after));
     CHECK(a.credits_in_battle == 0.5f * a.credits_before && a.credits_after == a.credits_before);
-#endif
     const Run b = run_campaign(d, {.land = true, .fight = true, .workers = 4, .ticks = 3000});
     CHECK(!first_divergence(a.crc, b.crc).diverged);
 }
@@ -918,7 +916,6 @@ void test_foc() {
     std::printf("foc battle: contrast rows %zu, hardpoint records %zu, priority sets %zu, damage types %u\n", crules.contrast.size(),
                 catalog.hardpoint_records(), catalog.priority_sets().size(), catalog.damage().damage_count());
     CHECK(crules.contrast.size() == 11 && catalog.hardpoint_records() > 100 && !catalog.priority_sets().empty());
-#ifdef ALAMO_SIM_HAVE_ANIM
     {  // #109: SimAnimation::preload (the battle setup's map models, loaded through a ParallelFor) gives model_for the
        // models it would load itself, and the same stats: a preloaded model counts at its first use.
         std::vector<objects::TypeIndex> land;
@@ -957,8 +954,6 @@ void test_foc() {
                     sa.models, sa.models_with_clips);
         CHECK(same && with_model > 10 && sa.models == sb.models && sa.models_with_clips == sb.models_with_clips);
     }
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     {  // the hosts' loader on the shipped data - the tags are found (not the defaults' fallback) and read
         TacticalAiSetup ts;
         const vfs::Vfs* vp = files.get();
@@ -977,7 +972,6 @@ void test_foc() {
                     static_cast<double>(ts.constants.space_reinforcement_collision_check_distance), ts.space_plans.size(),
                     ts.land_plans.size(), ts.difficulties.size());
     }
-#endif
     {  // a1g t04 follow-up (TACTICAL_GAPS §4.2.1 worked example): the Rebel_Infantry_Squad drop shape and layout
         const objects::TypeIndex rq = types.resolve_name("Rebel_Infantry_Squad");
         CHECK(rq != objects::kNone && rq < types.size());
@@ -1279,7 +1273,6 @@ void test_foc() {
     }
 }
 
-#ifdef ALAMO_SIM_HAVE_ANIM
 // ---- R3 anim: flinch / death clips / corpses in synthetic battles (SimAnimation with synthetic clip models) ----
 
 // One-bone skeleton, clips without tracks (bound: ALA bones 0 + 1): only frame counts / fps matter here.
@@ -1908,7 +1901,6 @@ void test_death_clone_removal() {
         CHECK(!first_divergence(h.crc, w4.crc).diverged && w4.life == h.life);
     }
 }
-#endif
 
 // --- P4 tactical: campaign Black Market gate (ABILITIES_HARDPOINTS 2.4, P4_SIM_SYSTEMS 1.5) -------------------------
 // The space campaign on the bm data: at battle frame 10 the gate state of every frigate / corvette's POWER_TO_WEAPONS
@@ -2361,7 +2353,6 @@ void test_control_point_domination(const Data& d, bool domination) {
 // battle with an animated S4_Post (two Idle and two Transition_Ownership variants, so every capture-point play draws a
 // variant): off the synced draws; on, each point draws from its own stream - the run differs and is identical at
 // 0 / 1 / 4 / 15 workers and in every service run mode.
-#ifdef ALAMO_SIM_HAVE_ANIM
 uint64_t run_capture_streams(const Data& d, uint32_t streams, uint32_t workers, tactical::services::RunMode run_mode, uint32_t& plays) {
     jobs::JobSystem js(jobs::JobSystemConfig{static_cast<int32_t>(workers)});
     SimConfig cfg = campaign_sim_config();
@@ -2421,10 +2412,8 @@ uint64_t run_capture_streams(const Data& d, uint32_t streams, uint32_t workers, 
     animation.detach(host);
     return all.digest();
 }
-#endif
 
 void test_capture_streams(const Data& d) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     const uint32_t bit = 1u << static_cast<uint32_t>(tactical::services::StreamId::Garrison);
     const auto par = BattleSettings{}.mode;
     uint32_t p_off = 0, p_on = 0, p = 0;
@@ -2440,10 +2429,6 @@ void test_capture_streams(const Data& d) {
     }
     for (const auto m : {tactical::services::RunMode::Serial, tactical::services::RunMode::Reverse})
         CHECK(run_capture_streams(d, bit, 4, m, p) == on);
-#else
-    (void)d;
-    std::printf("  garrison streams: skipped (no engine/anim)\n");
-#endif
 }
 
 // Campaign galaxy (build_campaign_setup of S10_GC): players Empire 0 (human), Underworld 1, Neutral 2 and the Hostile
@@ -3232,7 +3217,6 @@ void test_campaign_upgrade_persist(bool sandbox) {
     CHECK(at_kill == 0);
 }
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 // #662 (#544 t03; 0x727d30 prices through 0x496d80 and checks through 0x497140 with no skirmish test [H]): in the campaign
 // station battle a BattleAi (no AI player: its facts only) finds the Empire's star base a builder of S10_Base_Upgrade, the
 // _Campaign row's type, and can build it now; S10_Tech_Upgrade (the Underworld row only) it cannot. The type's perceived
@@ -3331,7 +3315,6 @@ void test_campaign_ai_build_facts() {
     }
     CHECK(asked);
 }
-#endif
 
 // #222 (legacy docs/re/BKG1_RE_ANSWERS.md §7.3 [H]): the S10 space skirmish battle. At frame 2 the Empire orders
 // S10_Base_Upgrade (Tactical_Build_Cost_Multiplayer 100, 30 frames) at its star base and cancels it at frame 17, mid-build.
@@ -3339,7 +3322,6 @@ void test_campaign_ai_build_facts() {
 // cancel 0x498820 refunds 0x499000's paid fraction clamp(1 - remaining / total, 0, 1) x 100. As a human the enqueue
 // charges 100 and the cancel refunds all of it. Both refunds go through the battle's notify hook (0x498820 calls
 // Add_Credits with the AI notify on, legacy docs/re/A2K_T10_CREDIT_NOTIFY_RE.md Q3); the human's charge does not (0x496a20).
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 // #822: an AI order issuer with no follows, cap or statistics (the Production order reads none of them).
 struct NoFollowIssuer final : AiOrderIssuer {
     void follow_drop(const std::vector<objects::ObjectId>&) override {}
@@ -3350,7 +3332,6 @@ struct NoFollowIssuer final : AiOrderIssuer {
     void stale_target() override {}
     void order_refused(objects::ObjectId) override {}
 };
-#endif
 
 void test_production_cancel_refund(bool ai) {
     auto d = make_data({.prod = true});
@@ -3378,15 +3359,10 @@ void test_production_cancel_refund(bool ai) {
     if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
     const uint32_t base1 = type_of(*d, "S10_Star_Base_1"), up = type_of(*d, "S10_Base_Upgrade");
     auto order = [&](TacticalBattle& b, TacticalMode& tm, const commands::EventData& ev) {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (ai) {  // #822: the battle AI's order entry (ai_order: Production with ai = true)
             NoFollowIssuer issuer;
             return b.ai_order(tm, 0, ev, issuer, host.random().synced());
         }
-#else
-        (void)b;
-        (void)tm;
-#endif
         return host.execute_direct(0, commands::CommandSource::Player, ev);
     };
     objects::ObjectId station = objects::kNoObjectId;
@@ -4249,10 +4225,8 @@ void test_battle_preload_gaps() {
         tm_base.primary().bind_sync_rng(&random.synced());
         auto& tm = static_cast<TacticalMode&>(tm_base);
         TacticalBattle battle(cat, gs, d->crules, req, BattleConfig{}, pf);
-#ifdef ALAMO_SIM_HAVE_ANIM
         SimAnimation anim(d->types, cf);
         battle.set_animation(&anim);
-#endif
         battle.setup(tm, space_map(), random.synced(), 4, pf);
 
         Snapshot snap;
@@ -4266,10 +4240,8 @@ void test_battle_preload_gaps() {
             for (const uint32_t sec : {tFrigClone, tBreakoff, tDebrisFX, tOwnDeathFX, tCloneEndFX, tHpExpl, tPingProp, tLureFX})
                 CHECK(cat.avoid_model(sec, true) != nullptr);
 #endif
-#ifdef ALAMO_SIM_HAVE_ANIM
             for (const uint32_t sec : {tFrigClone, tBreakoff, tDebrisFX, tOwnDeathFX, tCloneEndFX, tHpExpl, tPingProp, tLureFX})
                 CHECK(anim.model_for(static_cast<objects::TypeIndex>(sec), ModeKind::Space) != nullptr);
-#endif
             CHECK(cf.reads() == 0u);
         }
 
@@ -4289,10 +4261,8 @@ void test_battle_preload_gaps() {
             CHECK(cat.avoid_model(tScriptShip, true) != nullptr);
             CHECK(cat.avoid_model(tScriptClone, true) != nullptr);
 #endif
-#ifdef ALAMO_SIM_HAVE_ANIM
             CHECK(anim.model_for(static_cast<objects::TypeIndex>(tScriptShip), ModeKind::Space) != nullptr);
             CHECK(anim.model_for(static_cast<objects::TypeIndex>(tScriptClone), ModeKind::Space) != nullptr);
-#endif
             CHECK(cf.reads() == 0u);
         }
 
@@ -5342,7 +5312,6 @@ int main(int argc, char** argv) {
         auto dsetup = make_data({.fog_setup = true});
         test_fog_setup_battle(*dsetup);
     }
-#ifdef ALAMO_SIM_HAVE_ANIM
     std::printf("anim battles (R3: flinch, death clips, corpses)\n");
     test_anim_battles();
     std::printf("flinch intensity: projectile and explosion weights (#362)\n");
@@ -5356,7 +5325,6 @@ int main(int argc, char** argv) {
     // trooper's box half-extent (6), so only box overlaps write records.
     test_presence_idle(20.0f);
     test_presence_idle(0.0f, 2.0f);  // #365: GameConstants Unit_Presence_Relaxation_Time (2 s = 60 frames, not the 5 s default)
-#endif
     std::printf("black market gate (P4 tactical)\n");
     test_black_market_battle();
     std::printf("battle host BT pass: land split, HIJACK reserve, ResumeGame, map picker\n");
@@ -5380,13 +5348,9 @@ int main(int argc, char** argv) {
     test_production_check_rest();  // #663
     test_campaign_upgrade_persist(false);  // #661
     test_campaign_upgrade_persist(true);
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     test_campaign_ai_build_facts();  // #662
-#endif
     std::printf("#222: tactical production cancel refunds (AI: progress x cost; human: the charged cost)\n");
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     test_production_cancel_refund(true);  // the battle AI's order entry
-#endif
     test_production_cancel_refund(false);
     std::printf("mcx4 t04: tactical production queues and the skirmish tech upgrade\n");
     test_tactical_tech_upgrade();

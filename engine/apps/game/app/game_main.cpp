@@ -47,8 +47,7 @@
 #include "alamo/render/galactic/galactic_snapshot.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/sim/battle_read_view.hpp"
-#if defined(ALAMO_DEV_TOOLS) && defined(ALAMO_SIM_HAVE_STORY)
-#define ALAMO_GAME_LUA_DEBUG 1
+#ifdef ALAMO_DEV_TOOLS
 #include "alamo/lua/debug_server.hpp"
 #endif
 
@@ -240,19 +239,15 @@ bool App::init() {
         data_.battle_settings.streams = settings.streams;
         data_.battle_settings.space_steering = settings.space_steering;
         data_.battle_settings.parallel_combat = settings.parallel_combat;
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
         if (data_.ai && data_.ai->tactical) {
             auto& ai = *data_.ai->tactical;
             ai.amortize_ai = settings.amortize_ai;
             ai.ai_lane = settings.ai_lane;
             if (settings.k_ai >= 0) ai.k_ai = static_cast<uint32_t>(settings.k_ai);
         }
-#endif
     }
 #endif
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
     if (opt_.visual_log.empty() && opt_.ai_lane && data_.ai && data_.ai->tactical) data_.ai->tactical->ai_lane = true;
-#endif
     std::printf("data: %zu object types, %zu factions, %zu campaigns in %.0f ms\n", data_.types.size(), data_.rules.factions.size(),
                 data_.db.campaigns().size(), ms_since(t0));
     jobs::JobSystemConfig config{opt_.workers};
@@ -1360,7 +1355,7 @@ int main(int argc, char** argv) {
         return 2;
 #endif
     }
-#ifndef ALAMO_GAME_LUA_DEBUG
+#ifndef ALAMO_DEV_TOOLS
     if (!target.lua_debug.empty()) {
         option_error("The Lua debugger requires a development build");
         return 2;
@@ -1454,7 +1449,7 @@ int main(int argc, char** argv) {
     // above-normal process. Wall clock only.
     (void)alamo::jobs::disable_power_throttling();
     if (above) (void)alamo::jobs::raise_current_thread_priority();
-#ifdef ALAMO_GAME_LUA_DEBUG
+#ifdef ALAMO_DEV_TOOLS
     std::unique_ptr<lua::DebugServer> debugger;  // outlives the App and its scripts
     if (!target.lua_debug.empty()) {
         debugger = lua::DebugServer::open(target.lua_debug, target.lua_debug_wait);

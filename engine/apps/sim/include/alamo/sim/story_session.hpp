@@ -113,7 +113,7 @@
 // tactical mode runs are routed at once (the galactic sim emits nothing then).
 //
 // Lua bridge families attached to every story VM of the session (L1 stage 3):
-//   * LuaPlayerWorld (players.hpp, when engine/lua is built with the players family): backed by the
+//   * LuaPlayerWorld (players.hpp): backed by the
 //     session's GalacticSim (credits, tech, factions; Find_Player, PlayerWrapper, Suspend_AI, ...);
 //   * ObjectBridge (object_bridge.hpp): orders go through the host's CommandPipeline::execute_direct
 //     (set_command_pipeline; the galactic mode routes them to GalacticSim::handle_command), the
@@ -620,7 +620,7 @@ public:
     // --- end STY1 lane B ---
     // --- end OI galactic ---
 
-    // ---- attached Lua families (nullptr in builds without engine/lua / the players family) ----
+    // ---- attached Lua families ----
     lua::PresentationLog* presentation();
     const lua::PresentationLog* presentation() const;
     lua::ObjectBridge* object_bridge();

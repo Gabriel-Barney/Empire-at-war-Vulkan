@@ -39,29 +39,21 @@ void App::story_present_setup() {
 }
 
 void App::sync_live_story_scripts() {
-#ifdef ALAMO_SIM_HAVE_STORY
     auto& loads = session_ui_.live_story.batch.dialog_loads;
     if (!loads.empty()) {
         sync_story_script_names(loads, data_, session_ui_.story_scripts);
         loads.clear();
     }
-#endif
 }
 
 std::vector<ui::StoryDialogInfo> App::take_live_story_dialogs(std::vector<StoryMovie>* movies,
                                                               std::vector<StoryDialogMeta>* meta) {
-#ifdef ALAMO_SIM_HAVE_STORY
     sync_live_story_scripts();
     auto& entries = session_ui_.live_story.batch.dialog_entries;
     if (entries.empty()) return {};
     std::vector<ui::StoryDialogInfo> out = build_story_dialogs(entries, session_ui_.story_scripts, ui_.text, movies, meta);
     entries.clear();
     return out;
-#else
-    (void)movies;
-    (void)meta;
-    return {};
-#endif
 }
 
 // Read the v2 presenter at this frame's clock. A v1 save has none.
@@ -521,7 +513,6 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
             draw_highlight(dl, at, 22.0f, now_s_, kFlashColor);
     }
     // Planet highlights of the story (Add_Planet_Highlight): a bracket frame on the planet while listed.
-#ifdef ALAMO_SIM_HAVE_STORY
     if (gal)
         if (const sim::StorySession* story = session_ && !demo_session() ? session_->host().story() : nullptr)
             for (size_t set = 0; set < story->plot_set_count(); ++set) {
@@ -547,7 +538,6 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
             if (story_object_position(object, p) && story_project(canvas, p.x, p.y, p.z, at))
                 draw_highlight(dl, at, 30.0f, now_s_, kHighlightColor);
         }
-#endif
 }
 
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.Win_Lose_Message_Font", 0x365150): the banner text centred horizontally,

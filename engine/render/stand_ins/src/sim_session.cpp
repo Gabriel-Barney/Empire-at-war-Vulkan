@@ -17,13 +17,11 @@ SimSession::SimSession(const objects::GameObjectTypes& types, jobs::JobSystem& j
       }()),
       orders_gen_(spec.seed),
       live_(spec.live_orders) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     // R3: sim-owned animation, attached before the game starts (alamo_headless --battles MODE+anim order).
     if (spec.anim_files) {
         anim_ = std::make_unique<sim::SimAnimation>(types, *spec.anim_files);
         anim_->attach(host_, spec.anim_crc);
     }
-#endif
     host_.start_game(map.is_space() ? sim::ModeKind::Space : sim::ModeKind::Land);
     spawn_ = sim::spawn_map(*host_.tactical(), map, index, host_.parallel_for());
     if (spec.ai)
@@ -32,27 +30,17 @@ SimSession::SimSession(const objects::GameObjectTypes& types, jobs::JobSystem& j
 }
 
 SimSession::~SimSession() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (anim_) anim_->detach(host_);
-#endif
 }
 
 bool SimSession::has_animation() const {
-#ifdef ALAMO_SIM_HAVE_ANIM
     return anim_ != nullptr;
-#else
-    return false;
-#endif
 }
 
 const anim::AnimWorld* SimSession::anim_world() const {
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (!anim_) return nullptr;
     const sim::TacticalMode* tm = host_.modes().top_tactical();
     return tm ? anim_->find_world(*tm) : nullptr;
-#else
-    return nullptr;
-#endif
 }
 
 void SimSession::between() {

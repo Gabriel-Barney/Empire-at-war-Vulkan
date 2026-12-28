@@ -417,10 +417,8 @@ public:
             poses_.update(sim_world_, jobs::make_parallel_for(js_));
         }
 #endif
-#ifdef ALAMO_SIM_HAVE_ANIM
         if (const sim::SimAnimation* a = session.animation()) sim_anim_stats_ = a->stats();
         sim_anim_attached_ = session.has_animation();
-#endif
         buffer.publish(std::move(snap));
     }
 
@@ -584,10 +582,8 @@ public:
         } else if (opt_.sim_anim) {
             std::printf("%s: sim-owned anim (SimAnimation%s): %u rows, %u posed", what, opt_.anim_crc ? ", \"anim\" CRC on" : "",
                         poses_.stats().rows, poses_.stats().posed);
-#ifdef ALAMO_SIM_HAVE_ANIM
             std::printf("; %u models (%u with clips), %u created, %u removed%s", sim_anim_stats_.models, sim_anim_stats_.models_with_clips,
                         sim_anim_stats_.created, sim_anim_stats_.removed, sim_anim_attached_ ? "" : " (session has NO SimAnimation)");
-#endif
             std::printf("\n");
         }
 #endif
@@ -632,10 +628,8 @@ private:
     render::AnimPoseCache poses_;                 // R3: poses of the sim-owned world (default)
     const anim::AnimWorld* sim_world_ = nullptr;  // the session's world at the last capture (read between ticks only)
 #endif
-#ifdef ALAMO_SIM_HAVE_ANIM
     sim::SimAnimStats sim_anim_stats_;
     bool sim_anim_attached_ = false;
-#endif
     render::SimInstanceBuilder::PoseSource pose_fn_;  // R3 pose (empty = bind pose), shared with the particle proxies
     uint64_t last_tick_ = 0;
     uint32_t pending_ticks_ = 0;  // sim ticks captured since the last particle update
@@ -736,10 +730,7 @@ int run_check(const SimOptions& opt, World& world) {
     if (d.diverged || off.records.size() != on.records.size() || off.records.empty()) rc = 1;
     // R3: the "anim" CRC system is in the log exactly when the sim owns the animation and it was opted in.
     const bool has_anim_crc = std::find(on.systems.begin(), on.systems.end(), "anim") != on.systems.end();
-    bool want_anim_crc = false;
-#ifdef ALAMO_SIM_HAVE_ANIM
-    want_anim_crc = opt.sim_anim && opt.anim_crc;
-#endif
+    const bool want_anim_crc = opt.sim_anim && opt.anim_crc;
     std::printf("CRC systems: %zu (\"anim\" %s, expected %s)\n", on.systems.size(), has_anim_crc ? "registered" : "not registered",
                 want_anim_crc ? "registered" : "not registered");
     if (has_anim_crc != want_anim_crc || on.systems != off.systems) rc = 1;

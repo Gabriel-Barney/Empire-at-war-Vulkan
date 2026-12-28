@@ -17,20 +17,17 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/vfs/vfs.hpp"
 
-#ifdef ALAMO_GAME_HAVE_LUA_VM
 #include <lua.h>  // Lua 5.0 is built as C++ (engine/lua/CMakeLists.txt): no extern "C"
 
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/script_loader.hpp"
 #include "alamo/lua/script_remaining.hpp"
-#endif
 
 namespace alamo::game::mod_check_detail {
 
 namespace {
 
-#ifdef ALAMO_GAME_HAVE_LUA_VM
 // Engine bindings the port registers as "unbound" stubs, by name (globals and methods separately; a method name counts
 // as unbound only when no class implements it, as lua::scan_report does).
 struct UnboundNames {
@@ -274,12 +271,10 @@ void binding_findings(const BindingCallMap& globals, const BindingCallMap& metho
         return a.name < b.name;
     });
 }
-#endif
 
 }  // namespace
 
 void check_lua(const GameData& d, ModCheckReport& r, bool run_chunks, int script_budget) {
-#ifdef ALAMO_GAME_HAVE_LUA_VM
     if (!d.vfs) return;
     lua::LuaHost host;
     host.files = d.files.get();
@@ -362,12 +357,6 @@ void check_lua(const GameData& d, ModCheckReport& r, bool run_chunks, int script
         if (a.name != b.name) return a.name < b.name;
         return a.method < b.method;
     });
-#else
-    (void)d;
-    (void)r;
-    (void)run_chunks;
-    (void)script_budget;
-#endif
 }
 
 }  // namespace alamo::game::mod_check_detail

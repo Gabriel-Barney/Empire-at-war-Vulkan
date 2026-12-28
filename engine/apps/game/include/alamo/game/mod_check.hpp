@@ -250,7 +250,7 @@ struct TokenGap {
     bool in_mod = false;
 };
 struct TokenCoverage {
-    bool checked = false;       // AI data loaded and the build has the galactic AI
+    bool checked = false;       // AI data loaded
     uint32_t equations = 0, leaves = 0;  // parsed equations; distinct token paths
     std::vector<TokenGap> missing;       // paths neither the galactic registry nor the tactical leaf tables evaluate
 };
@@ -321,7 +321,7 @@ struct CallShapeFinding {
     std::string text;     // one line for a reader
 };
 struct CallShapes {
-    bool ran = false;           // the Lua static scan ran (a build with the Lua VM)
+    bool ran = false;           // the Lua static scan ran
     size_t scripts = 0;         // the mod's own .lua files under Data\Scripts
     size_t engine_calls = 0;    // their calls of implemented engine bindings
     std::vector<CallShapeFinding> findings;  // by file, then line

@@ -532,7 +532,6 @@ void test_value_census() {
 // #692: token coverage. AverageStarbase / AverageGroundbase / IsBuilding are evaluated (no token_missing), and
 // Location.Force, which retail's location evaluators do not register, is retail-equivalent rather than a port gap.
 void test_token_coverage_location_leaf() {
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     alamo::game::GameData d;
     d.ai = std::make_shared<alamo::game::AiData>();
     alamo::ai::EquationSet& e = d.ai->equations;
@@ -552,7 +551,6 @@ void test_token_coverage_location_leaf() {
         location += f.kind == "unregistered_token" && f.uses == 1 ? 1u : 0u;
     }
     CHECK(location == 1 && r.retail_equivalent.size() == 1);  // Location.EnemyForce is evaluated: no finding
-#endif
 }
 
 }  // namespace

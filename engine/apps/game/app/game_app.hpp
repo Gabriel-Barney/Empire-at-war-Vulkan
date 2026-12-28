@@ -82,9 +82,7 @@
 #include "alamo/ui/hud_panels.hpp"
 #include "alamo/ui/hud_radar.hpp"
 #include "alamo/ui/hud_sim_bridge.hpp"
-#ifdef ALAMO_UI_HAVE_LUA
 #include "alamo/ui/gui_script_lua.hpp"
-#endif
 #ifdef ALAMO_UI_HAVE_ABILITIES
 #include "alamo/ui/hud_abilities.hpp"
 #endif
@@ -107,11 +105,9 @@
 #include "game_render.hpp"
 #include "game_ui.hpp"
 #include "game_movies.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/presentation.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/story_session.hpp"
-#endif
 
 namespace alamo_game_app {
 
@@ -543,9 +539,7 @@ private:
     void story_ui_step();
     bool tactical_story() const;  // a battle runs with a tactical plot set (battle-screen notifications go there)
     void story_reward_step();
-#ifdef ALAMO_SIM_HAVE_STORY
     void load_story_campaign(const sim::StoryLoadCampaign& lc);  // LOAD_CAMPAIGN replaces the running game
-#endif
     void story_present_setup();
     bool story_present_restore();  // the loaded save's presenter state
     void story_present_lua(const lua::PresentationEvent& e);

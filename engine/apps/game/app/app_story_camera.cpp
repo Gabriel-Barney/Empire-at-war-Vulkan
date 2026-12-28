@@ -137,11 +137,9 @@ void App::story_camera_commands(const game::StoryOverlay::Scene& scene) {
         ui::Vec3 p;
         // 5.13: ZOOM_IN / ZOOM_OUT act only when the story's TUTORIAL_ZOOM gate (DISABLE_EVENT / ENABLE_EVENT, kind 4) permits.
         bool zoom_gate = true;
-#ifdef ALAMO_SIM_HAVE_STORY
         if (const sim::StorySession* st = session_ ? session_->host().story() : nullptr) zoom_gate = st->gui_event_allowed(4);
         else if (!session_ && game::live_session_host_ptr(session_ui_.live_sim))
             zoom_gate = session_ui_.live_story.state.zoom_gate_allowed;
-#endif
         if ((c.kind == K::ZoomIn || c.kind == K::ZoomOut) && !zoom_gate) continue;
         switch (c.kind) {
             case K::Position:

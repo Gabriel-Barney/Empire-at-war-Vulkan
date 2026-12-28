@@ -1,6 +1,5 @@
 #include "battle_ai_impl.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -424,4 +423,3 @@ void BattleAi::unit_left_task_force_live(int32_t object_id) {
 }
 
 }  // namespace alamo::sim
-#endif

@@ -9,21 +9,13 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/jobs/job_system.hpp"  // #109: the battle setup's background job
 #include "alamo/objects/game_object_types.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/sim_anim.hpp"  // L1/S4 wave 2a story hookup (SimAnimation::world)
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/sim/battle_ai.hpp"
-#endif
 #include "save_io.hpp"  // N1 stage 2
 #include "alamo/sim/battle_object_bridge.hpp"  // ref2 t04
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/battle_script_hooks.hpp"  // #815
-#endif
-#if defined(ALAMO_SIM_HAVE_STORY) || defined(ALAMO_SIM_HAVE_TACTICAL_AI)
 #include "alamo/lua/object_bridge.hpp"  // script_bridges
-#endif
 
 namespace alamo::sim {
 
@@ -89,10 +81,8 @@ CampaignBattles::CampaignBattles(SimHost& host, const galactic::ConflictRules& r
     : host_(&host), rules_(&rules), catalog_(&catalog), loader_(std::move(loader)), opt_(options) {}
 
 CampaignBattles::~CampaignBattles() {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (lua_close_wait_) lua_close_wait_();
     galactic_context_end();
-#endif
     if (cm_) {  // N1: the save participants attach() registered
         host_->remove_save_participant("galactic.conflicts");
         host_->remove_save_participant("battles");
@@ -106,27 +96,20 @@ CampaignBattles::~CampaignBattles() {
     if (gate_)  // battle host: the story-block gate was installed in front of the manager
         if (GalacticMode* g = host_->galactic_mode(); g && g->sim() && g->sim()->conflict_hooks() == gate_.get()) g->sim()->set_conflict_hooks(nullptr);
     if (cm_) cm_->detach();
-#ifdef ALAMO_SIM_HAVE_STORY
     if (story_fog_session_ && story_fog_session_ == host_->story()) {
         story_fog_session_->set_enable_fow_hook({});  // fog follow-up
         story_fog_session_->set_weather_objective_hook({});  // #1347
         story_fog_session_->set_victory_hooks({}, {});  // story t09
         story_fog_session_->set_tactical_reward_hook({});  // STY1 t06
     }
-#endif
 }
 
 bool CampaignBattles::script_hidden(objects::ObjectId id) const {
     // #1171 (docs/re/HYPERSPACE_IN.md): the hyperspace arrival hides a ship through the same model switch as Lua Hide.
     if (battle_ && battle_->arrival_hidden(id)) return true;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!battle_ || !story_bridge_) return false;
     const lua::ScriptObjectState* s = story_bridge_->find_state(id);
     return s && s->hidden;
-#else
-    (void)id;
-    return false;
-#endif
 }
 
 // The battle's Lua object bridges the presentation reads: the script bridge (story VMs and object scripts), then the
@@ -134,67 +117,44 @@ bool CampaignBattles::script_hidden(objects::ObjectId id) const {
 std::vector<const lua::ObjectBridge*> CampaignBattles::script_bridges() const {
     std::vector<const lua::ObjectBridge*> out;
     if (!battle_) return out;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (story_bridge_) out.push_back(story_bridge_.get());
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (ai_) {
         const lua::ObjectBridge* ab = &ai_->world().object_bridge();
         if (std::find(out.begin(), out.end(), ab) == out.end()) out.push_back(ab);
     }
-#endif
     return out;
 }
 
 lua::BridgeHookSets CampaignBattles::script_hook_sets() const {
     lua::BridgeHookSets out;
     for (const lua::ObjectBridge* b : script_bridges()) out.objects.push_back(b);
-#ifdef ALAMO_SIM_HAVE_STORY
     if (battle_) {
         out.hooks.push_back(&story_hooks_);
     }
-#endif
     return out;
 }
 
 std::span<const std::string> CampaignBattles::hidden_sub_objects(objects::ObjectId id) const {
-#if defined(ALAMO_SIM_HAVE_STORY) || defined(ALAMO_SIM_HAVE_TACTICAL_AI)
     // script_bridges() order without its vector (the render builder asks per object per frame).
     if (!battle_) return {};
-    const lua::ObjectBridge* ai_bridge = nullptr;
-    const lua::ObjectBridge* story_b = nullptr;
-#ifdef ALAMO_SIM_HAVE_STORY
-    story_b = story_bridge_.get();
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-    if (ai_) ai_bridge = &ai_->world().object_bridge();
-#endif
+    const lua::ObjectBridge* ai_bridge = ai_ ? &ai_->world().object_bridge() : nullptr;
+    const lua::ObjectBridge* story_b = story_bridge_.get();
     const auto ask = [&](const lua::ObjectBridge* b) -> std::span<const std::string> {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (b == ai_bridge) return ai_->hidden_sub_objects(id);  // #634: the AI's published copy with the lane on
-#endif
         return b->hidden_sub_objects(id);
     };
     if (story_b)
         if (const std::span<const std::string> v = ask(story_b); !v.empty()) return v;
     if (ai_bridge && ai_bridge != story_b)
         if (const std::span<const std::string> v = ask(ai_bridge); !v.empty()) return v;
-#else
-    (void)id;
-#endif
     return {};
 }
 
 bool CampaignBattles::end_cinematic_hidden(objects::ObjectId id) const {
-#ifdef ALAMO_SIM_HAVE_STORY
     // The bridge whose unit control applies the suspension (story_bridge_begin), so the hide is what the sim suspended.
     if (!battle_ || !story_bridge_) return false;
     const lua::ScriptObjectState* s = story_bridge_->find_state(id);
     return s && s->end_cinematic_suspended;
-#else
-    (void)id;
-    return false;
-#endif
 }
 
 bool CampaignBattles::attach(std::vector<std::string>* diag) {
@@ -240,22 +200,18 @@ bool CampaignBattles::attach(std::vector<std::string>* diag) {
     // mcx4 t07 (MCX4_RE_ANSWERS_GALACTIC Q7.4 / Q7.6): the story lock when a story runs, else the campaign's
     // Is_Autoresolve_Allowed; ConflictManager::autoresolve_locked adds the story campaign's exclusion pairs.
     cm_->story_lock = [this](const galactic::ConflictInfo& c) {
-#ifdef ALAMO_SIM_HAVE_STORY
         if (const StorySession* s = host_->story()) return s->autoresolve_locked(c.planet);
-#endif
         const GalacticMode* gm = host_->galactic_mode();
         return gm && gm->sim() && gm->sim()->campaign_autoresolve_disabled();
     };
     cm_->decide = [this](const galactic::ConflictInfo& c) {
         return cm_->autoresolve_locked(c) ? galactic::BattleChoice::Fight : cm_->config().human_choice;
     };
-#ifdef ALAMO_SIM_HAVE_STORY
     // mcx6 t03 (legacy docs/re/STORY.md §5 "Battle composition"): the space decide state of a conflict the local player takes part in
     // records the orbit's Ship_Class lists for WIN/LOSE_BATTLES (retail 0x2b92e0 -> 0x449f10).
     cm_->on_space_decide = [this](const galactic::ConflictInfo& c) {
         if (StorySession* s = host_->story()) s->record_battle_composition(c.planet);
     };
-#endif
     // BT §2.1 random map picker (CU8F_T03_T05_RE §1.3): installed always, so the planet's stored pick is written
     // back as retail does; without a table (no source, no list) every pick is "".
     cm_->pick_map = [this](bool space, int32_t terrain, int32_t faction, int32_t base_level, const std::string& preferred) {
@@ -267,22 +223,18 @@ bool CampaignBattles::attach(std::vector<std::string>* diag) {
     };
     // --- end battle host ---
     host_->set_after_mode_update([this](SimHost& h) { hook(h); });
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     host_->set_before_commands([this](SimHost& h) {  // the AI lane's batches due this frame
         if (ai_) ai_->apply_lane_batch(h.frame());
     });
-#endif
     register_crcs(host_->crc_registry());  // the CRC chunks, in registration order
     // S10-int: ability commands (40 / 43 / 57 / 58) of the running battle at the command phase.
     host_->set_tactical_command_hook([this](SimHost& h, uint8_t player, const commands::EventData& ev) {
         TacticalMode* tm = h.tactical();
         if (!battle_ || !tm || pending_) return commands::RejectReason::Unhandled;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         // #1605: the attract controller orders both fleets, even owners without an AI player.
         // Its Lua Attack_Move needs the same object-goal follow records as an AI script.
         if (battle_->space_demo() && ai_ && ev.type() == commands::EventType::PortExtension)
             return ai_->script_attack_move(player, ev);
-#endif
         return battle_->handle_command(*tm, player, ev, h.random().synced());
     });
     // q6 (COMMANDS §2.4.1): Select All in the running battle: TEAM members, garrisoned units and a retreating side are
@@ -293,14 +245,8 @@ bool CampaignBattles::attach(std::vector<std::string>* diag) {
         if (!battle_ || !tm || pending_) return true;
         const objects::ObjectStore& st = tm->primary();
         auto flag = [this](objects::ObjectId id) {
-#ifdef ALAMO_SIM_HAVE_STORY
             const lua::ScriptObjectState* s = story_bridge_ ? story_bridge_->find_state(id) : nullptr;
             return !s || s->selectable != 0;
-#else
-            (void)this;
-            (void)id;
-            return true;
-#endif
         };
         const objects::ObjectId id = st.id(o);
         if (!flag(id) || !battle_->select_all_entry(id, st.owner(o), members)) return false;
@@ -365,17 +311,9 @@ void CampaignBattles::write_state(ByteWriter& w) const {
     w.u32(static_cast<uint32_t>(corruption_queued_.size()));
     for (const CorruptionMission& m : corruption_queued_) write_mission(m);
     write_mission(corruption_active_);
-#ifdef ALAMO_SIM_HAVE_STORY
     w.boolean(true).u64(static_cast<uint64_t>(story_linked_));
-#else
-    w.boolean(false);
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     w.u32(static_cast<uint32_t>(ai_log_.size()));
     for (const std::string& l : ai_log_) w.str(l);
-#else
-    w.u32(0);
-#endif
     // v2: the battle in flight (its request; a running battle's own state is in the battle chunks).
     const uint8_t flight = static_cast<uint8_t>(battle_ ? 2 : pending_ ? 1 : 0);
     w.u8(flight);
@@ -417,12 +355,8 @@ bool CampaignBattles::read_state(ByteReader& r) {
     CorruptionMission active;
     read_mission(active);
     const bool has_story = r.boolean();
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!has_story) return false;
     const uint64_t linked = r.u64();
-#else
-    if (has_story) return false;
-#endif
     std::vector<std::string> ai_log(read_count(r));
     for (std::string& l : ai_log) l = r.str();
     const uint8_t flight = r.u8();
@@ -459,12 +393,8 @@ bool CampaignBattles::read_state(ByteReader& r) {
     corruption_queued_ = std::move(queued);
     corruption_active_ = std::move(active);
     lk_ = std::move(linked_state);
-#ifdef ALAMO_SIM_HAVE_STORY
     story_linked_ = static_cast<size_t>(linked);
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     ai_log_ = std::move(ai_log);
-#endif
     resume_.reset();
     resume_pad_types_.clear();
     if (flight == 2 && !battle_) {
@@ -550,7 +480,6 @@ void CampaignBattles::register_battle_chunks() {
         fg.read = [this](ByteReader& r) { return battle_ && battle_->read_fleet_groups(r) && r.done(); };
         host_->add_save_participant(std::move(fg));
     }
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (ai_) {
         SaveParticipant ap;
         ap.name = "battle.ai";
@@ -563,7 +492,6 @@ void CampaignBattles::register_battle_chunks() {
         ap.read = [this](ByteReader& r) { return ai_ && ai_->read(r); };
         host_->add_save_participant(std::move(ap));
     }
-#endif
 }
 
 void CampaignBattles::remove_battle_chunks() {
@@ -578,47 +506,28 @@ void CampaignBattles::remove_battle_chunks() {
 void CampaignBattles::write_battle_level(ByteWriter& w) const {
     w.u32(kBattleLevelVersion);
     save_io::Out o(w);
-    (void)o;  // unused without engine/ai and the story
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     w.boolean(true);
     o.seq(credits_, [](auto& x, auto& c) { x(c.player, c.state.active, c.state.saved, c.state.released); });
-#else
-    w.boolean(false);
-#endif
     w.u64(static_cast<uint64_t>(upgrades_seen_));
-#ifdef ALAMO_SIM_HAVE_STORY
     w.boolean(true);
     w.boolean(story_bridge_ != nullptr);
     if (story_bridge_) put_section(w, [this](ByteWriter& sub) { write_system(*story_bridge_, sub); });
     put_section(w, [this](ByteWriter& sub) { write_system(story_transports_, sub); });
     o(story_motion_, story_base_ids_);
-#ifdef ALAMO_LUA_HAVE_FOG
     w.boolean(true).u32(story_fog_.epoch);
     put_section(w, [this](ByteWriter& sub) { write_system(story_fog_.cells, sub); });
-#else
-    w.boolean(false);
-#endif
-#else
-    w.boolean(false);
-#endif
 }
 
 bool CampaignBattles::read_battle_level(ByteReader& r) {
     if (r.u32() != kBattleLevelVersion || !r.ok() || !battle_) return false;
     save_io::In in(r);
-    (void)in;
     const bool has_credits = r.boolean();
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     if (!has_credits) return false;
     std::vector<CreditTransfer> credits;
     in.seq(credits, [](auto& x, auto& c) { x(c.player, c.state.active, c.state.saved, c.state.released); });
-#else
-    if (has_credits) return false;
-#endif
     const uint64_t upgrades = r.u64();
     const bool has_story = r.boolean();
     if (!r.ok()) return false;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!has_story) return false;
     const bool has_bridge = r.boolean();
     if (!r.ok() || has_bridge != (story_bridge_ != nullptr)) return false;
@@ -628,26 +537,20 @@ bool CampaignBattles::read_battle_level(ByteReader& r) {
     std::vector<objects::ObjectId> base_ids;
     in(motion, base_ids);
     const bool has_fog = r.boolean();
-#ifdef ALAMO_LUA_HAVE_FOG
     if (!has_fog) return false;
     const uint32_t epoch = r.u32();
     const std::span<const uint8_t> cells = r.raw(r.u32());
-#else
-    if (has_fog) return false;
-#endif
     if (!r.ok() || !r.done() || upgrades > battle_->station_upgrades().size()) return false;
     lua::CinematicTransports tr;
     {
         ByteReader tr_r(transports);
         if (!read_system(tr, tr_r) || !tr_r.done()) return false;
     }
-#ifdef ALAMO_LUA_HAVE_FOG
     lua::FogScriptCells fc;
     {
         ByteReader fc_r(cells);
         if (!read_system(fc, fc_r) || !fc_r.done()) return false;
     }
-#endif
     if (story_bridge_) {  // read in place: the tactical story VMs hold this bridge
         ByteReader br(bridge);
         if (!read_system(*story_bridge_, br) || !br.done()) return false;
@@ -655,17 +558,10 @@ bool CampaignBattles::read_battle_level(ByteReader& r) {
     story_transports_ = std::move(tr);
     story_motion_ = std::move(motion);
     story_base_ids_ = std::move(base_ids);
-#ifdef ALAMO_LUA_HAVE_FOG
     // No FogScriptCells::recount: the snapshots' counts are in the fog grids battle.fog loaded (fog_of_war.hpp N1 stage 2).
     story_fog_.epoch = epoch;
     story_fog_.cells = std::move(fc);
-#endif
-#else
-    if (has_story || !r.done() || upgrades > battle_->station_upgrades().size()) return false;
-#endif
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     credits_ = std::move(credits);
-#endif
     upgrades_seen_ = static_cast<size_t>(upgrades);
     return true;
 }
@@ -814,7 +710,6 @@ void CampaignBattles::push_battle(SimHost& host) {
     const ModeKind kind = BattleStartInputs::mode_for(pending_req_);
     GameMode& m = host.start_game(kind);
     GalacticMode* g = host.galactic_mode();
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // Land campaign battle: AI credits swapped for the tactical budget (A1 tactical_credits.hpp).
     credits_.clear();
     std::vector<int32_t> budget_players{pending_req_.info.defender, pending_req_.info.attacker};
@@ -829,30 +724,22 @@ void CampaignBattles::push_battle(SimHost& host) {
             ai::tactical::begin_land_battle_credits(opt_.tactical_budget(p), *acct, true, g->sim()->players()[static_cast<size_t>(p)].human, ct.state);
             if (ct.state.active) credits_.push_back(ct);
         }
-#endif
     BattleConfig bc = opt_.battle;
     bc.map_battle = direct_;  // start_map_battle: no branched-map discard
     bc.session_seed = host.session_seed();  // the services' counter-based streams
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (opt_.tactical_ai) bc.order_interval = bc.reinforce_interval = 0;  // A1: the tactical AI orders and reinforces
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     ai_prebuild(host, m, kind == ModeKind::Space);  // #109: start plan VMs immediately, before TacticalBattle ctor and setup
-#endif
     BattleStartInputs start{*catalog_, *g->sim(), *rules_, pending_req_, bc, {fog_active_, fog_render_}, rebuilding_,
                             std::move(resume_pad_types_)};
     battle_ = start.create(host.parallel_for());
     upgrades_seen_ = 0;
     start.services(*battle_, opt_, jobs::make_background_start(host.jobs(), jobs::Priority::Critical));
-#ifdef ALAMO_SIM_HAVE_STORY
     // the story's per-player switches (DISABLE_RETREAT / DISABLE_REINFORCEMENTS) are in place before the battle's first
     // update, as in a run that kept them from the previous tick (the battle itself does not save them; a load rebuilds it here).
     if (StorySession* st = host.story()) story_sync_switches(*st);
-#endif
     battle_->set_arrival_hold([this] { return lk_.presentation.hyperspace_hold; });  // story t12 (P9 == 2)
     start.bind_galaxy(*battle_);
     resume_pad_types_.clear();
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_LUA_PLAYERS)
     // modc t18 (OBJECT_SCRIPTS §1.3): the map's objects attach their scripts while setup spawns them, and the attach runs
     // Base_Definitions at once - the shipped Demo_Attract_Controller.lua calls Find_Player there, as the players exist in
     // the original by then - so the store's player world is bound before the spawn (story_begin binds it again together
@@ -860,11 +747,7 @@ void CampaignBattles::push_battle(SimHost& host) {
     if (ObjectScriptHost* scripts = host.object_scripts()) {
         scripts->set_player_world(m.primary(), script_players(host));
     }
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     galactic_context_begin(kind);  // before the map objects' scripts start
-#endif
-#ifdef ALAMO_SIM_HAVE_STORY
     // modc t32 (OBJECT_SCRIPTS §1.2 / §1.3): retail attaches a map object's script inside Create_Object at map load, with
     // the game commands (abilities, Change_Owner, Spawn_Unit, ...) working on the mode's systems. The object bridge is
     // built once the battle's systems exist, just before the map objects spawn. Object-script sessions only.
@@ -877,7 +760,6 @@ void CampaignBattles::push_battle(SimHost& host) {
             story_bridge_begin(*hp, *mp);
         });
     }
-#endif
     if (!rebuilding_) battle_->apply_skirmish_start_credits();  // SKIRMISH_SETUP §2 step 3 (skirmish map battles)
     // #414 (Endor retail trace n=502->503 [H]): a standalone skirmish has no galactic mode in retail, so START_GAME
     // seeds the synced RNG immediately before map load; cancel the synthetic skirmish-galaxy scaffolding draws.
@@ -890,12 +772,8 @@ void CampaignBattles::push_battle(SimHost& host) {
     pending_map_ = terrain::MapData{};
     ++fought_;
     corruption_push();  // S4: a corruption mission's battle (before the story attaches its plots)
-#ifdef ALAMO_SIM_HAVE_STORY
     story_begin(host, m);  // L1/S4 wave 2a
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     ai_begin(host, m);  // A1 stage 2
-#endif
     register_battle_chunks();  // N1 stage 2: the running battle's save chunks
     host.scoring_mode_started(kind, pending_req_.map);  // Game_Mode_Starting_Event(Land / Space, map)
     // battle deaths -> Tactical_Unit_Destroyed_Event (the battle store's objects, before they leave it).
@@ -928,7 +806,6 @@ void CampaignBattles::scoring_auto_resolve() {
 
 void CampaignBattles::hook(SimHost& host) {
     scoring_auto_resolve();  // q6 t09
-#ifdef ALAMO_SIM_HAVE_STORY
     if (StorySession* s = host.story(); s && s != story_fog_session_) {  // fog follow-up: ENABLE_FOW story rewards
         s->set_enable_fow_hook([this](bool has_param, int32_t value) { story_fog_reward(has_param, value); });
         s->set_weather_objective_hook([this]() { return battle_ ? battle_->weather_objective_text() : std::string(); });  // #1347
@@ -943,17 +820,14 @@ void CampaignBattles::hook(SimHost& host) {
     if (battle_) {
         if (StorySession* st = host.story()) story_sync_switches(*st);  // STY1 t06
     }
-#endif
     if (pending_) {
         push_battle(host);
         return;
     }
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!battle_) {
         story_landings(host);  // the last-invade vector from this T9's human landings (before the rewards)
         story_linked(host);    // L1/S4 wave 2b: story-forced battles (LINK_TACTICAL records)
     }
-#endif
     if (!battle_ && !pending_ && lk_.present) start_linked_record();  // a waiting record (0x28f590 again)
     if (pending_) {  // BT §2.9.3: a linked battle is pushed in the hook that started it (the hook after its reward)
         push_battle(host);
@@ -981,15 +855,12 @@ void CampaignBattles::hook(SimHost& host) {
         bool leader = false;
         if (g && g->sim() && g->sim()->tsw_destroy_planet(planet, tsw_owner, &leader)) {
             if (leader) battle_->set_tsw_story_victory(tsw_owner);  // ends with 0x10 at the hold release (§6)
-#ifdef ALAMO_SIM_HAVE_STORY
             if (StorySession* s = host.story()) s->planet_destroyed_in_battle(planet, tsw_owner, host.frame());
-#endif
         }
     }
     // STATION_HANGARS_SOUND §1.2 step 6: selections and control groups follow an upgraded station (same tick).
     for (; upgrades_seen_ < battle_->station_upgrades().size(); ++upgrades_seen_)
         host.station_replaced(battle_->station_upgrades()[upgrades_seen_].old_station, battle_->station_upgrades()[upgrades_seen_].new_station);
-#ifdef ALAMO_SIM_HAVE_STORY
     // S7 t15 A1: signal 0x29 for the story VMs' blocking Activate_Ability (the unit, and its team container).
     if (story_bridge_) {
         const objects::ObjectStore& st = tm->primary();
@@ -1001,10 +872,7 @@ void CampaignBattles::hook(SimHost& host) {
         }
     }
     story_feed(host);  // L1/S4 wave 2a: before the deaths leave the store (flushed at the next mode update)
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     ai_update();  // A1 stage 2: the AI players' T7 slot of this frame [port: end of T5.battles, T6 is a stub]
-#endif
     if (!battle_->finished()) return;
     settle_battle(host);
 }
@@ -1025,16 +893,12 @@ void CampaignBattles::settle_battle(SimHost& host) {
         return winner;
     };
     actions.notify = [&](int32_t winner) {
-#ifdef ALAMO_SIM_HAVE_STORY
         if (StorySession* s = host.story()) s->end_battle(winner, host.frame());  // L1/S4 wave 2a: VICTORY
-#endif
         corruption_battle = corruption_active_.player >= 0;  // battle host: TACTICAL_GAPS 4.8 (read before corruption_end)
         corruption_end(winner);  // S4: corruption mission result (the story session applied it when attached)
         if (opt_.object_removed)  // battle host: every battle object leaves the mode (galactic AI survival learning)
             for (const TacticalBattle::RemovalRecord& r : battle_->removals()) opt_.object_removed(r.owner, r.object_type, r.original_type, r.survived);
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         ai_end();  // A1 stage 2: plans released before the mode pops
-#endif
     };
     actions.fog = [this]() -> std::optional<BattleFog> {
         if (const auto* fog = battle_->fog()) return BattleFog{fog->fow_active(), fog->render_option()};
@@ -1044,25 +908,17 @@ void CampaignBattles::settle_battle(SimHost& host) {
         if (opt_.battle_dropping) opt_.battle_dropping(*battle_);  // #50 t09: the last tick's presentation events
         remove_battle_chunks();  // N1 stage 2
         host.end_game_mode();
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         galactic_context_end();
-#endif
         battle_.reset();
-#ifdef ALAMO_SIM_HAVE_STORY
         story_bridge_.reset();
-#ifdef ALAMO_LUA_HAVE_FOG
         story_fog_.fog = nullptr;  // fog follow-up: the battle's fog is gone; old LuaFOWCells handles become no-ops
         story_fog_.cells.clear();
-#endif
-#endif
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
         if (GalacticMode* g = host.galactic_mode())
             for (CreditTransfer& ct : credits_)
                 if (galactic::econ::CreditAccount* acct = g->sim()->credit_account(ct.player))
                     // 0x614a70 returns the leftover through Add_Credits with notify on (A2K_T10_CREDIT_NOTIFY_RE Q3) [H].
                     g->sim()->notify_ai_credits(ct.player, ai::tactical::end_land_battle_credits(*acct, ct.state, g->sim()->ai_credit_multiplier(ct.player)));
         credits_.clear();
-#endif
     };
     actions.commit = [&](const galactic::BattleResult& result, bool auto_resolved) {
         // P4 sim: an auto-resolved battle was written back above. battle host: a corruption mission skips the normal write-back
@@ -1113,11 +969,7 @@ bool CampaignBattles::auto_resolve_battle(int32_t player) {
 void CampaignBattles::apply_ai_difficulty(int32_t player, int32_t difficulty) {
     if (!battle_) return;
     battle_->refresh_ai_difficulty(player);
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (ai_) ai_->set_difficulty(player, difficulty);
-#else
-    (void)difficulty;
-#endif
 }
 
 bool CampaignBattles::change_owner(objects::ObjectHandle h, int32_t owner) {
@@ -1348,10 +1200,8 @@ void CampaignBattles::register_crcs(CrcRegistry& reg) const {
     reg.add("battle.combat", [this](StateHasher& h) { hash_combat(h); });
     // S10-int: S9 state (abilities.objects + combat.ext), speed factors, particles / containers / dummies.
     reg.add("battle.abilities", [this](StateHasher& h) { hash_abilities(h); });
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (opt_.tactical_ai)  // A1 stage 2 (opt-in: existing goldens keep their system list)
         reg.add("battle.ai", [this](StateHasher& h) { hash_ai(h); });
-#endif
 }
 
 void CampaignBattles::register_session_chunks() {
@@ -1392,15 +1242,11 @@ void CampaignBattles::hash_state(StateHasher& h) const {
             }
         }
     }
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     h.u32(static_cast<uint32_t>(credits_.size()));
     for (const CreditTransfer& ct : credits_) {
         h.i32(ct.player);
         ct.state.hash(h);
     }
-#else
-    h.u32(0);  // no credit transfers (same layout without engine/ai)
-#endif
     hash_linked(h);  // story t07 / t08 (no bytes while the linked state is at its defaults)
 }
 
@@ -1424,12 +1270,10 @@ void CampaignBattles::hash_abilities(StateHasher& h) const {
     if (battle_) battle_->hash_abilities(h);
 }
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 void CampaignBattles::hash_ai(StateHasher& h) const {
     h.boolean(ai_ != nullptr);
     if (ai_) ai_->hash(h);
 }
-#endif
 
 void CampaignBattles::hash_linked(StateHasher& h) const {
     const LinkedPresentation& p = lk_.presentation;
@@ -1496,16 +1340,13 @@ void CampaignBattles::corruption_end(int32_t winner) {
     corruption_speech_.push_back({won ? CorruptionSpeechNote::Kind::Success : CorruptionSpeechNote::Kind::Failure, c.planet, c.player, c.type});
     if (won)  // P4 sim: a won mission counts as a completed corruption [M] (P4_SIM_SYSTEMS §5.2 / §8 item 8)
         if (GalacticMode* gm = host_->galactic_mode(); gm && gm->sim()) gm->sim()->count_corruption(c.player, c.type);
-#ifdef ALAMO_SIM_HAVE_STORY
     if (host_->story()) return;  // StorySession::end_battle applied it (route_corruption_mission)
-#endif
     GalacticMode* g = host_->galactic_mode();
     if (won && g && g->sim() && c.planet < g->sim()->planets().size())  // GRC 4.3: timed gain over GMM +0x1FC (5 s)
         g->sim()->begin_corruption_gain(c.planet, c.type, c.player, 5.0f);
 }
 
 void CampaignBattles::story_load_map(galactic::BattleRequest& r) {
-#ifdef ALAMO_SIM_HAVE_STORY
     StorySession* s = host_->story();
     if (!s) return;
     const bool space = r.info.kind == galactic::ConflictKind::Space;
@@ -1515,20 +1356,14 @@ void CampaignBattles::story_load_map(galactic::BattleRequest& r) {
     log_.push_back("story: SET_TACTICAL_MAP " + map + " replaces " + r.map);
     r.map = map;
     r.story_map = true;  // the Mission load dialogs
-#else
-    (void)r;
-#endif
 }
 // --- end S4 ---
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // --- L1/S4 wave 2a story hookup (story_session.hpp "battle-host calls") ---
 void CampaignBattles::story_begin(SimHost& host, GameMode& mode) {
     if (!bridge_before_spawn_) story_bridge_begin(host, mode);
     bridge_before_spawn_ = false;
-#ifdef ALAMO_LUA_HAVE_FOG
     story_fog_.epoch = fought_;  // modc t32 review: the early bridge ran before ++fought_; the epoch is this battle's number
-#endif
     StorySession* s = host.story();
     if (!s || !battle_ || !story_bridge_) return;
     StoryBattleStart st;
@@ -1558,9 +1393,7 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
     story_bridge_ = std::make_unique<lua::ObjectBridge>();
     lua::ObjectBridge& b = *story_bridge_;
     // abilities / ability_frame come from make_object_bridge below (TacticalBattle::bind_script_abilities).
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (opt_.animation) b.anim = &opt_.animation->world(mode);
-#endif
     SimHost* h = &host;
     // the battle lifecycle (Spawn_Unit, companies, Take_Damage, Change_Owner, Despawn) through the battle, for
     // every session with this bridge (before, the spawn / damage hooks were set with object scripts only, and the story
@@ -1588,22 +1421,14 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
             if (!gm || !gm->sim() || p == kInvalidPlanet || p >= gm->sim()->planets().size()) return -1;
             return gm->sim()->corrupted(p) ? 1 : 0;
         };
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         ai_script_hooks(src, host);
-#else
-        src.prevent_ai_usage = [](objects::ObjectHandle, bool) { return lua::PreventAiResult::NoAiPlayer; };
-#endif
-#ifdef ALAMO_LUA_HAVE_FOG
         src.fog_set_globals = [this](bool fow_active, bool render_option) {
             fog_active_ = fow_active;
             fog_render_ = render_option;
             if (battle_) battle_->set_fog_active(fow_active, render_option);  // battle host (fog agent ask): the battle's carried flags
         };
-#endif
         BattleScriptHookSlots slots{b, story_hooks_};
-#ifdef ALAMO_LUA_HAVE_FOG
         slots.fog = &story_fog_;
-#endif
         wire_battle_script_hooks(scripts ? BattleVm::ObjectScripts : BattleVm::Story, std::move(src), slots);
         // Attract maps place hulls and issue scripted flybys on their own schedule. Keep their
         // presentation-only entry so a second flight cannot cross those reserved positions.
@@ -1658,9 +1483,7 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
     story_fog_begin();  // fog follow-up
     if (scripts) {  // q6: the object-script VMs share this bridge
         scripts->set_bridge(mode.primary(), &b);
-#if defined(ALAMO_LUA_PLAYERS)
         scripts->set_player_world(mode.primary(), script_players(host));
-#endif
     }
 }
 
@@ -1780,7 +1603,6 @@ void CampaignBattles::story_fog_start(StoryBattleStart& st) {
 }
 
 void CampaignBattles::story_fog_begin() {
-#ifdef ALAMO_LUA_HAVE_FOG
     // L1: FogOfWar.* / Undo_Reveal of the tactical story VMs on the battle's fog (null when BattleConfig::fog is off); the
     // fog hooks come from the one wiring (story_bridge_begin).
     story_fog_.fog = nullptr;
@@ -1790,7 +1612,6 @@ void CampaignBattles::story_fog_begin() {
     story_fog_.epoch = fought_ + (bridge_before_spawn_ ? 1u : 0u);
     story_fog_.cells.clear();
     story_hooks_.fog = &story_fog_;
-#endif
 }
 
 void CampaignBattles::story_fog_reward(bool has_param, int32_t value) {
@@ -2013,7 +1834,6 @@ void CampaignBattles::l1_transport_step(const lua::CinematicStep& st) {
         battle_->play_clip(*tm, st.id, lua::kAnimTakeoff, st.start_fraction, st.speed, host_->frame());
 }
 // --- end L1 systems ---
-#endif
 
 // --- Int-final: the hosts' tactical-systems data (campaign_battles.hpp load_tactical_systems) ---
 void load_tactical_systems(const FileProvider& provider, const galactic::GalacticRules& rules, const data::GameConstants* constants,

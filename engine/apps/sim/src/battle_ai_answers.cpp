@@ -1,6 +1,5 @@
 #include "battle_ai_impl.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 #include <cmath>
 
@@ -998,4 +997,3 @@ void BattleAi::wire_facts() {
 }
 
 }  // namespace alamo::sim
-#endif

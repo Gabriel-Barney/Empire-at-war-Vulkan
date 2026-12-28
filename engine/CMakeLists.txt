@@ -238,6 +238,19 @@ foreach(m IN LISTS ALAMO_ENGINE_MODULES)
     message(FATAL_ERROR "ALAMO_ENGINE_MODULES: '${m}' is not an engine module${_hint}. Modules: ${_alamo_modules}")
   endif()
 endforeach()
+# Story, animation, Lua and AI are part of the simulation (docs/DECISIONS.md "Build speed"): a list that selects every
+# module engine/apps builds alamo_sim from gets them too. Added here, before any module is configured, so that they are
+# configured in their usual order (engine/ui and engine/render test for them).
+set(_alamo_sim_selected ON)
+foreach(m IN ITEMS data jobs galactic objects commands tactical terrain apps)
+  if(NOT m IN_LIST ALAMO_ENGINE_MODULES)
+    set(_alamo_sim_selected OFF)
+  endif()
+endforeach()
+if(_alamo_sim_selected)
+  list(APPEND ALAMO_ENGINE_MODULES anim lua ai)
+  list(REMOVE_DUPLICATES ALAMO_ENGINE_MODULES)
+endif()
 # Targets whose name does not start with their module's name.
 set(_alamo_target_module_vma rhi)
 set(_alamo_target_module_vulkan_headers rhi)

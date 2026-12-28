@@ -1,6 +1,5 @@
 #include "alamo/sim/battle_ai.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <cassert>
 #include <map>
 
@@ -198,4 +197,3 @@ bool BattleAi::read(ByteReader& r) {
 }
 
 }  // namespace alamo::sim
-#endif

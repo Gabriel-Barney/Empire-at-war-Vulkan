@@ -28,10 +28,8 @@
 #include "alamo/core/save_compare.hpp"
 #include "alamo/core/save_file.hpp"
 #include "alamo/galactic/victory.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/story_model.hpp"
-#endif
 
 namespace campaign_save_fixtures {
 
@@ -334,7 +332,6 @@ inline void collect_tick_data(TransitionSession& s, TransitionRunResult& r) {
             r.admitted_commands.push_back(std::move(entry));
         }
     }
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const StorySession* story = s.host->story()) {
         if (story->plot_set_count() > 0) {
             const lua::StoryModel& gm = story->model(0);
@@ -356,7 +353,6 @@ inline void collect_tick_data(TransitionSession& s, TransitionRunResult& r) {
             if (tm->flag("CT_TAC_FLAG") > 0) r.saw_tac_flag = true;
         }
     }
-#endif
 }
 
 inline void drive_scenario_tick(TransitionSession& s, const CampaignScenario& sc, const battle_fixture::Data& d,
@@ -450,7 +446,6 @@ inline void drive_scenario_tick(TransitionSession& s, const CampaignScenario& sc
             break;
         }
         case CampaignKind::ScriptedWaits: {
-#ifdef ALAMO_SIM_HAVE_STORY
             const StorySession* story = s.host->story();
             if (!story || story->plot_set_count() == 0) break;
             const lua::StoryModel& gm = story->model(0);
@@ -482,7 +477,6 @@ inline void drive_scenario_tick(TransitionSession& s, const CampaignScenario& sc
                 s.dialog_done_sent = true;
                 s.wait_stage_frame = frame;
             }
-#endif
             break;
         }
         case CampaignKind::CorruptionMission: {
@@ -669,7 +663,6 @@ inline TransitionRunResult run_campaign_scenario(const battle_fixture::Data& d, 
     r.outcome.linked_skipped_dialog = s->battles->linked_presentation().last_battle_skipped_dialog;
     r.outcome.linked_pres_a = s->battles->linked_presentation().presentation_a;
     r.outcome.linked_pres_b = s->battles->linked_presentation().presentation_b;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const StorySession* story = s->host->story(); story && story->plot_set_count() > 0) {
         const lua::StoryModel& gm = story->model(0);
         for (const char* fl : {"LinkedClosed", "MovieWaitDone", "SpeechWaitDone", "DialogWaitDone",
@@ -677,7 +670,6 @@ inline TransitionRunResult run_campaign_scenario(const battle_fixture::Data& d, 
             if (gm.has_flag(fl)) r.outcome.flags[fl] = gm.flag(fl);
         }
     }
-#endif
     return r;
 }
 
@@ -808,7 +800,6 @@ inline void write_campaign_transition_story_files(const fs::path& root) {
                "</Story>\n");
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 struct VmLeakTracker {
     static inline std::mutex mu;
     static inline std::unordered_map<uint64_t, bool> live;
@@ -829,7 +820,6 @@ struct VmLeakTracker {
         }
     }
 };
-#endif
 
 inline std::string run_all_campaign_transition_fixtures(const battle_fixture::Data& base_data,
                                                         const battle_fixture::Data& s4_data,
@@ -849,7 +839,6 @@ inline std::string run_all_campaign_transition_fixtures(const battle_fixture::Da
     std::ostringstream crc_out;
     for (const CampaignScenario& sc : kScenarios) {
         const battle_fixture::Data& d = sc.use_s4_data ? s4_data : base_data;
-#ifdef ALAMO_SIM_HAVE_STORY
         {
             std::lock_guard<std::mutex> lk(VmLeakTracker::mu);
             VmLeakTracker::live.clear();
@@ -857,10 +846,8 @@ inline std::string run_all_campaign_transition_fixtures(const battle_fixture::Da
             VmLeakTracker::closed = 0;
         }
         const auto prev_hook = lua::set_lua_vm_trace_hook(&VmLeakTracker::hook);
-#endif
         const TransitionRunResult cont = run_campaign_scenario(d, story_files, sc, workers, false);
         const TransitionRunResult save = run_campaign_scenario(d, story_files, sc, workers, true);
-#ifdef ALAMO_SIM_HAVE_STORY
         lua::set_lua_vm_trace_hook(prev_hook);
         size_t leaked = 0, vms_created = 0, vms_closed = 0;
         {
@@ -870,7 +857,6 @@ inline std::string run_all_campaign_transition_fixtures(const battle_fixture::Da
             vms_closed = VmLeakTracker::closed;
         }
         CHECK(leaked == 0 && vms_created == vms_closed);
-#endif
 
         std::string labels_str;
         for (size_t i = 0; i < save.save_labels.size(); ++i) {

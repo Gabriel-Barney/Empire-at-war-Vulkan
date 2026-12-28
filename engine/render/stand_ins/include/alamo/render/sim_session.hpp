@@ -17,9 +17,7 @@
 #include "alamo/sim/scenario.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/terrain/ted.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
 
 namespace alamo::anim {
 class AnimWorld;
@@ -31,9 +29,9 @@ struct SimSessionSpec {
     uint32_t seed = 1;
     bool ai = true;           // AiStandIn on every player slot
     bool live_orders = true;  // RandomOrders between ticks
-    // R3 (sim-owned animation): with `anim_files` (ALO / ALA source, must outlive the session) and a build whose
-    // alamo_sim has engine/anim (ALAMO_SIM_HAVE_ANIM), the session owns a sim::SimAnimation attached to its host
-    // ("T5.anim": model creation draws on the SYNCED RNG, so the "rng" CRC differs from a session without it);
+    // R3 (sim-owned animation): with `anim_files` (ALO / ALA source, must outlive the session), the session
+    // owns a sim::SimAnimation attached to its host ("T5.anim": model creation draws on the
+    // SYNCED RNG, so the "rng" CRC differs from a session without it);
     // `anim_crc` also registers the opt-in "anim" CRC system. Null = no sim animation (render may fall back to the
     // snapshot-fed SimAnimDriver).
     const FileProvider* anim_files = nullptr;
@@ -52,9 +50,7 @@ public:
     // top tactical mode (null when none or before the first tick created it). Const reads between ticks only.
     bool has_animation() const;
     const anim::AnimWorld* anim_world() const;
-#ifdef ALAMO_SIM_HAVE_ANIM
     const sim::SimAnimation* animation() const { return anim_.get(); }
-#endif
 
     // Headless step: one tick, then the between-tick orders. False when the host did not tick.
     bool tick();
@@ -68,9 +64,7 @@ public:
 
 private:
     void between();
-#ifdef ALAMO_SIM_HAVE_ANIM
     std::unique_ptr<sim::SimAnimation> anim_;  // declared before host_: outlives the host's hooks / CRC hashers
-#endif
     sim::SimHost host_;
     sim::SpawnReport spawn_;
     sim::RandomOrders orders_gen_;

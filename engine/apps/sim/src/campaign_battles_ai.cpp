@@ -5,14 +5,11 @@
 #include "alamo/core/profile.hpp"
 #include "alamo/jobs/job_system.hpp"  // #109: the plan prebuild's background jobs
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/lua/players.hpp"  // TacticalGalacticContext
 #include "alamo/sim/battle_ai.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/battle_script_hooks.hpp"
-#endif
 
 namespace alamo::sim {
 
@@ -43,10 +40,8 @@ void CampaignBattles::ai_begin(SimHost& host, GameMode& mode) {
     }
     for (std::string& d : diag) log_.push_back("tactical AI: " + d);
     // Get_Name in the AI's scripts: BattleAi's own wiring (battle_script_hooks.cpp, #816)
-#ifdef ALAMO_SIM_HAVE_STORY
     // the story's Suspend_AI / GiveDesireBonus / Purge_Goals reach the tactical AI of the running battle.
     if (ai_ && host.story()) ai_->world().attach_story_world(host.story()->player_world());
-#endif
     if (!ai_) return;
     if (std::optional<lua::TacticalGalacticContext> c = parent_galaxy(mode.kind())) {
         c->release_credits = ai_->lane_release_credits(std::move(c->release_credits));  // #634: a batch write with the AI lane on
@@ -79,7 +74,6 @@ std::optional<lua::TacticalGalacticContext> CampaignBattles::parent_galaxy(ModeK
     } else {
         c.has_galactic_ai = [gs](int32_t p) { return p >= 0 && static_cast<size_t>(p) < gs->players().size() && gs->players()[static_cast<size_t>(p)].ai; };
     }
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     c.release_credits = [this, gs](int32_t p, double amount) {
         galactic::econ::CreditAccount* acct = gs->credit_account(p);
         if (!acct) return;
@@ -93,25 +87,19 @@ std::optional<lua::TacticalGalacticContext> CampaignBattles::parent_galaxy(ModeK
             return;
         }
     };
-#endif
     return c;
 }
 
-void CampaignBattles::galactic_context_begin([[maybe_unused]] ModeKind kind) {
+void CampaignBattles::galactic_context_begin(ModeKind kind) {
     galactic_context_end();
-#ifdef ALAMO_SIM_HAVE_STORY
     if (lua::LuaPlayerWorld* w = script_players(*host_))
         if (std::optional<lua::TacticalGalacticContext> c = parent_galaxy(kind)) w->set_tactical_galactic(std::move(*c));
-#endif
 }
 
 void CampaignBattles::galactic_context_end() {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (lua::LuaPlayerWorld* w = script_players(*host_)) w->clear_tactical_galactic();
-#endif
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 void CampaignBattles::ai_script_hooks(BattleScriptHookSource& src, SimHost& host) {
     src.evaluate_object = [this](std::string_view name, int32_t player, objects::ObjectHandle object, double& value) {
         if (!ai_) return false;
@@ -125,7 +113,6 @@ void CampaignBattles::ai_script_hooks(BattleScriptHookSource& src, SimHost& host
         return ai_->prevent_ai_usage(s2.id(u), s2.owner(u), on);  // #633: queued with the AI lane on
     };
 }
-#endif
 
 void CampaignBattles::ai_update() {
     ALAMO_PROFILE_SCOPE("tac.ai");  // the battle's tactical AI (inside T5.battles)
@@ -147,4 +134,3 @@ void CampaignBattles::ai_end() {
 }
 
 }  // namespace alamo::sim
-#endif

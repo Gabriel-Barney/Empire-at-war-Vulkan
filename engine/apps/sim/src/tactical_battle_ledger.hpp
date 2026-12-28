@@ -274,15 +274,6 @@
     REBUILT(services_.mode, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(services_.parallel_min, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(services_.streams, "set by the host that starts the battle, the same on a rebuild") \
-    DERIVED(services_.checker, "made with the graph")
-
-#ifdef ALAMO_SIM_HAVE_ANIM
-#define ALAMO_TACTICAL_BATTLE_LEDGER_ANIM(SAVED, REBUILT, DERIVED) DERIVED(own_clone_models_, "made on first use")
-#else
-#define ALAMO_TACTICAL_BATTLE_LEDGER_ANIM(SAVED, REBUILT, DERIVED)
-#endif
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-#define ALAMO_TACTICAL_BATTLE_LEDGER_AI(SAVED, REBUILT, DERIVED) SAVED(damage_tracking_, part, hashed)
-#else
-#define ALAMO_TACTICAL_BATTLE_LEDGER_AI(SAVED, REBUILT, DERIVED)
-#endif
+    DERIVED(services_.checker, "made with the graph") \
+    DERIVED(own_clone_models_, "made on first use") \
+    SAVED(damage_tracking_, part, hashed)

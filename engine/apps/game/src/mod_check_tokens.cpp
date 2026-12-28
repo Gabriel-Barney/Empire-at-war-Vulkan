@@ -13,17 +13,14 @@
 
 #include "alamo/vfs/vfs.hpp"
 
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 #include "alamo/ai/galactic_ai_tokens.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/ai/tactical/tactical_perception.hpp"
-#endif
 
 namespace alamo::game::mod_check_detail {
 
 namespace {
 
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 // Which resolvers evaluate each equation (bit 0 galactic, bit 1 tactical; 0 = not known). Retail loads every
 // PerceptualEquations file into one set, and the caller decides the mode: the template mode for a template's trigger /
 // untrigger / budget equations, and the caller's mode for an equation another one names. Goal proposal functions and
@@ -63,12 +60,10 @@ std::vector<uint8_t> equation_modes(const ai::EquationSet& set, const ai::AiDefi
     }
     return modes;
 }
-#endif
 
 }  // namespace
 
 void check_token_coverage(const GameData& d, ModCheckReport& r) {
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     if (!d.ai) return;
     const ai::EquationSet& set = d.ai->equations;
     TokenCoverage& tc = r.token_coverage;
@@ -156,10 +151,6 @@ void check_token_coverage(const GameData& d, ModCheckReport& r) {
         if (a.equations != b.equations) return a.equations > b.equations;
         return a.token < b.token;
     });
-#else
-    (void)d;
-    (void)r;
-#endif
 }
 
 }  // namespace alamo::game::mod_check_detail

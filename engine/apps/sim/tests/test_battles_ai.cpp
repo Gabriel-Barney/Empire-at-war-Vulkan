@@ -2,7 +2,6 @@
 #include "test_battles_ai_common.hpp"
 
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/sim/lane_host_writes.hpp"
 
 // Independent save-format checks for the worker batch fixture.
@@ -73,7 +72,6 @@ static void test_lane_host_writes(const Data& data) {
     for (size_t i = 1; i < queued.size(); ++i) writes.apply(queued[i], store);
     CHECK(calls == 7);
 }
-#endif
 
 // S7 t22 / t25 (FIGHTER_FLYING §4.10 A, TACTICAL_COMBAT §2.8 "Targets of opportunity"): the response-range test 0x4160a0.
 
@@ -85,7 +83,6 @@ int main(int argc, char** argv) {
         if (std::string(argv[i]) == "--hero-clash") return hero_clash_worker_check(argc, argv);  // s78n t06 review
     }
     auto d = make_data();
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (argc == 2 && std::string_view(argv[1]) == "--owner-change") {
         test_battle_ai_orders(*d);
         return g_fail ? 1 : 0;
@@ -126,7 +123,6 @@ int main(int argc, char** argv) {
     std::printf("#222: the AI plan's escrow credits raise the AI credit notification in a campaign battle, not in a skirmish\n");
     test_battle_ai_credit_notify(*d, false);
     test_battle_ai_credit_notify(*d, true);
-#endif
     std::printf("s78f t07: land team members registered with combat (TeamTargeting copy in a battle)\n");
     test_land_team_targeting();
     std::printf("s78j t03 / t04: land team SPEED = the container's value; Change_Owner spreads through the team; reserve drop facing\n");

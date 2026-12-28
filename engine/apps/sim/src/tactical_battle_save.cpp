@@ -251,8 +251,6 @@ bool TacticalBattle::check_save_ledger(std::string* err) const {
 #define ALAMO_LEDGER_SAVED(m, how, crc) note(#m, #how, std::addressof(m), sizeof(m));
 #define ALAMO_LEDGER_OTHER(m, why) static_assert(sizeof(m) > 0, #m);
     ALAMO_TACTICAL_BATTLE_LEDGER(ALAMO_LEDGER_SAVED, ALAMO_LEDGER_OTHER, ALAMO_LEDGER_OTHER)
-    ALAMO_TACTICAL_BATTLE_LEDGER_ANIM(ALAMO_LEDGER_SAVED, ALAMO_LEDGER_OTHER, ALAMO_LEDGER_OTHER)
-    ALAMO_TACTICAL_BATTLE_LEDGER_AI(ALAMO_LEDGER_SAVED, ALAMO_LEDGER_OTHER, ALAMO_LEDGER_OTHER)
 #undef ALAMO_LEDGER_SAVED
 #undef ALAMO_LEDGER_OTHER
     LedgerProbe probe;
@@ -319,12 +317,8 @@ void TacticalBattle::write_part(SavePart p, ByteWriter& w) const {
             put_system(w, &fog_state_.system);
             break;
         case SavePart::Damage:
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
             w.boolean(true);
             put_system(w, &damage_tracking_);
-#else
-            w.boolean(false);
-#endif
             break;
         case SavePart::Count: break;
     }
@@ -455,12 +449,8 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
         }
         case SavePart::Damage: {
             const bool has = r.boolean();
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
             if (!has) return false;
             return get_system(r, &damage_tracking_) && r.done();
-#else
-            return r.ok() && !has && r.done();
-#endif
         }
         case SavePart::Count: break;
     }

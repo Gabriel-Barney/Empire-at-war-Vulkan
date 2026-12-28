@@ -54,12 +54,10 @@
 #include "alamo/test/support.hpp"
 #include "alamo/objects/type_remap.hpp"
 #include "save_io.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"  // dialog_log (L1/S4 wave 1 test)
 #include "alamo/lua/presentation.hpp"  // the movie state of the Esc test
 #include "alamo/galactic/conflicts.hpp"  // BattleRequest (L1/S4 wave 2a test)
 #include "alamo/lua/script_remaining.hpp"  // GlobalValueStore (q6 object-script test)
-#endif
 
 using namespace alamo;
 using namespace alamo::sim;
@@ -957,7 +955,6 @@ static void test_save_session(const World& w) {
     const CrcDivergence tdv = first_divergence(log_e, tl->host->crc_log());
     if (tdv.diverged) std::printf("  tactical save test: %s\n", tdv.message.c_str());
     CHECK(!tdv.diverged);
-#ifdef ALAMO_SIM_HAVE_ANIM
     {  // #956: with the animation service attached (its "anim" chunk holds one section per mode, the battle's included),
        // the battle save still loads: pass 1 leaves "anim" to pass 2. Before, pass 1 refused it, so every battle save of
        // alamo_game failed to load ("chunks failed to read: anim").
@@ -980,7 +977,6 @@ static void test_save_session(const World& w) {
         CHECK(loaded && al->host->modes().depth() == 2 && ag->rebuilds == 1 && al->host->frame() == asave.tick);
         CHECK(std::find(arep.loaded.begin(), arep.loaded.end(), "anim") != arep.loaded.end());
     }
-#endif
     // Without a participant that rebuilds: the load stops after pass 1 with a named reason.
     auto g2 = build(11);
     CHECK(!g2->host->load(tsave, &err, &rep) && !rep.descriptor_error.empty());
@@ -1123,7 +1119,6 @@ static void check_text_golden(const std::string& name, const std::string& text) 
     std::printf("  wrote %s\n", path.c_str());
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 namespace story_test {
 using namespace alamo::galactic;
 enum : uint32_t { tPA, tPB, tPC, tPD, tSB1, tCorvette, tInfantry, tBarracks, tFighters, tCount };
@@ -1733,7 +1728,6 @@ static void test_scoring_service(const World& w) {
         s.host->run_fast(40);
         CHECK(s.log() == "S:Galactic:Scoring_Campaign;" && s.host->scoring_services() == 0 && s.host->scoring_vm() != nullptr);
     }
-#if defined(ALAMO_LUA_PLAYERS)
     {  // no story session - the scoring VM has a player world of its own over the campaign's players (before,
        // Find_Player gave nil there and the first event call released the script).
         Session s = start("Scoring_Players");
@@ -1766,7 +1760,6 @@ static void test_scoring_service(const World& w) {
         CHECK(s.log().find("S:Galactic:Scoring_Campaign:true;") != std::string::npos);
         CHECK(s.host->end_game_mode());
     }
-#endif
     {  // GameRandom.Free_Random (ranged) draws from the free stream: the synced RNG and the frame CRCs are unchanged.
         Session a = start("Scoring_Free");
         Session b = start("Scoring_Plain");
@@ -4172,7 +4165,6 @@ static void test_story_real(const FileProvider& files, const objects::GameObject
     CHECK(!la.empty() && la == lb && !first_divergence(ca, cb).diverged);
     check_text_golden("story_underworld_golden.txt", la);
 }
-#endif
 
 // -------------------------------------------------------------------------------------- real data
 static void test_real_data() {
@@ -4238,9 +4230,7 @@ static void test_real_data() {
             CHECK(g.save(golden, &gerr));
         }
     }
-#ifdef ALAMO_SIM_HAVE_STORY
     test_story_real(*files, types);
-#endif
     for (const char* name : {"_SPACE_PLANET_CORELLIA_PIRACY", "_LAND_PLANET_BYSS_KIDNAPPING"}) {
         terrain::MapData map;
         const bool map_loaded = terrain::load_map(*files, name, map, &err);
@@ -4306,7 +4296,6 @@ int main(int argc, char** argv) {
     }
     test_pacing();
     const auto world = make_world();
-#ifdef ALAMO_SIM_HAVE_STORY
     test_story_synthetic(*world);
     test_story_rewards_oi(*world);  // OI lua
     test_story_t9_clock(*world);    // host follow-up: T9 time argument
@@ -4325,9 +4314,6 @@ int main(int argc, char** argv) {
     story_test::test_story_dialog_text_lookup(*world);  // TR missions: Add_Dialog_Text through the host's text table
     story_test::test_q6_story_chain(*world);   // q6: load-time resume, Perpetual ELAPSED, SWITCH_CONTROL hook
     object_script_test::test_object_scripts();  // q6: game-object Lua scripts
-#else
-    std::printf("story: built without engine/lua, skipped\n");
-#endif
     if (g_story_only) {
         std::printf(g_fail ? "alamo_sim_tests: %d failure(s)\n" : "alamo_sim_tests: OK (story only)\n", g_fail);
         return g_fail ? 1 : 0;

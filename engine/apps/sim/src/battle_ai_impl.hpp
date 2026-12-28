@@ -2,7 +2,6 @@
 
 #include "alamo/sim/battle_ai.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/ai/tactical/tactical_perception.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 
@@ -49,4 +48,3 @@ inline void combat_hard_points(const tc::CombatSystem& cs, int32_t id, float uni
 }  // namespace battle_ai_detail
 
 }  // namespace alamo::sim
-#endif

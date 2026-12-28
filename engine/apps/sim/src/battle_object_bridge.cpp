@@ -8,13 +8,10 @@
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/object_bridge.hpp"
-#endif
 
 namespace alamo::sim {
 
-#ifdef ALAMO_SIM_HAVE_STORY
 void make_object_bridge(TacticalBattle& battle, std::function<TacticalMode*()> mode, lua::ObjectBridge& out,
                         std::function<bool()> allowed) {
     TacticalBattle* bt = &battle;
@@ -68,9 +65,5 @@ void TacticalBattle::bind_script_abilities(lua::ObjectBridge& out) {
     TacticalBattle* bt = this;
     out.ability_frame = [bt] { return bt->frame(); };
 }
-#else
-void make_object_bridge(TacticalBattle&, std::function<TacticalMode*()>, lua::ObjectBridge&, std::function<bool()>) {}
-void TacticalBattle::bind_script_abilities(lua::ObjectBridge&) {}
-#endif
 
 }  // namespace alamo::sim

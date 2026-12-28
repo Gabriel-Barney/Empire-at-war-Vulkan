@@ -5,13 +5,10 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/sim/battle_read_view.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/story_session.hpp"
-#endif
 
 namespace alamo::game {
 
-#ifdef ALAMO_SIM_HAVE_STORY
 namespace {
 // A reset can shrink a log. In that case all remaining entries belong to the new log.
 template <class T>
@@ -21,15 +18,9 @@ void append_unread(const std::vector<T>& log, size_t& cursor, std::vector<T>& ou
     cursor = log.size();
 }
 }  // namespace
-#endif
 
 void StoryCapture::append_messages(const GameSession& session, LiveStoryBatch& batch) {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const auto* story = session.host().story()) append_unread(story->lua_messages(), lua_message_cursor, batch.lua_messages);
-#else
-    (void)session;
-    (void)batch;
-#endif
 }
 
 LiveStoryBatch StoryCapture::capture(const GameSession& session, const StoryTextLookup& text_lookup, LiveStoryState& out_state,
@@ -86,7 +77,6 @@ LiveStoryBatch StoryCapture::capture(const GameSession& session, const StoryText
     const sim::TacticalMode* tm = in_battle ? session.host().modes().top_tactical() : nullptr;
     const uint8_t tac_mode = (!in_battle || (tm && tm->kind() == objects::ModeKind::Space)) ? uint8_t{1} : uint8_t{2};
 
-#ifdef ALAMO_SIM_HAVE_STORY
     const sim::StorySession* story = session.host().story();
     if (!story) return out_batch;
     out_state.story_running = true;
@@ -153,11 +143,6 @@ LiveStoryBatch StoryCapture::capture(const GameSession& session, const StoryText
             out_batch.dialog_entries.push_back(copy_story_dialog_entry(*holo, dlog[dialog_log_cursor]));
         }
     }
-#else
-    (void)text_lookup;
-    (void)restored_presentation;
-    (void)tac_mode;
-#endif
     return out_batch;
 }
 

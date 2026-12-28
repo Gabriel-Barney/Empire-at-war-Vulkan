@@ -892,7 +892,6 @@ void test_land_spawn_bone(const Data& d, bool garrison) {
 // #57 t02 (0x594880, index 0xFFFF, loop): Structure Hold (two variants here) is still the spawner's clip, looping, more than
 // its 30 frames after the launch, and its variant is one of the two.
 void test_land_spawner_cycle(const Data& d) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     const uint32_t trooper = type_of(d, "S10_Trooper"), bone_hangar = type_of(d, "M1_Bone_Hangar");
     const auto model = synth_model("M1_SPAWNBONE", {{anim::kAnimIdle, 30u}, {68, 20u}, {69, 30u}, {69, 30u}, {70, 20u}});
     SimAnimation animation(d.types, *d.files);
@@ -993,10 +992,6 @@ void test_land_spawner_cycle(const Data& d) {
     // the first service (30-frame steps from the first) at least 20 frames after Close started
     CHECK((idle - open) % 30 == 0 && idle - close >= 20 && idle - close < 50 && live == 1);
     CHECK(arrived > launched + 40 && hold == 1);
-#else
-    (void)d;
-    std::printf("  #44 t01 spawner cycle: skipped (no engine/anim)\n");
-#endif
 }
 
 }  // namespace

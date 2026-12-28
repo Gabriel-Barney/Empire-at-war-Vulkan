@@ -586,14 +586,12 @@ int main(int argc, char** argv) {
         game::GameSession r(data, js, s);
         CHECK(r.start_from_save(f, &err));
         CHECK(!r.take_loaded_presentation());  // saved without a writer
-#ifdef ALAMO_SIM_HAVE_STORY
         lua::AiGlobalValue seeded;
         seeded.kind = lua::AiGlobalValue::Number;
         seeded.number = 123;
         r.host().global_values()->set("roundtrip", seeded);
         seeded.number = 456;
         r.host().fallback_values()->set("roundtrip", seeded);
-#endif
         const std::vector<uint8_t> pres{1, 2, 3, 250};
         r.set_presentation_writer([&pres](ByteWriter& w) { w.raw(pres); });
         SaveFile f2, f3;
@@ -602,11 +600,9 @@ int main(int argc, char** argv) {
         CHECK(r2.start_from_save(f2, &err));
         CHECK(r2.take_loaded_presentation() == std::optional<std::vector<uint8_t>>(pres) && !r2.take_loaded_presentation());
         CHECK(r2.save(f3, r2.save_meta("pres", 0), &err));
-#ifdef ALAMO_SIM_HAVE_STORY
         CHECK(r2.host().global_values()->get("roundtrip").number == 123);
         CHECK(r2.host().fallback_values()->get("roundtrip").number == 456);
         CHECK(f2.find("globals") && f3.find("globals") && f2.find("globals")->data == f3.find("globals")->data);
-#endif
         CHECK(f2.find("game") && f3.find("game") && f2.find("game")->data == f3.find("game")->data);
         CHECK(f2.encode() == f3.encode());  // #149: save / load / save of an idle session is byte-identical
         // #149: the save dialog checks the save when it opens; the session does not tick behind it, but the presenter's
@@ -666,7 +662,6 @@ int main(int argc, char** argv) {
             CHECK(!old_ok && err.find("game") != std::string::npos);
         }
     }
-#ifdef ALAMO_SIM_HAVE_ANIM
     // Animation on: the check either refuses (naming the chunk) or the save it offers loads.
     {
         game::SessionSpec s = campaign_spec();
@@ -687,7 +682,6 @@ int main(int argc, char** argv) {
             CHECK(b != nullptr);
         }
     }
-#endif
     // N1 stage 2: skirmishes saved DURING the battle (animation on): a space map, and a land map (the human fleet hops and
     // invades; the land battle runs).
     const std::vector<std::string> space = game::skirmish_space_maps(data), land = game::skirmish_land_maps(data);

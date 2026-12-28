@@ -37,9 +37,7 @@
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
@@ -1786,7 +1784,6 @@ void test_deploy_extents(const Data& d) {
     opt.battle.order_interval = 0;
     opt.battle.fog = false;
     const auto dep_t = static_cast<objects::TypeIndex>(type_of(d, "L1_Deploy_Wide"));
-#ifdef ALAMO_SIM_HAVE_ANIM
     // One-bone skeleton, clips without tracks: only the frame counts matter (the Walk deploy window is the clip length).
     anim::AnimModel model;
     model.model = "L1_SYNTH.ALO";
@@ -1810,10 +1807,6 @@ void test_deploy_extents(const Data& d) {
     animation.set_model(dep_t, objects::ModeKind::Land, &model);
     animation.attach(host, true);
     opt.animation = &animation;
-    const bool transitions = true;
-#else
-    const bool transitions = false;
-#endif
     CampaignBattles battles(host, d.crules, *d.catalog,
                             [](const std::string& name, terrain::MapData& m) {
                                 if (name != "L1_Land_B") return false;
@@ -1922,11 +1915,10 @@ void test_deploy_extents(const Data& d) {
     CHECK(close_to(deployed.hx, 40.0f) && close_to(deployed.hy, 25.0f));
     CHECK(none_before.free_drops > 0 && none_before.free_drops == none_after.free_drops);
     CHECK(deployed.free_drops + 4 <= none_before.free_drops);
-    if (transitions) {  // 0x18 as deployed, 0x1A as undeployed
-        CHECK(deploying.any && deploying.same && undeploying.any && undeploying.same);
-        CHECK(close_to(deploying.hx, 40.0f) && close_to(deploying.hy, 25.0f) && deploying.free_drops == deployed.free_drops);
-        CHECK(close_to(undeploying.hx, 6.0f) && close_to(undeploying.hy, 6.0f) && undeploying.free_drops == none_before.free_drops);
-    }
+    // 0x18 as deployed, 0x1A as undeployed
+    CHECK(deploying.any && deploying.same && undeploying.any && undeploying.same);
+    CHECK(close_to(deploying.hx, 40.0f) && close_to(deploying.hy, 25.0f) && deploying.free_drops == deployed.free_drops);
+    CHECK(close_to(undeploying.hx, 6.0f) && close_to(undeploying.hy, 6.0f) && undeploying.free_drops == none_before.free_drops);
 }
 
 void test_deploy(const Data& d) {
