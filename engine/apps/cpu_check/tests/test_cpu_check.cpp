@@ -15,6 +15,8 @@ using alamo::cpu_check::kUnsupportedCpuExitCode;
 
 namespace {
 
+wchar_t g_desktop[] = L"alamo_cpu_check_tests";  // the programs run here, so that no message box appears on the user's screen
+
 struct Ended {
     DWORD code = 0;
     std::string output, box;
@@ -52,6 +54,7 @@ Ended run(const fs::path& exe, const char* override_value, bool captured) {
         out = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     STARTUPINFOW si{};
     si.cb = sizeof si;
+    si.lpDesktop = g_desktop;
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdOutput = si.hStdError = out;
     PROCESS_INFORMATION pi{};
@@ -91,6 +94,10 @@ bool names_features(const std::string& text) {
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
+    const HDESK desktop = CreateDesktopW(g_desktop, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    const bool hidden = desktop && SetThreadDesktop(desktop);  // find_box looks on this thread's desktop
+    CHECK(hidden);
+    if (!hidden) return alamo::test::report("alamo_cpu_check_tests");
     alamo::test::section("the probe");
     Ended e = run(argv[1], nullptr, true);
     CHECK(e.code == 0 && e.output.find("static initialiser") != std::string::npos && e.output.find("main") != std::string::npos);
