@@ -94,6 +94,7 @@
 #include "alamo/ui/rename_prompt.hpp"
 #include "alamo/ui/targeting.hpp"
 #include "alamo/ui/window_input.hpp"
+#include "console.hpp"
 #include "frame_overlay.hpp"
 #include "motion_clock.hpp"
 #include "game_display.hpp"
@@ -124,15 +125,6 @@ inline int64_t clock_ns(Clock::time_point t) {
 inline double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 inline uint64_t final_crc(const CrcLog& log) { return log.records.empty() ? 0 : log.records.back().combined; }
 
-
-// WM_CHAR text for GUI edit boxes: rhi::Window::take_text (printable characters only; Backspace / Enter / Tab / Esc reach
-// the GUI as key presses).
-inline std::u32string printable(std::u32string s) {
-    std::u32string out;
-    for (const char32_t c : s)
-        if (c >= 0x20 && c != 0x7F) out.push_back(c);
-    return out;
-}
 struct Options {
     std::string game, cache_dir, png_dir, smoke;
     std::vector<std::string> game_args;
@@ -183,6 +175,8 @@ struct Options {
     // N1 / t09: --saves-dir DIR = where the Save / Load dialogs keep saves (default: %LOCALAPPDATA%\alamo\Saves; smoke
     // runs: <png-dir>\saves).
     std::string saves_dir;
+    bool developer = false;
+    std::vector<std::string> console_commands;
     // --frame-overlay (F11 toggles it, Ctrl+F11 moves it, Shift+F11 starts/stops a live capture); --profile [--profile-out FILE]
     // [--profile-trace FILE] [--profile-budget MS]: tick profiler + per-mode frame/GPU report and Perfetto trace (frame_overlay.hpp).
     bool frame_overlay = false, profile = false;
@@ -201,7 +195,7 @@ struct Options {
 inline int usage() {
     std::fprintf(stderr,
                  "usage: alamo_game [--game DIR] [--width W] [--height H] [--hidden] [--audio device|null|off] [--seed S]\n"
-                 "                  [--log ai=debug,vk=warn] [--log-flush]\n"
+                 "                  [--log ai=debug,vk=warn] [--log-flush] [--developer [--console-command LINE]...]\n"
                  "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--vsync|--mailbox|--immediate]\n"
                  "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
                  "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
@@ -451,7 +445,14 @@ private:
     }
     render::DrawStats draw_stats_;
     // the frame-time overlay and this frame's phase times (wall clock, presentation only).
-    FrameOverlay overlay_;
+    struct DeveloperTools {
+        FrameOverlay overlay;
+        Console console;
+#ifdef ALAMO_DEV_TOOLS
+        bool inspect = false;
+#endif
+    } tools_;
+    void draw_console(ui::HudDrawList& dl, const ui::HudCanvas& canvas);
     FrameTimes ft_;
     Clock::time_point frame_t0_{};
     RunTotals totals_;

@@ -852,6 +852,9 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     reinforce_overlay_.sync.reset();
     reinforce_overlay_.mask.reset();
     BattleCaptureConfig cap_cfg;
+#ifdef ALAMO_DEV_TOOLS
+    cap_cfg.debug = debug;
+#endif
     cap_cfg.table = table_;
     cap_cfg.beam_styles = beam_styles_;
     cap_cfg.types = types_;
@@ -968,6 +971,9 @@ void BattleView::stop(GpuCore& gpu) {
     overlays_ = nullptr;
     acks_.clear();
     capture_.reset();
+#ifdef ALAMO_DEV_TOOLS
+    if (debug) debug->inspect_id = 0;
+#endif
     weather_ = {};
     bombard_.clear();  // #314 no bombardment light outlives its battle
     weather_fx_ = 0;  // the particle world goes below
@@ -1020,9 +1026,9 @@ void BattleView::stop(GpuCore& gpu) {
 BattleCaptureInput BattleView::make_capture_input(bool capture_full_hud) const {
     BattleCaptureInput in;
     in.fog_reinforce = false;  // #1917 (07a): overlay mask is cached on main from PublishedReinforceOverlay
-    in.fog_master = fog_master_;
-    in.fog_distance = fog_distance_;
-    in.fow_render_hidden = fow_render_hidden_;
+    in.fog_master = fog_settings_.master;
+    in.fog_distance = fog_settings_.distance;
+    in.fow_render_hidden = fog_settings_.hide_fow;
     in.capture_full_hud = capture_full_hud;
     return in;
 }
@@ -1286,7 +1292,7 @@ void BattleView::pre_frame(const BattleOverlayFrame& overlays) {
     const render::SnapshotTiming& timing = active_frame_.curr->timing;
     if (reinforce_overlay_.sync.matches(timing.generation, timing.mode_instance, p.curr->tick, active_frame_.published)) return;
     reinforce_overlay_.sync.set(timing.generation, timing.mode_instance, p.curr->tick, active_frame_.published);
-    const bool fow_hidden = fow_render_hidden_ || (active_appearance_ && active_appearance_->fow_render_hidden);
+    const bool fow_hidden = !draw_fog_of_war() || fog_settings_.hide_fow || (active_appearance_ && active_appearance_->fow_render_hidden);
     if (p.curr->fog && !fow_hidden) {
         const bool want_reinforce = start_info_.space && fog_.space_reinforce();
         reinforce_overlay_.mask.update(timing.generation, timing.mode_instance, active_frame_.curr->reinforce_overlay.get(),
@@ -1374,7 +1380,7 @@ void BattleView::use_scene(GpuCore& gpu) {
     lit.flash = lightning_.light();                                                  // vis1 t01 (§2)
     lit.bombard = bombard_.lights();                                                 // #314
     const bool pub_fog_ok = !active_appearance_ || (active_appearance_->fog_master && active_appearance_->fog_distance);
-    lit.fog_enabled = lit.fog_enabled && fog_master_ && fog_distance_ && pub_fog_ok;  // Enable_Fog / Enable_Distance_Fog
+    lit.fog_enabled = lit.fog_enabled && draw_distance_fog && fog_settings_.master && fog_settings_.distance && pub_fog_ok;  // Enable_Fog / Enable_Distance_Fog
     gpu.renderer.set_lighting(lit);
     gpu.renderer.set_world(&scene_->world());
 #ifdef ALAMO_PARTICLES_HAVE_SIM

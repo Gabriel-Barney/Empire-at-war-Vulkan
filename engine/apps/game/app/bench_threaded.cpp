@@ -262,6 +262,9 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
 bool ThreadedBenchReplay::attach_view_and_capture_initial(const BattleView& bview, const GameData& data,
                                                           std::string* err) {
     BattleCaptureConfig cap_cfg;
+#ifdef ALAMO_DEV_TOOLS
+    cap_cfg.debug = bview.debug;
+#endif
     cap_cfg.table = bview.pinned_table();
     cap_cfg.beam_styles = bview.pinned_beam_styles();
     cap_cfg.types = &data.types;
@@ -476,6 +479,9 @@ bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, Dedicated
     out.start_info = std::make_shared<const BattleView::StartInfo>(st->start_info);
     out.attach = [st](LiveSessionHost& host, const BattleView& bview, std::string* attach_err) -> bool {
         BattleCaptureConfig cap_cfg;
+#ifdef ALAMO_DEV_TOOLS
+        cap_cfg.debug = bview.debug;
+#endif
         cap_cfg.table = bview.pinned_table();
         cap_cfg.beam_styles = bview.pinned_beam_styles();
         cap_cfg.types = st->data ? &st->data->types : nullptr;
@@ -802,6 +808,9 @@ bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& b
         return false;
     }
     BattleCaptureConfig cap_cfg;
+#ifdef ALAMO_DEV_TOOLS
+    cap_cfg.debug = bview.debug;
+#endif
     cap_cfg.table = bview.pinned_table();
     cap_cfg.beam_styles = bview.pinned_beam_styles();
     cap_cfg.types = st->data ? &st->data->types : nullptr;

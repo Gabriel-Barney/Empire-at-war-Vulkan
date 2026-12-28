@@ -29,10 +29,16 @@
 #include "alamo/render/transient_effects.hpp"
 #include "alamo/render/weather_fx.hpp"
 #include "battle_overlays.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "battle_debug.hpp"
+#endif
 
 namespace alamo::game {
 
 struct BattleCaptureConfig {
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<const BattleDebugRequest> debug;
+#endif
     std::shared_ptr<const render::SnapshotTypeTable> table;
     std::shared_ptr<const render::BeamStyleTable> beam_styles;
     const objects::GameObjectTypes* types = nullptr;
@@ -122,6 +128,9 @@ private:
                                                              const render::SnapshotTypeTable& table);
 
     mutable std::mutex cfg_mutex_;
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<const BattleDebugRequest> debug_;
+#endif
     std::shared_ptr<const render::SnapshotTypeTable> table_;
     std::shared_ptr<const render::BeamStyleTable> beam_styles_;
     const objects::GameObjectTypes* types_ = nullptr;

@@ -102,6 +102,9 @@ struct PublishedSnapshot {
     std::shared_ptr<const void> overlay_radar_payload;
     // #2069: host-owned immutable facts for the battle cam and the smoke probes (game::BattleSceneFacts).
     std::shared_ptr<const void> scene_facts_payload;
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<const void> debug_payload;
+#endif
     // #1906: immutable battle appearance inputs (poses, sub-mesh visibility, flame proxies, emitters, weather, fog flags).
     std::shared_ptr<const PublishedAppearance> appearance;
     // #1917 (07a): immutable space reinforcement overlay inputs (grid geometry + non-allied prevention circles).

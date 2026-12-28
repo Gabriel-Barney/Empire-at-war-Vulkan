@@ -71,6 +71,33 @@ The file and the 200 recent lines default to Info. Use `--log jobs=debug,vk=warn
 continues to show warnings and errors. The file writer flushes warnings and errors. Use `--log-flush`
 to flush every line. If the disk stalls and the queue fills, the writer reports a gap in the file.
 
+## Developer console
+
+Launch `build\bin\alamo_game.exe --developer` and press the grave accent key to open or close the console.
+Escape closes it. Use Tab for completion, Up and Down for history and Page Up and Page Down for older output.
+`help` lists commands. Try `log ai debug`, `overlay on`, `distance_fog off` or `fog_of_war off`. The fog settings
+control only shading. A setting without a value prints its current value.
+
+For a scripted run, add `--developer --console-command "log ai debug" --console-command "overlay on"`.
+Add `--console-command "console on"` to start with the console visible. Startup commands run in order. A bad command or a missing developer switch stops the run.
+
+Development builds (`ALAMO_DEV_TOOLS`, off for the package preset) also offer the following battle settings.
+Turn each on or off from the console. The simulation owner copies the requested data between ticks, so
+changes appear on the next published tick. The display never borrows live battle objects.
+
+| Setting | What it shows |
+| --- | --- |
+| `draw_paths` | Remaining movement paths in cyan |
+| `draw_targets` | Red lines from units and weapon hardpoints to their targets |
+| `draw_ranges` | Nominal minimum (orange) and maximum (gold) weapon ranges before modifiers |
+| `draw_slots` | Green circles and object IDs at assigned formation slots or individual destinations |
+| `draw_fog` | Local fog cells in violet (fogged), cyan (revealed) and gold (regrowing) |
+| `inspect` | A unit's orders, target, abilities, AI assignment and script state |
+
+With `inspect on` the panel follows the first selected unit. Left-click a unit in the world to follow it
+instead, including an enemy. While inspecting, these clicks do not issue orders. A destroyed unit stays
+marked as gone until another pick. Use `inspect off` to return to normal controls.
+
 ## Crash reports
 
 By default, look in %LOCALAPPDATA%\alamo\crashes. ALAMO_CRASHDUMP_DIR overrides the directory.

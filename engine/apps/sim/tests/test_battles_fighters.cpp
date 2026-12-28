@@ -2484,6 +2484,16 @@ end
         const auto* b = fb.battles->battle();
         if (!b) continue;
         const auto frame = b->frame();
+#ifdef ALAMO_DEV_TOOLS
+        // #2206: inspect the AI carrier on the two-worker run only. Its entire CRC log must still match serial.
+        if (workers && frame >= 15 && frame <= 25) {
+            const auto id = live_ship(fb.host->tactical()->primary(), 1, type_of(*fb.d, "S10_Carrier"));
+            const auto info = fb.battles->unit_diagnostics(id);
+            CHECK(info.script.find("Carrier") != std::string::npos);
+            CHECK(info.script.find("main (yielded)") != std::string::npos);
+            CHECK((info.ai == "waiting for AI update") == (frame == 15));
+        }
+#endif
         // Isolate the reserve timer from damage to the launch platforms.
         if (frame == 15) {
             auto& cs = const_cast<tactical::combat::CombatSystem&>(b->combat());

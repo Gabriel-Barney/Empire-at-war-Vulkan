@@ -144,7 +144,11 @@ void deterministic_transient_summary_from_events(uint64_t sim_tick, std::span<co
 }
 
 BattleCapture::BattleCapture(BattleCaptureConfig cfg)
-    : table_(std::move(cfg.table)),
+    :
+#ifdef ALAMO_DEV_TOOLS
+      debug_(std::move(cfg.debug)),
+#endif
+      table_(std::move(cfg.table)),
       beam_styles_(std::move(cfg.beam_styles)),
       types_(cfg.types),
       local_player_(cfg.local_player),
@@ -634,6 +638,30 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
         }
     }
 
+    auto pub = std::make_shared<render::PublishedSnapshot>();
+#ifdef ALAMO_DEV_TOOLS
+    size_t debug_bytes = 0;
+    if (debug_ && view) {
+        const auto layers = debug_->layers.load(std::memory_order_relaxed);
+        const auto id = debug_->inspect_id.load(std::memory_order_relaxed);
+        if (layers.any() || id) {
+            auto frame = std::make_shared<BattleDebugFrame>();
+            if (layers.any()) frame->drawing = build_debug_draw(*view, local_player_, layers);
+            if (id) {
+                InspectorDetails details;
+                details.picks = pick_view.get();
+                if (const auto* battles = session.battles()) {
+                    auto info = battles->unit_diagnostics(id);
+                    details.ai = std::move(info.ai);
+                    details.script = std::move(info.script);
+                }
+                frame->inspector = capture_inspector(*view, *snap, *table, id, details);
+            }
+            debug_bytes = frame->retained_bytes();
+            pub->debug_payload = std::move(frame);
+        }
+    }
+#endif
     const uint64_t completed_ns = input.completed_ns ? input.completed_ns : steady_now_ns();
     const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes +
@@ -641,8 +669,10 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
 #ifdef ALAMO_GAME_HAVE_UI
     copy_bytes += pick_view_bytes;
 #endif
+#ifdef ALAMO_DEV_TOOLS
+    copy_bytes += debug_bytes;
+#endif
 
-    auto pub = std::make_shared<render::PublishedSnapshot>();
     pub->snapshot = snap;
     pub->table = std::move(table);
     pub->beam_styles = std::move(beam_styles);

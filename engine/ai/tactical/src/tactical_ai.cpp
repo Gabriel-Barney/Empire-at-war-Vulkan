@@ -631,6 +631,8 @@ std::string TacticalAiWorld::diagnostic_unit_owner(int32_t object_id) const {
             if (!in) continue;
             const auto pit = w.plans.find(tf.plan);
             std::string out = "plan " + (pit != w.plans.end() ? w.library.plans[pit->second.plan].name : std::string("?")) + via;
+            if (pit != w.plans.end() && pit->second.goal_type < w.defs.goals.size())
+                out += " goal " + w.defs.goals[pit->second.goal_type].name;
             const StatusRec* last = nullptr;  // the task force's newest block
             for (const auto& [sid, s] : w.statuses)
                 if (s.tf == tid) last = &s;

@@ -612,10 +612,48 @@ bool App::init() {
     // the tick profiler (wall clock; the sim only writes it) and the frame-time overlay.
     if (opt_.profile) {
         profile::start(65536);
-        overlay_.set_log(true);
+        tools_.overlay.set_log(true);
     }
-    overlay_.set_anchor(display_.profile.overlay_anchor);
-    if (opt_.frame_overlay) overlay_.set_shown(true, opt_.profile);
+    tools_.overlay.set_anchor(display_.profile.overlay_anchor);
+    if (opt_.frame_overlay) tools_.overlay.set_shown(true, opt_.profile);
+    if (opt_.developer) {
+        // [port-text-begin: help for developer-only console commands]
+        tools_.console.toggle("overlay", "Show frame times (F11)", [this] { return tools_.overlay.shown(); },
+                              [this](bool shown) { tools_.overlay.set_shown(shown, opt_.profile); });
+        tools_.console.toggle("distance_fog", "Draw battle distance fog", bview_.draw_distance_fog);
+        tools_.console.toggle("fog_of_war", "Draw battle fog shading", [this] { return bview_.draw_fog_of_war(); },
+                              [this](bool v) { bview_.set_draw_fog_of_war(v); });
+#ifdef ALAMO_DEV_TOOLS
+        bview_.debug = std::make_shared<BattleDebugRequest>();
+        const auto layer = [this](const char* name, const char* help, bool DebugLayers::*field) {
+            auto& layers = bview_.debug->layers;
+            tools_.console.toggle(name, help, [&layers, field] { return layers.load().*field; },
+                                  [&layers, field](bool on) {
+                                      auto next = layers.load();
+                                      next.*field = on;
+                                      layers.store(next);
+                                  });
+        };
+        layer("draw_paths", "Show movement paths", &DebugLayers::paths);
+        layer("draw_targets", "Connect attackers to targets", &DebugLayers::targets);
+        layer("draw_ranges", "Show nominal weapon ranges", &DebugLayers::ranges);
+        layer("draw_slots", "Label assigned movement destinations", &DebugLayers::slots);
+        layer("draw_fog", "Show local fog cells", &DebugLayers::fog);
+        tools_.console.toggle("inspect", "Follow a selected unit or click a unit to inspect", [this] { return tools_.inspect; },
+                              [this](bool on) {
+                                  tools_.inspect = on;
+                                  if (!on) bview_.debug->inspect_id = 0;
+                              });
+#endif
+        // [port-text-end]
+        for (const auto& line : opt_.console_commands) {
+            if (!tools_.console.execute(line)) {
+                log::errorf("console", "%s", tools_.console.response().c_str());
+                return false;
+            }
+            log::infof("console", "%s", tools_.console.response().c_str());
+        }
+    }
     if (!opt_.smoke.empty()) script_.start(script::make_script(options(), *this));
     if (bench_active()) return bench_start();  // BM2a: straight into the save, no intro or menus
     if (!opt_.movies.empty() && next_movie()) flow_.on(ScreenEvent::IntroMovies);
@@ -660,16 +698,16 @@ int App::run() {
     if (bench_live_battle() && driver_.bench.counted) {
         ft_.end_ns = std::max(profile::now_ns(), ft_.start_ns);
         ft_.frame = static_cast<float>(ms_since(frame_t0_));
-        overlay_.add_frame(ft_);
+        tools_.overlay.add_frame(ft_);
         bench_sample(ft_);  // close before formatting the profile
     }
-    if (!bench_active() && (overlay_.capturing() || opt_.profile) && frame_t0_ != Clock::time_point{}) {
+    if (!bench_active() && (tools_.overlay.capturing() || opt_.profile) && frame_t0_ != Clock::time_point{}) {
         ft_.end_ns = std::max(profile::now_ns(), ft_.start_ns);
         ft_.frame = static_cast<float>(ms_since(frame_t0_));
-        overlay_.add_frame(ft_);
+        tools_.overlay.add_frame(ft_);
         frame_t0_ = {};
     }
-    if (!bench_active() && overlay_.capturing()) {
+    if (!bench_active() && tools_.overlay.capturing()) {
         toggle_profile_capture();
     }
     const bool profiling = profile::enabled();
@@ -679,11 +717,11 @@ int App::run() {
         if (!bench_active()) live_gpu_flush();
         const std::vector<profile::TickRecord> ticks = profile::snapshot();
         const std::string text =
-            overlay_.report(opt_.profile_budget) + "\n" + profile::format_mode_reports(ticks, opt_.profile_budget);
+            tools_.overlay.report(opt_.profile_budget) + "\n" + profile::format_mode_reports(ticks, opt_.profile_budget);
         std::printf("%s", text.c_str());
         if (!opt_.profile_out.empty() && !write_text_file(opt_.profile_out, text))  // #137: a UTF-8 path
             log::errorf("game", "cannot write %s", opt_.profile_out.c_str());
-        if (!opt_.profile_trace.empty() && !write_text_file(opt_.profile_trace, overlay_.chrome_trace(ticks)))
+        if (!opt_.profile_trace.empty() && !write_text_file(opt_.profile_trace, tools_.overlay.chrome_trace(ticks)))
             log::errorf("game", "cannot write %s", opt_.profile_trace.c_str());
     }
     if (const std::string path = env_or_empty("ALAMO_AUDIO_LOG"); !path.empty()) {  // #49 / #379: the whole audio event log
@@ -938,6 +976,8 @@ static const GameFlag kGameFlags[] = {
      }},
     {"--video-options", true, "", false, [](FT& t, const GF&, FV v) { t.opt.video_options = v; return true; }},
     {"--saves-dir", true, "", false, [](FT& t, const GF&, FV v) { t.opt.saves_dir = v; return true; }},
+    {"--developer", false, "", false, [](FT& t, const GF&, FV) { t.opt.developer = true; return true; }},
+    {"--console-command", true, "", false, [](FT& t, const GF&, FV v) { t.opt.console_commands.push_back(v); return !v.empty(); }},
     {"--frame-overlay", false, "", false, [](FT& t, const GF&, FV) { t.opt.frame_overlay = true; return true; }},
     {"--profile", false, "", false, [](FT& t, const GF&, FV) { t.opt.profile = true; return true; }},
     {"--profile-out", true, "", false, [](FT& t, const GF&, FV v) { t.opt.profile = true, t.opt.profile_out = v; return true; }},
@@ -1100,6 +1140,10 @@ int main(int argc, char** argv) {
         } else {
             return usage();
         }
+    }
+    if (!opt.developer && !opt.console_commands.empty()) {
+        option_error("--console-command requires --developer");
+        return 2;
     }
     if (!export_in.empty()) return export_save_main(opt, export_in, export_out);
     if (opt.bench_new.active()) return bench_new_main(opt);  // no window, no renderer

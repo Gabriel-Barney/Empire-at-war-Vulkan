@@ -175,6 +175,12 @@ public:
     // by the story and the object scripts: ScriptObjectState::hidden). A const read for the presentation side (model,
     // sound, radar, fog ghost, surface FX, mouse pick); no sim system reads it. False without a battle or a bridge.
     bool script_hidden(objects::ObjectId id) const;
+#ifdef ALAMO_DEV_TOOLS
+    struct UnitDiagnostics {
+        std::string ai = "none", script = "none";
+    };
+    UnitDiagnostics unit_diagnostics(objects::ObjectId id) const;
+#endif
     // the sub-meshes Lua Hide_Sub_Object hid on an object of the running battle (ObjectBridge::
     // hidden_sub_objects, upper case): the battle's script bridge (story and object scripts), else the tactical AI's
     // (its plan / free-store VMs) [port: the first bridge with an entry; a mesh hidden by both is listed once].

@@ -520,7 +520,7 @@ function(alamo_game_add_exe)
     endif()
   endforeach()
   set(_dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
-  add_executable(alamo_game ${_dir}/app/app_feedback.cpp ${_dir}/app/app_encyclopedia.cpp
+  add_executable(alamo_game ${_dir}/app/console.cpp ${_dir}/app/app_feedback.cpp ${_dir}/app/app_encyclopedia.cpp
                            ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/battle_overlays.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
                            ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/battle_capture.cpp ${_dir}/app/bench_threaded.cpp ${_dir}/app/present_latency.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
                            ${_dir}/app/game_display.cpp ${_dir}/app/video_options.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
@@ -596,6 +596,19 @@ function(alamo_game_add_exe)
   target_link_libraries(alamo_game_sim_owner_exchange_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_test_support)
   add_test(NAME alamo_game_sim_owner_exchange_tests COMMAND alamo_game_sim_owner_exchange_tests)
   set_tests_properties(alamo_game_sim_owner_exchange_tests PROPERTIES TIMEOUT 120)
+  foreach(_tool debug_draw unit_inspector)
+    if(ALAMO_DEV_TOOLS)
+      target_sources(alamo_game PRIVATE ${_dir}/app/${_tool}.cpp)
+    endif()
+    add_executable(alamo_game_${_tool}_tests ${_dir}/tests/test_${_tool}.cpp ${_dir}/app/${_tool}.cpp)
+    target_link_libraries(alamo_game_${_tool}_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_ui_hud alamo_engine_flags alamo_test_support)
+    add_test(NAME alamo_game_${_tool}_tests COMMAND alamo_game_${_tool}_tests)
+  endforeach()
+
+  add_executable(alamo_game_console_tests ${_dir}/app/console.cpp ${_dir}/tests/test_console.cpp)
+  target_link_libraries(alamo_game_console_tests PRIVATE alamo_core alamo_ui_hud alamo_engine_flags alamo_test_support)
+  add_test(NAME alamo_game_console_tests COMMAND alamo_game_console_tests)
+
   # Frame-time overlay, per-mode frame/GPU reporting, hitch analysis, live capture, and Perfetto trace export (headless).
   add_executable(alamo_game_frame_overlay_tests ${_dir}/tests/test_frame_overlay.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/frame_stats.cpp ${_dir}/app/overlay_anchor.cpp)
   target_link_libraries(alamo_game_frame_overlay_tests PRIVATE alamo_core alamo_ui_hud alamo_engine_flags alamo_test_support)
@@ -636,6 +649,22 @@ function(alamo_game_add_exe)
     add_test(NAME alamo_game_smoke_${_k} COMMAND alamo_game --smoke ${_k} --hidden --audio null ${_seed_args} --png-dir ${_smoke_out})
     set_tests_properties(alamo_game_smoke_${_k} PROPERTIES TIMEOUT 1800 FIXTURES_SETUP alamo_game_smoke_${_k}_run)
   endforeach()
+  if(ALAMO_DEV_TOOLS)
+    set(_tools_out ${_smoke_out}/tools)
+    file(MAKE_DIRECTORY ${_tools_out})
+    add_test(NAME alamo_game_smoke_tools COMMAND alamo_game --smoke skirmish --hidden --audio null --png-dir ${_tools_out}
+             --developer --console-command "log ai debug" --console-command "overlay on" --console-command "inspect on"
+             --console-command "draw_paths on" --console-command "draw_targets on" --console-command "draw_ranges on"
+             --console-command "draw_slots on" --console-command "draw_fog on")
+    set_tests_properties(alamo_game_smoke_tools PROPERTIES TIMEOUT 1800 FIXTURES_SETUP alamo_game_smoke_tools_run)
+    add_test(NAME alamo_game_smoke_tools_golden
+             COMMAND ${CMAKE_COMMAND} -DACTUAL=${_tools_out}/game_smoke_skirmish
+                     -DGOLDEN=${_smoke_out}/game_smoke_skirmish ${_smoke_headless}
+                     -P ${PROJECT_SOURCE_DIR}/engine/apps/game/compare_smoke.cmake)
+    set_tests_properties(alamo_game_smoke_tools_golden PROPERTIES TIMEOUT 120
+                         FIXTURES_REQUIRED "alamo_game_smoke_tools_run;alamo_game_smoke_skirmish_run")
+    alamo_label_slow(alamo_game_smoke_tools alamo_game_smoke_tools_golden)
+  endif()
   # the space skirmish smoke as the Empire (faction row 1): its buy list has no corvette the smoke names, so it buys the
   # list's first unlocked row, the Executor, whose hull fills the view; the ground move must still find open space.
   set(_empire_out ${_smoke_out}/empire)

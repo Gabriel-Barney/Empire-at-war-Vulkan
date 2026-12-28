@@ -52,6 +52,7 @@ public:
         tactical::movement::UnitView movement{};
         std::vector<tactical::movement::V2> land_path;
         std::vector<tactical::movement::SpaceWaypoint> space_path;
+        ActiveOrders orders;
         std::vector<QueuedOrder> queued;
         UnitHudStatus hud;
         std::vector<BuildOptionInfo> build_options;  // a production builder's options
@@ -79,6 +80,7 @@ public:
         std::vector<Hardpoint> hardpoints;
         // movement
         uint32_t movement_mask = 0;
+        std::optional<tactical::movement::V2> team_slot;
         bool departing = false;  // hyperspace
         // abilities and garrison
         ObjectId container = objects::kNoObjectId;  // the team container
@@ -259,6 +261,7 @@ public:
         return u(id) ? std::span<const tactical::movement::SpaceWaypoint>(u(id)->space_path)
                      : std::span<const tactical::movement::SpaceWaypoint>{};
     }
+    ActiveOrders active_orders(ObjectId id) const override { return u(id) ? u(id)->orders : ActiveOrders{}; }
     std::vector<QueuedOrder> queued_orders(ObjectId id) const override { return u(id) ? u(id)->queued : std::vector<QueuedOrder>{}; }
     std::map<ObjectId, float> bribe_costs;
     float bribe_cost(std::span<const uint32_t> users, ObjectId target) const override {
@@ -474,6 +477,13 @@ public:
         for (const auto& [id, x] : units)
             if (x.movable) ids.push_back(id);
         return ids;
+    }
+    bool team_slot(ObjectId member, ObjectId& container, tactical::movement::V2& slot) const override {
+        const auto* unit = u(member);
+        if (!unit || !unit->team_slot) return false;
+        container = unit->container;
+        slot = *unit->team_slot;
+        return true;
     }
     const tactical::movement::PassabilityGrid& passability() const override { return grid; }
     uint32_t movement_mask(ObjectId id) const override { return u(id) ? u(id)->movement_mask : 0u; }
