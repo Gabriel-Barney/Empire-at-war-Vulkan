@@ -70,6 +70,7 @@ alamo_galactic_economy_foc_campaign      retail
 alamo_headless_eval_uw_infra             retail
 alamo_headless_galactic_ai               retail
 alamo_headless_galactic_trace            retail
+alamo_headless_lua_debug_foc             retail
 alamo_headless_save_hotm                 retail
 alamo_headless_save_hotm_anim            retail
 alamo_headless_save_hotm_scheduled       retail

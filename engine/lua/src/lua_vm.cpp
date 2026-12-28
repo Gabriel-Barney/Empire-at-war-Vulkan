@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <span>
+#include <utility>
 
 #include <lualib.h>
 
@@ -17,6 +18,10 @@
 #include "alamo/lua/script_loader.hpp"
 #include "alamo/objects/type_remap.hpp"
 #include "vm_internal.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "debugger.hpp"
+extern int (*alamo_lua_coresume)(lua_State* co, int narg);  // CMakeLists.txt patch on lbaselib.c
+#endif
 
 #include "ldebug.h"  // luaG_inithooks (run coverage)
 #include "ldo.h"     // luaD_rawrunprotected (finalize_for_close)
@@ -240,24 +245,53 @@ void gc_hook(lua_State*, int end) {
 namespace detail {
 
 namespace {
-void runaway_hook(lua_State* L, lua_Debug* ar) {
+// #1666: the coverage target of the entry that armed the hook on this thread (each VM runs on its owner thread only).
+thread_local ScriptCoverage* t_coverage = nullptr;
+
+// The one hook of a script state: line events go to the coverage and the debugger, the count event is a spent budget.
+void script_hook(lua_State* L, lua_Debug* ar) {
+    if (ar->event == LUA_HOOKLINE) {
+        if (t_coverage && lua_getinfo(L, "S", ar)) t_coverage->line(ar->source, ar->currentline);
+#ifdef ALAMO_DEV_TOOLS
+        if (debug::attached()) debug::line(L, ar->currentline);
+#endif
+        return;
+    }
     if (ar->event != LUA_HOOKCOUNT) return;
     // Spent budgets stay spent: from now on every instruction of this state raises again, until the entry that armed the
     // budget puts the hook back. So a Lua pcall, or a host call nested in the run that catches the error, cannot keep
     // an endless loop going.
-    lua_sethook(L, runaway_hook, LUA_MASKCOUNT, 1);
+    lua_sethook(L, script_hook, LUA_MASKCOUNT, 1);
     luaL_error(L, "%s: the script ran its instruction budget without yielding and was stopped", kRunawayTag.data());
 }
 
-// #1666: the coverage target of the entry that armed the hook on this thread (each VM runs on its owner thread only).
-thread_local ScriptCoverage* t_coverage = nullptr;
-
-// The combined hook with coverage on: line events are counted, the budget's count event goes to runaway_hook.
-void coverage_hook(lua_State* L, lua_Debug* ar) {
-    if (ar->event != LUA_HOOKLINE) return runaway_hook(L, ar);
-    if (t_coverage && lua_getinfo(L, "S", ar)) t_coverage->line(ar->source, ar->currentline);
+#ifdef ALAMO_DEV_TOOLS
+// coroutine.resume with a debugger attached: the script's own coroutine reports its lines too. It still has no budget
+// and no coverage.
+int resume_coroutine(lua_State* co, int nargs) {
+    if (!debug::attached() || lua_gethook(co) || !debug::enter(co)) return lua_resume(co, nargs);  // hooked: runs already
+    lua_sethook(co, script_hook, LUA_MASKLINE, 0);
+    luaG_inithooks(co);
+    ScriptCoverage* const coverage = std::exchange(t_coverage, nullptr);
+    const int status = lua_resume(co, nargs);
+    t_coverage = coverage;
+    debug::leave();
+    lua_sethook(co, nullptr, 0, 0);
+    return status;
 }
+#endif
 }  // namespace
+
+void install_lua_hooks() {
+    static const bool installed = [] {
+        alamo_lua_gc_hook = gc_hook;
+#ifdef ALAMO_DEV_TOOLS
+        alamo_lua_coresume = resume_coroutine;
+#endif
+        return true;
+    }();
+    (void)installed;
+}
 
 std::string binding_label(const BindingInfo& row) {
     return row.kind == BindingKind::Global ? std::string(row.name) : std::string(row.cls) + "." + row.name;
@@ -339,29 +373,41 @@ void log_slow_call(const SlowCallTimer& t, std::string_view what) {
     }
 }
 
-BudgetSave arm_script_budget(lua_State* L, int budget, ScriptCoverage* coverage) {
+BudgetSave arm_script_budget(lua_State* L, LuaVm::Impl& vm) {
+    const int budget = vm.options.script_budget;
+    ScriptCoverage* const coverage = vm.coverage.get();
     BudgetSave saved{lua_gethook(L), lua_gethookmask(L), lua_gethookcount(L), false, t_coverage};
+#ifdef ALAMO_DEV_TOOLS
+    if (debug::attached()) {
+        debug::enter(L, vm);
+        saved.debugged = true;
+    }
+#endif
     // A nested entry on a state whose budget is already armed (a host call made from inside a running script) counts
     // against the outer budget: re-arming would give the outer run a fresh budget after every nested call.
-    if (saved.hook == runaway_hook || saved.hook == coverage_hook) return saved;
-    // #1666: with coverage the hook also takes line events. The count part keeps the budget: Lua decrements the count on
-    // every instruction either way. A coroutine the script makes itself starts without a hook (Lua 5.0
-    // luaE_newthread), so its lines are not counted, as it gets no budget either.
-    if (coverage) {
-        lua_sethook(L, coverage_hook, LUA_MASKLINE | (budget > 0 ? LUA_MASKCOUNT : 0), budget > 0 ? budget : 0);
+    if (saved.hook == script_hook && (saved.mask & LUA_MASKCOUNT)) return saved;
+    // #1666: with coverage or a debugger the hook also takes line events. The count part keeps the budget: Lua
+    // decrements the count on every instruction either way. A coroutine the script makes itself starts without a hook
+    // (Lua 5.0 luaE_newthread) and gets no budget; the debugger hooks it in resume_coroutine.
+    if (coverage || saved.debugged) {
+        lua_sethook(L, script_hook, LUA_MASKLINE | (budget > 0 ? LUA_MASKCOUNT : 0), budget > 0 ? budget : 0);
         luaG_inithooks(L);  // else the first instruction's line event is spent initialising the hook (lvm.c traceexec)
         t_coverage = coverage;
         saved.armed = true;
     } else if (budget > 0) {
-        lua_sethook(L, runaway_hook, LUA_MASKCOUNT, budget);
+        lua_sethook(L, script_hook, LUA_MASKCOUNT, budget);
         saved.armed = true;
     }
     return saved;
 }
 
 void restore_script_budget(lua_State* L, const BudgetSave& saved) {
+#ifdef ALAMO_DEV_TOOLS
+    if (saved.debugged) debug::leave();
+#endif
     if (!saved.armed) return;
     lua_sethook(L, saved.hook, saved.mask, saved.count);
+    if (saved.mask & LUA_MASKLINE) luaG_inithooks(L);
     t_coverage = saved.coverage;
 }
 
@@ -435,8 +481,7 @@ LuaVm::LuaVm(const LuaHost& host_in, LuaVmOptions options_in)
     : impl_(std::make_unique<Impl>()),
       owner_(std::this_thread::get_id()),
       id_(g_next_vm_id.fetch_add(1, std::memory_order_relaxed)) {
-    static const bool gc_hooked = (alamo_lua_gc_hook = gc_hook, true);  // once, before any VM exists
-    (void)gc_hooked;
+    detail::install_lua_hooks();
     Impl& vm = *impl_;
     vm.owner = this;
     vm.host = host_in;
@@ -691,7 +736,7 @@ size_t LuaVm::service_threads() {
         const int nargs = t.started ? 0 : t.nargs;
         t.started = true;
         vm.current_thread = id;
-        const detail::BudgetSave saved = detail::arm_script_budget(t.co, vm.options.script_budget, vm.coverage.get());  // per resume
+        const detail::BudgetSave saved = detail::arm_script_budget(t.co, vm);  // per resume
         if (detail::slow_call_ms() > 0) (void)detail::binding_time_report(0);  // this resume's bindings only
         const detail::SlowCallTimer slow;
         const int st = lua_resume(t.co, nargs);
@@ -851,7 +896,7 @@ uint32_t LuaVm::runaway_count() const {
 
 int LuaVm::protected_call(lua_State* L, int nargs, int nresults) {
     check_owner();
-    const detail::BudgetSave saved = detail::arm_script_budget(L, impl_->options.script_budget, impl_->coverage.get());
+    const detail::BudgetSave saved = detail::arm_script_budget(L, *impl_);
     const int st = lua_pcall(L, nargs, nresults, 0);
     detail::restore_script_budget(L, saved);
     if (st != 0) {

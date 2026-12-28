@@ -31,6 +31,9 @@ inline constexpr char kUsage[] =
     "       alamo_headless --load SAVE [--replay STREAM] --workers N --against-workers M --divergence PREFIX [--ticks K]\n"
     "       alamo_headless --save-session KIND --save-at T FILE --divergence PREFIX --ticks K\n"
 #endif
+#if defined(ALAMO_DEV_TOOLS) && defined(ALAMO_SIM_HAVE_STORY)
+    "       (any run except --sweep also takes --lua-debug PORT or --lua-debug-wait PORT: docs/DEVELOPMENT.md)\n"
+#endif
     "       alamo_headless --save-session KIND --save-check --save-at T FILE --ticks K\n"
     "       alamo_headless --bench SCENARIO.abench [--runs R] [--warmup W] [--workers N] [--ticks K] [--bench-json FILE|-]\n"
     "                      [--bench-baseline OLD.json] [--crc-out F] [--golden F] [--bench-allow-changed]\n"

@@ -252,6 +252,65 @@ Append `--hidden --audio null --frames 100 --png-dir build/view` to save `build/
 - **Crash dump.** Keep the PDB and executable from the exact build. In [WinDbg](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/analyzing-a-user-mode-dump-file), open the `.dmp` from [Crash reports](#crash-reports), run `.sympath+ D:\path\to\matching\symbols`, `.reload /f`, `.ecxr`, then `k`. Look for named engine frames. Verified with WinDbg's CDB command-line debugger on the crash test fixture and matching debug PDB.
 - **Time Travel Debugging (recording blocked locally by the first-run license prompt).** Save immediately before the suspect tick and verify the short replay without tracing. For the synthetic example above, create `build\ttd`, then use [TTD](https://learn.microsoft.com/en-us/windows-hardware/drivers/debuggercmds/time-travel-debugging-ttd-exe-command-line-util) from an administrator prompt with `TTD.exe -out build\ttd -launch build\bin\alamo_headless.exe --load build/start.alsv --replay build/orders.acmd --workers 0 --ticks 10`. Adjust the count to reach the suspect tick from the actual save tick. Open the resulting `.run` in WinDbg and step backward from the failure. Keep traces private and short because recording adds overhead and captures process memory.
 
+## Debug a Lua script
+
+Development builds (`ALAMO_DEV_TOOLS`, off for the package preset) can stop at a breakpoint in a Lua script and show the
+stack, locals, upvalues and globals in VS Code. The game and `alamo_headless` take the same two flags.
+
+| Flag | What it does |
+| --- | --- |
+| `--lua-debug PORT` | Starts at once. Attach at any time |
+| `--lua-debug-wait PORT` | Starts once a debugger has attached and sent its breakpoints. Use it for a script that runs early |
+
+Port 0 takes any free port. The run prints the address, which is always on `127.0.0.1`, so other machines cannot reach it.
+A port that is already in use ends the run with exit code 2.
+
+Set VS Code up once. It needs a small extension that names the debugger. Run this from the root in PowerShell, then restart
+VS Code. Copying the folder into `%USERPROFILE%\.vscode\extensions` does not work once VS Code has its own list there.
+
+```powershell
+Compress-Archive tools\vscode_lua\extension build\alamo-lua.zip -Force
+Move-Item build\alamo-lua.zip build\alamo-lua.vsix -Force
+code --install-extension build\alamo-lua.vsix
+```
+
+Open the mod's folder, the one that holds `Data\Scripts`, in VS Code and save this as `.vscode\launch.json`:
+
+```json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Alamo Lua",
+      "type": "alamo-lua",
+      "request": "attach",
+      "debugServer": 4711,
+      "modPath": "${workspaceFolder}"
+    }
+  ]
+}
+```
+
+`debugServer` is the port. `modPath` is the folder that holds `Data\Scripts`, so scripts in the stack open from your files.
+
+Start the game with the mod, or a headless replay. The replay uses the files from
+[View a recorded game](#view-a-recorded-game). Set `ALAMO_FOC_DATA` first or pass `--game DIR`.
+
+```powershell
+.\build\bin\alamo_game.exe --lua-debug 4711 MODPATH=Mods\MyMod
+.\build\bin\alamo_headless.exe --load build/kuat.alsv --replay build/kuat.acmd --ticks 600 --crc-out build/kuat.crc --lua-debug-wait 4711
+```
+
+Set breakpoints in the scripts and press F5 in VS Code.
+
+- **The game freezes at a breakpoint.** A stopped script blocks its thread, so the window can stop responding until you
+  continue. Disconnecting also lets the script run on.
+- **Debugging does not change the run.** A replay that stops at breakpoints writes the same CRC log as one that does not.
+- **Scripts you have no copy of** open read-only from the game's data. To set a breakpoint in one, pause first and open it
+  from the stack. VS Code keeps the breakpoint for later sessions. Compiled `.lc` scripts have no text to show.
+- **Engine functions** appear in the stack without a source.
+- **Changing mods from the main menu** restarts the game without the debugger.
+
 ## Automatic landing
 
 For implementation work, continue through merge and sync unless the user sets an earlier stopping point
