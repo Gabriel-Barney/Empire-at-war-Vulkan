@@ -124,6 +124,70 @@ build identifier (PE timestamp and image size), seed, mode, map, last tick, mods
 2,304 bytes per line, 4 KiB for session details and 32 KiB for mods. Longer entries end in an ellipsis.
 Command Center’s **Copy bug report** includes the newest dump filename for that process and launch window.
 
+## Capture a Vulkan frame
+
+GFXReconstruct records the Vulkan calls of chosen frames and replays them (`docs/DECISIONS.md` "Vulkan frame captures").
+A capture contains game assets, so keep it in `build\` and never commit or publish it. Replay it on the GPU and driver
+that made it. Run these from the project root in one PowerShell window.
+
+1. Build the tool once. It needs Git and downloads about 400 MB of source, which it deletes afterwards.
+
+   ```powershell
+   .\tools\gfxreconstruct.cmd
+   ```
+
+2. Capture a frame. Frames count from 1 at the game's start. Frame 600 of this scripted skirmish is in the battle, and
+   the game quits once it is written. The file takes about 700 MB.
+
+   ```powershell
+   New-Item -ItemType Directory -Force build\capture
+   $env:VK_LAYER_PATH = "$PWD\toolchain\gfxreconstruct\bin"
+   $env:VK_INSTANCE_LAYERS = 'VK_LAYER_LUNARG_gfxreconstruct'
+   $env:ALAMO_VK_VALIDATION = '0'
+   $env:GFXRECON_CAPTURE_FILE = "$PWD\build\capture\battle.gfxr"
+   $env:GFXRECON_CAPTURE_FRAMES = '600'
+   $env:GFXRECON_CAPTURE_COMPRESSION_TYPE = 'NONE'
+   $env:GFXRECON_QUIT_AFTER_CAPTURE_FRAMES = 'true'
+   .\build\bin\alamo_game.exe --smoke skirmish --hidden --audio null --png-dir build\capture
+   ```
+
+   Then clear the variables, or later runs in this window are captured too:
+
+   ```powershell
+   Remove-Item Env:VK_LAYER_PATH, Env:VK_INSTANCE_LAYERS, Env:ALAMO_VK_VALIDATION, Env:GFXRECON_*
+   ```
+
+3. Replay the capture and write the frame to `build\capture\replay_frame_1.bmp`.
+
+   ```powershell
+   $capture = (Get-Item build\capture\battle_frame_600_*.gfxr | Select-Object -Last 1).FullName
+   .\toolchain\gfxreconstruct\bin\gfxrecon-replay.exe --screenshots 1 --screenshot-dir build\capture --screenshot-prefix replay $capture
+   ```
+
+4. List the frame's calls, one JSON object per line. Each has an `index`. The `vkCmdBeginDebugUtilsLabelEXT` calls name
+   the passes (`scene.opaque`, `hud`).
+
+   ```powershell
+   .\toolchain\gfxreconstruct\bin\gfxrecon-convert.exe --format jsonl --output build\capture\battle.jsonl $capture
+   ```
+
+5. To see the render target after a draw, write `build\capture\dump.json` with the indexes from step 4: the
+   `vkQueueSubmit2`, the `vkBeginCommandBuffer`, the `vkCmdBeginRendering` and `vkCmdEndRendering` around the draw, and
+   the draw itself. The images and a JSON file that names them go to `build\capture\dump`.
+
+   ```json
+   {"SchemaVersion": "1.0", "QueueSubmits": [{"Index": 7941, "CommandBuffers": [
+     {"Index": 6937, "RenderPasses": [[7285, 7685]], "Draw": [7684]}]}]}
+   ```
+
+   ```powershell
+   New-Item -ItemType Directory -Force build\capture\dump
+   .\toolchain\gfxreconstruct\bin\gfxrecon-replay.exe --dump-resources build\capture\dump.json --dump-resources-dir build\capture\dump $capture
+   ```
+
+The game disables implicit layers (`VK_LOADER_LAYERS_DISABLE=~implicit~`) unless the variable is already set. The capture
+layer is explicit, so it loads anyway.
+
 ## Replay diagnostics
 
 Use the development build. A replay starts with a save and its command recording. A CRC checkpoint
