@@ -743,7 +743,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     const size_t s0 = bucket_begin(b.items, PhaseBucket::Shadow), s1 = bucket_begin(b.items, PhaseBucket::Water);
     const size_t h0 = bucket_begin(b.items, PhaseBucket::Heat);
     rhi::GpuTimer* const gt = opts.gpu_timer && opts.gpu_timer->enabled() ? opts.gpu_timer : nullptr;
-    const rhi::PassMarks marks{gt, crumbs_};
+    const rhi::PassMarks marks{*ctx_, gt, crumbs_};
     // R4 scene hook (particles): compute before any pass; draws after the Water / Transparent / Heat mesh items.
     const bool taa_on = (opts.taa || fsr_on) && taa_;  // TAA or an upscaler reads the depth of `out` at the end of the frame
     SceneHook* const hook = scene_hook_;
@@ -781,7 +781,8 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     const auto fans_out = [&](size_t begin, size_t end) {
         return opts.threads > 1 && desc_.js && end > begin && end - begin >= 2 * min_chunk;
     };
-    auto record_pass = [&](size_t begin, size_t end, rhi::RenderingOps ops, auto&& after) -> bool {
+    // `pass`: the open scope's name, for the secondaries.
+    auto record_pass = [&](const char* pass, size_t begin, size_t end, rhi::RenderingOps ops, auto&& after) -> bool {
         constexpr bool has_after = !std::is_same_v<std::decay_t<decltype(after)>, std::nullptr_t>;
         const bool loads = ops.color_load == rhi::LoadOp::Load && ops.depth_load == rhi::LoadOp::Load;
         if (end <= begin && !has_after && loads && !ops.resolve_depth && !ops.resolve_color) return true;
@@ -834,7 +835,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                 for (uint32_t c = cb; c < ce; ++c) {
                     VkCommandBuffer sc = frame.secondary(slot, inh);
                     if (!sc) continue;
-                    record_items(sc, b, chunks[c].first, chunks[c].second, W, H, true);
+                    {
+                        const rhi::DebugLabelScope label(*ctx_, sc, pass);
+                        record_items(sc, b, chunks[c].first, chunks[c].second, W, H, true);
+                    }
                     fn.vkEndCommandBuffer(sc);
                     secs[c] = sc;
                 }
@@ -947,15 +951,15 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     {
         const rhi::GpuPassScope opaque_scope(marks, primary, "scene.opaque");
         const bool ok_opaque = (merge_darken && opaque_end == m1_end)
-                                   ? record_pass(0, opaque_end, opaque_ops, run_darken)
-                                   : record_pass(0, opaque_end, opaque_ops, nullptr);
+                                   ? record_pass("scene.opaque", 0, opaque_end, opaque_ops, run_darken)
+                                   : record_pass("scene.opaque", 0, opaque_end, opaque_ops, nullptr);
         if (!ok_opaque) return false;
     }
     if (opaque_end < m1_end || (shadows_on && s1 > s0)) {
         const rhi::GpuPassScope shadow_scope(marks, primary, "scene.shadows");
         const bool ok_shadow = (merge_darken && opaque_end < m1_end)
-                                   ? record_pass(opaque_end, m1_end, shadow_ops, run_darken)
-                                   : record_pass(opaque_end, m1_end, shadow_ops, nullptr);
+                                   ? record_pass("scene.shadows", opaque_end, m1_end, shadow_ops, run_darken)
+                                   : record_pass("scene.shadows", opaque_end, m1_end, shadow_ops, nullptr);
         if (!ok_shadow) return false;
         // 3. Stencil darken (after the Shadow bucket, only if volumes were drawn).
         if (shadows_on && s1 > s0) {
@@ -1071,7 +1075,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         const rhi::RenderingOps ops = i >= last_pass ? last_ops : rhi::RenderingOps{};
         if (own_pass(run)) {
             close_inline();
-            if (!record_pass(run.begin, run.end, ops, nullptr)) return false;
+            if (!record_pass("scene.transparent", run.begin, run.end, ops, nullptr)) return false;
             continue;
         }
         open_inline(ops);

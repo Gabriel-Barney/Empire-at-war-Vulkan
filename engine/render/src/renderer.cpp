@@ -379,7 +379,7 @@ bool RendererCore::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader&
     layout_ = hot_.create_pipeline_layout(rhi::kHotPushBytes);
     if (!layout_) return false;
     samplers_.init(ctx);
-    if (!bindless_alloc_.init(ctx, hot_.bindless_pool_ratios(1))) return false;
+    if (!bindless_alloc_.init(ctx, hot_.bindless_pool_ratios(1), "bindless textures")) return false;
     bindless_ = bindless_alloc_.allocate(hot_.textures());
     if (!bindless_) return false;
 

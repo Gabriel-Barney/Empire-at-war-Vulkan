@@ -36,7 +36,15 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBit
                                               VkDebugUtilsMessageTypeFlagsEXT types,
                                               const VkDebugUtilsMessengerCallbackDataEXT* data,
                                               void* user) {
-    if (user && data && data->pMessage) static_cast<Context*>(user)->on_debug_message(severity, types, data->pMessage);
+    if (!user || !data || !data->pMessage) return VK_FALSE;
+    std::string message = data->pMessage;
+    // The passes it was raised in, outermost first; the layer lists them the other way round, and not in its text.
+    for (uint32_t i = data->cmdBufLabelCount; i-- > 0;) {
+        message += i + 1 == data->cmdBufLabelCount ? " (pass: " : " > ";
+        message += data->pCmdBufLabels[i].pLabelName;
+        if (i == 0) message += ")";
+    }
+    static_cast<Context*>(user)->on_debug_message(severity, types, message.c_str());
     return VK_FALSE;
 }
 
@@ -761,6 +769,7 @@ bool Context::immediate_submit(const std::function<void(VkCommandBuffer)>& recor
     ai.commandBufferCount = 1;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     if (!vk_check(vkd_.vkAllocateCommandBuffers(device_, &ai, &cmd), "vkAllocateCommandBuffers")) return false;
+    set_name(VK_OBJECT_TYPE_COMMAND_BUFFER, reinterpret_cast<uint64_t>(cmd), "immediate submit");
     auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkd_.vkBeginCommandBuffer(cmd, &bi);
@@ -789,6 +798,17 @@ void Context::set_name(VkObjectType type, uint64_t handle, const char* name) con
     ni.objectHandle = handle;
     ni.pObjectName = name;
     vki_.vkSetDebugUtilsObjectNameEXT(device_, &ni);
+}
+
+void Context::begin_label(VkCommandBuffer cmd, const char* name) const {
+    if (!debug_utils_ || !vki_.vkCmdBeginDebugUtilsLabelEXT) return;
+    auto li = vk_struct<VkDebugUtilsLabelEXT>(VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT);
+    li.pLabelName = name;
+    vki_.vkCmdBeginDebugUtilsLabelEXT(cmd, &li);
+}
+
+void Context::end_label(VkCommandBuffer cmd) const {
+    if (debug_utils_ && vki_.vkCmdEndDebugUtilsLabelEXT) vki_.vkCmdEndDebugUtilsLabelEXT(cmd);
 }
 
 DeviceFault Context::read_device_fault() const {

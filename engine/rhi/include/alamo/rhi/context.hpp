@@ -185,8 +185,11 @@ public:
     // Records with `record` into a one-off graphics command buffer, submits and waits. Thread-safe.
     bool immediate_submit(const std::function<void(VkCommandBuffer)>& record);
 
-    // VK_EXT_debug_utils object name (no-op when unavailable).
+    // VK_EXT_debug_utils object name, null to clear it (no-op when unavailable).
     void set_name(VkObjectType type, uint64_t handle, const char* name) const;
+    // VK_EXT_debug_utils label around what is recorded until end_label (no-op when unavailable). Use DebugLabelScope.
+    void begin_label(VkCommandBuffer cmd, const char* name) const;
+    void end_label(VkCommandBuffer cmd) const;
 
     VkResult wait_idle() const;  // vkDeviceWaitIdle with every queue locked
 
@@ -237,6 +240,25 @@ private:
     // Device feature support captured during selection, used to enable optional features.
     struct Support;
     std::unique_ptr<Support> support_;
+};
+
+// One label, ended by close() or the destructor, before vkEndCommandBuffer. Messages about a secondary command buffer
+// report only the labels recorded in it, so one recorded for a pass opens the pass's label itself.
+class DebugLabelScope {
+public:
+    DebugLabelScope(const Context& ctx, VkCommandBuffer cmd, const char* name) : ctx_(&ctx), cmd_(cmd) { ctx.begin_label(cmd, name); }
+    ~DebugLabelScope() { close(); }
+    DebugLabelScope(const DebugLabelScope&) = delete;
+    DebugLabelScope& operator=(const DebugLabelScope&) = delete;
+
+    void close() {
+        if (ctx_) ctx_->end_label(cmd_);
+        ctx_ = nullptr;
+    }
+
+private:
+    const Context* ctx_;
+    VkCommandBuffer cmd_;
 };
 
 // The last step of a test or tool run: shuts `ctx` down, prints "validation: on, 0 errors, 0 warnings" (and the leaks,
