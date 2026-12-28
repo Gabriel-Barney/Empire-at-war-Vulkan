@@ -1,5 +1,6 @@
 #include "alamo/test/engagement_fns.hpp"
 #include "test_combat_common.hpp"
+#include "alamo/core/crc_dump.hpp"
 
 namespace bo3split {
 
@@ -339,7 +340,13 @@ void test_hardpoint_disabled() {
     CHECK(w.sys->projectile_count() == 0);              // disabled: never fires
     CHECK(w.sys->hardpoint_cooldown(1, 0) == cd0);      // and does not count down
     // Repair: below max nothing changes; at max the flag clears and the weapon fires again.
+    CrcRegistry registry;
+    w.sys->register_crc(registry);
+    const auto before = registry.dump_system("combat.units");
     w.sys->set_hardpoint_health(1, 0, 85.0f);
+    const auto after = registry.dump_system("combat.units");
+    CHECK(after.digest == registry.hash_system(0));
+    CHECK(compare_dumps(before, after) == "hardpoint 1 index 0 health: 100 -> 85\n");
     CHECK(w.sys->add_hardpoint_repairer(1, 0, 0) && w.sys->hardpoint_repaired_by(1, 0, 0) &&
           !w.sys->hardpoint_repaired_by(1, 0, 1));
     w.tick();  // 95

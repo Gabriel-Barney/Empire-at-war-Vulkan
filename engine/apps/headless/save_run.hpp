@@ -53,7 +53,18 @@
 
 #include "battle_flags.hpp"
 
+#ifdef ALAMO_DEV_TOOLS
+struct ReplayDiagnostics {
+    std::string visual_log, divergence;
+    int32_t against_workers = -1;
+    bool inject_health = false;  // synthetic CTest only
+};
+#endif
+
 struct SaveRunOptions {
+#ifdef ALAMO_DEV_TOOLS
+    ReplayDiagnostics diagnostics;
+#endif
     std::string session;        // --save-session: synthetic | hotm | galactic
     std::string campaign;       // --campaign (galactic)
     std::string save_file;      // --save-at T FILE / check
@@ -85,6 +96,7 @@ int save_run(const SaveRunOptions& opt);
 // --- BM1 benchmark (bench_run.cpp): sessions loaded from a save, any number of times, and a save made for a scenario ---
 namespace alamo {
 struct CrcLog;
+namespace sim { class SimHost; }
 namespace commands {
 struct CommandRecording;
 }
@@ -94,6 +106,7 @@ struct CommandRecording;
 class LoadedSession {
 public:
     virtual ~LoadedSession() = default;
+    virtual alamo::sim::SimHost& host() = 0;
     virtual bool tick(std::string& err) = 0;  // one SimHost tick + the harness step after it (as save_run's runs)
     virtual const alamo::CrcLog& crc_log() const = 0;  // from the save tick on (first record: the loaded state)
     virtual uint64_t frame() const = 0;
@@ -107,6 +120,7 @@ class SaveSessionSource {
 public:
     virtual ~SaveSessionSource() = default;
     virtual uint64_t save_tick() const = 0;
+    virtual uint64_t save_digest() const = 0;
     virtual std::string describe() const = 0;  // "<kind> '<campaign>' seed <s>"
     // `replay` (may be null): a stream continuing the save, applied with replay_after_load. `record` (may be null): records
     // the orders given after the load as a stream continuing the save.

@@ -3,7 +3,7 @@
 
 #include "alamo/objects/type_remap.hpp"
 #include "alamo/core/run_coverage.hpp"
-#include "alamo/core/sim_crc.hpp"
+#include "alamo/core/crc_dump.hpp"
 
 #include <algorithm>
 #include <string>
@@ -466,54 +466,67 @@ void ObjectStore::hash_state(StateHasher& hs) const {
         if ((flags_[h.slot()] & kFlagMapDecoration) == 0) slots.push_back(h.slot());  // not hashed
     std::sort(slots.begin(), slots.end(), [this](uint32_t a, uint32_t b) { return id_[a] < id_[b]; });
     auto id_of = [this](ObjectHandle r) { return exists(r) ? id_[r.slot()] : kNoObjectId; };
-    hs.i32(ids_->next());
-    // SIMP sp6: tree hash, blocks of kCrcBlockItems hashed in parallel (same digest for any worker count)
-    hash_blocks(hs, static_cast<uint32_t>(slots.size()), [&](StateHasher& bh, uint32_t blk_first, uint32_t blk_last) {
-        for (uint32_t blk_i = blk_first; blk_i < blk_last; ++blk_i) {
-            const uint32_t s = slots[blk_i];
-            bh.i32(id_[s]);
-            bh.i32(parent_mode_id_[s]);
-            bh.u32(type_[s]);
-            bh.i32(owner_[s]);
-            bh.f32(position_[s].x);
-            bh.f32(position_[s].y);
-            bh.f32(position_[s].z);
-            bh.f32(facing_[s].x);
-            bh.f32(facing_[s].y);
-            bh.f32(facing_[s].z);
-            bh.f32(health_[s]);
-            bh.u8(flags_[s]);
-            bh.i32(id_of(container_[s]));
-            bh.i32(id_of(attach_parent_[s]));
-            bh.u32(static_cast<uint32_t>(behaviors_[s].size()));
-            for (BehaviorTypeId b : behaviors_[s]) bh.u8(b);
+    crc_fields(hs, [&](auto fields) {
+        const auto mode = static_cast<uint8_t>(mode_);
+        fields.item("store", mode);
+        fields.i32("next_id", ids_->next());
+        fields.blocks("objects", static_cast<uint32_t>(slots.size()), [&](auto block, uint32_t first, uint32_t last) {
+            for (uint32_t i = first; i < last; ++i) {
+                const uint32_t s = slots[i];
+                block.item("object", id_[s]);
+                block.i32("id", id_[s]);
+                block.i32("parent_mode_id", parent_mode_id_[s]);
+                block.u32("type", type_[s]);
+                block.i32("owner", owner_[s]);
+                block.f32("position.x", position_[s].x);
+                block.f32("position.y", position_[s].y);
+                block.f32("position.z", position_[s].z);
+                block.f32("facing.x", facing_[s].x);
+                block.f32("facing.y", facing_[s].y);
+                block.f32("facing.z", facing_[s].z);
+                block.f32("health", health_[s]);
+                block.u8("flags", flags_[s]);
+                block.i32("container", id_of(container_[s]));
+                block.i32("attach_parent", id_of(attach_parent_[s]));
+                block.u32("behavior_count", static_cast<uint32_t>(behaviors_[s].size()));
+                for (BehaviorTypeId b : behaviors_[s]) block.u8("behavior", b);
+            }
+        });
+        fields.item("store", mode);
+        fields.u32("delayed", static_cast<uint32_t>(delayed_.size()));
+        uint32_t index = 0;
+        for (const Delayed& d : delayed_) {
+            fields.indexed_item("delayed", mode, index++);
+            fields.u32("due", d.due);
+            fields.u32("type", d.p.type);
+            fields.i32("owner", d.p.owner);
+        }
+        // The carried types (id order), only when an object has one.
+        uint32_t carried = 0;
+        for (uint32_t s : slots) carried += carried_type_[s] != kNone ? 1u : 0u;
+        if (carried != 0) {
+            fields.item("store", mode);
+            fields.u32("carried", carried);
+            for (uint32_t s : slots)
+                if (carried_type_[s] != kNone) {
+                    fields.item("object", id_[s]);
+                    fields.i32("carrier_id", id_[s]);
+                    fields.u32("carried_type", carried_type_[s]);
+                }
+        }
+        // The persist flags (id order), only when an object has one.
+        uint32_t persist = 0;
+        for (uint32_t s : slots) persist += landing_persist_[s] != 0 ? 1u : 0u;
+        if (persist != 0) {
+            fields.item("store", mode);
+            fields.u32("persist", persist);
+            for (uint32_t s : slots)
+                if (landing_persist_[s] != 0) {
+                    fields.item("object", id_[s]);
+                    fields.i32("landing_persist_id", id_[s]);
+                }
         }
     });
-    hs.u32(static_cast<uint32_t>(delayed_.size()));
-    for (const Delayed& d : delayed_) {
-        hs.u32(d.due);
-        hs.u32(d.p.type);
-        hs.i32(d.p.owner);
-    }
-    // the carried types (id order), only when an object has one.
-    uint32_t carried = 0;
-    for (uint32_t s : slots) carried += carried_type_[s] != kNone ? 1u : 0u;
-    if (carried != 0) {
-        hs.u32(carried);
-        for (uint32_t s : slots)
-            if (carried_type_[s] != kNone) {
-                hs.i32(id_[s]);
-                hs.u32(carried_type_[s]);
-            }
-    }
-    // the persist flags (id order), only when an object has one.
-    uint32_t persist = 0;
-    for (uint32_t s : slots) persist += landing_persist_[s] != 0 ? 1u : 0u;
-    if (persist != 0) {
-        hs.u32(persist);
-        for (uint32_t s : slots)
-            if (landing_persist_[s] != 0) hs.i32(id_[s]);
-    }
 }
 
 // ---- N1 save / load ----------------------------------------------------------------------------------

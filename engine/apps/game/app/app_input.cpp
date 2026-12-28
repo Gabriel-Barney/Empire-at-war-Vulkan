@@ -160,6 +160,9 @@ game::SimGateInput App::sim_gate_input() const {
 }
 
 void App::step_sim() {
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline) return;  // only a seek advances this replay
+#endif
     if (bench_dedicated()) {
         bench_step_sim();
         return;

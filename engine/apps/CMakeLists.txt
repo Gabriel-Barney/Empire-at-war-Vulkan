@@ -647,6 +647,17 @@ if(_alamo_sim)
   # The N1 done-check: save at T, continue to T+K; loading the save in this process, in a fresh process and with
   # replay-from-save must give the original's per-tick CRCs. Every chunk must load.
   target_sources(alamo_headless PRIVATE headless/save_run.cpp)
+  if(ALAMO_DEV_TOOLS)
+    target_sources(alamo_headless PRIVATE headless/replay_diagnostics.cpp)
+    add_test(NAME alamo_headless_divergence
+             COMMAND ${CMAKE_COMMAND} -DHOST=$<TARGET_FILE:alamo_headless> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/divergence
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_divergence.cmake)
+    if(TARGET alamo_sim_battle AND TARGET alamo_ai_tactical_world)
+      add_test(NAME alamo_headless_visual_log
+               COMMAND ${CMAKE_COMMAND} -DHOST=$<TARGET_FILE:alamo_headless> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/visual_log
+                       -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_visual_log.cmake)
+    endif()
+  endif()
   add_test(NAME alamo_headless_save_synthetic
            COMMAND alamo_headless --save-session synthetic --save-check
                    --save-at 450 ${CMAKE_CURRENT_BINARY_DIR}/n1_save_synthetic.alsv --ticks 750 --workers 4)

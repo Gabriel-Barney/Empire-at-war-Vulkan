@@ -1,5 +1,5 @@
 #include "alamo/sim/sim_host.hpp"
-#include "alamo/core/sim_crc.hpp"
+#include "alamo/core/crc_dump.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -150,11 +150,15 @@ void SimHost::register_crc() {
     });
     registry_.add("objects", [this](StateHasher& h) {
         const auto depth = static_cast<uint32_t>(modes_.depth());
-        h.u32(depth);
-        for (uint32_t i = depth; i-- > 0;) {
-            h.u8(static_cast<uint8_t>(modes_.at(i).kind()));
-            modes_.at(i).primary().hash_state(h);
-        }
+        crc_fields(h, [&](auto fields) {
+            fields.item("stack", 0);
+            fields.u32("depth", depth);
+            for (uint32_t i = depth; i-- > 0;) {
+                fields.item("mode", i);
+                fields.u8("kind", static_cast<uint8_t>(modes_.at(i).kind()));
+                modes_.at(i).primary().hash_state(h);
+            }
+        });
     });
     registry_.add("galactic.state", [this](StateHasher& h) {
         const GalacticMode* g = modes_.empty() ? nullptr : dynamic_cast<const GalacticMode*>(&modes_.at(modes_.depth() - 1));

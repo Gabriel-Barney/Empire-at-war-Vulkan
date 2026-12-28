@@ -29,6 +29,7 @@
 #include "alamo/core/frames.hpp"
 #include "alamo/core/utf8.hpp"
 #include "alamo/core/run_coverage.hpp"
+#include "alamo/core/visual_log.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -358,6 +359,38 @@ void test_recent_log_lines() {  // #1962: what a report of a lost GPU quotes
     CHECK(lines.front() == "[warn] test: line 5" && lines.back() == "[warn] test: line " + std::to_string(kRecentLines + 4));
 }
 
+#ifdef ALAMO_DEV_TOOLS
+static void test_visual_log(const std::filesystem::path& dir) {
+    using namespace alamo::visual_log;
+    const std::string path = alamo::path_to_utf8(dir / "battle.tsv");
+    const std::vector<uint8_t> recording{1, 2};
+    std::string err;
+    Capture capture;
+    capture.start({3, true, false, true, true, 2});
+    set_tick(10);
+    line(7, "move", {1.125f, 2, 3}, {4, 5, 6}, "go");
+    set_tick(11);
+    note(2, "plan", "opening\nplan", 10);  // an AI job finished one tick later
+    set_tick(12);
+    CHECK(capture.save(path, 123, recording, err));
+    Log log;
+    CHECK(load(path, recording, log, err));
+    CHECK(log.save_digest == 123);
+    CHECK(log.first_tick == 10 && log.last_tick == 12);
+    CHECK(log.settings.streams == 3 && log.settings.space_steering && !log.settings.parallel_combat);
+    CHECK(log.settings.amortize_ai && log.settings.ai_lane && log.settings.k_ai == 2);
+    CHECK(log.entries.size() == 2);
+    if (log.entries.size() == 2) {
+        const auto& a = log.entries[0];
+        const auto& b = log.entries[1];
+        CHECK(a.tick == 10 && a.object == 2 && !a.line && a.text == "opening plan");
+        CHECK(b.tick == 10 && b.object == 7 && b.line && b.from.x == 1.125f && b.to.z == 6);
+    }
+    CHECK(!load(path, std::vector<uint8_t>{2, 1}, log, err));
+    CHECK(err.find("recording") != std::string::npos);
+}
+#endif
+
 int main() {
     test_recent_log_lines();
     test_type_remap();  // #144
@@ -431,6 +464,9 @@ int main() {
     std::error_code tec;
     alamo::remove_all_long(tmp, tec);
     fs::create_directories(tmp / "Data" / "XML");
+#ifdef ALAMO_DEV_TOOLS
+    test_visual_log(tmp);
+#endif
     { std::ofstream(tmp / "Data" / "XML" / "PLANETS.XML") << "<Planets/>"; }
     alamo::DirectoryProvider dp(alamo::path_to_utf8(tmp));
     std::vector<uint8_t> buf;

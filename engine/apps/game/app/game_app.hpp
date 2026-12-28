@@ -95,6 +95,9 @@
 #include "alamo/ui/targeting.hpp"
 #include "alamo/ui/window_input.hpp"
 #include "console.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "visual_timeline.hpp"
+#endif
 #include "frame_overlay.hpp"
 #include "motion_clock.hpp"
 #include "game_display.hpp"
@@ -111,7 +114,6 @@
 #endif
 
 namespace alamo_game_app {
-
 
 using namespace alamo;
 using namespace alamo::game;
@@ -177,6 +179,7 @@ struct Options {
     std::string saves_dir;
     bool developer = false;
     std::vector<std::string> console_commands;
+    std::string replay_save, replay, visual_log;
     // --frame-overlay (F11 toggles it, Ctrl+F11 moves it, Shift+F11 starts/stops a live capture); --profile [--profile-out FILE]
     // [--profile-trace FILE] [--profile-budget MS]: tick profiler + per-mode frame/GPU report and Perfetto trace (frame_overlay.hpp).
     bool frame_overlay = false, profile = false;
@@ -192,23 +195,10 @@ struct Options {
     bool size_set = false;
 };
 
+const char* usage_text();
 inline int usage() {
-    std::fprintf(stderr,
-                 "usage: alamo_game [--game DIR] [--width W] [--height H] [--hidden] [--audio device|null|off] [--seed S]\n"
-                 "                  [--log ai=debug,vk=warn] [--log-flush] [--developer [--console-command LINE]...]\n"
-                 "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--vsync|--mailbox|--immediate]\n"
-                 "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
-                 "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
-                 "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-trace FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
-                 "                  [--sim-thread dedicated|inline] [--present-latency-out FILE] [--inject-device-lost FRAME] [--hang-gpu FRAME]\n"
-                 "       alamo_game --benchmark realtime|fixed --bench-save FILE [--bench-preset NAME] [--bench-ticks N]\n"
-                 "                  [--bench-frames-per-tick K] [--bench-settle N] [--bench-max-unsettled N] [--bench-report FILE]\n"
-                 "                  [--bench-crc-out FILE] [--bench-png-dir DIR --bench-png-every N] [--bench-no-verify]\n"
-                 "                  presets: bm-low, bm-medium, bm-high (default), bm-ultra, bm-smoke\n"
-                 "       alamo_game --bench-scenario S.abench [--bench-* flags]     a BM1/BM2 scenario (host game); flags win over the file\n"
-                 "       alamo_game --bench-make S.abench --bench-save FILE [...]   run from the save, then write the scenario S\n"
-                 "       alamo_game --export-save SAVE.alsv --out FILE.json [--game DIR] [MODPATH=..]   (a save as JSON, no window)\n"
-                 "       game data: --game DIR or ALAMO_FOC_DATA (the corruption folder)\n");
+    std::fprintf(stderr, "%s",
+                 usage_text());
     return 2;
 }
 
@@ -281,6 +271,21 @@ private:
     game::StoryOverlay story_;
     std::optional<game::StoryOverlay::Link> story_link();
     SessionPresentation session_ui_;
+    // The replay input must outlive the session that borrows its command batches.
+    struct DeveloperTools {
+        FrameOverlay overlay;
+#ifdef ALAMO_DEV_TOOLS
+        bool inspect = false;
+        commands::CommandRecording replay_orders;
+        std::optional<VisualTimeline> timeline;
+#endif
+        Console console;
+    } tools_;
+#ifdef ALAMO_DEV_TOOLS
+    bool open_timeline();
+    bool seek_timeline();
+    void timeline_input(ui::InputFrame& frame);
+#endif
     std::unique_ptr<GameSession> session_;
     commands::CommandRecording recording_;
     // Bink movies: the full-screen slot (intro / logos, Lua Play_Bink_Movie) and the HUD advisor loop slot.
@@ -444,14 +449,6 @@ private:
         if (live_input() && !save_video_profile(display_.profile_path, display_.profile)) std::printf("video options: %s not written\n", display_.profile_path.c_str());
     }
     render::DrawStats draw_stats_;
-    // the frame-time overlay and this frame's phase times (wall clock, presentation only).
-    struct DeveloperTools {
-        FrameOverlay overlay;
-        Console console;
-#ifdef ALAMO_DEV_TOOLS
-        bool inspect = false;
-#endif
-    } tools_;
     void draw_console(ui::HudDrawList& dl, const ui::HudCanvas& canvas);
     FrameTimes ft_;
     Clock::time_point frame_t0_{};

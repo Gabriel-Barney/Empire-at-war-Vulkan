@@ -784,6 +784,15 @@ void GameSession::set_story_text_lookup(std::function<bool(std::string_view id, 
     if (host_) host_->set_story_text_lookup(story_text_lookup_);
 }
 
+#ifdef ALAMO_DEV_TOOLS
+bool GameSession::advance_replay_to(uint64_t target) {
+    if (!host_ || !replay_) return false;
+    while (host_->frame() < target)
+        if (!tick()) return false;
+    return host_->frame() == target && host_->pipeline().replay_failures() == 0;
+}
+#endif
+
 bool GameSession::tick() {
     if (pause_.stopped && !replay_) return false;
     const uint64_t previous_mode = active_mode_instance();

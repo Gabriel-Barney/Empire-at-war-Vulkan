@@ -6,6 +6,7 @@ add_library(alamo_core STATIC
   src/galaxy.cpp
   # Q1 determinism harness: per-tick CRC registry, sim RNG, engine-owned math.
   src/sim_crc.cpp
+  src/crc_dump.cpp
   src/bytes.cpp
   src/sim_rng.cpp
   src/dmath.cpp
@@ -21,6 +22,9 @@ add_library(alamo_core STATIC
   src/type_remap.cpp  # #144: saved type indices read through a name map (Load anyway)
   src/run_coverage.cpp  # #1666: alamo_headless --audit-out counters (never read by sim logic)
 )
+if(ALAMO_DEV_TOOLS)
+  target_sources(alamo_core PRIVATE src/visual_log.cpp)
+endif()
 add_library(alamo::core ALIAS alamo_core)
 target_include_directories(alamo_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(alamo_core PUBLIC alamo_engine_flags Threads::Threads)

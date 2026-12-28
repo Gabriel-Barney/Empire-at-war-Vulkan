@@ -36,6 +36,7 @@ public:
         s_.reset();
         js_.reset();
     }
+    sim::SimHost& host() override { return s_->host(); }
     bool tick(std::string& err) override {
         if (s_->tick()) return true;
         err = "the game session stopped at tick " + std::to_string(s_->host().frame());
@@ -60,12 +61,17 @@ public:
     game::GameData data;
 
     uint64_t save_tick() const override { return save.tick; }
+    uint64_t save_digest() const override { return commands::save_digest(save.encode()); }
     std::string describe() const override {
         const std::string map = d.option("map");
         return d.kind + " '" + d.campaign + "' seed " + std::to_string(d.seed) + (map.empty() ? std::string() : " map " + map);
     }
     std::unique_ptr<LoadedSession> load(int32_t workers, const commands::CommandRecording* replay, commands::CommandRecording* record,
                                         std::string& err) override {
+        if (replay && record) {
+            err = "game saves cannot combine --replay and --record-orders";
+            return nullptr;
+        }
         game::SessionSpec spec;
         if (!game::GameSession::spec_from_save(save, spec, &err)) return nullptr;
         auto js = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{workers});
