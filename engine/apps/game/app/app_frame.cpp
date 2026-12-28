@@ -300,7 +300,7 @@ bool App::render_frame() {
     if (bench_active()) bench_gpu_begin(*f, cmd);  // GPU timer scopes (the slot's last results, "frame" opens)
     else live_gpu_begin(*f, cmd);
     gpu_.crumbs.begin_frame(f->slot(), frames_);
-    rhi::GpuPassScope whole_frame({nullptr, &gpu_.crumbs}, cmd, "frame");
+    rhi::GpuPassScope whole_frame({ctx_, nullptr, &gpu_.crumbs}, cmd, "frame");
     const rhi::DeviceFns& fn = ctx_.vkd();
     const auto ra0 = Clock::now();
     const rhi::AcquireResult acq = gpu_.up.record_acquires(cmd);
@@ -364,7 +364,7 @@ bool App::render_frame() {
     gro.render_scale = bro.render_scale = render_scale_value(display_.profile.advanced.render_scale);
     rhi::GpuTimer* const gpu_timer = bench_active() ? bench_gpu_timer() : live_gpu_timer();
     gro.gpu_timer = bro.gpu_timer = gpu_timer;  // renderer GPU pass scopes
-    const rhi::PassMarks marks{gpu_timer, &gpu_.crumbs};
+    const rhi::PassMarks marks{ctx_, gpu_timer, &gpu_.crumbs};
     if (galactic) {
         ui::CameraParams cp = gview_.camera_params(w, h);
         bench_camera(cp, 1, w, h);  // a scenario's scripted camera

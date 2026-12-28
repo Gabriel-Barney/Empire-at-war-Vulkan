@@ -2,7 +2,7 @@
 // host memory; the GPU writes the frame's number into the first when the pass begins and into the second when it ends.
 //
 //   crumbs.begin_frame(f->slot(), frame_number);
-//   const PassMarks marks{timer_or_null, &crumbs};
+//   const PassMarks marks{ctx, timer_or_null, &crumbs};
 //   { const GpuPassScope s(marks, cmd, "scene.opaque"); ... }    // outside rendering
 //   crumbs.end_frame(cmd);
 //   crumbs.read()                                                // at any time, also on a lost device
@@ -19,6 +19,7 @@
 #include <string_view>
 #include <vector>
 
+#include "alamo/rhi/context.hpp"
 #include "alamo/rhi/loss_report.hpp"
 #include "alamo/rhi/memory.hpp"
 #include "alamo/rhi/timer.hpp"
@@ -71,17 +72,22 @@ private:
     bool marker_ext_ = false;
 };
 
-// What GpuPassScope marks a pass in. Null: not that one.
+// What GpuPassScope marks a pass in, besides a debug label. Null: not that one.
 struct PassMarks {
+    const Context& ctx;
     GpuTimer* timer = nullptr;
     Breadcrumbs* crumbs = nullptr;
 };
 
-// One pass, timed and marked, ended by close() or the destructor. `name` must be a string literal.
+// One pass, labelled, timed and marked, ended by close() or the destructor. `name` must be a string literal.
 class GpuPassScope {
 public:
     GpuPassScope(const PassMarks& marks, VkCommandBuffer cmd, const char* name)
-        : crumbs_(marks.crumbs), cmd_(cmd), pass_(crumbs_ ? crumbs_->begin_pass(cmd, name) : 0u), timer_(marks.timer, cmd, name) {}
+        : label_(marks.ctx, cmd, name),
+          crumbs_(marks.crumbs),
+          cmd_(cmd),
+          pass_(crumbs_ ? crumbs_->begin_pass(cmd, name) : 0u),
+          timer_(marks.timer, cmd, name) {}
     ~GpuPassScope() { close(); }
     GpuPassScope(const GpuPassScope&) = delete;
     GpuPassScope& operator=(const GpuPassScope&) = delete;
@@ -90,9 +96,11 @@ public:
         timer_.close();
         if (crumbs_) crumbs_->end_pass(cmd_, pass_);
         crumbs_ = nullptr;
+        label_.close();
     }
 
 private:
+    DebugLabelScope label_;
     Breadcrumbs* crumbs_;
     VkCommandBuffer cmd_;
     uint32_t pass_;

@@ -240,6 +240,7 @@ Uploader::CmdSlot* Uploader::command_slot_locked() {
     CmdSlot s;
     if (!vk_check(ctx_->vkd().vkAllocateCommandBuffers(ctx_->device(), &ai, &s.cmd), "vkAllocateCommandBuffers(upload)"))
         return nullptr;
+    ctx_->set_name(VK_OBJECT_TYPE_COMMAND_BUFFER, reinterpret_cast<uint64_t>(s.cmd), "upload");
     cmds_.push_back(s);
     return &cmds_.back();
 }

@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <string>
 #include <thread>
@@ -2247,7 +2248,7 @@ void test_breadcrumbs(Gpu& g, bool extension) {
         if (!f) return;
         const VkCommandBuffer cmd = f->cmd();
         crumbs.begin_frame(f->slot(), number);
-        const PassMarks marks{nullptr, &crumbs};
+        const PassMarks marks{g.ctx, nullptr, &crumbs};
         {
             const GpuPassScope outer(marks, cmd, "frame");
             for (const char* pass : {"first", "second", "third", "past the limit"}) {
@@ -2300,7 +2301,7 @@ void test_breadcrumbs(Gpu& g, bool extension) {
             many.begin_frame(0, 1);
             const GpuTimerScope time(&timer, cmd, "markers");
             for (int i = 0; i < 32; ++i) {
-                const GpuPassScope scope({nullptr, &many}, cmd, "pass");
+                const GpuPassScope scope({g.ctx, nullptr, &many}, cmd, "pass");
             }
         }));
         CHECK(timer.collect(0) && timer.results().size() == 1);
@@ -3020,6 +3021,96 @@ void test_exclusive_swapchain(bool strict) {
     CHECK(!strict || report.clean());
 }
 
+// #2198: one validation message, as a messenger callback sees it: the names of its objects and the labels open around it.
+struct Message {
+    std::vector<std::pair<VkObjectType, std::string>> names;
+    std::vector<std::string> labels;
+    std::string log;  // the line the engine logged for it
+    uint32_t count = 0;
+
+    std::string name(VkObjectType type) const {
+        const auto it = std::find_if(names.begin(), names.end(), [type](const auto& n) { return n.first == type; });
+        return it == names.end() ? std::string("(not in the message)") : it->second;
+    }
+};
+
+// Makes invalid calls on purpose and returns the message each raises. The layer drops the call (the callback returns
+// VK_TRUE), so the driver never sees it. While one lives, nothing is printed; its end resets the counts.
+class MessageProbe {
+public:
+    explicit MessageProbe(Context& ctx) : ctx_(ctx) {
+        CHECK(ctx.validation_errors() == 0 && ctx.validation_warnings() == 0);
+        auto ci = vk_struct<VkDebugUtilsMessengerCreateInfoEXT>(VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT);
+        ci.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+        ci.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+        ci.pUserData = &message_;
+        ci.pfnUserCallback = [](VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
+                                const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) -> VkBool32 {
+            Message& m = *static_cast<Message*>(user);
+            ++m.count;
+            for (uint32_t i = 0; i < data->objectCount; ++i)
+                m.names.emplace_back(data->pObjects[i].objectType, data->pObjects[i].pObjectName ? data->pObjects[i].pObjectName : "");
+            for (uint32_t i = 0; i < data->cmdBufLabelCount; ++i) m.labels.emplace_back(data->pCmdBufLabels[i].pLabelName);
+            return VK_TRUE;
+        };
+        CHECK(ctx.vki().vkCreateDebugUtilsMessengerEXT(ctx.instance(), &ci, nullptr, &messenger_) == VK_SUCCESS);
+        log::set_sink([this](log::Level, std::string_view, std::string_view message) { message_.log = message; });
+    }
+    ~MessageProbe() {
+        CHECK(message_.count == 0);
+        log::set_sink(nullptr);
+        ctx_.vki().vkDestroyDebugUtilsMessengerEXT(ctx_.instance(), messenger_, nullptr);
+        ctx_.reset_validation_counts();
+    }
+    MessageProbe(const MessageProbe&) = delete;
+    MessageProbe& operator=(const MessageProbe&) = delete;
+
+    // An empty viewport.
+    Message in(VkCommandBuffer cmd) {
+        return raise([&] {
+            const VkViewport empty{0, 0, 0, 1, 0, 1};
+            ctx_.vkd().vkCmdSetViewport(cmd, 0, 1, &empty);
+        });
+    }
+    // Destroying with an allocator what was created without one.
+    std::string name_of(VkImageView view) {
+        return raise([&] { ctx_.vkd().vkDestroyImageView(ctx_.device(), view, &kAllocator); }).name(VK_OBJECT_TYPE_IMAGE_VIEW);
+    }
+    std::string name_of(VkSampler sampler) {
+        return raise([&] { ctx_.vkd().vkDestroySampler(ctx_.device(), sampler, &kAllocator); }).name(VK_OBJECT_TYPE_SAMPLER);
+    }
+    // Writing a descriptor to a binding no layout has.
+    std::string name_of(VkDescriptorSet set) {
+        return raise([&] {
+                   auto w = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+                   const VkDescriptorImageInfo none{};
+                   w.dstSet = set;
+                   w.dstBinding = 1000;
+                   w.descriptorCount = 1;
+                   w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                   w.pImageInfo = &none;
+                   ctx_.vkd().vkUpdateDescriptorSets(ctx_.device(), 1, &w, 0, nullptr);
+               })
+            .name(VK_OBJECT_TYPE_DESCRIPTOR_SET);
+    }
+
+private:
+    template <class F>
+    Message raise(F&& invalid_call) {
+        CHECK(message_.count == 0);  // nothing but the calls made here is invalid
+        invalid_call();
+        CHECK(message_.count == 1);
+        return std::exchange(message_, {});
+    }
+    static inline const VkAllocationCallbacks kAllocator{
+        nullptr, [](void*, size_t, size_t, VkSystemAllocationScope) -> void* { return nullptr; },
+        [](void*, void*, size_t, size_t, VkSystemAllocationScope) -> void* { return nullptr; }, [](void*, void*) {}, nullptr, nullptr};
+
+    Context& ctx_;
+    VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
+    Message message_;
+};
+
 struct FrameResult {
     bool begun = false, submitted = false;
     SwapchainStatus acquired = SwapchainStatus::Ok, presented = SwapchainStatus::Ok;
@@ -3088,6 +3179,7 @@ void test_swapchain_replacement(bool strict) {
             sd.width = wd.width;
             sd.height = wd.height;
             CHECK(sc.init(ctx, sd));
+            if (ctx.validation_enabled()) CHECK(MessageProbe(ctx).name_of(sc.view(0)) == "swapchain");
             FrameRing ring;
             CHECK(ring.init(ctx, alloc, {}));
             for (int i = 0; i < kReplacements; ++i) {
@@ -3201,6 +3293,7 @@ void test_device_loss(bool strict) {
             sd.width = wd.width;
             sd.height = wd.height;
             CHECK(sc.init(ctx, sd));
+            if (ctx.validation_enabled()) CHECK(MessageProbe(ctx).name_of(sc.view(0)) == "swapchain");
             FrameRing ring;
             FrameRingDesc rd;
             rd.frames_in_flight = 1;  // begin_frame() waits for the frame before it
@@ -3290,6 +3383,177 @@ void test_leak_gate(bool strict) {
         CHECK(r.leaked_allocations == (through_allocator ? 1u : 0u));
         CHECK(r.leaked_objects == (r.validated ? 1u : 0u) && r.errors == r.leaked_objects);
         CHECK(!r.clean() || (!r.validated && !through_allocator));
+    }
+}
+
+// #2198: a message raised in a pass reports the pass, in a primary and in a secondary command buffer, and nothing once the
+// pass is closed.
+void test_pass_labels(Gpu& g) {
+    using Labels = std::vector<std::string>;
+    FrameRing ring;
+    CHECK(ring.init(g.ctx, g.alloc));
+    Frame* f = ring.begin_frame();
+    CHECK(f != nullptr);
+    if (!f) return;
+    const VkCommandBuffer cmd = f->cmd();
+    const VkFormat color = VK_FORMAT_R8G8B8A8_UNORM;
+    auto inh = vk_struct<VkCommandBufferInheritanceRenderingInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO);
+    inh.colorAttachmentCount = 1;
+    inh.pColorAttachmentFormats = &color;
+    inh.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    const VkCommandBuffer secondary = f->secondary(0, inh);
+    CHECK(secondary != VK_NULL_HANDLE);
+    if (!secondary) return;
+    {
+        MessageProbe probe(g.ctx);
+        const PassMarks marks{g.ctx};  // neither timed nor marked
+        {
+            const GpuPassScope frame(marks, cmd, "frame");
+            GpuPassScope opaque(marks, cmd, "scene.opaque");
+            const Message m = probe.in(cmd);
+            CHECK(m.labels == (Labels{"scene.opaque", "frame"}));  // the innermost first
+            CHECK(m.log.ends_with(" (pass: frame > scene.opaque)"));
+            CHECK(m.name(VK_OBJECT_TYPE_COMMAND_BUFFER) == "frame primary");
+            CHECK(probe.in(secondary).labels.empty());  // the primary's labels do not reach it
+            {
+                const DebugLabelScope label(g.ctx, secondary, "scene.opaque");
+                const Message n = probe.in(secondary);
+                CHECK(n.labels == Labels{"scene.opaque"} && n.name(VK_OBJECT_TYPE_COMMAND_BUFFER) == "frame secondary");
+            }
+            CHECK(probe.in(secondary).labels.empty());
+            opaque.close();
+            opaque.close();  // ends nothing more
+            CHECK(probe.in(cmd).labels == Labels{"frame"});
+        }
+        const Message m = probe.in(cmd);
+        CHECK(m.labels.empty() && !m.log.empty() && m.log.find("(pass:") == m.log.npos);
+    }
+    // The layer reports a label left open at the end of a secondary, and one closed without a begin.
+    CHECK(g.ctx.vkd().vkEndCommandBuffer(secondary) == VK_SUCCESS);
+    CHECK(ring.end_frame(*f) && ring.wait_idle());
+    CHECK(g.ctx.validation_errors() == 0 && g.ctx.validation_warnings() == 0);
+}
+
+// #2198: views, samplers, descriptor sets and one-off command buffers are named in messages about them.
+void test_object_names(Gpu& g) {
+    ImageDesc id;
+    id.format = Format::RGBA8;
+    id.width = id.height = 4;
+    id.layers = 2;  // so its attachment view is a view of its own
+    id.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    id.name = "reflection";
+    Image image;
+    CHECK(g.alloc.create_image(id, image) && image.attachment_view != image.view);
+    SamplerCache samplers;
+    samplers.init(g.ctx);
+    SamplerKey key = SamplerKey::point_clamp();
+    key.address_v = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+    key.mag_filter = VK_FILTER_LINEAR;
+    DescriptorAllocator sets;
+    CHECK(sets.init(g.ctx, {}, "test sets"));
+    {
+        MessageProbe probe(g.ctx);
+        CHECK(probe.name_of(image.view) == "reflection" && probe.name_of(image.attachment_view) == "reflection");
+        CHECK(probe.name_of(samplers.get(SamplerKey::linear_wrap())) == "linear/linear/linear repeat/repeat/repeat");
+        CHECK(probe.name_of(samplers.get(key)) == "point/linear/point clamp/mirror/clamp");
+        CHECK(probe.name_of(sets.allocate(g.layouts.textures())) == "test sets");
+        CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+            CHECK(probe.in(cmd).name(VK_OBJECT_TYPE_COMMAND_BUFFER) == "immediate submit");
+        }));
+    }
+    // A reset clears the names of the sets it frees: the layer would keep them for ever.
+    auto& fn = const_cast<InstanceFns&>(g.ctx.vki());
+    const auto set_name = fn.vkSetDebugUtilsObjectNameEXT;
+    static uint32_t cleared;
+    cleared = 0;
+    fn.vkSetDebugUtilsObjectNameEXT = [](VkDevice, const VkDebugUtilsObjectNameInfoEXT* info) {
+        cleared += info->objectType == VK_OBJECT_TYPE_DESCRIPTOR_SET && !info->pObjectName ? 1u : 0u;
+        return VK_SUCCESS;
+    };
+    sets.reset();
+    sets.reset();  // nothing left to clear
+    fn.vkSetDebugUtilsObjectNameEXT = set_name;
+    CHECK(cleared == 1);
+    CHECK(g.ctx.validation_errors() == 0 && g.ctx.validation_warnings() == 0);
+}
+
+// #2198: without VK_EXT_debug_utils no label or name function is called, and everything still works. The same calls with it
+// begin as many labels as they end in each command buffer.
+void test_debug_utils_missing() {
+    static constexpr const char* kDebugUtils[] = {VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
+    static std::map<VkCommandBuffer, int> open;
+    static uint32_t begins, ends;
+    static std::set<std::string> names;
+    for (const bool hide : {false, true}) {
+        open.clear();
+        names.clear();
+        begins = ends = 0;
+        Context ctx;
+        ContextDesc cd;
+        cd.app_name = "alamo_rhi_tests_debug_utils";
+        cd.validation = Validation::Off;  // as in a player's game
+        if (hide) cd.hidden_extensions = kDebugUtils;
+        CHECK(ctx.init(cd));
+        if (!ctx.device()) return;
+        auto& fn = const_cast<InstanceFns&>(ctx.vki());
+        fn.vkSetDebugUtilsObjectNameEXT = [](VkDevice, const VkDebugUtilsObjectNameInfoEXT* info) {
+            names.insert(info->pObjectName);
+            return VK_SUCCESS;
+        };
+        fn.vkCmdBeginDebugUtilsLabelEXT = [](VkCommandBuffer cmd, const VkDebugUtilsLabelEXT*) {
+            ++begins;
+            ++open[cmd];
+        };
+        fn.vkCmdEndDebugUtilsLabelEXT = [](VkCommandBuffer cmd) {
+            ++ends;
+            CHECK(--open[cmd] >= 0);
+        };
+        {
+            Allocator alloc;
+            Uploader up;
+            FrameRing ring;
+            SamplerCache samplers;
+            StandardLayouts layouts;
+            Image image;
+            Buffer buffer;
+            samplers.init(ctx);
+            CHECK(alloc.init(ctx) && up.init(ctx, alloc) && ring.init(ctx, alloc) && layouts.init(ctx));
+            ImageDesc id;
+            id.format = Format::RGBA8;
+            id.width = id.height = 4;
+            id.name = "image";
+            const std::vector<uint8_t> bytes(64);
+            CHECK(alloc.create_image(id, image) && samplers.get(SamplerKey::linear_wrap()));
+            CHECK(alloc.create_buffer(bytes.size(), VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::GpuOnly, buffer, "buffer"));
+            CHECK(up.finish(up.upload_buffer(buffer, 0, bytes)));
+            Frame* f = ring.begin_frame();
+            CHECK(f && f->descriptors().allocate(layouts.textures()));
+            if (f) {
+                {
+                    const PassMarks marks{ctx};
+                    const GpuPassScope frame(marks, f->cmd(), "frame");
+                    GpuPassScope pass(marks, f->cmd(), "pass");
+                    pass.close();
+                    const VkFormat color = VK_FORMAT_R8G8B8A8_UNORM;
+                    auto inh = vk_struct<VkCommandBufferInheritanceRenderingInfo>(
+                        VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO);
+                    inh.colorAttachmentCount = 1;
+                    inh.pColorAttachmentFormats = &color;
+                    inh.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+                    const VkCommandBuffer secondary = f->secondary(0, inh);
+                    { const DebugLabelScope label(ctx, secondary, "pass"); }
+                    CHECK(ctx.vkd().vkEndCommandBuffer(secondary) == VK_SUCCESS);
+                }
+                CHECK(ring.end_frame(*f) && ring.wait_idle());
+            }
+        }
+        const uint32_t labels = hide ? 0u : 3u;
+        CHECK(begins == labels && ends == labels && open.size() == (hide ? 0u : 2u));
+        for (const auto& [cmd, n] : open) CHECK(n == 0);
+        CHECK(names.empty() == hide);
+        if (!hide)
+            for (const char* name : {"image", "frame primary", "frame secondary", "frame descriptors", "upload"}) CHECK(names.contains(name));
+        CHECK(report_shutdown(ctx).leaked_allocations == 0);
     }
 }
 
@@ -3413,6 +3677,10 @@ int run_gpu() {
         test_timer(g);
         test_breadcrumbs(g, true);
         test_breadcrumbs(g, false);
+        if (g.ctx.validation_enabled()) {
+            test_pass_labels(g);
+            test_object_names(g);
+        }
         test_pipeline_feedback(g);
 
         VkSampler s1 = g.samplers.get(SamplerKey::linear_wrap());
@@ -3458,6 +3726,7 @@ int run_gpu() {
     test_exclusive_swapchain(strict);
     test_swapchain_replacement(strict);
     test_memory_budget(strict);
+    test_debug_utils_missing();
 
     if (g_fail) {
         std::printf("alamo_rhi_tests gpu: %d failure(s)\n", g_fail);

@@ -34,7 +34,22 @@ Gabriel, 2026-10-27 to 2026-10-29.
 - **Parity target: base Forces of Corruption** is the content the port is measured against (Gabriel, 2026-10-28). How
   parity is judged (by behaviour within tolerance, not by matching retail's CRCs) is in `docs/SIMULATION.md`; the mod
   compatibility goal is in `docs/MODS.md`.
-- RenderDoc is out of scope (its failed runs are not fixed); GPU captures use apitrace.
+- RenderDoc is out of scope (its failed runs are not fixed). GPU captures of the original game use apitrace, which does
+  not trace Vulkan. For the port's frames see "Vulkan frame captures".
+
+## Vulkan frame captures
+
+Gabriel, 2026-12-28 (#2200).
+
+GFXReconstruct (MIT) captures and replays the port's Vulkan frames. `tools\gfxreconstruct.cmd` builds one pinned commit
+from source into `toolchain\gfxreconstruct`. It is an optional development tool: no build or test needs it and it never
+ships. The steps are in `docs/DEVELOPMENT.md` "Capture a Vulkan frame".
+
+- **Nsight Graphics** was the first choice, but its release notes require an NVIDIA driver and the development machine
+  has an AMD card.
+- **RenderDoc** stays out of scope.
+- GFXReconstruct has no window for browsing a frame. Its replay writes the frame as an image, lists every call and dumps
+  the render targets, buffers and descriptors of the draws you name.
 
 ## Live play and battle saves
 
