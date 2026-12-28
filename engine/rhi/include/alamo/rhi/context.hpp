@@ -59,6 +59,11 @@ struct Queue {
     std::mutex* mutex = nullptr;
     const DeviceFns* fn = nullptr;
     DeviceLoss* loss = nullptr;
+    // GPU-assisted validation only. The pinned layer reads a submission's GPU errors and takes over its image layouts on
+    // its own thread, which may be later than the fence or semaphore wait that retires the submission. Resetting or
+    // freeing the command buffer destroys its error buffer (gpuav::CommandBuffer::ResetCBState), so both can be lost.
+    // vkQueueWaitIdle waits for that thread. It must come before a present: after one it took a second every time.
+    bool idle_after_submit = false;
 };
 
 // Pure queue-family choice, exposed for tests. present_ok may be empty (= every family presents).
@@ -223,6 +228,7 @@ private:
 
     bool presentation_ = false;
     bool validation_ = false;
+    bool gpu_assisted_ = false;  // validation_, with the layer's GPU-assisted checks asked for
     bool debug_utils_ = false;
     std::atomic<uint32_t> errors_{0}, warnings_{0}, third_party_{0};
     std::atomic<uint64_t> leaked_allocations_{0};

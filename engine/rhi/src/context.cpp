@@ -59,6 +59,19 @@ VkDebugUtilsMessengerCreateInfoEXT messenger_info(Context* ctx) {
     return ci;
 }
 
+// Whether the environment asks the layer for GPU-assisted validation (its own setting; dev.cmd suite validation).
+bool gpu_assisted_requested() {
+    const char* v = std::getenv("VK_KHRONOS_VALIDATION_VALIDATE_GPU_BASED");
+    return v && std::strcmp(v, "GPU_BASED_GPU_ASSISTED") == 0;
+}
+
+// The pinned layer lowers this device limit for its own use and says so on every start. The id is shared with its other
+// setup warnings ("[Disabling ...]": a check that will not run), so the property's name must match too.
+bool is_gpu_assisted_limit_notice(const char* message) {
+    return std::strstr(message, "MessageID = 0x24b5c69f") &&
+           std::strstr(message, "Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to ");
+}
+
 thread_local int t_third_party_depth = 0;  // open Context::ThirdPartyValidation scopes on this thread
 
 }  // namespace
@@ -178,15 +191,22 @@ struct Context::Support {
 
 // ---------------------------------------------------------------------------------------------
 
+namespace {
+VkResult wait_idle_locked(const Queue& q) {
+    return q.loss->guard_wait("vkQueueWaitIdle", UINT64_MAX, [&](uint64_t) { return q.fn->vkQueueWaitIdle(q.handle); });
+}
+}  // namespace
+
 VkResult Queue::submit(std::span<const VkSubmitInfo2> submits, VkFence fence) const {
     std::lock_guard<std::mutex> lock(*mutex);
     if (loss->fails(DeviceOp::Submit, "vkQueueSubmit2")) return VK_ERROR_DEVICE_LOST;
-    return loss->note(fn->vkQueueSubmit2(handle, static_cast<uint32_t>(submits.size()), submits.data(), fence), "vkQueueSubmit2");
+    const VkResult r = loss->note(fn->vkQueueSubmit2(handle, static_cast<uint32_t>(submits.size()), submits.data(), fence), "vkQueueSubmit2");
+    return r == VK_SUCCESS && idle_after_submit ? wait_idle_locked(*this) : r;
 }
 
 VkResult Queue::wait_idle() const {
     std::lock_guard<std::mutex> lock(*mutex);
-    return loss->guard_wait("vkQueueWaitIdle", UINT64_MAX, [&](uint64_t) { return fn->vkQueueWaitIdle(handle); });
+    return wait_idle_locked(*this);
 }
 
 QueueFamilies select_queue_families(std::span<const VkQueueFamilyProperties> families,
@@ -238,6 +258,10 @@ void Context::on_debug_message(VkDebugUtilsMessageSeverityFlagBitsEXT severity, 
         if (++third_party_ <= 3) log::infof("vk", "third-party runtime: %s", message);
         return;
     }
+    if (gpu_assisted_ && is_gpu_assisted_limit_notice(message)) {  // logged, not counted
+        log::infof("vk", "%s", message);
+        return;
+    }
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
         ++errors_;
         log::errorf("vk", "%s", message);
@@ -285,6 +309,7 @@ bool Context::create_instance(const ContextDesc& desc) {
     for (const auto& l : layers)
         if (std::strcmp(l.layerName, kValidationLayer) == 0) have_validation = true;
     validation_ = desc.validation != Validation::Off && have_validation;
+    gpu_assisted_ = validation_ && gpu_assisted_requested();
     if (desc.validation == Validation::Required && !have_validation) {
         log::errorf("rhi", "%s required but not available (VK_LAYER_PATH=%s)", kValidationLayer,
                     std::getenv("VK_LAYER_PATH") ? std::getenv("VK_LAYER_PATH") : "");
@@ -657,6 +682,7 @@ bool Context::create_device(const ContextDesc& desc) {
         q.mutex = queue_mutex_[slot].get();
         q.fn = &vkd_;
         q.loss = &device_loss_;
+        q.idle_after_submit = gpu_assisted_;
         vkd_.vkGetDeviceQueue(device_, family, 0, &q.handle);
     };
     make_queue(0, families_.graphics);
@@ -702,7 +728,7 @@ void Context::shutdown() {
     support_.reset();
     vki_ = InstanceFns{};
     vkd_ = DeviceFns{};
-    presentation_ = validation_ = debug_utils_ = false;
+    presentation_ = validation_ = gpu_assisted_ = debug_utils_ = false;
     instance_extensions_.clear();
     device_extensions_.clear();
     loader_.close();

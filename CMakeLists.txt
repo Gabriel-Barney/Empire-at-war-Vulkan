@@ -73,7 +73,7 @@ endif()
 include(cmake/AlamoBuildIdentity.cmake)
 
 enable_testing()
-# Suite labels (synthetic / retail / vulkan / traces), the prerequisite gate and companion entries for mixed tests.
+# Suite labels (synthetic / retail / vulkan / traces / validation), the prerequisite gate and companion entries for mixed tests.
 # Included before any test is added: it overrides add_test.
 include(cmake/AlamoTestSuites.cmake)
 add_subdirectory(tools/meg)

@@ -41,6 +41,7 @@ Open PowerShell in the project root.
 | `.\dev.cmd suite synthetic --fast` | The same without tests labelled `slow` (the inner loop) |
 | `.\dev.cmd suite all` | Run every suite; retail and Vulkan entries skip with a reason when the machine lacks them |
 | `.\dev.cmd suite retail` | Run the retail-data suite; missing game data fails the run |
+| `.\dev.cmd suite validation` | Run the game's smoke scenes under synchronization and GPU-assisted validation ("Test suites"); a validation error or warning fails the run |
 | `.\dev.cmd test -R alamo_core_tests` | Run CTest directly with any CTest options |
 | `.\dev.cmd package --commit <sha>` | Build that commit (it must be `HEAD`, with a clean tree) and stage an internal package outside the checkout ("Internal packages") |
 | `.\dev.cmd train-profile` | Play the training scenes on a counting build and write `cmake\package.profdata`, which packages are optimised with ("Package profile") |
@@ -516,18 +517,36 @@ Every CTest entry belongs to one suite, carried as a CTest label:
 | `retail` | `ALAMO_FOC_DATA` and sometimes `ALAMO_EAW_DATA` | Also covers entries that need `extracted\foc_data_text.zip`. |
 | `vulkan` | A Vulkan 1.3 device | |
 | `traces` | `ALAMO_Q2_TRACES` | |
+| `validation` | `ALAMO_FOC_DATA`, a Vulkan 1.3 device and the pinned validation layer (`toolchain\vvl`) | The game's smoke scenes under the layer's slow checks. Run it for changes to barriers, uploads, descriptors, shaders or frame resources. |
 
 A test that mixes kinds of checks has a synthetic entry plus companion entries named `<test>_retail`, `<test>_vulkan` or `<test>_retail_vulkan`. A skipped data or GPU part therefore appears as its own skipped result instead of hiding inside a pass. `tests\test_suites.txt` lists the tests that are not purely synthetic. Update it when a test gains a data or GPU part.
 
-The `retail`, `vulkan` and `traces` entries run behind `alamo_test_gate`. It checks the prerequisites first. If any are missing, it exits with skip code 77 and prints the reason. A `SKIP ...` line from the test inside a gated entry also turns the entry into a skip. When a suite is required, missing prerequisites fail the run instead. `dev.cmd suite retail` requires `retail`. Add `--require retail,vulkan` to `dev.cmd suite all` to require more suites, or set `ALAMO_TEST_REQUIRE`.
+The `retail`, `vulkan`, `traces` and `validation` entries run behind `alamo_test_gate`. It checks the prerequisites first. If any are missing, it exits with skip code 77 and prints the reason. A `SKIP ...` line from the test inside a gated entry also turns the entry into a skip. When a suite is required, missing prerequisites fail the run instead. `dev.cmd suite retail` requires `retail`. Add `--require retail,vulkan` to `dev.cmd suite all` to require more suites, or set `ALAMO_TEST_REQUIRE`.
 
 `dev.cmd suite` writes `build\test-results\report-<suite>.md`. The report counts passed, failed, skipped and flaky entries by suite and gives the reasons for skips. A synthetic run fails when an entry listed in `tests\required_synthetic.txt` is missing from the build tree, for example because a module was left out or Python was not found. After adding or renaming a synthetic test, regenerate the list with `dev.cmd suite synthetic --write-required` and review the diff.
 
-Each failed test gets one retry, except determinism checks. A test that passes on the retry counts as passed and appears as flaky in the report. Its first failing output is kept in `build\test-results\flaky.jsonl`.
+Each failed test gets one retry, except determinism checks and the `validation` suite. A test that passes on the retry counts as passed and appears as flaky in the report. Its first failing output is kept in `build\test-results\flaky.jsonl`.
 
-A known flaky, non-critical test can be quarantined in `tests\quarantine.txt`: test name, tracking issue, owner and expiry date, tab-separated. Through its expiry date (local time), the test's failure is listed under "Quarantined" in the report and does not fail the run. After the expiry it fails again, and the run names the expired entry. Determinism checks cannot be quarantined, and a malformed or repeated entry fails the run before any test runs.
+A known flaky, non-critical test can be quarantined in `tests\quarantine.txt`: test name, tracking issue, owner and expiry date, tab-separated. Through its expiry date (local time), the test's failure is listed under "Quarantined" in the report and does not fail the run. After the expiry it fails again, and the run names the expired entry. Determinism checks and `validation` entries cannot be quarantined, and a malformed or repeated entry fails the run before any test runs.
 
 Tests write images and reports to `build\artifacts\<entry>\`, never to the source tree.
+
+### Validation suite
+
+`dev.cmd suite validation` plays the skirmish, campaign and land smokes twice, about two minutes in all. `suite retail` and `suite vulkan` do not include it. `suite all` does.
+
+- `alamo_game_validation_sync_*` use synchronization validation, including what shaders read and write. They find missing or wrong barriers. The pinned layer does not report one case: two dispatches that write the same storage buffer with no barrier between them.
+- `alamo_game_validation_gpu_*` use GPU-assisted validation, which checks shaders while they run. They find accesses outside a descriptor's range, and textures used in the wrong image layout. The layer's normal checks are off here, because the `sync` runs have them. The pinned layer does not check the range when a shader loads a whole struct, as the mesh and fixed-function shaders do with their draw data, so a wrong index there goes unreported.
+
+A run fails on any validation error or warning the engine counts, and when validation is off. The engine logs these without counting them (`Context::on_debug_message`): loader messages, messages raised inside a third-party upscaler's own calls, and one notice the pinned layer prints at every GPU-assisted start. Both variants' settings are in `alamo_set_validation_env` (`cmake\AlamoTestSuites.cmake`).
+
+`alamo_rhi_validation_probe_sync` and `alamo_rhi_validation_probe_gpu` make deliberate errors with the same settings and pass only when the layer reports each one. If a probe says an error was not reported, the game runs of that variant prove nothing, so look at the probe first, for example after a layer or driver update.
+
+The pinned layer can lose GPU-assisted errors when a command buffer is reset or freed right after its wait. With GPU-assisted validation on, `Queue::submit` therefore waits for the queue to go idle, so those runs say nothing about timing between frames. The GPU probe also fails when the layer stops losing errors, because the wait can then go.
+
+Read the first error of a failed GPU-assisted run first. After an error the layer skips its layout update for that command buffer, so thousands of `InvalidImageLayout` errors can follow that have no cause of their own.
+
+To run one entry: `dev.cmd suite validation -- -R alamo_game_validation_sync_land`.
 
 ### Local test parallelism
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run one test suite (or all) and report passed / failed / skipped counts by suite, with the reason for every skip.
 
-  python -I tools/test_suite.py [--suite synthetic|retail|vulkan|traces|all] [--build <dir>] [--fast] [--no-retry]
-                                [--require <suite>,...] [--archive <dir>] [-- <extra ctest args>]
+  python -I tools/test_suite.py [--suite synthetic|retail|vulkan|traces|validation|all] [--build <dir>] [--fast]
+                                [--no-retry] [--require <suite>,...] [--archive <dir>] [-- <extra ctest args>]
   python -I tools/test_suite.py --write-required [--build <dir>]   regenerate tests/required_synthetic.txt
   python -I tools/test_suite.py --selftest
 
@@ -10,22 +10,23 @@ dev.cmd suite <name> [...] calls this. Suites are CTest labels (cmake/AlamoTestS
 
 What makes a run fail (exit 1):
   - a failed test (after the one retry below);
-  - --suite retail / vulkan / traces: a missing prerequisite or a skipped part. The suite named on the command line is
-    required (ALAMO_TEST_REQUIRE, read by alamo_test_gate), so it cannot pass by skipping. --require adds others,
+  - --suite retail / vulkan / traces / validation: a missing prerequisite or a skipped part. The suite named on the
+    command line is required (ALAMO_TEST_REQUIRE, read by alamo_test_gate), so it cannot pass by skipping. --require adds others,
     e.g. --suite all --require retail on a machine that must have the game installed;
   - --suite synthetic or all without a test filter: an entry listed in tests/required_synthetic.txt that this build
     tree does not have (a module left out of ALAMO_ENGINE_MODULES, python missing for the lints, a renamed test);
   - no tests selected.
 
 Retry: a failed test is run once more on its own unless it is a determinism check (label "determinism", or a name that
-says so: worker-count entries _w<N>, goldens, CRC, replay, selfcheck, parity harness): rerunning those proves nothing.
+says so: worker-count entries _w<N>, goldens, CRC, replay, selfcheck, parity harness) or in the validation suite, where a
+hazard may be reported only now and then: rerunning those proves nothing.
 A test that passes on the retry counts as passed but is listed as flaky in the report, and its first failing output
 is appended to <build>/test-results/flaky.jsonl, so the evidence of the first failure is kept.
 
 Quarantine: tests/quarantine.txt lists known flaky, non-critical tests with a tracking issue, an owner and an expiry
 date. A listed test that still fails after the retry is reported as quarantined and does not fail the run until the
-entry expires; then it fails again, and the run says which entry expired. A determinism check cannot be listed, and a
-malformed list fails the run.
+entry expires; then it fails again, and the run says which entry expired. A test that is never retried cannot be
+listed, and a malformed list fails the run.
 
 Outputs: <build>/test-results/<suite>.xml (CTest JUnit), <build>/test-results/report-<suite>.md (the report printed at
 the end), flaky.jsonl. Standard library only.
@@ -43,7 +44,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SUITES = ("synthetic", "retail", "vulkan", "traces")
+SUITES = ("synthetic", "retail", "vulkan", "traces", "validation")
 REQUIRED_FILE = os.path.join(ROOT, "tests", "required_synthetic.txt")
 CTEST_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 DETERMINISM = re.compile(r"(_w\d+|_wmax|_k\d+_w\d+)$|golden|_crc|crc_|replay|selfcheck|determinism|^parity_harness", re.I)
@@ -112,7 +113,7 @@ def skip_reasons(case: dict) -> list[str]:
 
 
 def retryable(name: str, labels: list[str]) -> bool:
-    return "determinism" not in labels and not DETERMINISM.search(name)
+    return not {"determinism", "validation"} & set(labels) and not DETERMINISM.search(name)
 
 
 def required_tests() -> dict[str, bool] | None:
@@ -166,7 +167,7 @@ def main(argv: list[str]) -> int:
         return write_required(build)
     suite = opt("--suite", "synthetic")
     if suite not in SUITES + ("all",):
-        print(f"test_suite.py: unknown suite '{suite}' (synthetic, retail, vulkan, traces, all)")
+        print(f"test_suite.py: unknown suite '{suite}' ({', '.join(SUITES)}, all)")
         return 2
     require = [s for s in (opt("--require", "") or "").split(",") if s]
     if suite != "all" and suite != "synthetic":
@@ -289,8 +290,8 @@ def report(suite, results, selected, flaky, missing, require, fast) -> list[str]
         outside = sorted(configured - set(by_suite) - {"unlabelled"})
         empty = [s for s in SUITES if not any(s in c.split("+") for c in configured)]
         if suite == "synthetic":
-            lines += ["", "Not selected by this run: the retail, vulkan and traces suites (dev.cmd suite all shows them,"
-                      " skipped with their reasons where the machine lacks them)."]
+            lines += ["", "Not selected by this run: the retail, vulkan, traces and validation suites (dev.cmd suite all shows"
+                      " them, skipped with their reasons where the machine lacks them)."]
         elif outside:
             lines += ["", f"Suites with no entries in this run: {', '.join(outside)}"]
         if empty:
@@ -369,11 +370,11 @@ def shown_path(path: str) -> str:
 
 
 def check_quarantine(entries: dict, labels: dict) -> None:
-    """A determinism check cannot be quarantined: rerunning or excusing those proves nothing. `labels` holds every
-    configured test, not only this run's, so a listed determinism check is refused whatever the run selects."""
+    """A test that is never retried cannot be quarantined: rerunning or excusing those proves nothing. `labels` holds
+    every configured test, not only this run's, so a listed one is refused whatever the run selects."""
     for name, entry in entries.items():
         if not retryable(name, labels.get(name, [])):
-            raise QuarantineError(f"{entry['source']}: {name} is a determinism check and cannot be quarantined")
+            raise QuarantineError(f"{entry['source']}: {name} is a determinism or validation check and cannot be quarantined")
 
 
 def apply_quarantine(results: dict, entries: dict, today: datetime.date) -> tuple[dict, list[str]]:
@@ -428,6 +429,7 @@ def selftest() -> int:
     ok(suite_of(["synthetic"]) == "synthetic", "synthetic label")
     ok(not retryable("alamo_sim_save_continue_w4", []), "worker-count entries are never retried")
     ok(not retryable("alamo_x_tests", ["determinism"]), "the determinism label is never retried")
+    ok(not retryable("alamo_game_validation_sync_land", ["validation", "slow"]), "a hazard seen once is not retried away")
     ok(retryable("alamo_jobs_tests", ["synthetic"]), "a plain test is retried")
     case = {"out": "SKIP-PREREQ retail foc: ALAMO_FOC_DATA not set\n", "skip": "SKIP_RETURN_CODE=77"}
     ok(skip_reasons(case) == ["foc: ALAMO_FOC_DATA not set"], f"gate reason: {skip_reasons(case)}")

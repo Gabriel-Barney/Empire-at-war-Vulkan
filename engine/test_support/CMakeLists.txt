@@ -26,7 +26,7 @@ set_target_properties(alamo_test_heap_count_objects PROPERTIES DISABLE_PRECOMPIL
 add_library(alamo_test_heap_count INTERFACE)
 target_sources(alamo_test_heap_count INTERFACE $<TARGET_OBJECTS:alamo_test_heap_count_objects>)
 
-# alamo_test_gate: runs a retail / vulkan / traces CTest entry only when its prerequisites are present; exit 77 (the
+# alamo_test_gate: runs a retail / vulkan / traces / validation CTest entry only when its prerequisites are present; exit 77 (the
 # entries' SKIP_RETURN_CODE) with a SKIP-PREREQ reason otherwise, or a failure when ALAMO_TEST_REQUIRE names the suite.
 # cmake/AlamoTestSuites.cmake puts it in front of every optional-suite entry. Win32 + Vulkan headers only.
 add_executable(alamo_test_gate gate/test_gate.cpp)
