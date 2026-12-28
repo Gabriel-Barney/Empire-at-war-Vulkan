@@ -138,6 +138,14 @@ public:
     virtual float movement_speed(ObjectId id) const { return movement_view(id).speed; }
     virtual std::span<const tactical::movement::V2> land_path(ObjectId id) const = 0;
     virtual std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const = 0;
+    // Orders that can coexist with movement. current_target() also includes automatic fire.
+    struct ActiveOrders {
+        ObjectId attack_target = objects::kNoObjectId;
+        int32_t hardpoint = -1;
+        int32_t pending_ability = -1;
+        ObjectId ability_target = objects::kNoObjectId;
+    };
+    virtual ActiveOrders active_orders(ObjectId) const { return {}; }
     virtual std::vector<QueuedOrder> queued_orders(ObjectId unit) const = 0;
     // Between ticks only. The text in the display state is borrowed from the ability data.
     virtual std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const = 0;
@@ -250,6 +258,8 @@ public:
 
     // movement (MovementSystem, HyperspaceDepartures)
     virtual std::vector<ObjectId> movement_unit_ids() const = 0;
+    // A steering member's land team slot (forward, left), before its individual jiggle.
+    virtual bool team_slot(ObjectId member, ObjectId& container, tactical::movement::V2& slot) const = 0;
     virtual const tactical::movement::PassabilityGrid& passability() const = 0;
     virtual uint32_t movement_mask(ObjectId id) const = 0;
     virtual bool hyperspace_departing(ObjectId id) const = 0;
@@ -404,6 +414,9 @@ public:
     float movement_speed(ObjectId id) const override;
     std::span<const tactical::movement::V2> land_path(ObjectId id) const override;
     std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const override;
+#ifdef ALAMO_DEV_TOOLS
+    ActiveOrders active_orders(ObjectId unit) const override;
+#endif
     std::vector<QueuedOrder> queued_orders(ObjectId unit) const override;
     std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const override;
     float bribe_cost(std::span<const uint32_t> users, ObjectId target) const override;
@@ -481,6 +494,7 @@ public:
     size_t projectile_count() const override;
     tactical::combat::ProjectileView projectile(size_t index) const override;
     std::vector<ObjectId> movement_unit_ids() const override;
+    bool team_slot(ObjectId member, ObjectId& container, tactical::movement::V2& slot) const override;
     const tactical::movement::PassabilityGrid& passability() const override;
     uint32_t movement_mask(ObjectId id) const override;
     bool hyperspace_departing(ObjectId id) const override;

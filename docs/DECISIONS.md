@@ -167,6 +167,9 @@ Gabriel, 2026-10-27 onward. `engine/` takes no third-party dependency without Ga
 by exact version and SHA-256 with a setup step under `toolchain\` (`toolchain\2_setup.cmd`), or vendored in the tree
 where its row says so.
 
+- **Development UI:** Codex, under Gabriel's delegated decision for #2205, 2026-12-27. Use the existing HUD text
+  and quads for the console, inspector and visual log. These tools need only a few controls and can share the game's
+  font, input and render paths. Dear ImGui is not approved as a dependency.
 - **Lua VM:** Lua 5.0.2 (see the scope section).
 - **Renderer:** Vulkan-Headers 1.3.296.0, Vulkan Memory Allocator 3.3.0 (MIT, approved 2026-10-26) and DXC 1.8.2407
   (`dxc.exe` at build time; `dxcompiler.dll` and `dxil.dll` loaded at run time, approved 2026-10-26), pinned in

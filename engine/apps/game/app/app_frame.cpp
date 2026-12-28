@@ -1,8 +1,10 @@
 // alamo_game App: render, frame and the presentation on/off check (split from game_main.cpp).
 #include <ctime>
 #include <filesystem>
+#include <sstream>
 
 #include "game_app.hpp"
+#include "alamo/ui/hud_font.hpp"
 #include "present_latency.hpp"
 #include "bench_threaded.hpp"
 #include "app_mods.hpp"
@@ -11,6 +13,15 @@
 namespace alamo_game_app {
 
 namespace {
+
+// WM_CHAR text for GUI edit boxes: rhi::Window::take_text (printable characters only; Backspace / Enter / Tab / Esc reach
+// the GUI as key presses).
+std::u32string printable(std::u32string s) {
+    std::u32string out;
+    for (const char32_t c : s)
+        if (c >= 0x20 && c != 0x7F) out.push_back(c);
+    return out;
+}
 
 std::vector<GpuScopeSample> copy_gpu_scopes(const rhi::GpuTimer& timer) {
     std::vector<GpuScopeSample> out;
@@ -41,56 +52,86 @@ profile::Mode App::current_profile_mode() const {
 }
 
 rhi::GpuTimer* App::live_gpu_timer() {
-    return !bench_active() && overlay_.want_gpu_timer() && overlay_.gpu_on() && gpu_.timer.enabled() ? &gpu_.timer : nullptr;
+    return !bench_active() && tools_.overlay.want_gpu_timer() && tools_.overlay.gpu_on() && gpu_.timer.enabled() ? &gpu_.timer : nullptr;
 }
 
 void App::live_gpu_begin(rhi::Frame& f, VkCommandBuffer cmd) {
-    overlay_.set_gpu_frame_scope(UINT32_MAX);
-    if (!overlay_.want_gpu_timer()) return;
-    if (!overlay_.gpu_tried()) {
+    tools_.overlay.set_gpu_frame_scope(UINT32_MAX);
+    if (!tools_.overlay.want_gpu_timer()) return;
+    if (!tools_.overlay.gpu_tried()) {
         const uint32_t slots = gpu_.ring.frames_in_flight();
         const bool ok = gpu_.timer.init(ctx_, slots, 512);
-        overlay_.set_gpu_init(ok, slots);
+        tools_.overlay.set_gpu_init(ok, slots);
         if (!ok) std::printf("profile: no GPU timestamps on this queue (no GPU pass timings)\n");
     }
-    if (!overlay_.gpu_on()) return;
+    if (!tools_.overlay.gpu_on()) return;
     const uint32_t slot = f.slot();
     gpu_.timer.begin_frame(cmd, slot);
-    if (overlay_.gpu_slot_valid(slot)) overlay_.record_gpu_slot(slot, copy_gpu_scopes(gpu_.timer));
-    overlay_.mark_gpu_slot(slot, frames_, ft_.start_ns, current_profile_mode());
-    overlay_.set_gpu_frame_scope(gpu_.timer.begin_scope(cmd, "frame"));
+    if (tools_.overlay.gpu_slot_valid(slot)) tools_.overlay.record_gpu_slot(slot, copy_gpu_scopes(gpu_.timer));
+    tools_.overlay.mark_gpu_slot(slot, frames_, ft_.start_ns, current_profile_mode());
+    tools_.overlay.set_gpu_frame_scope(gpu_.timer.begin_scope(cmd, "frame"));
 }
 
 void App::live_gpu_end(VkCommandBuffer cmd) {
-    const uint32_t scope = overlay_.gpu_frame_scope();
-    if (overlay_.gpu_on() && scope != UINT32_MAX) gpu_.timer.end_scope(cmd, scope);
-    overlay_.set_gpu_frame_scope(UINT32_MAX);
+    const uint32_t scope = tools_.overlay.gpu_frame_scope();
+    if (tools_.overlay.gpu_on() && scope != UINT32_MAX) gpu_.timer.end_scope(cmd, scope);
+    tools_.overlay.set_gpu_frame_scope(UINT32_MAX);
 }
 
 void App::live_gpu_flush() {
-    if (!overlay_.gpu_on() || !gpu_.timer.enabled()) return;
+    if (!tools_.overlay.gpu_on() || !gpu_.timer.enabled()) return;
     gpu_.ring.wait_idle();
-    const uint32_t n = overlay_.gpu_slot_count();
+    const uint32_t n = tools_.overlay.gpu_slot_count();
     std::vector<uint32_t> order;
     order.reserve(n);
     for (uint32_t slot = 0; slot < n; ++slot)
-        if (overlay_.gpu_slot_valid(slot)) order.push_back(slot);
+        if (tools_.overlay.gpu_slot_valid(slot)) order.push_back(slot);
     std::sort(order.begin(), order.end(),
-              [&](uint32_t a, uint32_t b) { return overlay_.gpu_slot_frame(a) < overlay_.gpu_slot_frame(b); });
+              [&](uint32_t a, uint32_t b) { return tools_.overlay.gpu_slot_frame(a) < tools_.overlay.gpu_slot_frame(b); });
     for (const uint32_t slot : order) {
         if (!gpu_.timer.collect(slot)) continue;
-        overlay_.record_gpu_slot(slot, copy_gpu_scopes(gpu_.timer));
+        tools_.overlay.record_gpu_slot(slot, copy_gpu_scopes(gpu_.timer));
     }
 }
 
+void App::draw_console(ui::HudDrawList& dl, const ui::HudCanvas& c) {
+    auto& fonts = *ui_.fonts;
+    ui::HudTextStyle st;
+    st.font = fonts.font("Consolas", 12.0f, c.font_height());
+    if (st.font < 0) return;
+    const float h = static_cast<float>(std::max(12, fonts.metrics(st.font).line_height));
+    const float width = static_cast<float>(c.screen_width);
+    const float height = static_cast<float>(c.screen_height) * 0.55f;
+    ui::HudQuad box;
+    box.min = c.pixel_to_canvas(0, height);
+    box.max = c.pixel_to_canvas(width, 0);
+    box.color = {8, 14, 23, 237};
+    dl.add(ui::kHudLayers - 1, ui::HudList::Alpha, box);
+    float y = height - h;
+    const auto row = [&](const std::string& s, ui::Rgba8 color) {
+        st.color = color;
+        ui::add_text(dl, ui::kHudLayers - 1, ui::HudList::Text, fonts, c, ui::utf8_to_utf32(s), c.pixel_to_canvas(10, y), st);
+        y -= h;
+    };
+    row("> " + tools_.console.line() + "_", {115, 240, 214, 255});
+    auto lines = log::recent();
+    const size_t logs = lines.size();
+    std::istringstream reply(tools_.console.response());
+    for (std::string line; std::getline(reply, line);) lines.push_back(std::move(line));
+    const size_t rows = static_cast<size_t>(std::max(1.0f, y / h));
+    const size_t skip = std::min(tools_.console.scroll(), lines.size() > rows ? lines.size() - rows : 0);
+    for (size_t i = lines.size() - skip; i > 0 && y >= h * 0.5f; --i)
+        row(lines[i - 1], i > logs ? ui::Rgba8{255, 215, 131, 255} : ui::Rgba8{211, 225, 242, 255});
+}
+
 void App::toggle_profile_capture() {
-    if (!overlay_.capturing()) {
-        overlay_.begin_capture(now_s_, frames_);
+    if (!tools_.overlay.capturing()) {
+        tools_.overlay.begin_capture(now_s_, frames_);
         std::printf("profile: live capture started (press Shift+F11 to stop and save)\n");
         return;
     }
     live_gpu_flush();
-    const FrameOverlay::CaptureData cap = overlay_.end_capture(now_s_, opt_.profile);
+    const FrameOverlay::CaptureData cap = tools_.overlay.end_capture(now_s_, opt_.profile);
     const std::string dir = profile_captures_dir(opt_.profile_out);
     std::error_code ec;
     std::filesystem::create_directories(host_path(dir), ec);
@@ -112,21 +153,21 @@ void App::toggle_profile_capture() {
     if (ok_txt && ok_trace) {
         std::printf("profile: captured %.1f s (%zu frames, %zu ticks, %zu GPU frames)\n  report: %s\n  trace:  %s\n",
                     cap.duration_s, cap.frames.size(), cap.ticks.size(), cap.gpu.size(), txt_path.c_str(), trace_path.c_str());
-        overlay_.set_status(std::string("saved ") + stem + ".{txt,trace.json}", now_s_ + 6.0);
+        tools_.overlay.set_status(std::string("saved ") + stem + ".{txt,trace.json}", now_s_ + 6.0);
     } else {
         log::errorf("profile", "capture write failed (%s / %s)", txt_path.c_str(), trace_path.c_str());
-        overlay_.set_status("profile save failed (see console)", now_s_ + 6.0);
+        tools_.overlay.set_status("profile save failed (see console)", now_s_ + 6.0);
     }
 }
 
 // [port] #2011 (docs/DECISIONS.md "Graphics and display") Ctrl+F11: the overlay's next place, kept in the video options. The toast shows it when the panel is hidden.
 void App::move_overlay() {
-    overlay_.set_anchor(next_overlay_anchor(overlay_.anchor()));
-    display_.profile.overlay_anchor = overlay_.anchor();
+    tools_.overlay.set_anchor(next_overlay_anchor(tools_.overlay.anchor()));
+    display_.profile.overlay_anchor = tools_.overlay.anchor();
     save_video_options();
-    std::string place = overlay_anchor_name(overlay_.anchor());
+    std::string place = overlay_anchor_name(tools_.overlay.anchor());
     std::replace(place.begin(), place.end(), '_', ' ');
-    overlay_.set_status("F11 overlay: " + place, now_s_ + 2.0);
+    tools_.overlay.set_status("F11 overlay: " + place, now_s_ + 2.0);
 }
 
 // The HUD the overlay stays clear of: every part that has a place in the command bar and minimap shells, shown or not (so the
@@ -282,6 +323,9 @@ bool App::render_frame() {
     draw_stats_ = {};
     const bool galactic = screen() == Screen::Galactic && gview_.attached();
     bool camera_ready = false;
+#ifdef ALAMO_DEV_TOOLS
+    ui::CameraParams debug_camera;
+#endif
     const bool battle_view = (screen() == Screen::Battle || screen() == Screen::BattleLoad || (screen() == Screen::Menu && demo_session())) && bview_.active();
     const int world_view = galactic ? 1 : battle_view ? 2 : 0;
     if (camera_.change_world(world_view)) gpu_.renderer.reset_taa_history();
@@ -374,6 +418,9 @@ bool App::render_frame() {
         bro.tactical_overview = !bro.space && bview_.camera().shown_overview_level() > 0;
         camera_ready = cinematic_camera(cp) || driver_.demo.shot_start >= 0.0;
         bench_camera(cp, 2, w, h);  // a scenario's scripted camera replaces the drawn view in a benchmark run
+#ifdef ALAMO_DEV_TOOLS
+        if (bview_.debug) debug_camera = cp;
+#endif
         const float env_scale = display_.detail_options ? environment_fade_scale(display_.profile.advanced.environment) : 1.0f;  // Environment detail [M]
         gpu_.renderer.set_object_fade(cp.fade_begin * env_scale, cp.fade_end * env_scale);
         for (int i = 0; i < 4; ++i) pt.clear[i] = bview_.clear_color(i);
@@ -596,10 +643,41 @@ bool App::render_frame() {
     info_ui_.dialogs.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
     if (menu_.credits.active() && !menu_.credits.build(dialogs, *ui_.fonts, *canvas, now_s_, &hud_images_)) end_credits();  // ended
     if (auto& prompt = session_ui_.panels.rename; prompt.active()) prompt.build(dialogs, *ui_.fonts, *canvas, now_s_);
-    if (overlay_.visible(now_s_)) {  // the frame-time overlay / capture badge, top layer of the dialogs list (under the cursor)
-        if (overlay_.shown()) overlay_.read_ticks();
-        overlay_.build(dialogs, *canvas, *ui_.fonts, now_s_, overlay_hud_boxes(*canvas));
+    if (!tools_.console.open() && tools_.overlay.visible(now_s_)) {  // the frame-time overlay / capture badge, top layer of the dialogs list (under the cursor)
+        if (tools_.overlay.shown()) tools_.overlay.read_ticks();
+        tools_.overlay.build(dialogs, *canvas, *ui_.fonts, now_s_, overlay_hud_boxes(*canvas));
     }
+#ifdef ALAMO_DEV_TOOLS
+    if (battle_view && screen() == Screen::Battle && bview_.debug) {
+        if (const auto& pub = bview_.drawn_publication()) {
+            const auto* frame = static_cast<const BattleDebugFrame*>(pub->debug_payload.get());
+            if (frame && bview_.debug->layers.load().any())
+                draw_debug(frame->drawing, debug_camera, hud_list, *canvas, *ui_.fonts);
+            if (tools_.inspect && !tools_.console.open()) {
+                auto& id = bview_.debug->inspect_id;
+                if (!id.load()) {
+                    const auto facts = published_scene_facts(*pub);
+                    if (facts && !facts->selection.empty()) {
+                        id = facts->selection.front();
+                    } else if (bench_active()) {
+                        // Replays have no mouse. Follow a local ship for the inspection/CRC comparison.
+                        for (const auto& o : pub->snapshot->objects) {
+                            if (o.owner != bview_.local_player() || !(o.flags & render::kSnapDrawable)) continue;
+                            id = o.id;
+                            break;
+                        }
+                    }
+                }
+                const bool left = tools_.overlay.visible(now_s_) && (tools_.overlay.anchor() == OverlayAnchor::TopRight ||
+                                                                   tools_.overlay.anchor() == OverlayAnchor::BottomRight);
+                const InspectorPanel pending;
+                const auto& panel = frame && frame->inspector.id == id.load() ? frame->inspector : pending;
+                draw_inspector(dialogs, *canvas, *ui_.fonts, panel, left);
+            }
+        }
+    }
+#endif
+    if (tools_.console.open()) draw_console(dialogs, *canvas);
     ui::HudDrawList cursor_list;
     if (!bench_active()) update_cursor(cursor_list);  // BM2a: no cursor
     if (drawer) drawer->make_resident(gpu_.renderer);
@@ -749,7 +827,7 @@ bool App::render_frame() {
             pub_tick = tb ? tb->current_frame() : 0;
         }
         const bool wait2 = sc_.present_wait2_active() && present_id != 0;
-        const game::PresentedMotion motion{bench_active() ? bench_measuring() : in_gameplay() && !pause_requested_now() && overlay_.counting(),
+        const game::PresentedMotion motion{bench_active() ? bench_measuring() : in_gameplay() && !pause_requested_now() && tools_.overlay.counting(),
                                            ft_.drawn_tick, static_cast<double>(ft_.drawn_period_ms)};
         plt->record_frame_presented(ft_.frame_index, swapchain_gen, present_id, pub_tick, submit_ns, present_call_ns, wait2, motion);
     }
@@ -792,7 +870,7 @@ void App::frame() {
         if (frame_t0_ != Clock::time_point{}) {
             ft_.end_ns = std::max(now_ns, ft_.start_ns);
             ft_.frame = static_cast<float>(std::chrono::duration<double, std::milli>(start - frame_t0_).count());
-            overlay_.add_frame(ft_);
+            tools_.overlay.add_frame(ft_);
             if (bench_active()) bench_sample(ft_);  // BM2a: the frame just closed, when it was a measured one
         }
         ft_ = {};
@@ -852,20 +930,21 @@ void App::frame() {
             raw.mouse_x = static_cast<int32_t>(std::clamp<int64_t>(x, 0, static_cast<int64_t>(v.width) - 1));
         }
     }
+    std::u32string typed = printable(win_.take_text());
+    if (bench_active()) typed.clear();
+    if (opt_.developer && live_input()) tools_.console.input(raw, typed);
     if (raw.keys_pressed.test(kVkF11)) {  // F11 toggles the frame-time overlay, Shift+F11 a live capture window; Ctrl+F11 moves the overlay
         const auto f11_0 = Clock::now();
         const bool shift = raw.keys_down.test(ui::vk::kShift) || raw.keys_down.test(0xA0) || raw.keys_down.test(0xA1);
         const bool ctrl = raw.keys_down.test(ui::vk::kControl);
         if (shift && !bench_active()) toggle_profile_capture();
         else if (ctrl && !bench_active()) move_overlay();
-        else overlay_.set_shown(!overlay_.shown(), opt_.profile);
+        else tools_.overlay.set_shown(!tools_.overlay.shown(), opt_.profile);
         raw.keys_pressed.set(kVkF11, false);
         raw.keys_down.set(kVkF11, false);
         input0 += (Clock::now() - f11_0);  // exclude profiler capture write I/O from gameplay input timing
     }
     cinematic_input(raw);  // the cinematic controller takes the mouse first (legacy docs/re/TSW_PLANET_DESTROY.md §11.2)
-    std::u32string typed = printable(win_.take_text());
-    if (bench_active()) typed.clear();
     // [port: Gabriel] The fleet / ship rename prompt takes the keyboard while open (typed text, Backspace, Enter, Esc): no
     // key reaches the camera, the hotkeys, the dialogs or the pause menu. It closes when its screen does (galactic for
     // fleets and ships, the battle for a fleet group, #176).
@@ -930,6 +1009,19 @@ void App::frame() {
         hooks.chord_first_eligible = [this](ui::Button b) { return !controls_.world.button(b).in_double_press; };
     }
     controls_.route(raw, hooks);
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.inspect && live_input() && screen() == Screen::Battle && !menu_.paused && !ui_.gui.has_focus() &&
+        !session_ui_.battle.targeting.picks().any() && take_inspector_click(controls_.routed.world) && !tools_.console.open()) {
+        const auto& pub = bview_.drawn_publication();
+        if (const auto pick = pub ? published_pick_view(*pub) : nullptr) {
+            const auto w = targets_.width, h = targets_.height;
+            const auto camera = ui::make_view(bview_.camera_params(w, h), w, h);
+            const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+            if (const auto hit = pick_displayed_world(*pick, poses, camera, ui::pixel_ray(camera, raw.mouse_x, raw.mouse_y)))
+                bview_.debug->inspect_id = static_cast<objects::ObjectId>(hit->id);
+        }
+    }
+#endif
     // #426 (docs/re/CREDITS_ROLL.md, key handler 0x61fe0 [H]): Esc or Space skips the roll, and other keys do nothing.
     // [port] a click skips it too; retail's mouse path was not traced.
     if (menu_.credits.active() && (controls_.world.button(ui::Button::Left).click || controls_.world.button(ui::Button::Right).click ||

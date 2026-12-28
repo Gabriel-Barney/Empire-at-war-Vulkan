@@ -429,12 +429,21 @@ public:
     // the scroll as given; the colour and texture are the original's. #1247: the WaypointFlagModelName model stands at every
     // point after the unit's (on the ground under the line). Set before prepare().
     bool draws_waypoint_lines() const { return beams_on_ && scene_ != nullptr; }
-    void set_fog_switches(bool master, bool distance) { fog_master_ = master; fog_distance_ = distance; }
+    bool draw_fog_of_war() const { return fog_settings_.draw_fow; }
+    void set_draw_fog_of_war(bool show) {
+        fog_settings_.draw_fow = show;
+        reinforce_overlay_.sync.reset();
+    }
+    bool draw_distance_fog = true;
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<BattleDebugRequest> debug;
+#endif
+    void set_fog_switches(bool master, bool distance) { fog_settings_.master = master; fog_settings_.distance = distance; }
     // #998 (legacy docs/re/STORY_PRESENTATION_LUA.md 2.1 / 2.7): the Lua cinematic camera clears the FOW render option: no
     // fog-of-war overlay while `hidden` (the fogged objects stay hidden). Re-applied at the next pre_frame.
     void set_fow_render_hidden(bool hidden) {
-        if (hidden != fow_render_hidden_) reinforce_overlay_.sync.reset();
-        fow_render_hidden_ = hidden;
+        if (hidden != fog_settings_.hide_fow) reinforce_overlay_.sync.reset();
+        fog_settings_.hide_fow = hidden;
     }
     const render::FogRenderer& fog() const { return fog_; }
     // P1 move acknowledgement (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3; presentation only): spawns the particle object type `type`
@@ -464,8 +473,10 @@ private:
     std::vector<render::WaypointLine> waypoint_lines_;  // #319
     render::BattleFrameComposer composer_;
     std::vector<render::Mat3x4> waypoint_flags_;        // #1247 this frame's flag transforms (set_waypoint_lines)
-    bool fog_master_ = true, fog_distance_ = true;     // ui2 t08
-    bool fow_render_hidden_ = false;                   // #998
+    struct FogSettings {
+        bool master = true, distance = true, hide_fow = false;  // story switches
+        bool draw_fow = true;
+    } fog_settings_;
     void apply_environment();
     // vis1 t01 (WEATHER_VISUALS §1): the scenario emitter in the particle world, its intensity as the Detail scalar.
     void sync_weather_emitter();

@@ -550,6 +550,9 @@ void BattleAi::update() {
         }
     } else {
         world_->update(static_cast<int64_t>(host_->frame()), b_->frame());
+#ifdef ALAMO_DEV_TOOLS
+        publish_assignment();
+#endif
     }
     standin_orders();
 }
@@ -611,14 +614,14 @@ void BattleAi::lane_join() {
 }
 
 void BattleAi::publish_counts() {
-    lane_counts_.orders = world_->orders_issued();
-    lane_counts_.rejected = world_->orders_rejected();
-    lane_counts_.decisions = world_->decision_log().size();
-    lane_counts_.lua_errors = world_->lua_errors();
+    diagnostics_.counts.orders = world_->orders_issued();
+    diagnostics_.counts.rejected = world_->orders_rejected();
+    diagnostics_.counts.decisions = world_->decision_log().size();
+    diagnostics_.counts.lua_errors = world_->lua_errors();
 }
 
 BattleAi::WorldCounts BattleAi::world_counts() const {
-    if (world_->ai_lane()) return lane_counts_;
+    if (world_->ai_lane()) return diagnostics_.counts;
     return {world_->orders_issued(), world_->orders_rejected(), world_->decision_log().size(), world_->lua_errors()};  // live
 }
 
@@ -646,7 +649,23 @@ void BattleAi::lane_publish_copies() {
     for (uint32_t p = 0; p < host_->players(); ++p) lane_prevent_answer_[p] = world_->prevent_ai_answer(static_cast<int32_t>(p));
     world_->attack_positioning_ids(lane_attack_pos_);  // #634
     lane_hidden_ = world_->object_bridge().hidden_sub_object_map();
+#ifdef ALAMO_DEV_TOOLS
+    publish_assignment();
+#endif
 }
+
+#ifdef ALAMO_DEV_TOOLS
+void BattleAi::publish_assignment() {
+    diagnostics_.unit = diagnostics_.requested;
+    diagnostics_.requested = objects::kNoObjectId;
+    if (diagnostics_.unit != objects::kNoObjectId) diagnostics_.assignment = world_->diagnostic_unit_owner(diagnostics_.unit);
+}
+
+std::string BattleAi::unit_assignment(objects::ObjectId id) const {
+    diagnostics_.requested = id;
+    return diagnostics_.unit == id ? diagnostics_.assignment : "waiting for AI update";
+}
+#endif
 
 void BattleAi::lane_rebuild_difficulty() {  // #634: the world's, then the queued changes
     lane_difficulty_.resize(host_->players());

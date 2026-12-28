@@ -27,6 +27,8 @@
     {"flag": "--frame-cap", "value": true, "one_of": [], "positive": false},
     {"flag": "--video-options", "value": true, "one_of": [], "positive": false},
     {"flag": "--saves-dir", "value": true, "one_of": [], "positive": false},
+    {"flag": "--developer", "value": false, "one_of": [], "positive": false},
+    {"flag": "--console-command", "value": true, "one_of": [], "positive": false},
     {"flag": "--frame-overlay", "value": false, "one_of": [], "positive": false},
     {"flag": "--profile", "value": false, "one_of": [], "positive": false},
     {"flag": "--profile-out", "value": true, "one_of": [], "positive": false},

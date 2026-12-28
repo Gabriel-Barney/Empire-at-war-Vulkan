@@ -138,6 +138,9 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/battle_sweep.cpp          # #1668 one step of alamo_headless --sweep
       sim/src/battle_script_sweep.cpp)  # #1858 one step of alamo_headless --sweep KIND --sweep-scripts
     target_link_libraries(alamo_sim_campaign PUBLIC alamo_sim_battle)
+    if(ALAMO_DEV_TOOLS)
+      target_sources(alamo_sim_campaign PRIVATE sim/src/unit_diagnostics.cpp)
+    endif()
     list(APPEND _alamo_sim_libs alamo_sim_battle alamo_sim_campaign)
     target_link_libraries(alamo_sim INTERFACE alamo_sim_campaign)
     # A1 hooks: DAMAGE_TRACKING store per battle, land campaign-battle credit transfer.

@@ -521,7 +521,7 @@ bool App::bench_write_samples() const {
     std::ostringstream frames;
     frames << "frame,tick,ticked,wall,wait,acquire,present,sim,post_tick,capture,pre_frame,prepare,world,draw_build,cull,sort,fill,record,"
               "post,hud_feed,hud_build,hud_record,audio,gpu,draws,units,pending_assets,logic,hud_copy,hud_bytes,start_ns,pub_completed_ns\n";
-    for (const FrameTimes& f : overlay_.logged_frames()) {
+    for (const FrameTimes& f : tools_.overlay.logged_frames()) {
         if (!f.benchmark_sample) continue;
         frames << f.frame_index << ',' << f.sim_tick << ',' << unsigned(f.ticks_ran) << ',' << f.frame << ',' << f.wait << ','
                << f.wait_acquire << ',' << f.wait_present << ',' << f.sim << ',' << f.snapshot << ',' << f.battle_capture << ','

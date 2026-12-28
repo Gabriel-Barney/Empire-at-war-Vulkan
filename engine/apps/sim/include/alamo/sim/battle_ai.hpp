@@ -179,6 +179,9 @@ public:
     std::function<std::string_view(objects::ObjectHandle)> lane_ship_name(std::function<std::string_view(objects::ObjectHandle)> live);
     // #634: the AI bridge's Hide_Sub_Object lists for presentation: with the lane on, the copy published at collect.
     std::span<const std::string> hidden_sub_objects(objects::ObjectId id) const;
+#ifdef ALAMO_DEV_TOOLS
+    std::string unit_assignment(objects::ObjectId id) const;
+#endif
     size_t lane_pushes_pending() const { return lane_pushes_.size(); }  // #633 (tests)
     uint32_t lane_mismatches() const { return lane_mismatch_; }  // applied with another result than predicted [diagnostic]
     // ref5 t06 (host tests): captures the lane view now and runs `f` as lane code, so the host answers `f` asks for come from
@@ -604,7 +607,19 @@ private:
     class LaneThread;
     std::unique_ptr<LaneThread> lane_thread_;
     std::function<void()> lane_wait_;
-    WorldCounts lane_counts_;  // #636: world_counts() with the lane on, published at each join
+    struct Diagnostics {
+        WorldCounts counts;  // #636: world_counts() with the lane on, published at each join
+#ifdef ALAMO_DEV_TOOLS
+        // Simulation owner only. Publish the requested unit after the next completed AI update.
+        mutable objects::ObjectId requested = objects::kNoObjectId;
+        objects::ObjectId unit = objects::kNoObjectId;
+        std::string assignment;
+#endif
+    };
+    Diagnostics diagnostics_;
+#ifdef ALAMO_DEV_TOOLS
+    void publish_assignment();
+#endif
     BattleHangarGlue::RowCache hg_rows_;  // #646: the builder rows (BattleHangarGlue::builders)
     std::vector<int32_t> hg_cand_;  // #646: the capture's production candidates (types_used_ with a tactical queue)
     size_t hg_cand_used_ = static_cast<size_t>(-1);  // types_used_'s size when hg_cand_ was built
