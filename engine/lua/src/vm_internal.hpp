@@ -120,17 +120,18 @@ void fill_coverage(const ScriptCoverage& c, coverage::Tables& t);
 // "Name" for a global binding row, "Class.Name" for a method row (the unbound_hits / coverage spelling)
 std::string binding_label(const BindingInfo& row);
 
-// With coverage on, the hook also takes line events (one combined hook: a state has one) and counts them into
-// `coverage` until the entry that armed it restores.
+// A state has one hook, so line coverage and the debugger (debugger.hpp) share it: with either on it also takes line
+// events until the entry that armed it restores.
 struct BudgetSave {
     lua_Hook hook = nullptr;
     int mask = 0;
     int count = 0;
     bool armed = false;  // this entry armed the budget (restore puts the saved hook back)
     ScriptCoverage* coverage = nullptr;  // the line hook's target before this entry armed
+    bool debugged = false;  // this entry is on the debugger's list of running states
 };
-// budget <= 0 and no coverage: nothing armed
-BudgetSave arm_script_budget(lua_State* L, int budget, ScriptCoverage* coverage);
+// Before `vm` runs `L`: its script_budget, coverage and the debugger. With none of them nothing is armed.
+BudgetSave arm_script_budget(lua_State* L, LuaVm::Impl& vm);
 void restore_script_budget(lua_State* L, const BudgetSave& saved);
 inline bool is_runaway_error(std::string_view message) { return message.find(kRunawayTag) != std::string_view::npos; }
 
@@ -228,6 +229,10 @@ int tactical_evaluate_perception(Call& c, std::string_view name, int32_t player,
 // (AiTacticalScriptHost::evaluate_type_list, target at target_index). 1 = out filled, 0 = failed, -2 = no host / not handled.
 int tactical_evaluate_type_list(Call& c, int32_t player, int target_index,
                                 const std::vector<AiTacticalScriptHost::TypeListQuery>& entries, std::vector<uint8_t>& out);
+// lua_vm.cpp: the process-wide hooks of the patched Lua. Call before the first lua_State of a thread.
+void install_lua_hooks();
+// bindings.cpp: how tostring() prints an engine userdata. Reads only, runs no Lua code.
+void describe_userdata(LuaVm::Impl& vm, const Ud& ud, char* buf, size_t cap);
 // refixf t03, bind_fog.cpp: FOW_Object_Hidden 0x35f470(player, object, force) through the attached fog hooks
 // (fog_bridge.hpp FogScriptHooks::object_hidden); false without fog.
 bool object_fogged_for(Call& c, int32_t player, objects::ObjectHandle h, bool force);

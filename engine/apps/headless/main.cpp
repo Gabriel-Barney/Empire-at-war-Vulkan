@@ -1,26 +1,18 @@
-// alamo_headless - Phase 2 headless simulation host + Q1 determinism replay driver.
+// alamo_headless - Phase 2 headless simulation host + Q1 determinism replay driver. Every mode's arguments: headless_usage.hpp.
 //
-//   alamo_headless --data <dir> [--campaign NAME] [--frames N] [--workers N] [--ais K]
-//   alamo_headless --game <corruption dir> [MODPATH=..] [FALLBACKPATH=..] [...]
-//   alamo_headless --data <dir> --list            list campaigns
-//   alamo_headless --data <dir> --all             run every campaign, summary table
-//   alamo_headless --synthetic N [...]            N-planet random galaxy (mod-scale stress)
-//   alamo_headless --selfcheck                    synthetic run at 0/1/4/N workers, per-tick CRCs must match
+//   --synthetic N  an N-planet random galaxy (mod-scale stress); --selfcheck runs one at 0/1/4/N workers, the CRCs must match
 //   --latency F    AI all-pairs recomputes run as background jobs published F frames after the kick (OPT2 t02: default
 //                  galactic::kDefaultAllPairsLatency = 15; 0 = the original timing, computed and read on the same frame)
 //
 // Q1 replay / CRC (see legacy docs/PHASE4.md Q1, alamo/core/sim_crc.hpp, alamo/commands/recording.hpp):
-//   alamo_headless --replay STREAM [--workers N] [--frames N] [--crc-out FILE] [--golden FILE] [--check-workers]
-//       Runs the synthetic galaxy described by the stream header (seed, ticks, meta planets/ais/latency) applying its
-//       commands, records one CRC record per tick (systems galaxy.graph, commands, rng, ai.state, fleet_orders). --golden
-//       compares against a stored CRC file and reports the first diverging tick + system; --check-workers runs every
-//       worker count in 0/1/4/N and requires identical CRC sequences.
-//   alamo_headless --record-stream FILE [--seed S] [--frames N] [--synthetic P] [--ais K] [--latency F]
-//       Writes a random (seeded, deterministic) command stream for replays/tests.
-//   alamo_headless --compare EXPECTED.crc ACTUAL.crc
-//       Prints the first diverging tick and system; exit 1 if the logs differ. A checkpoint log (ALAMO_CRC 2) on
-//       either side is compared on its stored ticks only; a mismatch names the first bad checkpoint, its window of
-//       ticks and the differing columns.
+//   --replay STREAM: runs the synthetic galaxy described by the stream header (seed, ticks, meta planets/ais/latency), applies
+//       its commands and records one CRC record per tick (systems galaxy.graph, commands, rng, ai.state, fleet_orders).
+//       --golden compares against a stored CRC file and reports the first diverging tick + system; --check-workers runs
+//       every worker count in 0/1/4/N and requires identical CRC sequences.
+//   --record-stream FILE: writes a random (seeded, deterministic) command stream for replays/tests.
+//   --compare EXPECTED.crc ACTUAL.crc: prints the first diverging tick and system; exit 1 if the logs differ. A checkpoint
+//       log (ALAMO_CRC 2) on either side is compared on its stored ticks only; a mismatch names the first bad checkpoint,
+//       its window of ticks and the differing columns.
 //   --crc-out FILE [--crc-checkpoint N [--crc-keep T,T,...]] (every run mode that writes a CRC log): by default the full
 //       per-tick log (ALAMO_CRC 1); with --crc-checkpoint N the checkpoint log (ALAMO_CRC 2: first and last tick, every
 //       multiple of N and the --crc-keep ticks). The checked-in goldens are checkpoint logs (docs/SIMULATION.md "CRC log formats");
@@ -28,24 +20,17 @@
 //   --crc-ring N (#2074; --map, --economy, --story and --skirmish-ai runs): keep about the newest N CRC records in memory,
 //       as the live game does, instead of one per tick, so a long run shows what else grows. The log is then not whole:
 //       refused with --crc-out, --golden and --check-workers.
-//   alamo_headless --crc-convert IN.crc OUT.crc [--crc-checkpoint N (default 64)] [--crc-keep T,T,...]
-//       Rewrites a CRC log as a checkpoint log (same writer as --crc-checkpoint; tools/goldens/convert_goldens.py is the
-//       same rule in Python and a ctest checks they agree byte for byte).
+//   --crc-convert IN.crc OUT.crc: rewrites a CRC log as a checkpoint log, every 64 ticks unless --crc-checkpoint is given
+//       (tools/goldens/convert_goldens.py is the same rule in Python and a ctest checks they agree byte for byte).
 //
 // G0 / S5 tactical host (engine/apps/sim; legacy docs/PHASE4.md S5/G0):
-//   alamo_headless --map NAME [--game DIR] [--ticks N] [--workers W] [--seed S] [--no-ai] [--realtime] [--check-workers]
-//                  [--record-orders FILE.acmd | --replay FILE.acmd] [--crc-out FILE] [--golden FILE]
-//       Spawns the map's objects (types from GameObjectFiles.xml, .ted placements) into a land or space mode and runs N ticks
-//       (as fast as possible, or paced at 30 ticks/s with --realtime) with seeded stand-in player orders (scheduled, recorded
-//       with --record-orders) and AI stand-ins (execute_direct); --replay applies a recorded stream instead. Prints every
-//       tick's CRC and the final CRC. --game defaults to ALAMO_FOC_DATA.
-//   alamo_headless --economy (--game DIR | --data DIR) [--campaign NAME] [--ticks N] [--workers W] [--seed S]
-//                  [--check-workers] [--crc-out FILE] [--golden FILE]
-//       A galactic campaign through the G0 host with the S3 economy (GalacticSim) as the galactic
-//       mode tick: credits, income, production, fleets, ownership. Prints credits / planets per player.
-//   alamo_headless --story (--game DIR | --data DIR) [--campaign NAME] [--ticks N] [--workers W] [--seed S]
-//                  [--check-workers] [--story-out FILE] [--story-golden FILE] [--crc-out FILE] [--golden FILE]
-//       S4: --economy plus the campaign's story plots + Lua scripts (engine/apps/sim story_session.hpp).
+//   --map NAME: spawns the map's objects (types from GameObjectFiles.xml, .ted placements) into a land or space mode and runs
+//       N ticks (as fast as possible, or paced at 30 ticks/s with --realtime) with seeded stand-in player orders (scheduled,
+//       recorded with --record-orders) and AI stand-ins (execute_direct); --replay applies a recorded stream instead. Prints
+//       every tick's CRC and the final CRC. --game defaults to ALAMO_FOC_DATA.
+//   --economy: a galactic campaign through the G0 host with the S3 economy (GalacticSim) as the galactic mode tick: credits,
+//       income, production, fleets, ownership. Prints credits / planets per player.
+//   --story: S4, --economy plus the campaign's story plots + Lua scripts (engine/apps/sim story_session.hpp).
 //   alamo_headless --economy --battles auto|fight|fight-all [--aggressor FRAMES] [--battle-retreat R] ...
 //       S10: galactic conflicts queued, decided and auto-resolved or fought as tactical battles
 //       (battle_run.hpp); the [port] aggressor stand-in moves fleets toward hostile planets.
@@ -180,6 +165,10 @@
 #include "save_run.hpp"  // N1
 #include "battle_flags.hpp"  // #1515
 #endif
+#if defined(ALAMO_DEV_TOOLS) && defined(ALAMO_SIM_HAVE_STORY)
+#define ALAMO_HEADLESS_LUA_DEBUG 1
+#include "alamo/lua/debug_server.hpp"
+#endif
 
 namespace {
 
@@ -261,7 +250,7 @@ struct Options {
     bool bench_allow_changed = false, workers_set = false;
     uint64_t bench_save_at = 0;
     bool bench_save_at_set = false;
-    std::vector<int> game_arg_index;  // argv indices parsed as game args (left out of a scenario's recorded make line)
+    std::vector<int> game_arg_index;  // argv indices of the game args and --lua-debug (left out of a scenario's recorded make line)
 #ifdef ALAMO_HEADLESS_HAVE_SIM
     // #1515: --svc-*, --space-*, --parallel-combat, --ai-lane[-k], --ai-amortize: every battle of the run (battle_flags.hpp),
     // and those arguments as given (--bench-regen passes them on to the scenario it remakes)
@@ -934,6 +923,9 @@ static int headless_main(int argc, char** argv) {
 #if defined(ALAMO_DEV_TOOLS) && defined(ALAMO_HEADLESS_HAVE_SIM)
     ReplayDiagnostics diagnostics;
 #endif
+#ifdef ALAMO_HEADLESS_LUA_DEBUG
+    struct { std::string port; bool wait = false; } lua_debug;
+#endif
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
@@ -968,6 +960,13 @@ static int headless_main(int argc, char** argv) {
             const auto [end, ec] = std::from_chars(count.data(), count.data() + count.size(), workers);
             if (ec != std::errc{} || end != count.data() + count.size() || workers < 0) return usage();
         } else if (a == "--test-inject-health") diagnostics.inject_health = true;
+#endif
+#ifdef ALAMO_HEADLESS_LUA_DEBUG
+        else if (a == "--lua-debug" || a == "--lua-debug-wait") {
+            opt.game_arg_index.insert(opt.game_arg_index.end(), {i, i + 1});
+            lua_debug = {next(), a == "--lua-debug-wait"};
+            if (lua_debug.port.empty()) return usage();
+        }
 #endif
         else if (a == "--crc-out") opt.crc_out = next();
         else if (a == "--audit-out") alamo_headless::audit_out_path() = next();  // #1666
@@ -1093,6 +1092,10 @@ static int headless_main(int argc, char** argv) {
         }
     }
 #endif
+#ifdef ALAMO_HEADLESS_LUA_DEBUG
+    std::unique_ptr<alamo::lua::DebugServer> debugger;  // outlives every run below, the one --bench-regen starts included
+    if (!lua_debug.port.empty() && !(debugger = alamo::lua::DebugServer::open(lua_debug.port, lua_debug.wait))) return 2;
+#endif
     if (crc_ring > 0) alamo::sim::SimHost::set_default_crc_cadence(1, static_cast<size_t>(crc_ring));
     if (!opt.bench_regen.empty()) {  // remake a scenario with the arguments its manifest recorded
         alamo::sim::bench::Scenario sc;
@@ -1179,9 +1182,6 @@ static int headless_main(int argc, char** argv) {
     if (!opt.save_session.empty() || !opt.load_file.empty()) {  // N1 save / load
 #ifdef ALAMO_HEADLESS_HAVE_SIM
         SaveRunOptions s;
-#ifdef ALAMO_DEV_TOOLS
-        s.diagnostics = diagnostics;
-#endif
         s.session = opt.save_session;
         s.campaign = opt.campaign;
         s.save_file = opt.save_file;
@@ -1191,6 +1191,7 @@ static int headless_main(int argc, char** argv) {
         s.check = opt.save_check;
         s.ticks = opt.ticks_set ? opt.ticks : (opt.save_session.empty() || opt.save_check ? 600 : 0);
 #ifdef ALAMO_DEV_TOOLS
+        s.diagnostics = diagnostics;
         if (!opt.ticks_set && !diagnostics.divergence.empty()) s.ticks = 600;
 #endif
         s.crc_out = opt.crc_out;

@@ -656,6 +656,17 @@ if(_alamo_sim)
       add_test(NAME alamo_headless_visual_log
                COMMAND ${CMAKE_COMMAND} -DHOST=$<TARGET_FILE:alamo_headless> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/visual_log
                        -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_visual_log.cmake)
+      # #2210: a replay that stops at Lua breakpoints has the CRC log of one that does not (headless/check_lua_debug.py).
+      # The retail one stops in scripts of a FoC space battle.
+      find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
+      find_program(ALAMO_LINT_PYTHON NAMES python python3)
+      if(ALAMO_LINT_PYTHON)
+        set(_lua_debug ${ALAMO_LINT_PYTHON} -I ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_lua_debug.py
+                       --host $<TARGET_FILE:alamo_headless> --out ${CMAKE_CURRENT_BINARY_DIR}/lua_debug)
+        add_test(NAME alamo_headless_lua_debug COMMAND ${_lua_debug})
+        add_test(NAME alamo_headless_lua_debug_foc COMMAND ${_lua_debug} --session foc)
+        set_tests_properties(alamo_headless_lua_debug alamo_headless_lua_debug_foc PROPERTIES TIMEOUT 600)
+      endif()
     endif()
   endif()
   add_test(NAME alamo_headless_save_synthetic

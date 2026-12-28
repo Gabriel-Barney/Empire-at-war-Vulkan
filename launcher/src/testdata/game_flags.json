@@ -31,6 +31,8 @@
     {"flag": "--load", "value": true, "one_of": [], "positive": false},
     {"flag": "--replay", "value": true, "one_of": [], "positive": false},
     {"flag": "--visual-log", "value": true, "one_of": [], "positive": false},
+    {"flag": "--lua-debug", "value": true, "one_of": [], "positive": false},
+    {"flag": "--lua-debug-wait", "value": true, "one_of": [], "positive": false},
     {"flag": "--console-command", "value": true, "one_of": [], "positive": false},
     {"flag": "--frame-overlay", "value": false, "one_of": [], "positive": false},
     {"flag": "--profile", "value": false, "one_of": [], "positive": false},

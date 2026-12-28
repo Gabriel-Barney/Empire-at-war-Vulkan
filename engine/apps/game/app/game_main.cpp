@@ -47,6 +47,10 @@
 #include "alamo/render/galactic/galactic_snapshot.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/sim/battle_read_view.hpp"
+#if defined(ALAMO_DEV_TOOLS) && defined(ALAMO_SIM_HAVE_STORY)
+#define ALAMO_GAME_LUA_DEBUG 1
+#include "alamo/lua/debug_server.hpp"
+#endif
 
 namespace alamo_game_app {
 
@@ -983,6 +987,7 @@ const char* alamo_game_app::usage_text() {
         "                  [--sim-thread dedicated|inline] [--present-latency-out FILE] [--inject-device-lost FRAME] [--hang-gpu FRAME]\n"
 #ifdef ALAMO_DEV_TOOLS
         "       alamo_game --developer --load SAVE --replay STREAM --visual-log LOG [--console-command \"tick N\"]\n"
+        "       alamo_game --lua-debug PORT | --lua-debug-wait PORT [...]   debug Lua scripts from VS Code (0 = any free port)\n"
 #endif
         "       alamo_game --benchmark realtime|fixed --bench-save FILE [--bench-preset NAME] [--bench-ticks N]\n"
         "                  [--bench-frames-per-tick K] [--bench-settle N] [--bench-max-unsettled N] [--bench-report FILE]\n"
@@ -1084,6 +1089,8 @@ struct FlagTarget {
     std::string& export_out;  // --out
     bool explicit_frame_policy = false;
     bool explicit_sim_owner = false;
+    std::string lua_debug{};      // --lua-debug PORT, --lua-debug-wait PORT
+    bool lua_debug_wait = false;
 };
 
 struct GameFlag {
@@ -1167,6 +1174,8 @@ static const GameFlag kGameFlags[] = {
     {"--load", true, "", false, [](FT& t, const GF&, FV v) { t.opt.replay_save = v; return !v.empty(); }},
     {"--replay", true, "", false, [](FT& t, const GF&, FV v) { t.opt.replay = v; return !v.empty(); }},
     {"--visual-log", true, "", false, [](FT& t, const GF&, FV v) { t.opt.visual_log = v; return !v.empty(); }},
+    {"--lua-debug", true, "", false, [](FT& t, const GF&, FV v) { t.lua_debug = v, t.lua_debug_wait = false; return !v.empty(); }},
+    {"--lua-debug-wait", true, "", false, [](FT& t, const GF&, FV v) { t.lua_debug = v, t.lua_debug_wait = true; return !v.empty(); }},
     {"--console-command", true, "", false, [](FT& t, const GF&, FV v) { t.opt.console_commands.push_back(v); return !v.empty(); }},
     {"--frame-overlay", false, "", false, [](FT& t, const GF&, FV) { t.opt.frame_overlay = true; return true; }},
     {"--profile", false, "", false, [](FT& t, const GF&, FV) { t.opt.profile = true; return true; }},
@@ -1351,6 +1360,16 @@ int main(int argc, char** argv) {
         return 2;
 #endif
     }
+#ifndef ALAMO_GAME_LUA_DEBUG
+    if (!target.lua_debug.empty()) {
+        option_error("The Lua debugger requires a development build");
+        return 2;
+    }
+#endif
+    if (!target.lua_debug.empty() && (!export_in.empty() || opt.bench_new.active())) {
+        option_error("The Lua debugger cannot be combined with a save export or a new benchmark save");
+        return 2;
+    }
     if (!export_in.empty()) return export_save_main(opt, export_in, export_out);
     if (opt.bench_new.active()) return bench_new_main(opt);  // no window, no renderer
     if (opt.width == 0 || opt.height == 0) return usage();
@@ -1435,6 +1454,20 @@ int main(int argc, char** argv) {
     // above-normal process. Wall clock only.
     (void)alamo::jobs::disable_power_throttling();
     if (above) (void)alamo::jobs::raise_current_thread_priority();
+#ifdef ALAMO_GAME_LUA_DEBUG
+    std::unique_ptr<lua::DebugServer> debugger;  // outlives the App and its scripts
+    if (!target.lua_debug.empty()) {
+        debugger = lua::DebugServer::open(target.lua_debug, target.lua_debug_wait);
+        if (!debugger) {
+            remove_host_file(regen_save);
+            return 2;
+        }
+        // The mod picker starts the game again while this process still holds the port.
+        const auto is_debug_flag = [](const std::string& a) { return a == "--lua-debug" || a == "--lua-debug-wait"; };
+        for (auto at = opt.argv.begin(); (at = std::find_if(at, opt.argv.end(), is_debug_flag)) != opt.argv.end();)
+            at = opt.argv.erase(at, at + std::min<ptrdiff_t>(2, opt.argv.end() - at));  // the flag and its port
+    }
+#endif
     alamo::render::StreamTrace trace;
     if (opt.bench.scenario_data && opt.bench.scenario_data->is_live_battle()) trace.start(opt.stream_trace);
     const int rc = App(std::move(opt)).run();
