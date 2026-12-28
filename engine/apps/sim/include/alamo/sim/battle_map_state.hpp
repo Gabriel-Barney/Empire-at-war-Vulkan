@@ -52,7 +52,7 @@ struct BattleMapState {
         Vec3 at{};
     };
     std::vector<StartLook> start_looks;
-    std::vector<MapUnitAiStamps> map_unit_ai_stamps;       // #414 transient: drawn in bt_map_load, consumed by BattleAi::fill
+    std::vector<MapUnitAiStamps> map_unit_ai_stamps;       // #414 transient: drawn in bt_map_load, handed to BattleAi at construction
     std::vector<PreplacedPad> map_preplaced;
 
     void set_start_look(int32_t player, Vec3 at) {

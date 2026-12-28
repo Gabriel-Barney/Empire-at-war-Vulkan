@@ -208,7 +208,7 @@
     REBUILT(map_state_.start_looks, "made by the map load in setup(); a save-load rebuild clears them (#72 t01)") \
     SAVED(bt_.markers, state, "unhashed: follow-up candidate (#797): owned MARKER objects") \
     REBUILT(bt_.players, "made by setup() from the battle inputs, the same on a rebuild") \
-    DERIVED(map_state_.map_unit_ai_stamps, "#414: scratch of the map load (UNIT_AI vf7 Attach stamps), consumed by BattleAi::fill and cleared by read_part(State)") \
+    DERIVED(map_state_.map_unit_ai_stamps, "#414: scratch of the map load (UNIT_AI vf7 Attach stamps), transferred to battle.ai before the first save") \
     REBUILT(pads_.records, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
     REBUILT(pads_.restore, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(pads_.start_types, "#916: setup() takes it from the planet's records; a rebuild gets the saved battle's list from the host (battles chunk v6)") \

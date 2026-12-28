@@ -185,6 +185,12 @@ void load_tactical_ai_data(TacticalAiSetup& s, const FileProvider& files, const 
 
 BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, const TacticalAiSetup& setup)
     : b_(&battle), mode_(&mode), host_(&host) {
+    // #414: map objects drew both stamps at UNIT_AI vf7 Attach. A save can precede the first
+    // perception fill, so put them in battle.ai now. Loading replaces the rebuild's stamps.
+    for (const auto& stamp : battle.take_unit_ai_stamps()) {
+        unit_ai_stamps_.emplace(stamp.id, stamp.reprojection_check);
+        unit_ai_second_.emplace(stamp.id, stamp.second);
+    }
     const galactic::GalacticSim& g = *b_->galaxy();
     at::TacticalAiConfig cfg;
     cfg.mode = b_->is_space() ? at::TacticalMode::Space : at::TacticalMode::Land;

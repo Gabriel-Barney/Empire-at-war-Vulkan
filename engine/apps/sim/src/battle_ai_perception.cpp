@@ -593,9 +593,8 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         for (uint32_t i = b; i < e; ++i) build(i);
     });
     // UnitAI data pack (A1_READINGS §14): two synced draws per UNIT_AI object, F + Get_Int(0, 300) - 300 then
-    // F + Get_Int(0, 150) - 150. [port] drawn when fill() first lists the object (store order, after the battle tick
-    // of its creation frame), not inside the object's construction.
-    // the second draw (+0x34) is kept too (unit_ai_second_), for the attack-positioning step.
+    // F + Get_Int(0, 150) - 150. Map objects already have both stamps. For later spawns, draw them
+    // in store order when fill() first lists the object.
     std::vector<objects::ObjectId> stamped;
     stamped.reserve(listed.size());
     for (size_t i = 0; i < listed.size(); ++i) {
@@ -607,10 +606,6 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             s.reprojection_check = it->second;
             const auto sit = unit_ai_second_.find(id);
             s.second = sit != unit_ai_second_.end() ? sit->second : it->second;  // [port] a pre-mcx6 save kept only the first
-        } else if (const auto ms = b_->take_unit_ai_stamps(id)) {
-            // #414: already drawn at UNIT_AI vf7 Attach during bt_map_load
-            s.reprojection_check = ms->reprojection_check;
-            s.second = ms->second;
         } else {
             s = at::draw_unit_ai_stamps(host_->random().synced(), b_->frame());
         }

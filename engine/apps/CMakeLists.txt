@@ -690,6 +690,11 @@ if(_alamo_sim)
     set_tests_properties(alamo_headless_save_hotm_anim PROPERTIES TIMEOUT 1200)
   endif()
   if(TARGET alamo_ai_tactical_world)
+    # Save on entry to the space battle, before the first tactical tick consumes synced RNG.
+    add_test(NAME alamo_headless_save_skirmish_foc_entry
+             COMMAND alamo_headless --save-session skirmish --campaign foc --seed 7 --save-when battle --save-check
+                     --save-at 1 ${CMAKE_CURRENT_BINARY_DIR}/n2_save_skirmish_foc_entry.alsv --ticks 60 --workers 4 --quiet)
+    set_tests_properties(alamo_headless_save_skirmish_foc_entry PROPERTIES TIMEOUT 300)
     # The --skirmish-ai FoC battles (both sides a tactical AI), saved while the battle runs; 1.5 min of AI battle after the load.
     add_test(NAME alamo_headless_save_skirmish_foc
              COMMAND alamo_headless --save-session skirmish --campaign foc --save-when battle --save-check
