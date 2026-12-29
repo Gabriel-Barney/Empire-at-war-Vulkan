@@ -95,6 +95,109 @@ size_t compare_frames(const NamedFrame& a, const NamedFrame& b, const render::Vi
     return bytes;
 }
 
+// #1997 Ambient occlusion on known geometry, in every anti-aliasing mode: a floor meeting a wall is dark along the corner and
+// open away from it, on the floor and up to the edges of a screen the floor fills; the background keeps its colour.
+void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
+    auto quad = std::make_shared<assets::ModelAsset>();  // the wall: 8 x 8 at y = 0, facing -y
+    quad->name = "WALL";
+    quad->skeleton.names = {"ROOT"};
+    quad->skeleton.parents = {-1};
+    quad->skeleton.visible = {1};
+    quad->skeleton.billboard_mode = {0};
+    quad->skeleton.bind_local = {Mat3x4{}};
+    quad->skeleton.finalize();
+    const uint8_t grey[4] = {200, 200, 200, 255};
+    add_quad(*quad, "WALL", 0, -4.0f, 4.0f, -4.0f, 4.0f, 0.0f, grey, nullptr);
+    quad->bounds = {{-4, 0, -4}, {4, 0, 4}};
+    quad->sphere = {{0, 0, 0}, 6.0f};
+    render::GpuModel gm;
+    CHECK(r.upload_model(quad, synthetic_texture, gm));
+    for (const auto& t : gm.buffer_tickets) CHECK(g.up.wait(t));
+    for (const auto& t : gm.textures) CHECK(g.up.wait(t.ticket));
+    render::Instance scene[2];  // the wall stands on the floor z = 0, which reaches from it to y = -8
+    scene[0].model = scene[1].model = &gm;
+    scene[0].transform.m[2][3] = 4.0f;
+    Mat3x4& floor = scene[1].transform;
+    floor.m[1][1] = floor.m[2][2] = 0.0f;
+    floor.m[1][2] = 1.0f;
+    floor.m[2][1] = -1.0f;
+    floor.m[1][3] = -4.0f;
+    const auto view = [](float y, float distance) {
+        render::OrbitCamera cam;
+        cam.target = {0.0f, y, 0.0f};
+        cam.yaw = -1.5707963f;
+        cam.pitch = 0.8f;
+        cam.distance = distance;
+        cam.fov_x = 0.5f;
+        return render::make_view(cam, 256, 256, distance / 45.0f, distance * 15.0f);  // the tactical camera's proportions
+    };
+    Offscreen o;
+    CHECK(o.create(g, 256, 256));
+    const auto image = [&](const render::ViewMatrices& vm, std::span<const render::Instance> inst, const render::RecordOptions& ro) {
+        for (int k = 0; k < (ro.taa ? 24 : 1); ++k) {
+            render::DrawStats st;
+            CHECK(render_settled(g, r, o, vm, inst, &gm, st, render::DrawMode::Lit, ro));
+            CHECK(st.ssao == ro.ambient_occlusion);
+        }
+        r.reset_taa_history();
+        return std::vector<uint8_t>(o.px(0, 0), o.px(0, 0) + size_t{256} * 256 * 4);
+    };
+    struct Mode {
+        const char* name;
+        bool taa, smaa;
+        uint32_t msaa;
+    };
+    for (const Mode& mode : {Mode{"off", false, false, 1}, Mode{"smaa", false, true, 1}, Mode{"taa", true, false, 1}, Mode{"msaa4", false, false, 4}}) {
+        render::RecordOptions off;
+        off.taa = mode.taa;
+        off.smaa = mode.smaa;
+        off.msaa = r.msaa_samples(mode.msaa);
+        render::RecordOptions ao = off;
+        ao.ambient_occlusion = ao.ao_gtao = true;
+        ao.ao_strength = 1.0f;
+        ao.ao_radius = 1.0f;
+        const render::ViewMatrices corner = view(-1.0f, 12.0f);
+        const std::vector<uint8_t> plain = image(corner, scene, off), dark = image(corner, scene, ao);
+        const auto visibility = [&](const Float3& at) {  // over 9 pixels round a world position
+            const render::Float4 c = project(corner.view_proj, at);
+            const int x = static_cast<int>((c.x * 0.5f + 0.5f) * 256.0f), y = static_cast<int>((0.5f - c.y * 0.5f) * 256.0f);
+            int lit = 0, seen = 0;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const size_t i = (static_cast<size_t>(y + dy) * 256 + static_cast<size_t>(x + dx)) * 4;
+                    lit += plain[i];
+                    seen += dark[i];
+                }
+            return static_cast<float>(seen) / static_cast<float>(lit);
+        };
+        const float near_wall = visibility({0, -0.08f, 0}), half_way = visibility({0, -0.45f, 0}), open = visibility({0, -1.6f, 0});
+        const float foot = visibility({0, 0, 0.08f});
+        std::printf("  ambient occlusion corner, aa %s: floor at the wall %.3f, 0.45 radii off %.3f, open %.3f; foot of the wall %.3f\n", mode.name,
+                    near_wall, half_way, open, foot);
+        CHECK(near_wall > 0.3f && near_wall < 0.7f && foot > 0.3f && foot < 0.7f);  // a right angle: half the sky, less the falloff
+        CHECK(half_way > near_wall + 0.1f && open > half_way && open > 0.99f);
+        // The background round the wall and the floor from further off (the clear colour, blue only).
+        const render::ViewMatrices wide = view(-1.0f, 40.0f);
+        const std::vector<uint8_t> wide_plain = image(wide, scene, off), wide_dark = image(wide, scene, ao);
+        size_t sky = 0, sky_changed = 0;
+        for (size_t i = 0; i < wide_plain.size(); i += 4)
+            if (wide_plain[i] == 0) {
+                ++sky;
+                sky_changed += std::memcmp(&wide_plain[i], &wide_dark[i], 4) != 0;
+            }
+        CHECK(sky > 10000 && sky_changed == 0);
+        // A floor that fills the screen, seen at a slant: open everywhere, the edges of the screen included.
+        const std::vector<uint8_t> flat = image(view(-4.0f, 6.0f), {&scene[1], 1}, off), flat_ao = image(view(-4.0f, 6.0f), {&scene[1], 1}, ao);
+        int worst = 0;
+        for (size_t i = 0; i < flat.size(); ++i) worst = std::max(worst, std::abs(int{flat[i]} - int{flat_ao[i]}));
+        std::printf("    background %zu pixels, %zu changed; screen filled by a floor: at most %d of 255 darker\n", sky, sky_changed, worst);
+        CHECK(flat[0] > 0 && worst <= 2);
+    }
+    g.ring.wait_idle();
+    o.destroy(g);
+    r.destroy_model(gm);
+}
+
 int run_gpu(const std::string& src_dir) {
     const bool strict = render::setup_validation_env(src_dir);
     {
@@ -270,6 +373,7 @@ int run_gpu(const std::string& src_dir) {
         g.ring.wait_idle();
         o.destroy(g);
         g.renderer.destroy_model(gm);
+        test_ambient_occlusion_corner(g, g.renderer);
     }
 
     // ---- lit hot-set path on synthetic data: injected effects (MeshBumpColorize program, Tree program with

@@ -184,7 +184,9 @@ float4 PSGtao(VSOut i) : SV_Target0 {
     const float3 dy = abs(pd.z - P.z) < abs(P.z - pu.z) ? pd - P : P - pu;
     float3 N = normalize(cross(dy, dx));
     if (dot(N, P) > 0.0) N = -N;
-    P *= 0.99999;  // towards the camera by more than the depth buffer's rounding: a plane does not occlude itself
+    // Towards the camera by a fraction of a pixel's width: samples snap to depth pixels a little beside their slice, and on a
+    // slanted plane those would stand above the slice's tangent and darken it.
+    P *= 0.9995;
     const float3 V = normalize(-P);
 
     float R = PC.Params.x;
