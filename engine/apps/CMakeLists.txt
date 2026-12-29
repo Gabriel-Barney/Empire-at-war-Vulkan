@@ -243,6 +243,10 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     target_compile_definitions(alamo_sim_unit_removal_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
     add_test(NAME alamo_sim_unit_removal_tests COMMAND alamo_sim_unit_removal_tests)
     set_tests_properties(alamo_sim_unit_removal_tests PROPERTIES TIMEOUT 600)
+    add_executable(alamo_sim_unit_arrival_tests sim/tests/test_battle_unit_arrival.cpp)
+    target_link_libraries(alamo_sim_unit_arrival_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
+    target_compile_definitions(alamo_sim_unit_arrival_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
+    add_test(NAME alamo_sim_unit_arrival_tests COMMAND alamo_sim_unit_arrival_tests)
     # bkt1 coverage - land attack staging, the pending-ability engage clause, the attack formation lead
     # with locked members, the land guard follow's R cap and hidden-object rule, third parties idle (synthetic data).
     add_executable(alamo_sim_bkt1_tests sim/tests/test_battle_bkt1.cpp)

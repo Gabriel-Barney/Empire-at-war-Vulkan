@@ -169,6 +169,7 @@ uint32_t TacticalBattle::bt_adopt_built(TacticalMode& mode, objects::ObjectHandl
         md.yaw_deg = dmath::atan2(f.y, f.x) * (180.0f / dmath::kPiF);
         md.owner = owner;
         mv_type_extents(md, t);  // s78n t20
+        arrival_note(md.id, ArrivalStep::Movement, md.owner);
         movement_->add_unit(md);
     }
     tc::UnitSpawn cs;
@@ -183,13 +184,18 @@ uint32_t TacticalBattle::bt_adopt_built(TacticalMode& mode, objects::ObjectHandl
         cs.team_leader = leader;
     }
     if (member && space_) cs.damage_team = static_cast<uint32_t>(teams_.containers[container].id);  // s78g t06 (see deploy)
+    arrival_note(cs.id, ArrivalStep::Abilities, cs.owner);
     abilities_->add_unit(cs, cs.desc, frame_, *rng, member ? teams_.containers[container].id : tc::kNoObject);
+    arrival_note(u.id, ArrivalStep::Range);
     u.range = combat_->attack_range(u.id);
     const auto it = std::lower_bound(units_.begin(), units_.end(), u.id, [](const Unit& a, objects::ObjectId v) { return a.id < v; });
     const Unit& placed = *units_.insert(it, u);
+    arrival_note(u.id, ArrivalStep::Hangar);
     hg_adopt(placed, *rng);  // hangars: engine mode enter, SPAWN_SQUADRON add_carrier (attach order)
     ++stats_.spawned;
+    arrival_note(u.id, ArrivalStep::Garrison);
     s4_register(mode, placed);
+    arrival_note(u.id, ArrivalStep::SpecialWeapons);
     l1_register(mode, placed.h, static_cast<int32_t>(placed.type));
     bt_.used = true;
     return pi;

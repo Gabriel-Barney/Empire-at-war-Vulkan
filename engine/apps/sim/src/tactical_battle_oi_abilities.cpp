@@ -359,6 +359,7 @@ bool TacticalBattle::adopt_spawned(TacticalMode& mode, objects::ObjectHandle h, 
         md.yaw_deg = dmath::atan2(how.facing.y, how.facing.x) * (180.0f / dmath::kPiF);
         md.owner = how.owner;
         mv_type_extents(md, ut);  // s78n t20
+        arrival_note(md.id, ArrivalStep::Movement, md.owner);
         movement_->add_unit(md);
         u->movable = true;
         // cu8l t02 (CU8K_T02_T06_RE §3 rows 0x6a1f90 / 0x6a1d20, rules 1 / 8): a SimpleSpace ship created on its own (Lua

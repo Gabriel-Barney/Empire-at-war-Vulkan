@@ -127,6 +127,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
             md.yaw_deg = yaw_of(face);
             md.owner = P.owner;  // OI tactical: crush hostility
             mv_type_extents(md, t);  // s78n t20
+            arrival_note(md.id, ArrivalStep::Movement, md.owner);
             movement_->add_unit(md);
         }
         if (side < kMaxSides && u.movable && !P.reserve && !P.built && !stats_.start_placed[side]) {  // s78n t20 (stats only)
@@ -216,12 +217,18 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
         // s78g t06 (TACTICAL_COMBAT §3.6 step 2, no mode gate): a space squadron member still counts in its squadron for
         // the Take_Damage redirect / share rules (vanilla Luke_XWing in Red Squadron, TIE_Prototype in Vader's squadron).
         if (space_ && u.container != kNoContainer) cs.damage_team = static_cast<uint32_t>(teams_.containers[u.container].id);
+        arrival_note(cs.id, ArrivalStep::Abilities, cs.owner);
         abilities_->add_unit(cs, cs.desc, frame_, rng, u.container != kNoContainer ? teams_.containers[u.container].id : tc::kNoObject);
+        arrival_note(u.id, ArrivalStep::Hangar);
         hg_adopt(u, rng);  // hangars: engine mode enter, SPAWN_SQUADRON add_carrier (attach order)
+        arrival_note(u.id, ArrivalStep::Range);
         u.range = combat_->attack_range(u.id);
+        arrival_note(u.id, ArrivalStep::Garrison);
         s4_register(mode, u);  // S4: garrison holder / occupant
+        arrival_note(u.id, ArrivalStep::SpecialWeapons);
         l1_register(mode, u.h, static_cast<int32_t>(u.type));  // L1 systems: special-weapon / TSW pack
         if (mode.primary().has_behavior(u.h, kDamageTrackingBehavior)) {
+            arrival_note(u.id, ArrivalStep::DamageTracking);
             damage_tracking_.enable(u.id, combat_->max_health(u.id), combat_->max_shield_of(u.id));
             u.tracked = true;
             u.dt_next = frame_;  // a new behaviour instance is due at once

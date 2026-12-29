@@ -309,6 +309,7 @@ void TacticalBattle::s4_leave(TacticalMode& mode, objects::ObjectId unit, Vec3 a
         md.z = at.z;
         md.yaw_deg = 0.0f;
         mv_type_extents(md, u->type);  // s78n t20
+        arrival_note(md.id, ArrivalStep::Movement, md.owner);
         movement_->add_unit(md);
         (void)movement_->restore_deploy(unit, frame_);  // s78n t26.1 review: deployed on entry -> deployed on exit
         s4_rejoin_squad(mode, *u, at);
