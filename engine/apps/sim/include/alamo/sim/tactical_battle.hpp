@@ -549,6 +549,7 @@ private:
     // tick, ascending object id; FighterAvoidFn = tactical::movement::space_avoid over them.
     void avoid_snapshot(const objects::ObjectStore& store);
 #include "alamo/sim/battle/arrival.inl"
+#include "alamo/sim/battle/order_ends.inl"
 #include "alamo/sim/battle/removal.inl"
     BattleStoryState story_state_;
     void refresh_script_control();

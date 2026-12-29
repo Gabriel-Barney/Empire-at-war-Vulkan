@@ -810,8 +810,7 @@ cmd::RejectReason TacticalBattle::order_garrison(TacticalMode& mode, uint8_t pla
         ids.push_back(id);
     }
     if (ids.empty()) return refused_host ? R::InvalidTarget : R::InvalidUnit;  // InvalidTarget: hostile host
-    fleet_state_.clear_queues(ids);
-    raise_order_replaced(ids);  // garrison enter (A1_READINGS §33.3 [M: raised at the order])
+    end_for_order(NewOrder::EnterGarrison, ids);  // A1_READINGS §33.3 [M: raised at the order]
     const uint32_t n = s4_approach(mode, ids, holder, rng, false);
     // s78n t18 / t20 batch 2 (MOVEMENT §5.3 "Hover in full", GARRISON_HOVER vf +0xe0 0x635ee0): a hover transport whose
     // slot a unit reserves is stopped (0x3a9880: s4_approach's reservation hold), lowers and deploys.
@@ -917,7 +916,7 @@ cmd::RejectReason TacticalBattle::order_leave_garrison(TacticalMode& mode, uint8
         const Vec3 f = store.exists(hh) ? store.facing(hh) : Vec3{1.0f, 0.0f, 0.0f};
         if (garrison_.order_exit(id, p, f, frame_)) {
             ++n;
-            raise_order_replaced(id);  // garrison exit (A1_READINGS §33.3)
+            end_for_order(NewOrder::LeaveGarrison, std::span<const objects::ObjectId>(&id, 1));  // A1_READINGS §33.3
             // s78n t18 / t20 batch 2 (GARRISON_HOVER vf +0xe8 0x635fc0, MOVEMENT §5.3 "Hover in full"): a hover
             // transport asked to eject is stopped (0x3a9880), lowers and deploys.
             if (const tg::HolderDesc* hd = garrison_.holder_desc(holder); movement_ && hd && hd->kind == tg::HolderKind::Hover) {

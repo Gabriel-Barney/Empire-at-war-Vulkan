@@ -661,7 +661,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                     }
                     // the unit leaves its coordinator, so the formation's attack block no longer moves it (as the
                     // Stop order, order_stop).
-                    team_attack_drop(ids);
+                    end_for_order(NewOrder::AbilityStop, ids);
                     if (e.value == ta::kStopLeave) {
                         (void)oi_stop_leave(mode, e.id);
                     } else {
@@ -993,8 +993,7 @@ bool TacticalBattle::oi_stop_hold(TacticalMode& mode, objects::ObjectId id) {
     // the unit leaves its coordinator, so the formation's attack block no longer moves it (as the Stop order,
     // order_stop). Without this a land attack block re-planned its approach on the 30-frame timer and undeployed a Mobile
     // Defense Unit that DEPLOY had just stopped.
-    const std::vector<objects::ObjectId> ids{id};
-    team_attack_drop(ids);
+    end_for_order(NewOrder::AbilityStop, std::span<const objects::ObjectId>(&id, 1));
     // #539: nor the battle AI's object follow (its 30-frame re-path gave the stopped unit a long path and undeployed it)
     if (callbacks_.formation_leave) callbacks_.formation_leave(id);
     if (bt_.synced_rng()) (void)mv_adopt(mode, u->h, *bt_.synced_rng(), true);

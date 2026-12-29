@@ -275,7 +275,7 @@ cmd::RejectReason TacticalBattle::handle_command(TacticalMode& mode, uint8_t pla
         return R::Unhandled;
     const char* list = (t == T::TacticalSpecialAbility || t == T::TacticalSpecialAbilityWithDummyTarget) ? "users" : "units";
     if (!ev.queued()) {
-        if (!fleet_state_.orders_empty()) fleet_state_.clear_queues(owned_ids(mode, player, ev.ids(list)));
+        if (!fleet_state_.orders_empty()) end_for_order(NewOrder::AbilityCommand, owned_ids(mode, player, ev.ids(list)));
         return handle_ability(mode, player, ev, rng);
     }
     const std::vector<objects::ObjectId> ids = owned_ids(mode, player, ev.ids(list));
