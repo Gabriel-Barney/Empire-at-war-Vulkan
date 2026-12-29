@@ -7,6 +7,7 @@
 #include "alamo/core/dmath.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/lua/script_remaining.hpp"  // Int-final: attach_global_values
+#include "alamo/lua/story_events.hpp"
 
 namespace alamo::sim {
 
@@ -25,6 +26,18 @@ std::vector<std::string> hero_names(const objects::GameObjectTypes& types, objec
         if (m != objects::kNone && m < types.raw().type_count() && types.get(m, objects::tags::Is_Named_Hero))
             out.push_back(type_name_of(types, m));
     return out;
+}
+
+// The story event of a tactical notification that carries only a name.
+const lua::StoryEventType<lua::StoryName>* tactical_name_event(TacticalStoryEvent e) {
+    using namespace lua::story_type;
+    switch (e) {
+        case TacticalStoryEvent::BaseDestroyed: return &kDestroyBase;
+        case TacticalStoryEvent::ClickGui: return &kClickGui;
+        case TacticalStoryEvent::SpeechDone: return &kSpeechDone;
+        case TacticalStoryEvent::Generic: return &kGeneric;
+        default: return nullptr;
+    }
 }
 
 double dist3(Vec3 a, Vec3 b) {
@@ -185,22 +198,20 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
     lines_.push_back(t.text());
     triggers_.push_back(t);
     const std::string via = "trigger:BattleStarted#" + std::to_string(t.index);
-    const std::string type = space ? "STORY_SPACE_TACTICAL" : "STORY_LAND_TACTICAL";
+    const auto& type = space ? lua::story_type::kSpaceTactical : lua::story_type::kLandTactical;
+    const std::string planet = planet_type_name(b->planet);
     const int32_t local = s.local_player >= 0 ? s.local_player : sim_->local_player();
     std::vector<TacticalPlots> plots;
     bool linked = false;  // the plots came from a LINK_TACTICAL reward (the story's linked battle, state 9)
     if (s.request) {
-        lua::StoryNotification n;
-        n.planet = planet_type_name(b->planet);
-        n.location = b->kind;
         // Wave 2b (legacy docs/re/SCRIPT_GAPS.md §4.1): single player only; Param2 planets or no battle planet; Param1 = the plots
         // file for the plot's player. Every active plot gets the event, also those of a player who does not fight, and every
         // file named loads, in the order of the plot table all players share (0x32e5f0, 0x455710 [H]).
         if (!s.multiplayer)
-            lua_->table.dispatch(type, n, [&](const lua::StoryTable::PlotRef& r, std::span<const lua::StoryFired> fired) {
+            lua_->table.dispatch({type, {planet}}, [&](const lua::StoryTable::PlotRef& r, std::span<const lua::StoryFired> fired) {
                 const Set& set = *sets_[r.set];
                 for (const lua::StoryFired& f : fired) {
-                    if (f.event_type != type) continue;
+                    if (f.event_type != type.name) continue;
                     const auto& ep = set.model.plot(f.plot).events[f.event].event_params;
                     const std::string_view file = ep.empty() ? std::string_view() : ascii_trim(ep[0].text);
                     if (!file.empty()) plots.push_back({set.player, std::string(file)});
@@ -214,7 +225,7 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
                 if (l.used || l.params.size() < 7 || ascii_trim(l.params[6]).empty()) continue;
                 const std::string_view where = ascii_trim(l.params[0]), kind = ascii_trim(l.params[1]);
                 const bool kind_ok = space ? ascii_iequals(kind, "SPACE") : (ascii_iequals(kind, "LAND") || ascii_iequals(kind, "GROUND"));
-                if (!kind_ok || !(ascii_iequals(where, n.planet) || ascii_iequals(where, t.planet))) continue;
+                if (!kind_ok || !(ascii_iequals(where, planet) || ascii_iequals(where, t.planet))) continue;
                 const bool set_known = l.plot_set >= 0 && static_cast<size_t>(l.plot_set) < sets_.size();
                 plots.push_back({local >= 0 || !set_known ? local : sets_[static_cast<size_t>(l.plot_set)]->player,
                                  std::string(ascii_trim(l.params[6]))});
@@ -423,9 +434,7 @@ void StorySession::end_battle(int32_t winner, uint64_t frame) {
         route_tactical(frame);
         const double secs = lua::StoryModel::t9_seconds(frame - tactical_->start_frame, static_cast<float>(tactical_->spf));
         s.model.set_clock(static_cast<uint32_t>(frame), secs, false);
-        lua::StoryNotification n;
-        n.name = t.faction;
-        s.model.dispatch("STORY_VICTORY", n);
+        s.model.dispatch({lua::story_type::kVictory, {t.faction}});
         collect_set(s, s.number, "trigger:BattleEnded#" + std::to_string(t.index));
         for (const Script& sc : s.scripts) {
             const auto& errors = sc.vm->errors();
@@ -470,15 +479,8 @@ void StorySession::route_corruption_mission(int32_t winner, uint64_t frame) {
     if (planet < names.size()) t.planet = names[planet];
     lines_.push_back(t.text());
     triggers_.push_back(t);
-    lua::StoryNotification n;
-    n.planet = planet_type_name(planet);
-    n.value = type;
-    n.owner = player;
-    const std::string kind = won ? "STORY_CORRUPTION_TACTICAL_COMPLETE" : "STORY_CORRUPTION_TACTICAL_FAILED";
-    for (size_t si = 0; si < sets_.size(); ++si) {
-        sets_[si]->model.dispatch(kind, n);
-        collect(si, "trigger:" + t.kind + "#" + std::to_string(t.index));
-    }
+    const auto& event = won ? lua::story_type::kCorruptionMissionWon : lua::story_type::kCorruptionMissionLost;
+    raise({{event, {planet_type_name(planet), type}}}, "trigger:" + t.kind + "#" + std::to_string(t.index));
 }
 
 void StorySession::notify_tactical(const TacticalStoryNotification& n) {
@@ -543,14 +545,9 @@ void StorySession::planet_destroyed_in_battle(PlanetIndex planet, int32_t destro
     t.faction = faction_name(destroyer);
     lines_.push_back(t.text());
     triggers_.push_back(t);
-    lua::StoryNotification n;
-    n.owner = destroyer;
-    n.owner_neutral = destroyer >= 0 && destroyer == sim_->neutral_player();
-    n.planet = planet_type_name(planet);
-    n.has_object = true;
-    n.no_fleet = true;  // mcx6 t03 [M]
-    orbit_names(planet, n.orbit_units);
-    s.model.dispatch("STORY_PLANET_DESTROYED", n);
+    // no fleet comes with it [M]
+    s.model.dispatch({lua::story_type::kPlanetDestroyed,
+                      {.planet = planet_type_name(planet), .orbit_units = orbit_names(planet), .no_fleet = true}});
     collect_set(s, s.number, "trigger:" + t.kind + "#" + std::to_string(t.index));
 }
 
@@ -565,6 +562,12 @@ void StorySession::route_tactical(uint64_t frame) {
         p.trigger.index = static_cast<uint32_t>(triggers_.size());
         lines_.push_back(p.trigger.text());
         triggers_.push_back(p.trigger);
+        const std::string via = "trigger:" + p.trigger.kind + "#" + std::to_string(p.trigger.index);
+        if (const auto* type = tactical_name_event(p.kind)) {
+            s.model.dispatch({*type, {p.trigger.type}});
+            collect_set(s, s.number, via);
+            continue;
+        }
         lua::StoryNotification n;
         n.name = p.trigger.type;
         n.owner = p.owner;
@@ -576,11 +579,8 @@ void StorySession::route_tactical(uint64_t frame) {
         n.x = p.x;
         n.y = p.y;
         n.z = p.z;
-        const std::string via = "trigger:" + p.trigger.kind + "#" + std::to_string(p.trigger.index);
         // S4 (legacy docs/re/L1_S4_REMAINING.md §4.2): CAPTURE_STRUCTURE data1 = the structure, data2 = the new owner's faction.
         if (p.kind == TacticalStoryEvent::StructureCaptured) n.faction = faction_name(p.owner);
-        if (p.kind == TacticalStoryEvent::BaseDestroyed || p.kind == TacticalStoryEvent::LoadTacticalMap)
-            n.params.push_back(lua::StoryParam::of_text(n.name));  // generic rule, Param1 = the name
         s.model.dispatch(tactical_story_event_type(p.kind), n);
         collect_set(s, s.number, via);
         for (const std::string& hero : p.heroes) {  // a named hero died: DEFEAT_HERO (wave 1 rule)
