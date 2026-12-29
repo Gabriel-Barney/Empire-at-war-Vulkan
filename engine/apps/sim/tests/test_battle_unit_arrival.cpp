@@ -152,10 +152,7 @@ void arrivals(const Data& d) {
         std::vector<S> steps;
     };
     const std::vector<S> early{S::Movement, S::Abilities, S::Range, S::Hangar, S::Garrison, S::SpecialWeapons};
-    std::vector<S> force{S::Movement, S::Abilities, S::Hangar, S::Range, S::Garrison, S::SpecialWeapons};
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-    force.push_back(S::DamageTracking);
-#endif
+    const std::vector<S> force{S::Movement, S::Abilities, S::Hangar, S::Range, S::Garrison, S::SpecialWeapons, S::DamageTracking};
     const std::vector<S> fixed{S::Abilities, S::Range, S::Hangar, S::Garrison, S::SpecialWeapons};
     const std::vector<S> late{S::Abilities, S::Range, S::Hangar, S::Garrison, S::SpecialWeapons, S::Movement};
     const auto check = [&](const Row& row) {
