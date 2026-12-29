@@ -87,12 +87,12 @@ bool is_projectile_name(std::string_view n, const AbilityResolvers& r) {
     return n.size() >= 4 && iequals(n.substr(0, 4), "Proj");  // [port] naming convention fallback
 }
 int32_t projectile_of(const AbilityElement& e, std::string_view tag, const AbilityResolvers& r) {
-    const std::string_view n = data::trim(e.text(tag));
+    const std::string_view n = e.text(tag);
     if (n.empty() || !r.projectile) return -1;
     return r.projectile(n);
 }
 int32_t object_of(const AbilityElement& e, std::string_view tag, const AbilityResolvers& r) {
-    const std::string_view n = data::trim(e.text(tag));
+    const std::string_view n = e.text(tag);
     if (n.empty() || !r.object_type) return -1;
     return r.object_type(n);
 }
@@ -123,7 +123,7 @@ void parse_class_fields(const AbilityElement& e, SpecialAbilityDesc& s, const Ab
     s.damage_percentage = e.float_or("Damage_Percentage", 0.0f);
     s.damage_interval = e.float_or("Damage_Interval_In_Secs", 0.0f);
     if (r.damage) {
-        const std::string_view dt = data::trim(e.text("Damage_Type"));
+        const std::string_view dt = e.text("Damage_Type");
         if (!dt.empty()) s.damage_type = r.damage(dt);
     }
     s.damage_range = f_any(e, {"Damage_Range", "Damage_Radius"}, 0.0f);
@@ -168,7 +168,7 @@ void parse_class_fields(const AbilityElement& e, SpecialAbilityDesc& s, const Ab
     s.berserker_duration = e.float_or("Berserker_Duration_In_Secs", 0.0f);
     s.catch_dist = e.float_or("Catch_Dist", 0.0f);  // Saber_Throw
     if (r.type_max_speed) {
-        const std::string_view saber = data::trim(e.text("Saber_Name"));
+        const std::string_view saber = e.text("Saber_Name");
         if (!saber.empty()) s.saber_speed = std::max(0.0f, r.type_max_speed(saber));
         if (!saber.empty() && r.type_max_flight_distance) s.saber_max_flight = std::max(0.0f, r.type_max_flight_distance(saber));
         if (!saber.empty() && r.projectile) s.saber_projectile = r.projectile(saber);  // the thrown saber's desc
@@ -225,7 +225,7 @@ void parse_class_fields(const AbilityElement& e, SpecialAbilityDesc& s, const Ab
     s.seconds_to_infect = e.float_or("Seconds_To_Infect", 0.0f);
     s.infection_categories = parse_category_mask(e.text("Infection_CategoryMask"), r);
     for (std::string_view tag : {"Ability_Name", "Special_Ability_Name"}) {
-        const std::string_view n = data::trim(e.text(tag));
+        const std::string_view n = e.text(tag);
         if (!n.empty() && s.ability_name_crc == 0) s.ability_name_crc = name_crc(n);
     }
     s.weapon_index = e.int_or("Weapon_Index", 0);

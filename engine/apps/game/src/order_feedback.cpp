@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <set>
 
-#include "alamo/core/ascii.hpp"
 #include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/battle_read_view.hpp"
