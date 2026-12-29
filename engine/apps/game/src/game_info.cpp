@@ -14,6 +14,7 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/story_script.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/ui/hud_abilities.hpp"
 #include "alamo/lua/story_model.hpp"
@@ -60,21 +61,16 @@ std::string icon_of(std::span<const ui::HudTypeInfo> hud_types, objects::TypeInd
 // t40: the button art of a type's Unit_Abilities_Data, list order; a later entry of a type replaces the earlier one, as on
 // the object (AbilitySystem). Alternate_Icon_Name wins over the type's art, as on the command bar (t42).
 std::vector<std::string> ability_icons(const GameData& d, objects::TypeIndex t) {
-    const objects::ObjectTypeDatabase& raw = d.types.raw();
-    const objects::FieldColumns& fc = raw.fields();
     std::vector<uint8_t> slots;
     std::vector<std::string> out;
     for (const objects::FieldIndex sub : d.types.get_sub_objects(t, "Unit_Abilities_Data")) {
-        uint8_t type = 0;
+        const objects::AbilityElement e(d.types.raw(), sub, objects::AbilityValues::Every);
+        uint8_t type = 0;  // the last word of either field counts, an empty element adds none
         std::string alternate;
-        for (objects::FieldIndex f = sub + 1; f < fc.size() && fc.depth[f] > fc.depth[sub]; ++f) {
-            if (fc.parent[f] != sub) continue;
-            if (ascii_iequals(raw.tag_name(f), "Type")) {
-                for (const std::string& w : words(fc.text[f])) type = tactical::abilities::ability_type_from_name(w);
-            } else if (ascii_iequals(raw.tag_name(f), "Alternate_Icon_Name")) {
-                for (const std::string& w : words(fc.text[f])) alternate = w;
-            }
-        }
+        for (std::string_view text : e.texts("Type"))
+            for (const std::string& w : words(text)) type = tactical::abilities::ability_type_from_name(w);
+        for (std::string_view text : e.texts("Alternate_Icon_Name"))
+            for (const std::string& w : words(text)) alternate = w;
         if (type == 0) continue;
         std::string icon = alternate.empty() ? ui::ability_icon(type) : std::move(alternate);
         const auto it = std::find(slots.begin(), slots.end(), type);

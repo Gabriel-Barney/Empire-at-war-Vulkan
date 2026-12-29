@@ -38,7 +38,6 @@
 
 namespace alamo::data {
 struct GameConstants;
-class XmlNode;
 }  // namespace alamo::data
 namespace alamo::objects {
 class GameObjectTypes;
@@ -317,8 +316,6 @@ private:
                      BuildState& s, const ParallelFor& pf = serial_for) const;
     void s9_unit_fields(uint32_t t, tactical::combat::UnitDesc& u, BuildState& s) const;
     tactical::abilities::AbilityObjectDesc ability_desc(uint32_t t, BuildState& s) const;
-    // The XML element of raw-store field `f` (through the source document), null node if not found.
-    bool field_node(uint32_t f, data::XmlNode& out) const;
     int32_t type_or_none(std::string_view name) const;
     std::string avoid_path(uint32_t type, bool space) const;  // the model file an entry reads, "" none
     std::string info_path(uint32_t type, bool space, bool fallback) const;

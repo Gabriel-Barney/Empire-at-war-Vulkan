@@ -15,6 +15,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/xml_list.hpp"
 #include "alamo/data/xml_values.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/vfs/vfs.hpp"
@@ -147,14 +148,6 @@ void list_scripts(const GameData& d, RunInventory& inv) {
     std::stable_sort(inv.calls.begin(), inv.calls.end(), [](const InventoryCall& a, const InventoryCall& b) { return a.sites > b.sites; });
 }
 
-// The text of the direct child `tag` of field `rec` ("" if none).
-std::string_view child_text(const objects::ObjectTypeDatabase& db, objects::FieldIndex rec, std::string_view tag) {
-    const objects::FieldColumns& f = db.fields();
-    for (objects::FieldIndex i = rec + 1; i < f.size() && f.depth[i] > f.depth[rec]; ++i)
-        if (f.parent[i] == rec && ascii_iequals(db.tag_name(i), tag)) return ascii_trim(f.text[i]);
-    return {};
-}
-
 // The mod's hardpoints that fire a projectile (theirs or a Variant_Of_Existing_Type parent's), from the HardPointDataFiles.xml
 // list (the object type database does not hold them); the last definition of a name wins, as the loaders.
 void list_hardpoints(const GameData& d, const std::map<std::string, uint32_t, std::less<>>& refs, RunInventory& inv) {
@@ -227,7 +220,7 @@ void list_types(const GameData& d, RunInventory& inv) {
         if (const auto it = refs.find(ascii_upper(t.name[i])); it != refs.end()) out.refs = it->second;
         if (kind == "unit" && i < d.types.size()) {  // resolved: a variant has its parent's lists
             for (const objects::FieldIndex rec : d.types.get_sub_objects(i, "Unit_Abilities_Data")) {
-                const std::string a = ascii_upper(child_text(db, rec, "Type"));
+                const std::string a = ascii_upper(objects::AbilityElement(db, rec).first_text("Type"));
                 if (!a.empty() && std::find(out.abilities.begin(), out.abilities.end(), a) == out.abilities.end()) out.abilities.push_back(a);
             }
             for (const std::string_view hp : d.types.get_list(i, "HardPoints")) out.hardpoints.emplace_back(hp);

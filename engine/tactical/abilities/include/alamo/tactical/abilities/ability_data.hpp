@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/abilities/unit_ability_desc.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
@@ -388,13 +389,13 @@ uint64_t parse_category_mask(std::string_view text, const AbilityResolvers& r, s
 uint32_t parse_projectile_categories(std::string_view text);
 
 // One <Unit_Ability> element. Unknown Type -> false (diagnostic). Values accept a trailing 'f'.
-bool parse_unit_ability(const data::XmlNode& e, UnitAbilityRecord& out, const AbilityResolvers& r,
+bool parse_unit_ability(const objects::AbilityElement& e, UnitAbilityRecord& out, const AbilityResolvers& r,
                         std::vector<std::string>* diag = nullptr);
 // Every <Unit_Ability> under the type element's <Unit_Abilities_Data> children, in order.
 std::vector<UnitAbilityRecord> parse_unit_abilities(const data::XmlNode& type_element, const AbilityResolvers& r,
                                                     std::vector<std::string>* diag = nullptr);
 // One special-ability element (child of <Abilities>).
-SpecialAbilityDesc parse_special_ability(const data::XmlNode& e, const AbilityResolvers& r,
+SpecialAbilityDesc parse_special_ability(const objects::AbilityElement& e, const AbilityResolvers& r,
                                          std::vector<std::string>* diag = nullptr);
 // Every child of the type element's <Abilities> blocks, appended to data.specials; returns their indices.
 std::vector<uint32_t> parse_special_abilities(const data::XmlNode& type_element, AbilityData& data, const AbilityResolvers& r,

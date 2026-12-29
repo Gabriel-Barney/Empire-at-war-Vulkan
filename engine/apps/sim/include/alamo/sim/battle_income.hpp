@@ -38,6 +38,9 @@ struct IncomeStreamDef {
 // #574 (BountyOnFactionAbilityClass, vtable 0x8c5818 [H]): one Bounty_On_Faction_Ability of a type - Bounty_Percentage_Amount
 // (+0x178), Stacking_Category (+0x17c), Target_Faction_Names (+0x180, kept lower-cased: 0x6f1bc0 keys the per-player bounty
 // object by the hash of the lower-cased name, so an unknown name simply never matches) and Apply_To_All_Allies (+0x198).
+// The galactic bounty does not read it (A2M_R2_RE_B 2.3). Vanilla FoC: Underworld_Racketeering_Salvage_Effect (1.0, the
+// Underworld's Racketeering corruption upgrade), Underworld_Planetary_Corruption_Bounty (1.2, a tactical upgrade) and
+// NalHutta_Bounty (0.15, Nal Hutta's planet bonus).
 struct BountyOnFactionDef {
     float percentage = 0.0f;
     int32_t category = 0;

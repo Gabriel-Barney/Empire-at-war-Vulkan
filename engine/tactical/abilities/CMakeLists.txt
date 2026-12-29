@@ -33,7 +33,7 @@ add_library(alamo_tactical_abilities STATIC
 )
 add_library(alamo::tactical_abilities ALIAS alamo_tactical_abilities)
 target_include_directories(alamo_tactical_abilities PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(alamo_tactical_abilities PUBLIC alamo_tactical_combat alamo_tactical alamo_core alamo_engine_flags
+target_link_libraries(alamo_tactical_abilities PUBLIC alamo_tactical_combat alamo_tactical alamo_objects alamo_core alamo_engine_flags
                       PRIVATE alamo_data)
 
 # Tests: hand-computed rules (info table, countdown arithmetic, gates, Is_Active squad aggregation,

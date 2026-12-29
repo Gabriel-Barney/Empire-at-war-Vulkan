@@ -19,6 +19,7 @@
 #include "alamo/data/xml.hpp"
 #include "alamo/data/xml_list.hpp"
 #include "alamo/data/xml_values.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"
@@ -898,55 +899,6 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
     s.full->units.push_back(std::move(vis));
 }
 
-bool BattleCatalog::field_node(uint32_t f, data::XmlNode& out) const {
-    // The raw store keeps every element in document preorder (ObjectTypeDatabase): the type element is the
-    // k-th element child of its file's root (k = position among the types of the same file walk), the field
-    // is the (f - field_begin)-th element of the type's subtree in preorder.
-    const objects::ObjectTypeDatabase& db = types_->raw();
-    const objects::FieldColumns& fc = db.fields();
-    const objects::TypeColumns& tc_ = db.types();
-    if (f >= fc.size()) return false;
-    const objects::TypeIndex tt = fc.type[f];
-    const uint32_t file = tc_.file[tt], walk = tc_.walk[tt];
-    uint32_t k = 0;
-    for (objects::TypeIndex x = tt; x > 0 && tc_.file[x - 1] == file && tc_.walk[x - 1] == walk; --x) ++k;
-    if (file >= db.files().size() || !db.files()[file].doc) return false;
-    data::XmlNode type_el = db.files()[file].doc->root().first_child();
-    for (uint32_t i = 0; i < k && type_el; ++i) type_el = type_el.next_sibling();
-    if (!type_el || type_el.line() != tc_.line[tt]) return false;
-    // Preorder walk of the subtree: XmlDocument stores nodes in strict document preorder, so the
-    // want-th descendant is directly at index type_el.index() + 1 + want in O(1); fall back to the
-    // explicit stack walk if anything deviates.
-    uint32_t want = f - tc_.field_begin[tt];
-    const data::XmlDocument* doc = db.files()[file].doc.get();
-    const uint32_t fast_idx = type_el.index() + 1u + want;
-    const data::XmlNode next_sib = type_el.next_sibling();
-    if (fast_idx <= doc->node_count() && (!next_sib || fast_idx < next_sib.index())) {
-        const data::XmlNode n(doc, fast_idx);
-        if (n.line() == fc.line[f] && ascii_iequals(n.name(), db.tag_name(f))) {
-            out = n;
-            return true;
-        }
-    }
-    std::vector<data::XmlNode> stack;
-    for (data::XmlNode c = type_el.first_child(); c; c = c.next_sibling()) stack.push_back(c);
-    std::reverse(stack.begin(), stack.end());
-    while (!stack.empty()) {
-        const data::XmlNode n = stack.back();
-        stack.pop_back();
-        if (want == 0) {
-            if (n.line() != fc.line[f] || !ascii_iequals(n.name(), db.tag_name(f))) return false;
-            out = n;
-            return true;
-        }
-        --want;
-        const size_t at = stack.size();
-        for (data::XmlNode c = n.first_child(); c; c = c.next_sibling()) stack.push_back(c);
-        std::reverse(stack.begin() + static_cast<std::ptrdiff_t>(at), stack.end());
-    }
-    return false;
-}
-
 ta::AbilityObjectDesc BattleCatalog::ability_desc(uint32_t t, BuildState& s) const {
     const objects::GameObjectTypes& ty = *types_;
     ta::AbilityObjectDesc d;
@@ -1028,19 +980,17 @@ ta::AbilityObjectDesc BattleCatalog::ability_desc(uint32_t t, BuildState& s) con
     std::vector<std::string>* diag = &s.full->diagnostics;
     // Sub-object lists through the type loader (variants inherit / replace them, OBJECT_TYPES 3.3).
     for (objects::FieldIndex f : ty.sub_objects(t, objects::tags::Unit_Abilities_Data)) {
-        data::XmlNode e;
-        if (!field_node(f, e) || !ascii_iequals(e.name(), "Unit_Ability")) continue;
+        const objects::AbilityElement e(ty.raw(), f);
+        if (!ascii_iequals(e.tag(), "Unit_Ability")) continue;
         ta::UnitAbilityRecord rec;
         if (ta::parse_unit_ability(e, rec, r, diag)) d.unit_abilities.push_back(std::move(rec));
     }
     for (objects::FieldIndex f : ty.sub_objects(t, objects::tags::Abilities)) {
-        data::XmlNode e;
-        if (!field_node(f, e)) continue;
+        const objects::AbilityElement e(ty.raw(), f);
         d.specials.push_back(static_cast<uint32_t>(s.full->abilities.specials.size()));
         s.full->abilities.specials.push_back(ta::parse_special_ability(e, r, diag));
         // mcx4 tac2 (MCX4_T10_RE_ANSWERS §15 [H]): host-side read (the abilities module does not keep the field)
-        s.full->special_disable_reinforcement_vulnerability.push_back(
-            data::xml_values::bool_or(e, "Disable_Reinforcement_Vulnerability", false, data::xml_values::kAbility) ? 1 : 0);
+        s.full->special_disable_reinforcement_vulnerability.push_back(e.bool_or("Disable_Reinforcement_Vulnerability", false) ? 1 : 0);
     }
     return d;
 }
