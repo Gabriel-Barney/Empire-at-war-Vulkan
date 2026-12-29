@@ -217,6 +217,39 @@ void ClassHost::stop_order(ObjectId id, uint32_t frame, int32_t hold) {
     event_log().back().value = hold;
 }
 
+void ClassHost::snap_face(AbilityObject& o, ObjectId target) {
+    // S8 t10 (LOB_SOLVER §3.5 "Facing at apply", Grenade_Attack 0x700860 / Remote_Bomb 0x719c90): angles 0x20acd0 from the
+    // unit to the target's RAW position (no Ranged_Target_Z_Adjust; roll and pitch 0), snapped at once by 0x3a8710 (no turn
+    // rate). Skipped while obj +0x3a0 & 0x10 (weapons disabled / stunned). Not re-faced at the throw, not restored after.
+    if (o.weapons_disabled || !host().snap_yaw || target == kNoObject || !combat().has_unit(target)) return;
+    const Vec3 a = position(o), b = combat().position(target);
+    const float dx = b.x - a.x, dy = b.y - a.y;
+    if (dx == 0.0f && dy == 0.0f) return;  // [port] no direction: the facing is kept
+    const float yaw = dmath::atan2(dy, dx) * (180.0f / dmath::kPiF);
+    host().snap_yaw(o.id, yaw);
+    if (o.combat_unit && combat().has_unit(o.id)) {  // the combat facing at once (the host re-pushes it every tick)
+        float s = 0.0f, c = 1.0f;
+        dmath::sincos(yaw * (dmath::kPiF / 180.0f), s, c);
+        combat().set_facing(o.id, Vec3{c, s, 0.0f});
+    }
+}
+
+void ClassHost::immobilize(AbilityObject& o, int32_t delta, uint32_t frame) {
+    // 0x3a8e50 (A1_READINGS §28.8): +1 / -1 clamped at 0.
+    const int32_t before = o.immobilize;
+    o.immobilize = std::max<int32_t>(0, before + delta);
+    if (before == 0 && o.immobilize > 0) event(AbilityEventKind::Immobilised, 0, o.id, kNoObject, frame);
+    if (before > 0 && o.immobilize == 0) event(AbilityEventKind::Released, 0, o.id, kNoObject, frame);
+}
+
+void ClassHost::lock_pair(AbilityObject& o, uint8_t flag, bool lock, uint32_t frame) {
+    // OI follow-up t04 (A1_READINGS §28.9 table): one caller's lock / unlock on the shared counter. [port] the flag keeps
+    // each pair balanced (the original's unconditional releases are hidden by the clamp at 0).
+    if (lock == ((o.lock_flags & flag) != 0)) return;
+    o.lock_flags = static_cast<uint8_t>(lock ? (o.lock_flags | flag) : (o.lock_flags & ~flag));
+    immobilize(o, lock ? +1 : -1, frame);
+}
+
 int32_t ClassHost::interval_of(const SpecialAbilityDesc& s) const {
     return s.service_interval >= 0 ? s.service_interval : special_service_interval(s.cls, config().fps);
 }

@@ -21,7 +21,7 @@ add_library(alamo_tactical_abilities STATIC
   src/ability_behaviors.cpp
   src/ability_handlers.cpp
   src/ability_deploy_and_lure.cpp
-  src/ability_mines_and_effects.cpp
+  src/ability_service_and_effects.cpp
   src/ability_classes.cpp
   src/class_host.cpp
   src/class_parse.cpp
@@ -30,8 +30,12 @@ add_library(alamo_tactical_abilities STATIC
   src/classes/base_power.cpp
   src/classes/battlefield_modifier.cpp
   src/classes/berserker.cpp
+  src/classes/buzz_droids.cpp
   src/classes/class_tools.cpp
+  src/classes/cluster_bomb.cpp
   src/classes/combat_bonus.cpp
+  src/classes/creations.cpp
+  src/classes/delayed_creation.cpp
   src/classes/drain_life.cpp
   src/classes/earthquake.cpp
   src/classes/eat_attack.cpp
@@ -44,12 +48,21 @@ add_library(alamo_tactical_abilities STATIC
   src/classes/force_whirlwind.cpp
   src/classes/garrison_upgrade.cpp
   src/classes/generic_attack.cpp
+  src/classes/grenade_attack.cpp
   src/classes/grip.cpp
+  src/classes/infection.cpp
   src/classes/melee.cpp
+  src/classes/proximity_mines.cpp
+  src/classes/radioactive.cpp
+  src/classes/remote_bomb.cpp
   src/classes/retreat_prevention.cpp
+  src/classes/saber_throw.cpp
+  src/classes/spawn.cpp
   src/classes/starbase_upgrade.cpp
   src/classes/stun_wave.cpp
+  src/classes/summon.cpp
   src/classes/telekinesis.cpp
+  src/classes/toss.cpp
   src/classes/victim_group.cpp
   src/classes/waves.cpp
   src/classes/weapon_swap.cpp
@@ -95,6 +108,7 @@ add_executable(alamo_tactical_ability_classes_tests
   tests/test_ability_classes.cpp
   tests/test_automatic_classes.cpp
   tests/test_class_parse.cpp
+  tests/test_created_classes.cpp
   tests/test_force_and_melee_classes.cpp)
 target_include_directories(alamo_tactical_ability_classes_tests PRIVATE src)
 target_link_libraries(alamo_tactical_ability_classes_tests PRIVATE alamo_tactical_abilities alamo_test_support)

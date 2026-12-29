@@ -13,6 +13,16 @@ float ClassParse::first_number(std::initializer_list<std::string_view> tags) con
     return 0.0f;
 }
 
+std::string ClassParse::first_text(std::initializer_list<std::string_view> tags) const {
+    for (std::string_view t : tags)
+        if (const std::string_view v = e.text(t); !v.empty()) return std::string(v);
+    return {};
+}
+
+void ClassParse::note(const std::string& msg) const {
+    if (diag) diag->push_back(std::to_string(e.line()) + ": " + msg);
+}
+
 std::vector<std::string_view> ClassParse::names(std::string_view tag) const {
     std::vector<std::string_view> out;
     for (std::string_view text : e.texts(tag))
@@ -36,6 +46,8 @@ int32_t ClassParse::projectile(std::string_view tag) const {
     return n.empty() || !r.projectile ? -1 : r.projectile(n);
 }
 
+uint64_t ClassParse::categories(std::string_view tag) const { return parse_category_mask(e.text(tag), r); }
+
 ActivationChance ClassParse::activation_chance() const {
     std::vector<float> v;
     for (std::string_view t : data::split_list(e.text("Activation_Chance")))
@@ -50,6 +62,28 @@ ActivationChance ClassParse::activation_chance() const {
     }
     return out;
 }
+
+int32_t ClassParse::created_type() const {
+    int32_t type = -1;
+    for (std::string_view tag : {"Mine_Type", "Object_Type", "Contamination_Object_Name"})
+        if (type < 0) type = object_type(tag);
+    return type;
+}
+
+int32_t ClassParse::creation_count() const { return e.int_or("Number_Of_Mines", e.int_or("Number_Of_Bombs", 0)); }
+
+float ClassParse::creation_delay() const { return first_number({"Creation_Delay_In_Seconds", "Spray_Time_In_Secs"}); }
+
+int32_t ClassParse::launched_projectile() const {
+    int32_t type = -1;
+    for (std::string_view tag : {"Grenade_Type", "Bomb_Type", "Projectile_Type", "Explosion_Type"})
+        if (type < 0) type = projectile(tag);
+    return type;
+}
+
+std::string ClassParse::spawn_bone() const { return first_text({"Spawn_Bone", "Spawn_Bone_Name", "Grenade_Spawn_Bone"}); }
+
+float ClassParse::fuse_time() const { return first_number({"Grenade_Explode_Timer_In_Secs", "Detonation_Time_In_Secs"}); }
 
 float ClassParse::damage_range() const { return first_number({"Damage_Range", "Damage_Radius"}); }
 

@@ -32,6 +32,9 @@ public:
     virtual bool direct_order() const = 0;  // the apply comes from a direct order, not from autofire
     virtual std::vector<PlayerEntry>& player_entries() = 0;
     virtual std::vector<SourceEntry>& source_entries() = 0;
+    virtual std::vector<Mine>& mines() = 0;
+    virtual std::vector<BuzzCloud>& buzz_clouds() = 0;  // request order
+    virtual std::vector<RemoteBomb>& remote_bombs() = 0;
     virtual int32_t named_faction(const SpecialState& sp) const = 0;  // the resolved ClassRules::faction_name, -1 = none
     virtual std::vector<AbilityEvent>& event_log() = 0;
     virtual std::vector<ObjectId>& scratch() = 0;  // the units of one pass: a class fills it and reads it back in the same call
@@ -67,6 +70,9 @@ public:
     bool friendly(int32_t a, int32_t b) const { return world().allied(a, b); }
     void move_order(ObjectId id, Vec3 p, uint32_t frame, uint8_t type = 0);  // type: the ability issuing it (event)
     void stop_order(ObjectId id, uint32_t frame, int32_t hold = kStopPlain);  // AbilityEventKind::StopOrder
+    void snap_face(AbilityObject& o, ObjectId target);  // 0x20acd0 + 0x3a8710 at a thrown ability's apply (LOB_SOLVER §3.5)
+    void immobilize(AbilityObject& o, int32_t delta, uint32_t frame);
+    void lock_pair(AbilityObject& o, uint8_t flag, bool lock, uint32_t frame);  // a 0x3a8e50 lock / unlock pair of one caller
 
     // ---- special abilities ----
     int32_t interval_of(const SpecialAbilityDesc& s) const;  // frames between updates, unless overridden per class (§1.4)

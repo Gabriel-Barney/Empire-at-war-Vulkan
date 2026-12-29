@@ -1395,7 +1395,8 @@ void test_oi_tables() {
               ww.wave.travel_secs == 1.0f);
         CHECK(v[1].cls == S::CombatBonus && class_fields<CombatBonusFields>(v[1]).bonus[static_cast<size_t>(ModList::Damage)] == 0.15f &&
               class_fields<CombatBonusFields>(v[1]).bonus[static_cast<size_t>(ModList::MaxSpeed)] == 0.06f && v[1].stacking_category == 3);
-        CHECK(v[2].spawn_type == 42 && v[2].spawn_count == 6 && v[2].trigger_radius == 10.0f && v[2].activation_time == 0.5f);
+        const auto& mines = class_fields<ProximityMinesFields>(v[2]);
+        CHECK(v[2].spawn_type == 42 && mines.count == 6 && mines.trigger_radius == 10.0f && mines.arm_secs == 0.5f);
         const auto& eq = class_fields<GripFields>(v[3]);
         CHECK(eq.chance == 1.0f && eq.damage_percentage == 0.02f && eq.interval_secs == 0.5f);
     }
@@ -1697,10 +1698,10 @@ void test_oi_mines() {
     OiWorld w;
     SpecialAbilityDesc m = oi_special("Mines", SpecialClass::ProximityMines, ActivationStyle::UserInput);
     m.max_range = 200.0f;
-    m.spawn_count = 3;
+    edit_fields<ProximityMinesFields>(m).count = 3;
     m.spawn_type = 9;
-    m.trigger_radius = 3.0f;
-    m.activation_time = 0.5f;
+    edit_fields<ProximityMinesFields>(m).trigger_radius = 3.0f;
+    edit_fields<ProximityMinesFields>(m).arm_secs = 0.5f;
     const uint32_t ms = add_special(w.ad, m);
     AbilityObjectDesc a;
     UnitAbilityRecord r = oi_gui(kProximityMines, 0.0f, 30.0f, "Mines");

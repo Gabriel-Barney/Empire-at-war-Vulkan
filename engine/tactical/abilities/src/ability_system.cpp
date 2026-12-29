@@ -190,7 +190,9 @@ bool AbilitySystem::set_owner(ObjectId id, int32_t owner) {
 }
 
 void AbilitySystem::remove(ObjectId id) {
-    spawn_object_removed(id);  // a Spawn_Ability's bomber or target (the removal broadcast)
+    for (Obj& u : objs_)  // the removal broadcast
+        for (SpecialState& sp : u.specials)
+            if (const ClassRules* rules = class_rules(desc(sp).cls); rules && rules->object_removed) rules->object_removed(sp, id);
     const int32_t i = find(id);
     if (i < 0) return;
     Obj& o = objs_[static_cast<size_t>(i)];
@@ -476,14 +478,6 @@ void AbilitySystem::update_emitter(Obj& o) {
             if (r63->effective_radius > 0.0f) r = r63->effective_radius;
     const bool emitter = active_state(o, kMissileShield) || passive > 0.0f || jamming;
     combat_->set_emitter_radius(o.id, emitter ? r : 0.0f);
-}
-
-void AbilitySystem::immobilize(Obj& o, int32_t delta, uint32_t frame) {
-    // 0x3a8e50 (A1_READINGS §28.8): +1 / -1 clamped at 0.
-    const int32_t before = o.immobilize;
-    o.immobilize = std::max<int32_t>(0, before + delta);
-    if (before == 0 && o.immobilize > 0) event(AbilityEventKind::Immobilised, 0, o.id, kNoObject, frame);
-    if (before > 0 && o.immobilize == 0) event(AbilityEventKind::Released, 0, o.id, kNoObject, frame);
 }
 
 }  // namespace alamo::tactical::abilities

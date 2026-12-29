@@ -35,5 +35,8 @@ bool accepts_enemy(const ClassHost& h, const AbilityObject& user, const SpecialA
 // model test is not modelled.
 bool accepts_paired_enemy(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target,
                           uint32_t frame);
+// 0x712770: the MARKER dummy point object [port: or a live target / none; positions come with the command-57 dummy].
+bool accepts_point(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame);
+bool accepts_self(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame);  // or a point
 
 }  // namespace alamo::tactical::abilities

@@ -39,7 +39,10 @@
 #include "classes/arc_sweep.hpp"
 #include "classes/battlefield_modifier.hpp"
 #include "classes/berserker.hpp"
+#include "classes/buzz_droids.hpp"
+#include "classes/cluster_bomb.hpp"
 #include "classes/combat_bonus.hpp"
+#include "classes/delayed_creation.hpp"
 #include "classes/drain_life.hpp"
 #include "classes/eat_attack.hpp"
 #include "classes/enable_ability.hpp"
@@ -51,7 +54,13 @@
 #include "classes/force_whirlwind.hpp"
 #include "classes/garrison_upgrade.hpp"
 #include "classes/generic_attack.hpp"
+#include "classes/grenade_attack.hpp"
 #include "classes/grip.hpp"
+#include "classes/infection.hpp"
+#include "classes/proximity_mines.hpp"
+#include "classes/remote_bomb.hpp"
+#include "classes/saber_throw.hpp"
+#include "classes/spawn.hpp"
 #include "classes/stun_wave.hpp"
 #include "classes/weapon_swap.hpp"
 #include "classes/weatherproof.hpp"
@@ -867,10 +876,10 @@ struct MineScene {
     MineScene() {
         SpecialAbilityDesc m = oi_special("Mines", SpecialClass::ProximityMines, ActivationStyle::UserInput);
         m.max_range = 200.0f;
-        m.spawn_count = 3;
+        edit_fields<ProximityMinesFields>(m).count = 3;
         m.spawn_type = 9;
-        m.trigger_radius = 3.0f;
-        m.activation_time = 0.5f;
+        edit_fields<ProximityMinesFields>(m).trigger_radius = 3.0f;
+        edit_fields<ProximityMinesFields>(m).arm_secs = 0.5f;
         const uint32_t ms = add_special(w.ad, m);
         AbilityObjectDesc a;
         UnitAbilityRecord r = oi_gui(kProximityMines, 0.0f, 30.0f, "Mines");
@@ -997,7 +1006,7 @@ inline void test_lob_abilities() {
             "<Grenade_Attack_Ability Name=\"G\"><Grenade_Spawn_Bone>B_Hand_R</Grenade_Spawn_Bone></Grenade_Attack_Ability>", "g.xml");
         AbilityResolvers r;
         const SpecialAbilityDesc g = parse_special_ability(doc.root(), r, nullptr);
-        CHECK(g.cls == SpecialClass::GrenadeAttack && g.spawn_bone == "B_Hand_R");
+        CHECK(g.cls == SpecialClass::GrenadeAttack && class_fields<GrenadeAttackFields>(g).toss.bone == "B_Hand_R");
     }
     for (const int variant : {0, 1, 2}) {  // Grenade_Attack; 2: thrown from Grenade_Spawn_Bone (#728)
         const bool reachable = variant != 1;
@@ -1006,8 +1015,8 @@ inline void test_lob_abilities() {
         SpecialAbilityDesc g = oi_special("Grenade", SpecialClass::GrenadeAttack, ActivationStyle::UserInput);
         g.max_range = 200.0f;
         g.projectile = 0;
-        g.fuse_time = 2.0f;
-        if (variant == 2) g.spawn_bone = "B_Grenade";
+        edit_fields<GrenadeAttackFields>(g).fuse_secs = 2.0f;
+        if (variant == 2) edit_fields<GrenadeAttackFields>(g).toss.bone = "B_Grenade";
         const uint32_t gs = add_special(w.ad, g);
         AbilityObjectDesc a;
         a.unit_abilities = {oi_gui(kStickyBomb, 0.0f, 30.0f, "Grenade")};
@@ -1053,8 +1062,8 @@ inline void test_lob_abilities() {
         SpecialAbilityDesc g = oi_special("Grenade", SpecialClass::GrenadeAttack, ActivationStyle::UserInput);
         g.max_range = 200.0f;
         g.projectile = 0;
-        g.fuse_time = 2.0f;
-        g.spawn_frame = 5.0f;
+        edit_fields<GrenadeAttackFields>(g).fuse_secs = 2.0f;
+        edit_fields<GrenadeAttackFields>(g).toss.spawn_frame = 5.0f;
         const uint32_t gs = add_special(w.ad, g);
         AbilityObjectDesc a;
         a.unit_abilities = {oi_gui(kStickyBomb, 0.0f, 30.0f, "Grenade")};
@@ -1081,7 +1090,7 @@ inline void test_lob_abilities() {
         SpecialAbilityDesc g = oi_special("Grenade", SpecialClass::GrenadeAttack, ActivationStyle::UserInput);
         g.max_range = 200.0f;
         g.projectile = 0;
-        g.fuse_time = 2.0f;
+        edit_fields<GrenadeAttackFields>(g).fuse_secs = 2.0f;
         const uint32_t gs = add_special(w.ad, g);
         AbilityObjectDesc a;
         a.unit_abilities = {oi_gui(kStickyBomb, 0.0f, 30.0f, "Grenade")};
@@ -1113,9 +1122,9 @@ inline void rb_world(OiWorld& w, Vec3 at, bool clips) {
     SpecialAbilityDesc r = oi_special("Remote", SpecialClass::RemoteBomb, ActivationStyle::UserInput);
     r.max_range = 200.0f;
     r.projectile = 0;
-    r.toss_anim = "BOMBTOSS";
-    r.spawn_frame = 12.0f;
-    r.spawn_bone = "MuzzleB_00";
+    edit_fields<RemoteBombFields>(r).toss.anim = "BOMBTOSS";
+    edit_fields<RemoteBombFields>(r).toss.spawn_frame = 12.0f;
+    edit_fields<RemoteBombFields>(r).toss.bone = "MuzzleB_00";
     SpecialAbilityDesc l = oi_special("Lightning", SpecialClass::ForceLightning, ActivationStyle::UserInput);
     l.max_range = 300.0f;
     edit_fields<ForceLightningFields>(l).victims.max = 1;
@@ -1291,8 +1300,8 @@ inline void test_infection() {
         r.category = [](std::string_view n) -> uint64_t { return iequals(n, "Infantry") ? 16u : 0u; };
         std::vector<SpecialAbilityDesc> specials{SpecialAbilityDesc{}, parse_special_ability(doc.root(), r, nullptr)};
         const SpecialAbilityDesc& s = specials[1];
-        CHECK(s.cls == SpecialClass::Infection && s.distance_to_infect == 70.0f && s.seconds_to_infect == 2.0f);
-        CHECK(s.duration_secs == 30.0f && s.damage_per_second == 2.0f && s.infection_categories == 16u);
+        CHECK(s.cls == SpecialClass::Infection && class_fields<InfectionFields>(s).distance_to_infect == 70.0f && class_fields<InfectionFields>(s).seconds_to_infect == 2.0f);
+        CHECK(class_fields<InfectionFields>(s).duration_secs == 30.0f && class_fields<InfectionFields>(s).damage_per_second == 2.0f && class_fields<InfectionFields>(s).categories == 16u);
         AbilityObjectDesc a;
         a.specials = {0, 1};
         UnitDesc ud;
@@ -1576,7 +1585,7 @@ inline void test_s8_apply_facing_marker_deploy() {
             SpecialAbilityDesc g = oi_special("Grenade", SpecialClass::GrenadeAttack, ActivationStyle::UserInput);
             g.max_range = 200.0f;
             g.projectile = 0;
-            g.fuse_time = 2.0f;
+            edit_fields<GrenadeAttackFields>(g).fuse_secs = 2.0f;
             const uint32_t gs = add_special(w.ad, g);
             AbilityObjectDesc a;
             a.unit_abilities = {oi_gui(kStickyBomb, 0.0f, 30.0f, "Grenade")};

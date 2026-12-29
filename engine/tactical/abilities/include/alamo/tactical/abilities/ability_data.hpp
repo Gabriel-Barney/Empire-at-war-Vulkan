@@ -177,10 +177,9 @@ struct SpecialAbilityDesc {
     bool terminate_on_move = false;
     // mcx4 (MCX4_T10_RE_ANSWERS §15): Hack / Repair Team_Member_With_Ability (host TypeIndex, -1 none): the team member
     // of that type acts for a user inside a team. Personal_Flame_Thrower Damage_Delay_In_Secs (ctor 0.2): the target is
-    // hit only after that much of Fire_Time_In_Secs. Buzz_Droids Chase_Radius / Own_ / Enemy_Damage_Per_Second.
+    // hit only after that much of Fire_Time_In_Secs.
     int32_t team_member_type = -1;
     float flame_damage_delay = 0.2f;
-    float chase_radius = 0.0f, own_damage_per_second = 0.0f, enemy_damage_per_second = 0.0f;
     float inaccuracy_radius = 0.0f;  // Corrupt_Systems Inaccuracy_Radius (+0x188)
     // mcx4 t06 (Absorb_Blaster_Ability +0x17c / +0x180, MCX4_RE_ANSWERS_TACTICAL §7): the heal of an absorbed shot =
     // Projectile_Damage x percentage + amount. Load checks: a percentage outside [0, 1] and a negative amount read as 0.
@@ -191,38 +190,19 @@ struct SpecialAbilityDesc {
     // leaves) = per class (special_service_interval with the battle's FPS, TACTICAL_GAPS §1.4: 0 / 1 / FPS / 10); >= 0
     // overrides it.
     int32_t service_interval = -1;
+    // What the ability creates: the ProjectileDesc its class throws, sets off or leaves (Grenade_Type, Saber_Name, ...) and the
+    // host TypeIndex of its object (Object_Type, Mine_Type, ...). Common, because the host renumbers the one and preloads the other.
+    int32_t projectile = -1, spawn_type = -1;
     // The fields only this class reads: the struct of the class's module (src/classes/), through class_fields.
     std::any fields;
 
     // ---- OI abilities: class fields (legacy docs/re/TACTICAL_GAPS.md §2.3; XML names in the comments) ----
     float activation_chance = 1.0f;       // Activation_Chance (one value)
     float damage_amount = 0.0f;           // Damage_Amount
-    float damage_range = 0.0f;            // Damage_Radius (Shield_Flare, Buzz)
-    // Saber_Throw (CU8F_T01_T02_T07_RE §2.6): Catch_Dist (+0x180) and the Saber_Name projectile type's Max_Speed
-    // (per frame; 0 = unknown), for the thrown-saber flight stand-in (saber_flight_frames).
-    float catch_dist = 0.0f;
-    float saber_speed = 0.0f;
-    float saber_max_flight = 0.0f;  // the Saber_Name type's Projectile_Max_Flight_Distance (0 = unknown)
-    int32_t saber_projectile = -1;  // the Saber_Name type's ProjectileDesc (the thrown saber), -1 unknown
+    float damage_range = 0.0f;            // Damage_Radius (Shield_Flare)
     // Cable (CableAttackAbilityClass record +0x184 / +0x188 / +0x18c, frames): Drop_Phase_Duration,
     // Pull_Phase_Duration, Paralyze_Phase_Duration (FoC: 110 / 140 / 300).
     float cable_drop_phase = 0.0f, cable_pull_phase = 0.0f, cable_paralyze_phase = 0.0f;
-    // Proximity_Mines (§2.3.3) / Buzz_Droids / Summon / Spawn / Radioactive (Object_Type, Mine_Type, ...)
-    float activation_time = 0.0f;         // Activation_Time_In_Seconds
-    float trigger_radius = 0.0f;          // Trigger_Radius
-    int32_t spawn_type = -1;              // Mine_Type / Object_Type / Contamination_Object_Name (host TypeIndex)
-    int32_t spawn_count = 0;              // Number_Of_Mines / Number_Of_Bombs
-    float creation_delay = 0.0f;          // Creation_Delay_In_Seconds / Spray_Time_In_Secs / Charge_Up_Seconds
-    // Grenade / Remote_Bomb / Cluster_Bomb / Infection (§2.3.5, §2.3.12)
-    int32_t projectile = -1;              // Grenade_Type / Bomb_Type / Projectile_Type / Explosion_Type (ProjectileDesc)
-    float spawn_frame = 0.0f;             // Grenade_Spawn_Frame / Spawn_Frame
-    std::string toss_anim;                // Toss_Anim (animation type name; t03 clip timing, empty = none)
-    std::string spawn_bone;               // Spawn_Bone (Remote_Bomb +0x198, LOB_SOLVER §3.5; empty = none) / Spawn_Bone_Name
-    // mcx4 t06 (Spawn_Ability +0x194, MCX4_RE_ANSWERS_TACTICAL §14): the class's own cooldown, FPS x this from the
-    // activation (ctor 1.0; a negative value reads as 0). Not the unit-ability record's Recharge_Seconds.
-    float recharge_time_in_seconds = 1.0f;
-    float fuse_time = 0.0f;               // Grenade_Explode_Timer_In_Secs / Detonation_Time_In_Secs
-    bool requires_direct_command = false; // Requires_Direct_Player_Command
     // Super_Laser Attack_Anim_Sub_Index (+0x188): the explicit variant
     // of the attack clip (OI follow-up t01, §4.14); 0 elsewhere.
     int32_t anim_sub_index = 0;
@@ -240,12 +220,6 @@ struct SpecialAbilityDesc {
     float damage_multiplier = 1.0f;       // Damage_Multiplier (Leech_Shields / Blast) [L: application not traced]
     float max_damage_per_victim = 0.0f;   // Max_Damage_Per_Victim (Shield_Flare)
     float damage_arc = 0.0f;              // Damage_Arc_In_Degrees (flame thrower)
-    // Infection (Damage_Per_Second above, Duration_Of_Infection -> duration_secs)
-    float distance_to_infect = 0.0f;      // Distance_To_Infect
-    float seconds_to_infect = 0.0f;       // Seconds_To_Infect
-    // Infection_CategoryMask (CU8F_T04_T06_RE §3.5 [H]): the spread's victim filter only (candidate type
-    // CategoryMask & mask != 0; 0 = nothing catches it by proximity); a direct Causes_Infection hit is not filtered.
-    uint64_t infection_categories = 0;
     AbilityLook look;
 };
 
@@ -327,11 +301,6 @@ struct AbilityResolvers {
     // type name is a projectile type (Spawned_Object_Type resolution; unset: names starting "Proj" [port]).
     std::function<uint16_t(std::string_view)> damage;
     std::function<bool(std::string_view)> is_projectile;
-    // a type's Max_Speed by name (Saber_Throw's Saber_Name), without registering it as a ProjectileDesc; < 0
-    // unknown.
-    std::function<float(std::string_view)> type_max_speed;
-    // a type's Projectile_Max_Flight_Distance by name (Saber_Throw's Saber_Name); < 0 unknown.
-    std::function<float(std::string_view)> type_max_flight_distance;
 };
 
 // cu8j t03 (CU8F_T01_T02_T07_RE §2.7 item 4) [port stand-in for the LIGHT_SABER projectile, no path jitter]: the thrown
