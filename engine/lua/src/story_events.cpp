@@ -315,6 +315,33 @@ bool guard_matches(const StoryMatch& m, const StoryGuard& e) {
     return false;
 }
 
+bool message_matches(const StoryMatch& m, const StoryMessage& e) {
+    return lists(m.param(1), e.name) && (e.object ? lists(m.param(0), *e.object) : list_empty(m.param(0)));
+}
+
+bool time_elapsed(const StoryMatch& m, const StoryClock& e) {
+    StoryEventState& st = m.state;
+    if (!st.timer_init) {
+        // First evaluation (prereq-less): LastTime = now, initialised, and return without the accumulator test (0x454980,
+        // legacy docs/re/A2I_T01_FRAME_ORDER.md §6 [H]). So a prereq-less ELAPSED 0 fires at its second T9 (tick 2 for an Active_Plot),
+        // not its first. A prereq-armed timer was initialised by arm() (vf7) and never takes this branch.
+        st.timer_init = true;
+        st.timer_last = e.seconds;
+        return false;
+    }
+    if (e.seconds >= st.timer_last && !e.paused) st.timer_acc += e.seconds - st.timer_last;  // time went backwards: add nothing
+    st.timer_last = e.seconds;
+    return st.timer_acc >= parse_float(m.param(0), 0.0);
+}
+
+bool flag_compares(const StoryMatch& m, const StoryFlags& e) {
+    const int32_t op = m.param(2).empty() ? 3 : enum_value(m.param(2));  // ctor default EQUAL_TO
+    const double value = static_cast<double>(parse_int(m.param(1), 0));
+    for (const std::string& name : name_list(m.param(0)))
+        if (const auto it = e.values->find(name); it != e.values->end() && compare(static_cast<double>(it->second), op, value)) return true;
+    return false;
+}
+
 bool units_close(const StoryMatch& m, const StoryProximity& e) {
     const objects::ObjectStore& st = *e.field.store;
     const std::string_view units = m.param(0), targets = m.param(1);

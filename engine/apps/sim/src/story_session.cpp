@@ -123,7 +123,7 @@ static const lua::StoryEventType<lua::StoryName>* ui_name_event(StoryUiEvent e) 
     return nullptr;
 }
 std::string_view story_ui_event_type(StoryUiEvent e) {
-    if (e == StoryUiEvent::SelectUnit) return "STORY_SELECT_UNIT";
+    if (e == StoryUiEvent::SelectUnit) return lua::story_type::kSelectUnit.name;
     const lua::StoryEventType<lua::StoryName>* type = ui_name_event(e);
     return type ? type->name : std::string_view();
 }

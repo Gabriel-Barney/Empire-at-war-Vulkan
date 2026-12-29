@@ -5,6 +5,8 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -215,6 +217,26 @@ struct StoryGuard {
 };
 bool guard_matches(const StoryMatch& m, const StoryGuard& e);
 
+// Lua Story_Event(name [, object]). P2 = names; P1 = object types, empty when no object may come.
+struct StoryMessage {
+    std::string name;
+    std::optional<std::string> object = {};  // the object's type name
+};
+bool message_matches(const StoryMatch& m, const StoryMessage& e);
+
+// §4.7: P1 = seconds of story time since the event was armed; a paused clock adds none.
+struct StoryClock {
+    double seconds = 0.0;
+    bool paused = false;
+};
+bool time_elapsed(const StoryMatch& m, const StoryClock& e);
+
+// P1 = flag names (one is enough; an undefined flag never matches), P2 = the value, P3 = the comparison (default =).
+struct StoryFlags {
+    const std::map<std::string, int32_t>* values = nullptr;  // upper-case names
+};
+bool flag_compares(const StoryMatch& m, const StoryFlags& e);
+
 // The battle's objects, for the types the battle's story service asks about each tick (legacy docs/re/SCRIPT_GAPS.md §4.8).
 struct StoryField {
     const objects::ObjectStore* store = nullptr;
@@ -323,6 +345,11 @@ inline constexpr StoryEventType<StorySides> kCheckDestroyed{{"STORY_CHECK_DESTRO
 inline constexpr StoryEventType<StoryFogPoint> kFogPositionReveal{{"STORY_FOG_POSITION_REVEAL", 0x20, EveryPlot}, point_revealed};
 inline constexpr StoryEventType<StoryFogObject> kFogObjectReveal{{"STORY_FOG_OBJECT_REVEAL", 0x1f, EveryPlot}, object_revealed};
 
+// scripts, the clock and the flags (StoryModel raises these)
+inline constexpr StoryEventType<StoryMessage> kAiNotification{{"STORY_AI_NOTIFICATION", 0x23, EveryPlot}, message_matches};
+inline constexpr StoryEventType<StoryClock> kElapsed{{"STORY_ELAPSED", 0x10, EveryPlot}, time_elapsed};
+inline constexpr StoryEventType<StoryClock> kObjectiveTimeout{{"STORY_OBJECTIVE_TIMEOUT", 0x34, EveryPlot}, time_elapsed};
+inline constexpr StoryEventType<StoryFlags> kFlag{{"STORY_FLAG", 0x2c, EveryPlot}, flag_compares};
 }  // namespace story_type
 
 }  // namespace alamo::lua

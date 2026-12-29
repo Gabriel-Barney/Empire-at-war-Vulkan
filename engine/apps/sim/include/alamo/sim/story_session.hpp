@@ -61,9 +61,8 @@
 //
 // Notification mapping (legacy docs/re/STORY.md 5; planets are named by their TYPE name):
 //   PlanetOwnerChanged   STORY_CONQUER (name = planet type, owner = new owner) + STORY_CONQUER_COUNT
-//   ProductionCompleted  STORY_CONSTRUCT (name = built type, owner = producer [M]) + STORY_CONSTRUCT_LEVEL
-//                        for a starbase (category 0, planet starbase level) or ground structure (1, ground
-//                        base level)
+//   ProductionCompleted  STORY_CONSTRUCT (name = built type, owner = the planet's) + STORY_CONSTRUCT_LEVEL for a
+//                        starbase type (its Base_Level)
 //   FleetArrived         STORY_ENTER + STORY_MOVE, stopping arrivals only [port] (units = fleet contents)
 //   FleetBounced         STORY_FLEET_BOUNCED
 //   UnitsLanded          STORY_LAND_ON + STORY_DEPLOY (L1/S4 wave 1; units = the landed units: the last
