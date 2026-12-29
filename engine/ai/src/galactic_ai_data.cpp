@@ -50,6 +50,8 @@ std::vector<GalacticAiTypeInfo> make_galactic_ai_type_info(const objects::GameOb
         o.create_team = types.get(ti, objects::tags::Create_Team);
         o.cinematic_only = types.get(ti, objects::tags::Cinematic_Object_Only);
         o.transport_behavior = types.behavior_count(ti, "TRANSPORT") > 0;
+        o.company_member = types.company_member(ti);
+        o.squadron_member = types.squadron_member(ti);
         o.generic_hero = types.get(ti, objects::tags::Is_Generic_Hero);
         o.special_weapon_space = types.get(ti, objects::tags::Is_Special_Weapon_In_Space);
         o.lobbing_superweapon = types.has_behavior(ti, objects::BehaviorSet::Land, objects::BehaviorTypeId{0x37});
@@ -84,14 +86,6 @@ std::vector<GalacticAiTypeInfo> make_galactic_ai_type_info(const objects::GameOb
             o.company_first = static_cast<uint32_t>(cu.front());
             o.company_first_create_team = types.get(cu.front(), objects::tags::Create_Team);
         }
-    }
-    // Flags +0x2A / +0x29 (0x377500): set on every Company_Units / Squadron_Units member of any type.
-    for (size_t t = 0; t < out.size(); ++t) {
-        const auto ti = static_cast<objects::TypeIndex>(t);
-        for (const objects::TypeIndex m : types.get_type_refs(ti, objects::tags::Company_Units))
-            if (m != objects::kNone && static_cast<size_t>(m) < out.size()) out[static_cast<size_t>(m)].company_member = true;
-        for (const objects::TypeIndex m : types.get_type_refs(ti, objects::tags::Squadron_Units))
-            if (m != objects::kNone && static_cast<size_t>(m) < out.size()) out[static_cast<size_t>(m)].squadron_member = true;
     }
     // Starting_Spawned_Units_Tech_0..5: (type, count) lists, repeated tags appended (the hangar / tactical reading).
     // Potential_Indigenous_Power has the same converter (code 0x46, OBJECT_TYPES §3): (type, power) entries.

@@ -125,14 +125,6 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         // a type without a converted CategoryMask field resolves its names with the types' data-loaded
         // GameObjectCategoryType converter (mod categories), as the tactical AI's perception does.
         const auto mask = at::category_mask_from(types.enums());
-        // battle host: type flag +0x29 = listed in some type's Squadron_Units (0x377500), sorted for lookup.
-        std::vector<uint32_t> squadron_members;
-        for (size_t t = 0; t < types.size(); ++t)
-            for (const std::string_view n : types.get(static_cast<objects::TypeIndex>(t), objects::tags::Squadron_Units))
-                if (const objects::TypeIndex m = types.resolve_name(n); m != objects::kNone && m < types.size())
-                    squadron_members.push_back(static_cast<uint32_t>(m));
-        std::sort(squadron_members.begin(), squadron_members.end());
-        squadron_members.erase(std::unique(squadron_members.begin(), squadron_members.end()), squadron_members.end());
         w.types.resize(types.size());
         for (size_t t = 0; t < types.size(); ++t) {
             const auto ti = static_cast<objects::TypeIndex>(t);
@@ -173,7 +165,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             static const objects::BehaviorTypeId kStarBase = objects::behavior_type_id("DUMMY_STAR_BASE");
             static const objects::BehaviorTypeId kGroundBase = objects::behavior_type_id("DUMMY_GROUND_BASE");
             pt.pp_excluded = types.get(ti, objects::tags::Create_Team) || types.get(ti, objects::tags::Cinematic_Object_Only) ||
-                             std::binary_search(squadron_members.begin(), squadron_members.end(), static_cast<uint32_t>(t)) ||
+                             types.squadron_member(ti) ||
                              (kStarBase != objects::kNoBehavior && types.has_behavior(ti, objects::BehaviorSet::Union, kStarBase)) ||
                              (kGroundBase != objects::kNoBehavior && types.has_behavior(ti, objects::BehaviorSet::Union, kGroundBase));
             static const objects::BehaviorTypeId kUc = objects::behavior_type_id("TACTICAL_UNDER_CONSTRUCTION");

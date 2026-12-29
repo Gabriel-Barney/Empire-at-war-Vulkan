@@ -64,6 +64,8 @@ void extract_oi_fields(const objects::GameObjectTypes& types, objects::TypeIndex
         i.company_transport = transports.front();
     for (objects::TypeIndex m : types.get_type_refs(t, objects::tags::Company_Units))
         if (m != objects::kNone) i.company_units.push_back(m);
+    i.company_member = types.company_member(t);
+    i.squadron_member = types.squadron_member(t);
     i.cinematic_only = types.get(t, objects::tags::Cinematic_Object_Only);
     i.always_spawn_in_orbit = types.get(t, objects::tags::Always_Spawn_In_Orbit);
     i.super_weapon_killer = types.get(t, objects::tags::Is_Super_Weapon_Killer);
@@ -490,13 +492,6 @@ std::vector<TypeInfo> extract_type_info(const objects::GameObjectTypes& types, c
             if (r != objects::kNone) i.restricted_types.push_back(r);
         extract_oi_fields(types, t, i);  // OI galactic (STRATEGIC_GAPS 1.2 / 1.3 / 1.7)
         i.kind = galactic_unit_kind(i.dummy, has_planet_behavior(types, static_cast<uint32_t>(t)));  // mcx1 t05 (D4)
-    }
-    // Company / squadron membership flags (type derivation 0x377500: +0x2A / +0x29 on every listed member).
-    for (objects::TypeIndex t = 0; t < types.size(); ++t) {
-        for (uint32_t m : out[t].company_units)
-            if (m < out.size()) out[m].company_member = true;
-        for (objects::TypeIndex m : types.get_type_refs(t, objects::tags::Squadron_Units))
-            if (m != objects::kNone && m < out.size()) out[m].squadron_member = true;
     }
     return out;
 }

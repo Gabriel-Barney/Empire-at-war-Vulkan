@@ -196,7 +196,7 @@ public:
     // Occurrences of `name` (case-insensitive) in the generic Behavior list.
     uint32_t behavior_count(TypeIndex t, std::string_view name) const;
 
-    // Derived (Â§6.2).
+    // Derived (Â§6.2). A type some type lists in its Company_Units / Squadron_Units (flags +0x2A / +0x29, 0x377500).
     bool company_member(TypeIndex t) const { return company_member_[t] != 0; }
     // Company_Units as types (get_type_refs(t, tags::Company_Units)), resolved once when the types are built: the Lua
     // finds read it for every galactic object they walk (TR galaxy stutter, the list was rebuilt per object per call).
