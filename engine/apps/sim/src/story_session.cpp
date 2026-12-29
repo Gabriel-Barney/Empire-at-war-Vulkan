@@ -6,7 +6,6 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/lua/gc_schedule.hpp"  // OPT2 t04
 #include "alamo/lua/script_remaining.hpp"  // Int-final: attach_global_values
-#include "alamo/lua/story_events.hpp"
 
 #include <lua.h>
 
@@ -124,7 +123,7 @@ static const lua::StoryEventType<lua::StoryName>* ui_name_event(StoryUiEvent e) 
     return nullptr;
 }
 std::string_view story_ui_event_type(StoryUiEvent e) {
-    if (e == StoryUiEvent::SelectUnit) return "STORY_SELECT_UNIT";
+    if (e == StoryUiEvent::SelectUnit) return lua::story_type::kSelectUnit.name;
     const lua::StoryEventType<lua::StoryName>* type = ui_name_event(e);
     return type ? type->name : std::string_view();
 }

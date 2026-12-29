@@ -61,9 +61,8 @@
 //
 // Notification mapping (legacy docs/re/STORY.md 5; planets are named by their TYPE name):
 //   PlanetOwnerChanged   STORY_CONQUER (name = planet type, owner = new owner) + STORY_CONQUER_COUNT
-//   ProductionCompleted  STORY_CONSTRUCT (name = built type, owner = producer [M]) + STORY_CONSTRUCT_LEVEL
-//                        for a starbase (category 0, planet starbase level) or ground structure (1, ground
-//                        base level)
+//   ProductionCompleted  STORY_CONSTRUCT (name = built type, owner = the planet's) + STORY_CONSTRUCT_LEVEL for a
+//                        starbase type (its Base_Level)
 //   FleetArrived         STORY_ENTER + STORY_MOVE, stopping arrivals only [port] (units = fleet contents)
 //   FleetBounced         STORY_FLEET_BOUNCED
 //   UnitsLanded          STORY_LAND_ON + STORY_DEPLOY (L1/S4 wave 1; units = the landed units: the last
@@ -220,11 +219,11 @@ inline constexpr uint16_t kStoryEscSubtype = commands::port_subtype::kStoryEsc; 
 // UI / player-action notifications (StorySession::notify_ui). Story type and evaluator (legacy docs/re/STORY.md 0.1, 5):
 //   SelectUnit       STORY_SELECT_UNIT (SingleObjectName: name = the object's type, filter on its owner)
 //   SelectPlanet     STORY_SELECT_PLANET   } SelectPlanet class: Param1 planet names, compared with the
-//   ZoomIntoPlanet   STORY_ZOOM_INTO_PLANET} planet's type name (generic parameter rule)
+//   ZoomIntoPlanet   STORY_ZOOM_INTO_PLANET} planet's type name
 //   ZoomOutPlanet    STORY_ZOOM_OUT_PLANET }
 //   ClickGui         STORY_CLICK_GUI        (String class: Param1 empty or names `name`; same below)
 //   SpeechDone       STORY_SPEECH_DONE      (name = the speech / dialog event name)
-//   MovieDone        STORY_MOVIE_DONE       (MovieDone class; generic rule, Param1 = movie name)
+//   MovieDone        STORY_MOVIE_DONE       (MovieDone class; Param1 = movie name)
 //   Generic          STORY_GENERIC
 //   MissionLost      STORY_MISSION_LOST
 //   BuyBlackMarket   STORY_BUY_BLACK_MARKET (name = item Name), raised by the host's black-market buy handler at click
@@ -291,28 +290,27 @@ struct StoryBattleStart {
     std::function<bool(int32_t player, int32_t object)> fog_object_visible;
 };
 
-// Tactical notifications the battle host feeds (notify_tactical). Story type (SingleObjectName family unless
-// noted; name = the subject's type name unless `name` is given; filter owner = the subject's owner):
-//   Destroyed          STORY_TACTICAL_DESTROY (Destroy: Param1 type names, empty = any; Param3 count) + a named
-//                      hero (or a team carrying one) STORY_DEFEAT_HERO
+// Tactical notifications the battle host feeds (notify_tactical) and the story type each raises (rules: lua/story_events.hpp;
+// name = the subject's type name unless `name` is given; filter owner = the subject's owner):
+//   Destroyed          STORY_TACTICAL_DESTROY + a named hero (or a team carrying one) STORY_DEFEAT_HERO
 //   HardpointDestroyed STORY_ATTACK_HARDPOINT (name = the hardpoint's name; filter owner = the attacker's: `other`
 //                      object or `player`)  [S9 CombatSystem::hardpoint_events / AbilitySystem hardpoint_offline]
 //   Reinforced         STORY_REINFORCE        UnitArrived  STORY_UNIT_ARRIVED     FullStop  STORY_FULL_STOP
-//   Garrisoned         STORY_GARRISON_UNIT    HeroCaptured STORY_CAPTURE_HERO
-//   StructureCaptured  STORY_CAPTURE_STRUCTURE (generic rule, Param1 = type name)
+//   Garrisoned         STORY_GARRISON_UNIT    HeroCaptured none (no call site in 1.121)
+//   StructureCaptured  STORY_CAPTURE_STRUCTURE
 //   UnitCommanded      STORY_COMMAND_UNIT (name = unit type, target = `other`'s type, distance)
 //   UnitGuarding       STORY_GUARD_UNIT (name = guarding unit type, target = guarded `other`'s type)
-//   BaseDestroyed      STORY_DESTROY_BASE (generic rule, Param1 = type name)
-//   LoadTacticalMap    STORY_LOAD_TACTICAL_MAP (generic rule, Param1 = name)
+//   BaseDestroyed      STORY_DESTROY_BASE
+//   LoadTacticalMap    none (the galactic story hears the map load: load_tactical_map)
 //   SelectUnit         STORY_SELECT_UNIT (L1/S4 wave 1 tactical UI, from notify_ui with `tactical`; filter = its owner)
-//   ClickGui           STORY_CLICK_GUI  } String class: name = the HUD component / speech event; filter owner = the
-//   SpeechDone         STORY_SPEECH_DONE} acting player
+//   ClickGui           STORY_CLICK_GUI    } name = the HUD component / speech event / generic name
+//   SpeechDone         STORY_SPEECH_DONE  }
+//   Generic            STORY_GENERIC      }
 enum class TacticalStoryEvent : uint8_t {
     Destroyed = 0, HardpointDestroyed, Reinforced, UnitArrived, FullStop, Garrisoned, HeroCaptured, StructureCaptured,
     UnitCommanded, UnitGuarding, BaseDestroyed, LoadTacticalMap, SelectUnit, ClickGui, SpeechDone, Generic, Count
 };
 std::string_view tactical_story_event_name(TacticalStoryEvent e);  // "Destroyed", ...
-std::string_view tactical_story_event_type(TacticalStoryEvent e);  // "STORY_TACTICAL_DESTROY", ...
 
 struct TacticalStoryNotification {
     TacticalStoryEvent kind = TacticalStoryEvent::Count;

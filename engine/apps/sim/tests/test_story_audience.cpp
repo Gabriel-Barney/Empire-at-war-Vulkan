@@ -17,11 +17,11 @@
 #include "alamo/core/log.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/lua/story_events.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/sim_host.hpp"
-#include "alamo/sim/story_rewards.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/test/support.hpp"
 #include "story_galaxy_fixture.hpp"
@@ -324,7 +324,7 @@ static std::vector<Row> rows() {
 static void test_who_hears_each_type() {
     World w;
     make_types(w);
-    std::set<std::string_view> covered;
+    std::set<std::string_view> covered, heard_types;
     for (const Row& row : rows()) {
         covered.insert(row.type);
         Stage stage(w, row.type, row.params);
@@ -336,12 +336,15 @@ static void test_who_hears_each_type() {
         const std::string heard = stage.heard();
         if (heard != row.hearers) std::printf("  %s, %s: heard by [%s], expected [%s]\n", row.type, row.raised_by, heard.c_str(), row.hearers);
         CHECK(heard == row.hearers);
+        if (!heard.empty()) heard_types.insert(row.type);
     }
-    for (const StoryEventRow& e : story_event_table()) {
-        if (!covered.contains(e.name)) std::printf("  no row for %.*s\n", static_cast<int>(e.name.size()), e.name.data());
-        CHECK(covered.contains(e.name));
+    for (const lua::StoryEventInfo* e : lua::story_event_types()) {
+        if (!covered.contains(e->name)) std::printf("  no row for %.*s\n", static_cast<int>(e->name.size()), e->name.data());
+        CHECK(covered.contains(e->name));
+        const bool raised = e->audience != lua::StoryAudience::Nobody || e == &lua::story_type::kTrigger;  // fires as it is armed
+        CHECK(heard_types.contains(e->name) == raised);
     }
-    CHECK(covered.size() == story_event_table().size());
+    CHECK(covered.size() == lua::story_event_types().size());
     std::error_code ec;
     remove_all_long(w.root, ec);
 }

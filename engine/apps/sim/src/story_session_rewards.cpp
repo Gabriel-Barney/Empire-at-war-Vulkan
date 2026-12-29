@@ -11,7 +11,6 @@
 #include "alamo/commands/pipeline.hpp"  // INVADE_PLANET
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/galactic/conflicts.hpp"
-#include "alamo/lua/story_events.hpp"
 
 namespace alamo::sim {
 

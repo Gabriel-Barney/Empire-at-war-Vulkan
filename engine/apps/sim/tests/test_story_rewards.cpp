@@ -30,6 +30,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/lua/story_events.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/scenario.hpp"
 #include "alamo/sim/story_rewards.hpp"
@@ -767,11 +768,7 @@ static void test_battle_plots_of_every_player() {
     if (!ss->tactical_model()) return;
     CHECK(running(*ss) == named && ss->tactical_player() == pEmpire);
     CHECK(pay(host, *ss) == std::pair(110.0f, 20.0f));  // the shared plot is the Empire's
-    lua::StoryNotification reinforced;
-    reinforced.name = "Any_Ship";
-    reinforced.has_object = true;
-    reinforced.owner = pUnder;
-    CHECK(ss->tactical_model()->dispatch("STORY_REINFORCE", reinforced) == 1);  // "friendly" is judged by the plot's player
+    CHECK(ss->tactical_model()->dispatch({lua::story_type::kReinforce, {.name = "Any_Ship", .owner = pUnder}}) == 1);  // "friendly" is judged by the plot's player
     StoryUiNotification spoken;
     spoken.kind = StoryUiEvent::SpeechDone;
     spoken.player = pEmpire;
@@ -918,15 +915,16 @@ static void test_story_ledger() {
         CHECK(find_story_reward(ui) && find_story_reward(ui)->owner == StoryRewardOwner::Ui);
     CHECK(find_story_reward("ENABLE_OVERWHELMING_ODDS") && find_story_reward("ENABLE_OVERWHELMING_ODDS")->owner == StoryRewardOwner::Retail);
     CHECK(find_retail_story_reward("no_such_reward") == nullptr && find_retail_story_reward("credits") != nullptr);
+    const auto event_types = lua::story_event_types();
     std::set<uint8_t> codes;
-    for (const StoryEventRow& e : story_event_table()) CHECK(codes.insert(e.code).second);
-    CHECK(story_event_table().size() == 60);
-    const StoryEventRow* win = find_story_event("story_win_battles");
-    CHECK(win && win->state == StoryEventState::Full && win->note.empty());  // the orbit record
-    for (const StoryEventRow& e : story_event_table()) CHECK(e.state != StoryEventState::Partial);
-    const StoryEventRow* inc = find_story_event("STORY_CORRUPTION_INCREASED");
-    CHECK(inc && inc->state == StoryEventState::Retail);
-    std::printf("  story ledger: %zu retail rewards, %zu missing; %zu event types\n", retail, missing, story_event_table().size());
+    for (const lua::StoryEventInfo* e : event_types) CHECK(codes.insert(e->code).second);
+    CHECK(event_types.size() == 60);
+    const lua::StoryEventInfo* win = lua::find_story_event_type("story_win_battles");
+    CHECK(win && win->support == lua::StorySupport::Full && win->note.empty());  // the orbit record
+    for (const lua::StoryEventInfo* e : event_types) CHECK(e->support != lua::StorySupport::Partial);
+    const lua::StoryEventInfo* inc = lua::find_story_event_type("STORY_CORRUPTION_INCREASED");
+    CHECK(inc && inc->support == lua::StorySupport::Retail);
+    std::printf("  story ledger: %zu retail rewards, %zu missing; %zu event types\n", retail, missing, event_types.size());
 }
 
 // #151: the story save records and their one field list each (src/story_session_records.hpp). The save bytes are the

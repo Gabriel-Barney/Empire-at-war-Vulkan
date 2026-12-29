@@ -5,11 +5,20 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include "alamo/objects/object_store.hpp"
+
+namespace alamo::objects {
+class GameObjectTypes;
+}
 
 namespace alamo::lua {
 
@@ -20,12 +29,18 @@ struct StoryEventState;
 enum class StoryAudience : uint8_t {
     EveryPlot,     // every player's
     PlayersPlots,  // those of the player the event is about; every player's when it names none
+    Nobody,        // the game never raises the type
 };
+
+// How far the port raises the type as retail does: Partial = with a gap, Retail = retail drops the event too (`note` says why).
+enum class StorySupport : uint8_t { Full, Partial, Retail };
 
 struct StoryEventInfo {
     std::string_view name;  // Event_Type, upper case
     uint8_t code = 0;       // retail's number (§0.1)
     StoryAudience audience = StoryAudience::EveryPlot;
+    StorySupport support = StorySupport::Full;
+    std::string_view note = {};
 };
 
 // The waiting plot event a rule looks at.
@@ -63,6 +78,10 @@ struct StoryEvent {
     std::function<bool(const StoryMatch&)> matches;
 };
 
+// Every type, in the order of retail's codes.
+std::span<const StoryEventInfo* const> story_event_types();
+const StoryEventInfo* find_story_event_type(std::string_view name);  // case-insensitive; nullptr: not a retail type
+
 // ---- facts and rules -------------------------------------------------------------------------------------------------
 
 // Something with a name: a button, a speech, a script message, a structure type.
@@ -92,7 +111,7 @@ bool object_counted(const StoryMatch& m, const StoryObject& e);
 struct StoryPlanet {
     std::string planet = {};
 };
-bool planets_counted(const StoryMatch& m, const StoryPlanet&);        // P1 = how many
+bool planets_counted(const StoryMatch& m, const StoryPlanet&);          // P1 = how many
 bool planet_is_first_param(const StoryMatch& m, const StoryPlanet& e);  // as name_is_first_param
 
 // The Enter family (§5 "Enter family match", 0x454a90 / 0x465380 / 0x451e20 / 0x452170): a fleet at a planet. P1 planets,
@@ -104,10 +123,10 @@ struct StoryFleet {
     bool owner_neutral = false;
     std::vector<std::string> units = {};        // the fleet's unit types and their team members
     std::vector<std::string> orbit_units = {};  // the same of every fleet in orbit, any owner
-    int32_t direct = 0;                    // the fleet's direct content count (P6)
-    bool hidden = false;                   // it has contents and all of them are hidden (0x3a9760)
-    bool raid = false;                     // the Raid_Force_* test (0x432e20)
-    bool no_fleet = false;                 // no fleet came with the event: only P1 and P4 are tested
+    int32_t direct = 0;                         // the fleet's direct content count (P6)
+    bool hidden = false;                        // it has contents and all of them are hidden (0x3a9760)
+    bool raid = false;                          // the Raid_Force_* test (0x432e20)
+    bool no_fleet = false;                      // no fleet came with the event: only P1 and P4 are tested
 };
 bool fleet_matches(const StoryMatch& m, const StoryFleet& e);
 
@@ -184,6 +203,91 @@ struct StoryCredits {
 };
 bool credits_compare(const StoryMatch& m, const StoryCredits& e);  // P1 = the amount, P2 = the comparison (default >)
 
+// legacy docs/re/L1_S4_REMAINING.md §4.2 (0x4540b0): P1 = structure types, P2 = the new owner's faction; either empty never matches.
+struct StoryCapture {
+    std::string name;
+    std::string faction = {};
+};
+bool capture_matches(const StoryMatch& m, const StoryCapture& e);
+
+// legacy docs/re/SCRIPT_GAPS.md §4.3 (0x454190): P1 = unit types; with P2 (types) and P3 (a range) the destination must be strictly
+// within that range of an object of a P2 type.
+struct StoryOrder {
+    std::string name;
+    // some live object of `type` is within `range` of the order's destination; unset = the order has none, and `target` /
+    // `distance` stand in [port]
+    std::function<bool(std::string_view type, double range)> object_near = {};
+    std::string target = {};
+    double distance = -1.0;  // < 0 unknown
+};
+bool order_matches(const StoryMatch& m, const StoryOrder& e);
+
+// legacy docs/re/SCRIPT_GAPS.md §4.4 (0x454e70): P1[i] is the guard's type and P2[i] the guarded object's.
+struct StoryGuard {
+    std::string name;
+    std::string guarded = {};
+};
+bool guard_matches(const StoryMatch& m, const StoryGuard& e);
+
+// Lua Story_Event(name [, object]). P2 = names; P1 = object types, empty when no object may come.
+struct StoryMessage {
+    std::string name;
+    std::optional<std::string> object = {};  // the object's type name
+};
+bool message_matches(const StoryMatch& m, const StoryMessage& e);
+
+// §4.7: P1 = seconds of story time since the event was armed; a paused clock adds none.
+struct StoryClock {
+    double seconds = 0.0;
+    bool paused = false;
+};
+bool time_elapsed(const StoryMatch& m, const StoryClock& e);
+
+// P1 = flag names (one is enough; an undefined flag never matches), P2 = the value, P3 = the comparison (default =).
+struct StoryFlags {
+    const std::map<std::string, int32_t>* values = nullptr;  // upper-case names
+};
+bool flag_compares(const StoryMatch& m, const StoryFlags& e);
+
+// The battle's objects, for the types the battle's story service asks about each tick (legacy docs/re/SCRIPT_GAPS.md §4.8).
+struct StoryField {
+    const objects::ObjectStore* store = nullptr;
+    std::span<const objects::ObjectHandle> objects = {};  // as the service began: a reward may create or destroy some
+    const objects::GameObjectTypes* types = nullptr;
+};
+
+// 0x455480 / 0x452030: P1 = unit types of the local player (empty: any without PROJECTILE), P2 = types, P3 = the range.
+struct StoryProximity {
+    StoryField field = {};
+    int32_t local_player = -1;
+};
+bool units_close(const StoryMatch& m, const StoryProximity& e);
+
+// vf2 0x463c90 / vf3 0x453ce0: P1 = one faction, for its first player (unknown: never); P2 = the test:
+//   DESTROY_ALL                       it has no live SELECTABLE object (counting type 0x372230 [M]: every type);
+//   DESTROY_ALL_UNITS                 the same, DUMMY_LAND_BASE_LEVEL_COMPONENT objects ignored;
+//   DESTROY_ALL_STRUCTURES            it has no DUMMY_LAND_BASE_LEVEL_COMPONENT object, or one that is dying;
+//   DESTROY_ALL_INDIGENOUS_SPAWNERS   no live SPAWN_INDIGENOUS_UNITS object (0x140a43690 [M]) of type P3 (empty: any).
+struct StorySides {
+    StoryField field = {};
+    std::function<int32_t(const std::string& faction)> player_of_faction = {};
+    std::function<bool(int32_t player, bool units_only)> nothing_left = {};  // [port] the host's answer to the first two, if set
+};
+bool side_destroyed(const StoryMatch& m, const StorySides& e);
+
+// legacy docs/re/FOG_OF_WAR.md §6.6. P1 = "x y z".
+struct StoryFogPoint {
+    std::function<bool(double x, double y, double z)> visible = {};  // to the local player
+};
+bool point_revealed(const StoryMatch& m, const StoryFogPoint& e);
+
+// P1 = an object type. [port] fires once per service, the original once per matching object.
+struct StoryFogObject {
+    StoryField field = {};
+    std::function<bool(int32_t object)> visible = {};
+};
+bool object_revealed(const StoryMatch& m, const StoryFogObject& e);
+
 // ---- the types -------------------------------------------------------------------------------------------------------
 namespace story_type {
 using enum StoryAudience;
@@ -237,7 +341,36 @@ inline constexpr StoryEventType<StoryName> kGeneric{{"STORY_GENERIC", 0x21, Ever
 inline constexpr StoryEventType<StoryName> kGenericRetreatComplete{{"STORY_GENERIC", 0x21, PlayersPlots}, name_listed};
 
 // inside a battle: every plot of the battle hears it, whichever player's it is
+inline constexpr StoryEventType<StoryDeath> kTacticalDestroy{{"STORY_TACTICAL_DESTROY", 0x08, EveryPlot}, death_counted};
 inline constexpr StoryEventType<StoryName> kDestroyBase{{"STORY_DESTROY_BASE", 0x07, EveryPlot}, name_is_first_param};
+inline constexpr StoryEventType<StoryObject> kAttackHardpoint{{"STORY_ATTACK_HARDPOINT", 0x28, EveryPlot}, object_counted};
+inline constexpr StoryEventType<StoryObject> kReinforce{{"STORY_REINFORCE", 0x16, EveryPlot}, object_counted};
+inline constexpr StoryEventType<StoryObject> kUnitArrived{{"STORY_UNIT_ARRIVED", 0x26, EveryPlot}, object_counted};
+inline constexpr StoryEventType<StoryObject> kFullStop{{"STORY_FULL_STOP", 0x27, EveryPlot}, object_counted};
+inline constexpr StoryEventType<StoryObject> kGarrisonUnit{{"STORY_GARRISON_UNIT", 0x37, EveryPlot}, object_counted};
+inline constexpr StoryEventType<StoryCapture> kCaptureStructure{{"STORY_CAPTURE_STRUCTURE", 0x35, EveryPlot}, capture_matches};
+inline constexpr StoryEventType<StoryOrder> kCommandUnit{{"STORY_COMMAND_UNIT", 0x25, EveryPlot}, order_matches};
+inline constexpr StoryEventType<StoryGuard> kGuardUnit{{"STORY_GUARD_UNIT", 0x29, EveryPlot}, guard_matches};
+// asked each tick by the battle's story service
+inline constexpr StoryEventType<StoryProximity> kUnitProximity{{"STORY_UNIT_PROXIMITY", 0x2a, PlayersPlots}, units_close};
+inline constexpr StoryEventType<StorySides> kCheckDestroyed{{"STORY_CHECK_DESTROYED", 0x2e, EveryPlot}, side_destroyed};
+inline constexpr StoryEventType<StoryFogPoint> kFogPositionReveal{{"STORY_FOG_POSITION_REVEAL", 0x20, EveryPlot}, point_revealed};
+inline constexpr StoryEventType<StoryFogObject> kFogObjectReveal{{"STORY_FOG_OBJECT_REVEAL", 0x1f, EveryPlot}, object_revealed};
+
+// scripts, the clock and the flags (StoryModel raises these)
+inline constexpr StoryEventType<StoryMessage> kAiNotification{{"STORY_AI_NOTIFICATION", 0x23, EveryPlot}, message_matches};
+inline constexpr StoryEventType<StoryClock> kElapsed{{"STORY_ELAPSED", 0x10, EveryPlot}, time_elapsed};
+inline constexpr StoryEventType<StoryClock> kObjectiveTimeout{{"STORY_OBJECTIVE_TIMEOUT", 0x34, EveryPlot}, time_elapsed};
+inline constexpr StoryEventType<StoryFlags> kFlag{{"STORY_FLAG", 0x2c, EveryPlot}, flag_compares};
+
+// never raised. STORY_TRIGGER fires as its prerequisites arm it (§1.3); no call site of 1.121 raises the next two
+// (legacy docs/re/L1_S4_REMAINING.md §4.3, legacy docs/re/SCRIPT_GAPS.md §4.6).
+inline constexpr StoryEventInfo kTrigger{"STORY_TRIGGER", 0x22, Nobody};
+inline constexpr StoryEventInfo kCaptureHero{"STORY_CAPTURE_HERO", 0x11, Nobody};
+inline constexpr StoryEventInfo kDifficultyLevel{"STORY_DIFFICULTY_LEVEL", 0x2b, Nobody};
+inline constexpr StoryEventInfo kCorruptionIncreased{
+    "STORY_CORRUPTION_INCREASED", 0x3d, Nobody, StorySupport::Retail,
+    "no factory case: retail drops the event with STORY MODE ERROR (legacy docs/re/STORY.md §0.1)"};
 }  // namespace story_type
 
 }  // namespace alamo::lua

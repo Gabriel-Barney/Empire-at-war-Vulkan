@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "alamo/core/dmath.hpp"
 #include "alamo/lua/story_model.hpp"
+#include "alamo/objects/game_object_types.hpp"
 #include "story_text.hpp"
 
 namespace alamo::lua {
@@ -118,6 +120,27 @@ bool composition_holds(const std::vector<std::string>& p3, int32_t op, const Sto
         return std::all_of(a.begin(), a.end(), [&](int32_t c) { return std::find(b.begin(), b.end(), c) != b.end(); });
     };
     return op == 1 || op == 3 ? all_in(classes, side) : all_in(side, classes);
+}
+
+objects::BehaviorTypeId base_component() {
+    static const objects::BehaviorTypeId id = objects::behavior_type_id("DUMMY_LAND_BASE_LEVEL_COMPONENT");
+    return id;
+}
+objects::BehaviorTypeId indigenous_spawner() {
+    static const objects::BehaviorTypeId id = objects::behavior_type_id("SPAWN_INDIGENOUS_UNITS");
+    return id;
+}
+
+std::string_view type_name(const StoryField& f, objects::ObjectHandle h) {
+    const objects::TypeIndex t = f.store->type(h);
+    return t < f.types->raw().type_count() ? f.types->name(t) : std::string_view();
+}
+
+double distance(Vec3 a, Vec3 b) {
+    const double dx = static_cast<double>(a.x) - static_cast<double>(b.x);
+    const double dy = static_cast<double>(a.y) - static_cast<double>(b.y);
+    const double dz = static_cast<double>(a.z) - static_cast<double>(b.z);
+    return dmath::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 }  // namespace
@@ -275,6 +298,139 @@ bool tech_level_reached(const StoryMatch& m, const StoryTechLevel& e) {
 bool credits_compare(const StoryMatch& m, const StoryCredits& e) {
     const int32_t op = enum_value(m.param(1));
     return compare(e.credits, op == 0 ? 1 : op, parse_float(m.param(0), 0.0));
+}
+
+bool capture_matches(const StoryMatch& m, const StoryCapture& e) {
+    return !m.param(1).empty() && ascii_iequals(m.param(1), e.faction) && lists(m.param(0), e.name);
+}
+
+bool order_matches(const StoryMatch& m, const StoryOrder& e) {
+    if (!lists(m.param(0), e.name)) return false;
+    const double range = parse_float(m.param(2), 0.0);
+    if (list_empty(m.param(1)) || range == 0.0) return true;
+    if (e.object_near) return any_entry(m.param(1), [&](std::string_view type) { return e.object_near(type, range); });
+    return lists(m.param(1), e.target) && e.distance >= 0.0 && e.distance < range;
+}
+
+bool guard_matches(const StoryMatch& m, const StoryGuard& e) {
+    const std::vector<std::string> units = name_list(m.param(0)), guarded = name_list(m.param(1));
+    for (size_t i = 0; i < units.size() && i < guarded.size(); ++i)
+        if (ascii_iequals(units[i], e.name) && ascii_iequals(guarded[i], e.guarded)) return true;
+    return false;
+}
+
+bool message_matches(const StoryMatch& m, const StoryMessage& e) {
+    return lists(m.param(1), e.name) && (e.object ? lists(m.param(0), *e.object) : list_empty(m.param(0)));
+}
+
+bool time_elapsed(const StoryMatch& m, const StoryClock& e) {
+    StoryEventState& st = m.state;
+    if (!st.timer_init) {
+        // First evaluation (prereq-less): LastTime = now, initialised, and return without the accumulator test (0x454980,
+        // legacy docs/re/A2I_T01_FRAME_ORDER.md §6 [H]). So a prereq-less ELAPSED 0 fires at its second T9 (tick 2 for an Active_Plot),
+        // not its first. A prereq-armed timer was initialised by arm() (vf7) and never takes this branch.
+        st.timer_init = true;
+        st.timer_last = e.seconds;
+        return false;
+    }
+    if (e.seconds >= st.timer_last && !e.paused) st.timer_acc += e.seconds - st.timer_last;  // time went backwards: add nothing
+    st.timer_last = e.seconds;
+    return st.timer_acc >= parse_float(m.param(0), 0.0);
+}
+
+bool flag_compares(const StoryMatch& m, const StoryFlags& e) {
+    const int32_t op = m.param(2).empty() ? 3 : enum_value(m.param(2));  // ctor default EQUAL_TO
+    const double value = static_cast<double>(parse_int(m.param(1), 0));
+    for (const std::string& name : name_list(m.param(0)))
+        if (const auto it = e.values->find(name); it != e.values->end() && compare(static_cast<double>(it->second), op, value)) return true;
+    return false;
+}
+
+bool units_close(const StoryMatch& m, const StoryProximity& e) {
+    const objects::ObjectStore& st = *e.field.store;
+    const std::string_view units = m.param(0), targets = m.param(1);
+    const double range = std::atof(std::string(m.param(2)).c_str());
+    if (targets.empty()) return false;
+    for (const objects::ObjectHandle unit : e.field.objects) {
+        if (!st.alive(unit) || st.owner(unit) != e.local_player || st.has_behavior(unit, objects::beh::Projectile)) continue;
+        if (!units.empty() && !lists(units, type_name(e.field, unit))) continue;
+        const Vec3 at = st.position(unit);
+        for (const objects::ObjectHandle target : e.field.objects)
+            if (st.alive(target) && lists(targets, type_name(e.field, target)) && distance(at, st.position(target)) < range) return true;
+    }
+    return false;
+}
+
+bool side_destroyed(const StoryMatch& m, const StorySides& e) {
+    const objects::ObjectStore& st = *e.field.store;
+    const std::string_view test = m.param(1);
+    if (ascii_iequals(test, "DESTROY_ALL_INDIGENOUS_SPAWNERS")) {
+        const std::string_view type = m.param(2);
+        return std::none_of(e.field.objects.begin(), e.field.objects.end(), [&](objects::ObjectHandle h) {
+            return st.alive(h) && st.has_behavior(h, indigenous_spawner()) && (type.empty() || ascii_iequals(type_name(e.field, h), type));
+        });
+    }
+    const int32_t player = m.param(0).empty() ? -1 : e.player_of_faction(std::string(m.param(0)));
+    if (player < 0) return false;
+    const bool units_only = ascii_iequals(test, "DESTROY_ALL_UNITS");
+    if (units_only || ascii_iequals(test, "DESTROY_ALL")) {
+        if (e.nothing_left) return e.nothing_left(player, units_only);
+        return std::none_of(e.field.objects.begin(), e.field.objects.end(), [&](objects::ObjectHandle h) {
+            return st.alive(h) && st.owner(h) == player && st.has_behavior(h, objects::beh::Selectable) &&
+                   !(units_only && st.has_behavior(h, base_component()));
+        });
+    }
+    if (!ascii_iequals(test, "DESTROY_ALL_STRUCTURES")) return false;
+    uint32_t count = 0;
+    bool dying = false;
+    for (const objects::ObjectHandle h : e.field.objects)
+        if (st.exists(h) && st.owner(h) == player && st.has_behavior(h, base_component())) {
+            ++count;
+            dying = !st.alive(h);
+        }
+    return count == 0 || (count == 1 && dying);
+}
+
+bool point_revealed(const StoryMatch& m, const StoryFogPoint& e) {
+    double v[3] = {0.0, 0.0, 0.0};
+    std::string_view rest = m.param(0);
+    const auto sep = [](char ch) { return ch == ',' || ch == ' ' || ch == '\t'; };
+    for (int k = 0; k < 3 && !rest.empty(); ++k) {
+        while (!rest.empty() && sep(rest.front())) rest.remove_prefix(1);
+        size_t n = 0;
+        while (n < rest.size() && !sep(rest[n])) ++n;
+        v[k] = std::atof(std::string(rest.substr(0, n)).c_str());
+        rest.remove_prefix(n);
+    }
+    return e.visible(v[0], v[1], v[2]);
+}
+
+bool object_revealed(const StoryMatch& m, const StoryFogObject& e) {
+    const objects::ObjectStore& st = *e.field.store;
+    return std::any_of(e.field.objects.begin(), e.field.objects.end(), [&](objects::ObjectHandle h) {
+        return st.alive(h) && ascii_iequals(type_name(e.field, h), m.param(0)) && e.visible(st.id(h));
+    });
+}
+
+std::span<const StoryEventInfo* const> story_event_types() {
+    using namespace story_type;
+    static constexpr const StoryEventInfo* kTypes[] = {
+        &kEnter, &kLandOn, &kConquer, &kConstruct, &kConstructLevel, &kDestroy, &kDestroyBase, &kTacticalDestroy, &kBeginEra,
+        &kTechLevel, &kDeploy, &kMove, &kAccumulate, &kConquerCount, &kElapsed, &kCaptureHero, &kDefeatHero, &kWinBattles,
+        &kLoseBattles, &kRetreat, &kReinforce, &kPlanetDestroyed, &kSpaceTactical, &kLandTactical, &kSelectPlanet,
+        &kZoomIntoPlanet, &kZoomOutPlanet, &kClickGui, &kSpeechDone, &kFogObjectReveal, &kFogPositionReveal, &kGeneric,
+        &kTrigger, &kAiNotification, &kSelectUnit, &kCommandUnit, &kUnitArrived, &kFullStop, &kAttackHardpoint, &kGuardUnit,
+        &kUnitProximity, &kDifficultyLevel, &kFlag, &kLoadTacticalMap, &kCheckDestroyed, &kVictory, &kMovieDone,
+        &kFleetBounced, &kMissionLost, &kInvasionBounced, &kObjectiveTimeout, &kCaptureStructure, &kCorruptionChanged,
+        &kGarrisonUnit, &kBuyBlackMarket, &kGalacticSabotage, &kCorruptionMissionWon, &kCorruptionMissionLost,
+        &kOpenCorruption, &kCorruptionIncreased};
+    return kTypes;
+}
+
+const StoryEventInfo* find_story_event_type(std::string_view name) {
+    for (const StoryEventInfo* t : story_event_types())
+        if (ascii_iequals(name, t->name)) return t;
+    return nullptr;
 }
 
 }  // namespace alamo::lua
