@@ -643,7 +643,7 @@ bool BattleView::capture_start_info(const GameSession& session, StartInfo& out, 
 }
 
 bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const StartInfo& info, uint32_t width, uint32_t height,
-                                 std::string* err, std::span<const ui::HudTypeInfo> hud_types, const ui::HudConstants* hud_consts) {
+                                 std::string* err, std::span<const ui::HudTypeInfo> hud_types) {
     gpu_ = &gpu;
     types_ = &data.types;
     start_info_ = info;
@@ -865,10 +865,8 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     cap_cfg.target_poses = target_poses_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     cap_cfg.hud_types = hud_types;
-    cap_cfg.hud_consts = hud_consts;
 #else
     (void)hud_types;
-    (void)hud_consts;
 #endif
     capture_ = std::make_unique<BattleCapture>(std::move(cap_cfg));
     captured_any_ = false;
@@ -1044,8 +1042,8 @@ void BattleView::record_capture_stats(const BattleCaptureOutput& res) {
     stats_.last_copy_ms = res.copy_ms;
 }
 
-void BattleView::capture(const GameSession& session, bool capture_full_hud) {
-    (void)capture_tick(session, false, capture_full_hud);
+void BattleView::capture(const GameSession& session) {
+    (void)capture_tick(session);
 }
 
 BattleCaptureOutput BattleView::capture_tick(const GameSession& session, bool show_path_lines, bool capture_full_hud) {
@@ -1059,6 +1057,10 @@ BattleCaptureOutput BattleView::capture_tick(const GameSession& session, bool sh
 }
 
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+std::shared_ptr<const TacticalHudCopy> BattleView::focus_hud(const GameSession& session, HudFocus focus) {
+    return capture_ ? capture_->focus_hud(session, std::move(focus)) : nullptr;
+}
+
 BattleCaptureOutput BattleView::capture_with_hud(const GameSession& session, const TacticalHudView& hud_view) {
     BattleCaptureOutput res;
     if (!capture_ || !gpu_ || !gpu_->simulation) return res;

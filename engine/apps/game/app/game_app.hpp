@@ -353,8 +353,8 @@ private:
     const std::map<std::string, uint32_t>& bought() const override { return info_ui_.purchase.bought; }
     uint64_t refused() const override { return totals_.refused; }
     uint64_t reinforce_drops() const override { return totals_.tactical.reinforce_drops; }
-    const std::vector<ui::HudWaypointLine>& waypoints() const override { return session_ui_.battle.hud.feed().waypoints(); }
-    const std::vector<ui::HudOrderQueue>& queues() const override { return session_ui_.battle.hud.feed().queues(); }
+    const std::vector<ui::HudWaypointLine>& waypoints() const override { return session_ui_.battle.hud.reader().waypoints(); }
+    const std::vector<ui::HudOrderQueue>& queues() const override { return session_ui_.battle.hud.reader().queues(); }
     uint32_t width() const override { return targets_.width; }
     uint32_t height() const override { return targets_.height; }
     bool battle_active() const override { return bview_.active(); }
@@ -705,9 +705,6 @@ private:
     void open_buy_units(const SessionSpec& spec);
     // A land skirmish map? Its catalog kind (mini 01) when the map is cataloged, else the old name rule ("_LAND" in the name).
     bool skirmish_map_is_land(const std::string& map) const;
-    // Planet type shown for battle planet row `p`: in a skirmish the map's planet (skirmish_map_planet_type, [port]),
-    // else / when the map names none the row's own type.
-    uint32_t display_planet_type(const galactic::GalacticSim& g, PlanetIndex p) const;
     void update_display_rate(bool force);
     void set_present_mode(rhi::PresentMode m);
     // [port: Gabriel 2026-11-13] apply_display_mode for the current display_.window_mode (logged as "video: ..."), remembered for
@@ -913,8 +910,7 @@ private:
     void build_tactical_hud();
     bool over_tactical_ui();
     bool selection_can_repair() const;
-    void tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
-    void send_hud_focus();  // the selection and the hovered object, to a simulation on its own thread
+    void tactical_hover(ui::TacticalHudFrame& hf, const game::PublishedPickView& published);
     bool bribing() const;   // a Tactical_Bribe pick runs
     void hardpoint_tooltip(ui::TacticalHudFrame& hf) const;
     std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);
@@ -949,12 +945,6 @@ inline void merge_lists(ui::HudDrawList& a, const ui::HudDrawList& b) {
             for (const ui::HudQuad& q : b.items(l, static_cast<ui::HudList>(s))) a.add(l, static_cast<ui::HudList>(s), q);
 }
 // Display name of planet row `p` (its type's Text_ID, else the row name).
-inline std::u32string planet_label(const GameData& d, const ui::TextDatabase& text, const galactic::GalacticSim& g, PlanetIndex p) {
-    if (p >= g.planets().size()) return {};
-    const uint32_t t = g.planets()[p].type;
-    if (t < d.types.size()) return type_label(d, text, static_cast<objects::TypeIndex>(t));
-    return ui::utf8_to_utf32(p < g.map().planets.name.size() ? g.map().planets.name[p] : std::string());
-}
 inline std::u32string planet_label(const GameData& d, const ui::TextDatabase& text, const render::GalacticPanelSnapshot& snap, PlanetIndex p) {
     const auto* pe = snap.planets.at(p);
     if (!pe) return {};

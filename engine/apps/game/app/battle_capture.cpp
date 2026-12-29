@@ -158,8 +158,7 @@ BattleCapture::BattleCapture(BattleCaptureConfig cfg)
       target_poses_(cfg.target_poses)
 #ifdef ALAMO_GAME_HAVE_CONTROLS
       ,
-      hud_types_(cfg.hud_types),
-      hud_consts_(cfg.hud_consts)
+      hud_types_(cfg.hud_types)
 #endif
 {
 #ifdef ALAMO_GAME_HAVE_UI
@@ -201,6 +200,7 @@ void BattleCapture::reset(uint64_t generation, uint64_t mode_instance) {
     radar_gravity_held_.clear();
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     last_hud_.reset();
+    inline_focus_.reset();
 #endif
 }
 
@@ -246,22 +246,21 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
     std::vector<uint32_t> sel_ids;
     std::vector<HudObject> hud_objs;
     std::vector<ui::HudUnit> snap_drawn;
-    std::array<std::span<const objects::ObjectId>, 10> cgroups{};
-    std::vector<std::pair<int8_t, std::span<const objects::ObjectId>>> active_groups;
+    HudControlGroups groups;
     std::vector<ui::HudObjective> objectives;
     TacticalHudView owned_view;
+    const HudFocus* focus = input.hud_focus;
+    if (!focus && inline_focus_) focus = &*inline_focus_;
     const TacticalHudView* hv = input.hud_view;
     if (!hv) {
-        if (input.hud_focus) sel_ids = input.hud_focus->selection;
+        if (focus) sel_ids = focus->selection;
         if (local_player_ >= 0 && static_cast<uint32_t>(local_player_) < host.players()) {
-            if (!input.hud_focus)
+            if (!focus)
                 for (const objects::ObjectId oid : host.selection(static_cast<uint8_t>(local_player_)))
                     sel_ids.push_back(static_cast<uint32_t>(oid));
             std::sort(sel_ids.begin(), sel_ids.end());
             for (uint8_t key = 0; key < 10; ++key)
-                cgroups[key] = host.control_group(static_cast<uint8_t>(local_player_), key);
-            for (const uint8_t key : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0})
-                if (!cgroups[key].empty()) active_groups.emplace_back(static_cast<int8_t>(key), cgroups[key]);
+                groups.add(key, host.control_group(static_cast<uint8_t>(local_player_), key));
         }
         hud_objs.reserve(snap.objects.size());
         for (const render::SnapshotObject& o : snap.objects)
@@ -273,19 +272,12 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
         owned_view.objects = hud_objs;
         owned_view.selection = sel_ids;
         owned_view.fleet_groups_option = fleet_groups_option_;
-        owned_view.show_path_lines = input.show_path_lines;
+        owned_view.show_path_lines = focus ? focus->show_path_lines : input.show_path_lines;
         owned_view.ground = !space_ ? &view->map() : nullptr;
         owned_view.types = types_;
         owned_view.hud_types = hud_types_;
-        owned_view.consts = hud_consts_;
         owned_view.faction_icon = faction_icon_;
-        if (!active_groups.empty()) {
-            owned_view.control_group = [&active_groups](uint32_t id) -> int8_t {
-                for (const auto& [key, ids] : active_groups)
-                    if (std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id))) return key;
-                return -1;
-            };
-        }
+        if (!groups.empty()) owned_view.control_group = std::cref(groups);
         if (space_ && store) {
             const SpaceWeaponPick sw = pick_space_weapon(*view, *store, local_player_, false);
             owned_view.space_weapon_icon = sw.icon;
@@ -295,8 +287,7 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
             if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation())
                 owned_view.controls_locked = log->state().controls_locked;
         }
-        // #2045: the campaign-only field the App fills from the live galaxy in inline play: a selected unit's galactic
-        // name (#157, the galaxy's name: the App's pending renames are not on this thread).
+        // The reader applies pending names on top of the confirmed campaign names.
         const galactic::GalacticSim* galaxy = session.galaxy();
         if (galaxy) {
             owned_view.unit_name = [view, galaxy](uint32_t id) -> std::u32string {
@@ -321,7 +312,7 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
             u.position = {o.position.x, o.position.y, o.position.z};
             u.health = o.health_fraction;
             u.selected = std::binary_search(hv->selection.begin(), hv->selection.end(), u.id);
-            u.hovered = input.hud_focus && u.id == input.hud_focus->hovered;
+            u.hovered = focus && u.id == focus->hovered;
             u.shield_on = view->base_shield_on(o.id);
             u.jammed = snap.jamming.is_jammed(o.id);
             u.stealthed = snap.jamming.is_stealthed(o.id);
@@ -335,7 +326,11 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
     }
 
     TacticalHudExtra extra;
-    if (input.hud_focus) extra.hovered = input.hud_focus->hovered;
+    if (focus) {
+        extra.bribe_target = focus->bribe_target;
+        extra.bribe_users = focus->bribe_users;
+        extra.reward_locked = focus->reward_locked;
+    }
     extra.galaxy = session.galaxy();
     extra.paused = session.pause_requested();
     extra.fast_forward = session.fast_forward_active();
@@ -345,8 +340,8 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
         const auto& marked = story->tutorial().marked_players;
         extra.tutorial_player = std::find(marked.begin(), marked.end(), local_player_) != marked.end();
         if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation()) {
-            const lua::PresentationState& ps = log->state();
-            extra.presentation_cinematic = ps.cinematic_mode || ps.camera == lua::CameraMode::Cinematic;
+            // The Lua camera alone, as App::presentation_cinematic: Start_Cinematic_Mode keeps the tactical camera's audio.
+            extra.presentation_cinematic = log->state().camera == lua::CameraMode::Cinematic;
         }
         if (const lua::StoryModel* m = story->tactical_model()) objectives = ui::hud_objectives(*m);
     }
@@ -368,6 +363,14 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
     out.hud_retained_bytes = last_hud_ ? last_hud_->retained_bytes() : 0;
     out.hud_digest = last_hud_ ? last_hud_->digest() : 0;
     return fresh;
+}
+
+std::shared_ptr<const TacticalHudCopy> BattleCapture::focus_hud(const GameSession& session, HudFocus focus) {
+    if (inline_focus_ == focus) return last_hud_;
+    inline_focus_ = std::move(focus);
+    BattleCaptureInput input;
+    input.capture_full_hud = true;
+    return refresh_hud(session, input);
 }
 
 std::shared_ptr<const TacticalHudCopy> BattleCapture::refresh_hud(const GameSession& session, const BattleCaptureInput& input) {

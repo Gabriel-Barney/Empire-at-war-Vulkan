@@ -451,7 +451,7 @@ void test_presentation_lifetime() {
     campaign.selected_planet = 9;
     battle.intro_movie_line = "INTRO";
     ui::TacticalHudFrame frame;
-    battle.hud.hover(nullptr, 0, 7, -1, battle.observers, frame);
+    battle.hud.hover(game::PublishedPickView{}, 7, -1, battle.observers, frame);
     battle.observers.flash(7, 0, 1.0);
     CHECK(!battle.camera.select_wing(3, 1.0));
     battle.interface_hidden = true;
@@ -3180,17 +3180,32 @@ void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec&
     v.objects = objs;
     v.selection = mine;
     v.types = &data.types;
-    v.consts = &consts;
     v.faction_icon = game::space_weapon_faction_icon("Rebel");
-    v.beacon_ready = v.standalone = true;
-    game::TacticalHudFeed feed;
-    std::vector<ui::HudUnit> units;
-    std::optional<sim::LiveBattleReadView> view;  // #810: the feed reads the battle through its read view
+    v.standalone = true;
+    game::TacticalHudCopy copy;
+    game::TacticalHudReader reader;
+    game::TacticalHudExtra extra;
+    extra.galaxy = s.galaxy();
+    game::TacticalHudStaticInfo info;
+    info.standalone = info.beacon_ready = true;
+    info.types = &data.types;
+    std::vector<std::string> space_blobs, land_blobs, garrison_blobs;
+    for (const auto& player : s.galaxy()->players()) {
+        const auto& faction = s.galaxy()->rules().factions[player.faction];
+        space_blobs.push_back(faction.space_selection_blob);
+        land_blobs.push_back(faction.land_selection_blob);
+        garrison_blobs.push_back(faction.land_garrison_selection_blob);
+    }
+    info.space_selection_blobs = space_blobs;
+    info.land_selection_blobs = land_blobs;
+    info.land_garrison_selection_blobs = garrison_blobs;
     auto frame = [&](const sim::TacticalBattle* battle) {
         ui::TacticalHudFrame hf;
-        view.reset();
-        if (battle) view.emplace(*battle);
-        feed.fill(view ? &*view : nullptr, s.galaxy(), &store, v, units, hf);
+        if (battle) {
+            const sim::LiveBattleReadView view(*battle);
+            copy.capture(s.host().frame(), view, &store, v, {}, &extra);
+            reader.fill_full(copy, consts, info, {}, hf);
+        } else reader.fill_full(game::TacticalHudCopy{}, consts, info, {}, hf);
         return hf;
     };
     {  // the human ships: guns and engines; the command bar has the held frigate and the cap

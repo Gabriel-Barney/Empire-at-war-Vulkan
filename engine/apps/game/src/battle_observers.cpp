@@ -118,25 +118,6 @@ void BattleObservers::show_texts(uint64_t tick, ui::TacticalHudFrame& hf) {
 }
 
 // End_Control_Transition_Radar_Event: friendly to either owner. The first sighting only seeds the detector.
-void BattleObservers::capture_changes(const sim::BattleReadView& rv, std::span<const HudObject> drawn, int32_t me,
-                                      const ui::RadarSettings& settings, const std::function<std::string(uint32_t)>& event) {
-    if (!rv.capture_points_enabled()) return;
-    const auto friendly = [&rv, me](int32_t o) { return me >= 0 && o >= 0 && (o == me || !rv.is_enemy(me, o)); };
-    for (size_t i = 0; i < rv.capture_point_count(); ++i) {
-        const auto pid = rv.capture_point_at(i);
-        const int32_t now = rv.capture_owner(pid);
-        const auto [it, fresh] = capture_owner_.try_emplace(static_cast<int64_t>(pid), now);
-        const int32_t was = it->second;
-        it->second = now;
-        if (fresh || !control_transition_ping(was, now, friendly(was), friendly(now))) continue;
-        const auto id = static_cast<uint32_t>(pid);
-        const auto o = std::lower_bound(drawn.begin(), drawn.end(), id, [](const HudObject& x, uint32_t v) { return x.id < v; });
-        if (o == drawn.end() || o->id != id) continue;
-        const std::string name = event(o->type);
-        if (!name.empty()) radar_events.add(settings, name, o->position.x, o->position.y);
-    }
-}
-
 void BattleObservers::capture_changes(const PublishedRadarTickBatch& batch, const std::function<bool(int32_t)>& is_enemy,
                                       int32_t me, const ui::RadarSettings& settings) {
     if (!batch.capture_points_enabled) return;
@@ -150,47 +131,11 @@ void BattleObservers::capture_changes(const PublishedRadarTickBatch& batch, cons
     }
 }
 
-void BattleObservers::fill(const sim::BattleReadView* view, const objects::ObjectStore* store, uint64_t tick, int32_t me,
-                           const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& hf) {
-    hf.radar_events = &radar_events;
-    hf.fleet_preview = goals_;
-    // A valid offer behind the camera stays open.
-    if (view && store && sell_object_ != 0) {
-        const auto& st = *store;
-        const auto id = static_cast<objects::ObjectId>(sell_object_);
-        const std::optional<int32_t> refund =
-            me >= 0 ? view->sell_refund(st, static_cast<uint8_t>(me), id) : std::nullopt;
-        if (!refund) {
-            sell_object_ = 0;
-        } else {
-            const objects::ObjectHandle sh = st.find(id);
-            const Vec3 p = st.position(sh);
-            float sx = 0.0f, sy = 0.0f;
-            if (ui::project(hf.world.view, {p.x, p.y, p.z}, sx, sy)) {
-                hf.sell.object = sell_object_;
-                hf.sell.anchor_px = {sx, sy};
-                hf.sell.name = label(st.type(sh));
-                hf.sell.refund = *refund;
-            }
-        }
-    }
-    if (view) show_texts(tick, hf);
-    else texts_.clear();
-    if (palette_unit_ != 0) {
-        const auto h = store ? store->find(static_cast<objects::ObjectId>(palette_unit_)) : objects::ObjectHandle{};
-        if (view && store && store->alive(h) && store->owner(h) == me) {
-            hf.palette.unit = palette_unit_;
-            hf.palette.click_px = palette_px_;
-        } else {
-            palette_unit_ = 0;
-        }
-    }
-}
-
 void BattleObservers::fill_published(const PublishedPickView* pv, uint64_t tick, int32_t me,
                                      const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& hf) {
     hf.radar_events = &radar_events;
     hf.fleet_preview = goals_;
+    // A valid offer behind the camera stays open.
     if (pv && sell_object_ != 0) {
         const PublishedPickObject* po = pv->find(sell_object_);
         if (!po || !po->sellable || po->sell_refund < 0) {

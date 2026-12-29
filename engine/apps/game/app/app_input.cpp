@@ -44,7 +44,7 @@ void App::post_tick() {
             const auto capture_start = Clock::now();
 #ifdef ALAMO_GAME_HAVE_CONTROLS
             std::vector<uint32_t> sel;
-            const TacticalHudView hv = build_reduced_tactical_hud_view(*session_, hud_consts_, sel);
+            const TacticalHudView hv = build_reduced_tactical_hud_view(*session_, sel);
             const BattleCaptureOutput res = bview_.capture_with_hud(*session_, hv);
             ft_.hud_copy = static_cast<float>(res.hud_copy_ms);
             ft_.hud_bytes = static_cast<uint32_t>(res.hud_alloc_bytes);
@@ -86,7 +86,7 @@ void App::post_tick() {
         sync_simplified_colors();  // #468
         const auto capture_start = Clock::now();
         const BattleCaptureOutput res =
-            bview_.capture_tick(*session_, menu_.options.camera.show_path_lines, live_battle_bench && !opt_.bench_reduced);
+            bview_.capture_tick(*session_, menu_.options.camera.show_path_lines, true);
         ft_.battle_capture += static_cast<float>(ms_since(capture_start));
         if (live_battle_bench) {
             ft_.hud_copy = static_cast<float>(res.hud_copy_ms);

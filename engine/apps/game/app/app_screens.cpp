@@ -9,13 +9,6 @@
 namespace alamo_game_app {
 
 // ------------------------------------------------------------------------------------------------ screens / panels
-uint32_t App::display_planet_type(const galactic::GalacticSim& g, PlanetIndex p) const {
-    const uint32_t own = p < g.planets().size() ? g.planets()[p].type : galactic::kNoIndex;
-    if (!session_ || session_->spec().kind != SessionKind::Skirmish) return own;
-    const uint32_t t = g.rules().find_type(skirmish_map_planet_type(g.rules(), session_->spec().skirmish_map, session_->skirmish_map_planet()));
-    return t != galactic::kNoIndex ? t : own;
-}
-
 // [port: Gabriel] the window's monitor refresh rate (re-read every 2 s at 60 Hz: the window may move to another
 // monitor) and the frame rate cap it sets for "Display refresh rate". Live play only: smoke / hidden runs are uncapped.
 void App::update_display_rate(bool force) {

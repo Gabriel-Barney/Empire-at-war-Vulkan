@@ -323,7 +323,7 @@ public:
     static bool capture_start_info(const GameSession& session, StartInfo& out, std::string* err = nullptr);
 
     bool start_from_info(GpuCore& gpu, const GameData& data, const StartInfo& info, uint32_t width, uint32_t height,
-                         std::string* err = nullptr, std::span<const ui::HudTypeInfo> hud_types = {}, const ui::HudConstants* hud_consts = nullptr);
+                         std::string* err = nullptr, std::span<const ui::HudTypeInfo> hud_types = {});
     void stop(GpuCore& gpu);
     bool active() const { return scene_ != nullptr; }
     const std::string& map() const { return start_info_.map; }
@@ -353,10 +353,11 @@ public:
     void block_first_frame() {
         if (blocking_models_ == Blocking::Off) blocking_models_ = Blocking::FirstFrame;
     }
-    void capture(const GameSession& session, bool capture_full_hud = false);  // after every battle tick (const reads)
+    void capture(const GameSession& session);  // after every battle tick (const reads)
     BattleCaptureOutput capture_tick(const GameSession& session, bool show_path_lines = false,
                                      bool capture_full_hud = false);
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::shared_ptr<const TacticalHudCopy> focus_hud(const GameSession& session, HudFocus focus);
     // #1910 (11a): inline reduced capture that retains the TacticalHudCopy cost alongside BattleCapture.
     BattleCaptureOutput capture_with_hud(const GameSession& session, const TacticalHudView& hud_view);
 #endif

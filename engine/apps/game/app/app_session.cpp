@@ -562,7 +562,6 @@ bool App::start_session(const SessionSpec& spec) {
             dcfg.story_text = ui_.story_text_lookup();
             dcfg.admission_queue = &session_ui_.admission.queue();
             dcfg.media_gate = &session_ui_.media_gate();
-            dcfg.hud_consts = &hud_consts_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
             dcfg.hud_types = ui_.hud_types;
 #endif
@@ -1048,7 +1047,7 @@ void App::start_battle_view() {
     const auto kind = demo_session() ? Start::Attract : Start::Inline;
     if (!BattleView::capture_start_info(*session_, info, &err) ||
         !enter_battle_view(kind, info, [this] {
-            bview_.capture(*session_, bench_live_battle() && !opt_.bench_reduced);
+            bview_.capture_tick(*session_, menu_.options.camera.show_path_lines, !opt_.bench_reduced);
             return true;
         }, err)) {
         log::errorf("render", "battle view: %s", err.c_str());
@@ -1069,7 +1068,7 @@ bool App::enter_battle_view(game::BattlePresentation::Start kind, const BattleVi
     using Start = game::BattlePresentation::Start;
     return session_ui_.battle.enter_view(kind, {
         .open = [&] {
-            return bview_.start_from_info(gpu_, data_, info, targets_.width, targets_.height, &err, ui_.hud_types, &hud_consts_);
+            return bview_.start_from_info(gpu_, data_, info, targets_.width, targets_.height, &err, ui_.hud_types);
         },
         .reset_history = [this] { gpu_.renderer.reset_taa_history(); },
         .camera = [this] {

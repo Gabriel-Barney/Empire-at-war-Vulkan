@@ -3076,7 +3076,7 @@ Faction	Text_ID	0x28	small	0	0	0	0	0	0	unknown
 # excluded	0x2dac80	wide: Faction 10, GameConstants 2, GameObjectType 14
 # excluded	0x2db9a0	wide: CommandBarComponent 12, GameConstants 5, GameObjectType 2
 # excluded	0x2dd250	ui: engine/ui/include/alamo/ui/tactical_hud.hpp
-# excluded	0x2ddac0	ui: engine/apps/game/src/tactical_hud_feed.cpp
+# excluded	0x2ddac0	ui: engine/apps/game/src/tactical_hud_copy.cpp
 # excluded	0x2de6d0	ui: engine/ui/include/alamo/ui/hud_shell.hpp
 # excluded	0x2ded90	ui: engine/ui/include/alamo/ui/upgrade_sidebar.hpp
 # excluded	0x2df0c0	wide: GameConstants 2, GameObjectType 7
@@ -3138,14 +3138,14 @@ Faction	Text_ID	0x28	small	0	0	0	0	0	0	unknown
 # excluded	0x3120c0	ui: engine/ui/include/alamo/ui/hud_world.hpp
 # excluded	0x312570	ui: engine/apps/game/app/game_app.hpp
 # excluded	0x312b90	wide: CommandBarComponent 2, GameConstants 2, GameObjectType 2
-# excluded	0x314360	ui: engine/apps/game/src/tactical_hud_feed.cpp
+# excluded	0x314360	ui: engine/apps/game/src/tactical_hud_copy.cpp
 # excluded	0x3145c0	ui: engine/apps/game/include/alamo/game/hud_feeds.hpp
 # excluded	0x315c40	ui: engine/ui/include/alamo/ui/hud_radar.hpp
 # excluded	0x316260	ui: engine/apps/game/app/app_hud.cpp
 # excluded	0x317480	wide: Faction 2, GameObjectType 4
 # excluded	0x317d00	wide: Faction 5, GameConstants 1, GameObjectType 3
 # excluded	0x318720	ui: engine/apps/game/include/alamo/game/hud_feeds.hpp
-# excluded	0x31acd0	ui: engine/apps/game/src/tactical_hud_feed.cpp
+# excluded	0x31acd0	ui: engine/apps/game/src/tactical_hud_copy.cpp
 # excluded	0x31af30	wide: GameConstants 1, GameObjectType 5
 # excluded	0x31d750	wide: GameConstants 3, GameObjectType 4
 # excluded	0x31de70	wide: Faction 2, GameConstants 3, GameObjectType 4
@@ -3203,8 +3203,8 @@ Faction	Text_ID	0x28	small	0	0	0	0	0	0	unknown
 # excluded	0x3b6170	wide: CommandBarComponent 1, Faction 1, GameObjectType 4, HardPoint 1
 # excluded	0x3b81b0	ui: engine/ui/include/alamo/ui/camera.hpp
 # excluded	0x3bded0	ui: engine/apps/game/app/battle_overlays.cpp
-# excluded	0x3c19c0	ui: engine/apps/game/src/tactical_hud_feed.cpp
-# excluded	0x3c1f90	ui: engine/apps/game/src/tactical_hud_feed.cpp
+# excluded	0x3c19c0	ui: engine/apps/game/src/tactical_hud_copy.cpp
+# excluded	0x3c1f90	ui: engine/apps/game/src/tactical_hud_copy.cpp
 # excluded	0x3c2710	ui: engine/ui/include/alamo/ui/hud_world.hpp
 # excluded	0x3c5fc0	ui: engine/apps/game/app/app_input.cpp
 # excluded	0x3c6eb0	ui: engine/apps/game/include/alamo/game/hud_feeds.hpp

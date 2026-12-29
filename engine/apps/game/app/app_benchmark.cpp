@@ -101,7 +101,6 @@ bool App::bench_start() {
         tcfg.replay = bench_replay();
         recording_ = {};
         tcfg.record = &recording_;
-        tcfg.hud_consts = &hud_consts_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         tcfg.hud_types = ui_.hud_types;
 #endif
