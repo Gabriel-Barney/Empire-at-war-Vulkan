@@ -2647,7 +2647,7 @@
 {"MousePointer", "Affects_All_Allies", 0x0, LedgerState::Misfiled, "docs/re/XML_FIELD_TABLE_SEGMENTS.md: really Enable_Radar_Ability / Enable_Ability (read in engine/tactical/abilities/src/ability_data.cpp)", 30, 1},
 {"MousePointer", "Space_Upgrade_Type", 0x1d, LedgerState::Consumed, "", 19, 1},
 {"MousePointer", "Land_Upgrade_Type", 0x1d, LedgerState::Consumed, "", 19, 1},
-{"MousePointer", "Apply_To_All_Allies", 0x0, LedgerState::Misfiled, "docs/re/XML_FIELD_TABLE_SEGMENTS.md: really ability fields (read in engine/galactic/src/special_rules.cpp)", 46, 1},
+{"MousePointer", "Apply_To_All_Allies", 0x0, LedgerState::Misfiled, "docs/re/XML_FIELD_TABLE_SEGMENTS.md: really ability fields (read in engine/tactical/abilities/src/ability_data.cpp)", 46, 1},
 {"MousePointer", "Stealth_Color", 0x16, LedgerState::Consumed, "docs/re/xml_reference_index.md", 12, 1},
 {"MousePointer", "Stealth_Transition_Time", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 12, 1},
 {"MousePointer", "Required_Corruption_Level", 0x6, LedgerState::Unread, "", 0, 1},
