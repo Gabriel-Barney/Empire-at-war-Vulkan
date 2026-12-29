@@ -373,7 +373,8 @@ function(alamo_render_add_sim_targets)
   endif()
   set(_dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
   add_library(alamo_render_sim STATIC ${_dir}/src/sim_snapshot.cpp ${_dir}/src/sim_view.cpp
-              ${_dir}/src/sim_decorations.cpp)
+              ${_dir}/src/sim_decorations.cpp ${_dir}/src/object_springs.cpp ${_dir}/src/object_color.cpp
+              ${_dir}/src/object_pose.cpp ${_dir}/src/object_mask.cpp)
   target_include_directories(alamo_render_sim PUBLIC ${_dir}/include)
   target_link_libraries(alamo_render_sim PUBLIC alamo_render alamo_sim alamo_objects PRIVATE alamo_engine_flags)
   target_sources(alamo_render_sim PRIVATE ${_dir}/src/battle_frame.cpp)
@@ -389,6 +390,10 @@ function(alamo_render_add_sim_targets)
   target_sources(alamo_render_app PRIVATE ${_dir}/app/sim_main.cpp)
   target_link_libraries(alamo_render_app PRIVATE alamo_render_sim)
   target_compile_definitions(alamo_render_app PRIVATE ALAMO_RENDER_HAVE_SIM=1)
+
+  add_executable(alamo_render_appearance_tests ${_dir}/tests/test_object_appearance.cpp)
+  target_link_libraries(alamo_render_appearance_tests PRIVATE alamo_core alamo_render_sim alamo_engine_flags alamo_render_test_support)
+  add_test(NAME alamo_render_appearance_tests COMMAND alamo_render_appearance_tests)
 
   add_executable(alamo_render_sim_tests ${_dir}/tests/test_render_sim.cpp)
   target_link_libraries(alamo_render_sim_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_render_test_support)  # core first: see alamo_render_app
