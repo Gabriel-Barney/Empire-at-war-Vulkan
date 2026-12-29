@@ -77,13 +77,7 @@ void TacticalBattle::fog_begin(TacticalMode& mode, uint32_t players) {
     fog_state_.enabled = true;
     // the setup reveal's "powered" = the target player's base power (TACTICAL_GAPS §7.3, Base_Power_Ability).
     fog_state_.system.set_base_power([this](int32_t player) { return combat_ && combat_->has_base_power(player); });
-    // fog follow-up (S9): Force Sight channelling = Reveal_All for the owner, undone at its end (FOG_OF_WAR §3.3).
     fog_state_.pings.clear();
-    abilities_->set_fog_reveal_all([this](int32_t player, bool on) {
-        if (!fog_state_.enabled) return;
-        if (on) fog_state_.system.reveal_all(player);
-        else fog_state_.system.undo_reveal_all(player);
-    });
 }
 
 void TacticalBattle::fog_after_deploy(TacticalMode& mode) {

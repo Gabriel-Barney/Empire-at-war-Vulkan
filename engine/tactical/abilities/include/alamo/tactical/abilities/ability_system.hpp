@@ -234,10 +234,6 @@ public:
     //     player-disabled one).
     void set_black_market_blocked(int32_t player, std::vector<uint32_t> name_crcs);
     bool black_market_allows(ObjectId id, uint8_t type) const;  // Black_Market_Allows_Ability (0x39bbd0)
-    // Fog follow-up: Force Sight (ForceSightAbilityClass, legacy docs/re/FOG_OF_WAR.md §3.3) calls fn(owner, true) when it starts
-    // channelling (Reveal_All for the owner) and fn(owner, false) when it ends / the user dies or is removed (Undo
-    // Reveal_All), from the serial tick phases or the command / Lua call that activated it. Unset: no fog effect.
-    void set_fog_reveal_all(std::function<void(int32_t player, bool on)> fn) { fog_reveal_all_ = std::move(fn); }
 
     // ---- OI abilities (legacy docs/re/TACTICAL_GAPS.md §1, §2, §7) ----
     // also resolves every Combat_Bonus Specific_Faction through the host's faction_index (the validate
@@ -802,7 +798,6 @@ private:
     };
     std::vector<TypeOverride> type_overrides_;  // insertion order; hashed only when non-empty
     std::vector<std::vector<uint32_t>> bm_blocked_;  // P4 tactical: per player, sorted unique name CRCs
-    std::function<void(int32_t, bool)> fog_reveal_all_;  // fog follow-up (Force Sight)
 };
 
 }  // namespace alamo::tactical::abilities

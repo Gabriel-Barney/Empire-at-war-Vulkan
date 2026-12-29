@@ -291,6 +291,12 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
     // s78n t04 (§5.4.4 item 3c, 0x6fa920 step 1): an Enhance_Defense source owned by the neutral player stands for the
     // battle's defender. [port] "the neutral player" = an owner whose faction Is_Neutral (retail: the first such player).
     h.defense_player = [this](int32_t owner) { return bt_owner_neutral(owner) ? req_.info.defender : owner; };
+    // fog follow-up (S9): Force Sight channelling = Reveal_All for the owner, undone at its end (FOG_OF_WAR §3.3).
+    h.fog_reveal_all = [this](int32_t player, bool on) {
+        if (!fog_state_.enabled) return;
+        if (on) fog_state_.system.reveal_all(player);
+        else fog_state_.system.undo_reveal_all(player);
+    };
     hg_ability_host(h);  // hangars: DEPLOY_SQUAD gate / handler (HangarSystem::deploy_ready / deploy_squad)
     abilities_->set_host(std::move(h));
     abilities_->set_world(&engagement_);

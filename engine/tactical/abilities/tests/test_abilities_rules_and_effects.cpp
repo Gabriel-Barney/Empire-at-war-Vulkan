@@ -1009,7 +1009,7 @@ void test_concentrate_energy() {
 namespace bo3split {
 
 // Fog follow-up (legacy docs/re/FOG_OF_WAR.md §3.3): Force Sight = Reveal_All for the owner while channelling (undone at the end
-// or on death) through set_fog_reveal_all; FOW_REVEAL_PING asks the host to spawn its Spawned_Object_Type.
+// or on death) through AbilityHost::fog_reveal_all; FOW_REVEAL_PING asks the host to spawn its Spawned_Object_Type.
 void test_fog_abilities() {
     World w;
     UnitDesc yoda;
@@ -1041,7 +1041,9 @@ void test_fog_abilities() {
     ccfg.mode = GameMode::Land;
     w.make(ccfg, acfg);
     std::vector<std::pair<int32_t, bool>> calls;
-    w.ab->set_fog_reveal_all([&calls](int32_t p, bool on) { calls.emplace_back(p, on); });
+    AbilityHost h;
+    h.fog_reveal_all = [&calls](int32_t p, bool on) { calls.emplace_back(p, on); };
+    w.ab->set_host(std::move(h));
     w.add(1, yd, 0, {0, 0, 0});
     w.add(2, pd, 1, {500, 0, 0});
     w.add(3, yd, 1, {0, 900, 0});

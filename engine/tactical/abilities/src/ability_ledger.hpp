@@ -38,5 +38,4 @@
     DERIVED(activation_serial_, "aud1 t10: presentation serial (never read by the sim)") \
     SAVED(overrides_, hashed) \
     SAVED(type_overrides_, hashed) \
-    SAVED(bm_blocked_, unhashed) \
-    REBUILT(fog_reveal_all_, "host callback (fog follow-up)")
+    SAVED(bm_blocked_, unhashed)

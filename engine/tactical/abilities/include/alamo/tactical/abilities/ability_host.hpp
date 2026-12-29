@@ -288,6 +288,10 @@ struct AbilityHost {
     // Battlefield_Modifier list +0x1f8 (TacticalBattle::fog_add_reveal_multiplier / fog_remove_reveal_modifier).
     std::function<void(int32_t player, int32_t category, uint64_t source, float multiplier)> fow_reveal_add;
     std::function<void(int32_t player, uint64_t source)> fow_reveal_remove;
+    // Force Sight (ForceSightAbilityClass, legacy docs/re/FOG_OF_WAR.md §3.3): (owner, true) when it starts channelling
+    // (Reveal_All for the owner), (owner, false) when it ends / the user dies or is removed (Undo Reveal_All); from the
+    // serial tick phases or the command / Lua call that activated it. Unset: no fog effect.
+    std::function<void(int32_t player, bool on)> fog_reveal_all;
     // tru3 t05 (Garrison_Upgrade_Ability apply 0x6ffc60 / remove 0x6ffe30): append `types` (list order) to `player`'s
     // skirmish garrison list (add), or erase the first occurrence of each (remove). Unset: no effect.
     std::function<void(int32_t player, const std::vector<int32_t>& types, bool add)> garrison_types;
