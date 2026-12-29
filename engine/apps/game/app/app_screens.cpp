@@ -378,7 +378,7 @@ game::ArUnitRecord App::summary_record(int32_t owner, uint32_t type) const {
 
 void App::add_losses(ui::BattleEndInfo& info, std::span<const game::BattleLossRecord> dead, int32_t me) const {
     const auto lists = game::list_battle_losses(dead, me, [this](uint32_t t) {
-        const bool hero = t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero);
+        const bool hero = data_.rules.is_named_hero(t);
         return game::LostType{summary_record(-1, t).cost, hero, type_label(data_, ui_.text, t)};
     });
     std::vector<ui::BattleEndUnit>* const rows[2] = {&info.your_losses, &info.enemy_losses};
@@ -536,7 +536,7 @@ void App::auto_resolve_result(const render::GalacticPanelSnapshot& panels, const
                 ui::kAutoResolveTextColor);
     if (chosen)
         for (const auto& [owner, t] : e.losses)
-            if (t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero))
+            if (data_.rules.is_named_hero(t))
                 screen_line(ui::auto_resolve_hero_loss_text(&ui_.text, type_label(data_, ui_.text, t), planet), ui::kAutoResolveTextColor);
     if (chosen) show_auto_resolve_end(e);
 }

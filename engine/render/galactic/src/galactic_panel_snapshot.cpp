@@ -20,10 +20,6 @@ using objects::ObjectHandle;
 using objects::ObjectId;
 using objects::TypeIndex;
 
-bool is_named_hero_type(const galactic::GalacticRules& rules, uint32_t type) {
-    return type < rules.types.size() && (rules.types[type].named_hero || rules.special.type(type).named_hero);
-}
-
 uint32_t hero_bar_type_of(const galactic::GalacticRules& rules, uint32_t type) {
     if (type >= rules.types.size()) return type;
     const auto named = [&rules](uint32_t t) { return t < rules.types.size() && rules.types[t].named_hero; };
@@ -304,7 +300,7 @@ void capture_planets(const galactic::GalacticSim& sim, const GalacticPanelCaptur
             su.owner = st.owner(uh);
             su.marker = sl ? sl->marker : -1;
             su.hidden = sim.hidden(uh);
-            su.named_hero = is_named_hero_type(sim.rules(), t);
+            su.named_hero = sim.rules().is_named_hero(t);
             su.ai_combat_power = t < sim.rules().types.size() ? sim.rules().types[t].ai_combat_power : 0.0f;
             su.tactical_health = tactical_health_of(ctx, t);
             su.ranking = ranking_of(ctx, t);
@@ -364,7 +360,7 @@ void capture_fleets(const galactic::GalacticSim& sim, const GalacticPanelCapture
             me_entry.hidden = mh_hidden;
             me_entry.pathfinder = sim.pathfinder(mh);
             me_entry.ground_unit = t < sim.rules().types.size() && sim.rules().types[t].kind == galactic::UnitKind::GroundUnit;
-            me_entry.named_hero = is_named_hero_type(sim.rules(), t);
+            me_entry.named_hero = sim.rules().is_named_hero(t);
             me_entry.tactical_super_weapon = ctx.object_types && t < ctx.object_types->size() &&
                                              ctx.object_types->has_behavior(static_cast<TypeIndex>(t), objects::BehaviorSet::Space,
                                                                             objects::beh::TacticalSuperWeapon);
@@ -448,7 +444,7 @@ void capture_heroes(const galactic::GalacticSim& sim, const GalacticPanelCapture
     const objects::ObjectStore& st = sim.store();
     std::vector<uint32_t> seen;
     auto push_entry = [&](uint32_t object_id, uint32_t type, uint32_t planet_id, uint32_t container_id, float respawn, bool on_map) {
-        if (!is_named_hero_type(sim.rules(), type)) return;
+        if (!sim.rules().is_named_hero(type)) return;
         if (on_map) {
             if (std::find(seen.begin(), seen.end(), type) != seen.end()) return;
             seen.push_back(type);
@@ -537,7 +533,7 @@ GalacticAdvisorPromptSnap::BattleForceSnap summarize_conflict_side(const galacti
         if (out.hero) continue;
         std::string ic = ctx.type_icon ? ctx.type_icon(t) : std::string();
         if (ic.empty()) continue;
-        if (is_named_hero_type(sim.rules(), t)) {
+        if (sim.rules().is_named_hero(t)) {
             out.icon = std::move(ic);
             out.hero = true;
         } else if (lead.empty()) {

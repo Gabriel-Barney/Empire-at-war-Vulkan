@@ -17,7 +17,6 @@
 //   ar_result_magnitude  §3.1 / BATTLE_TRANSITIONS §4.1 step 4: the TEXT_AR_* magnitude (0 MAJOR, 1 REGULAR, 2 MINOR;
 //                        ui::auto_resolve_text's argument) from the recorded combatant losses n_own / n_other of the
 //                        viewpoint player: loss MAJOR n_own > 3 n_other, REGULAR n_own > n_other; win the same swapped.
-//   is_named_hero        Is_Named_Hero of the type or of a company's first member.
 //   galactic_build_options ui4 t02 (GALACTIC_DIALOGS §5.1, A2K_T01 §1): the galactic build pads of a player at a planet -
 //                        GalacticSim::buildable in type order; cost = build_cost_for (planet / player price modifiers,
 //                        corruption and tech-upgrade multipliers), block = can_enqueue's reason (galactic_build_block),
@@ -145,8 +144,6 @@ std::vector<ui::HeroEntry> galactic_hero_entries(const render::GalacticPanelSnap
                                                  const std::function<std::string(uint32_t type)>& icon,
                                                  std::span<const uint32_t> selection, size_t max_entries = 11,
                                                  const std::function<int32_t(uint32_t type)>& ranking = {});
-
-bool is_named_hero(const galactic::GalacticSim& g, uint32_t type);
 
 // FIXPASS_GALACTIC §2.4 (capture C3): the type a hero bar entry stands for. A company = its Company_Transport_Unit when that
 // is a named hero (Han_Solo_Team -> Millennium_Falcon), else its first Company_Units member when that is one
