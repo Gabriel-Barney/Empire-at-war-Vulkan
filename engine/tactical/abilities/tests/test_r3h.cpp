@@ -235,10 +235,7 @@ int r3h_berserker_passes(uint32_t seed, std::vector<uint32_t>* variants, const s
     w.rng = SimRng{seed};
     SpecialAbilityDesc b = oi_special("Berserk", SpecialClass::Berserker, ActivationStyle::UserInput);
     b.max_range = 500.0f;
-    b.berserker_speed = 5.0f;
-    b.berserker_damage = 1.0f;
-    b.berserker_damage_range = 1000.0f;
-    b.berserker_duration = 6.0f;  // 180 frames
+    b.fields = BerserkerFields{5.0f, 1.0f, 1000.0f, 6.0f};  // 180 frames
     const uint32_t bs = add_special(w.ad, b);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kBerserker, 0.0f, 60.0f, "Berserk")};

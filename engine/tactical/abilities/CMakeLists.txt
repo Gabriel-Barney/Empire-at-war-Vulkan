@@ -23,6 +23,9 @@ add_library(alamo_tactical_abilities STATIC
   src/ability_deploy_and_lure.cpp
   src/ability_mines_and_effects.cpp
   src/ability_classes.cpp
+  src/class_host.cpp
+  src/class_rules.cpp
+  src/classes/berserker.cpp
   src/ability_classes_apply.cpp
   src/ability_classes_update.cpp
   src/ability_classes_remove.cpp
@@ -48,6 +51,7 @@ add_executable(alamo_tactical_abilities_tests tests/test_abilities.cpp
   tests/test_tru1.cpp tests/test_r3h.cpp tests/test_mcx4.cpp
   tests/test_trl2.cpp  # trl2 t03
   tests/test_cmb3.cpp)  # cmb3
+target_include_directories(alamo_tactical_abilities_tests PRIVATE src)  # the class modules' fields
 target_link_libraries(alamo_tactical_abilities_tests PRIVATE alamo_tactical_abilities alamo_data alamo_test_support)
 # FoC data through the VFS (Data\XML lives in Config.meg in the shipped game).
 if(TARGET alamo_vfs)
@@ -57,6 +61,12 @@ endif()
 add_test(NAME alamo_tactical_abilities_tests
          COMMAND alamo_tactical_abilities_tests)  # no stored reference across commits
 set_tests_properties(alamo_tactical_abilities_tests PROPERTIES TIMEOUT 300)
+
+# The special-ability classes, each on a fake host: no ability system.
+add_executable(alamo_tactical_ability_classes_tests tests/test_ability_classes.cpp)
+target_include_directories(alamo_tactical_ability_classes_tests PRIVATE src)
+target_link_libraries(alamo_tactical_ability_classes_tests PRIVATE alamo_tactical_abilities alamo_test_support)
+add_test(NAME alamo_tactical_ability_classes_tests COMMAND alamo_tactical_ability_classes_tests)
 
 # L1 systems: special weapons / lobbing superweapons / tactical superweapon (special_weapons.hpp) and the combat
 # pieces they use (launch_projectile, the WEAPON_SPECIAL force-1 fog gate). Hand-computed frames.

@@ -25,28 +25,6 @@ using combat::ModList;
 // helpers
 // ================================================================================================
 
-float AbilitySystem::draw_unit() { return rng_ ? rng_->inline_unit_float() : 0.0f; }
-float AbilitySystem::draw_float(float lo, float hi) { return rng_ ? rng_->range_float(lo, hi) : lo; }
-int32_t AbilitySystem::draw_int(int32_t lo, int32_t hi) { return rng_ ? rng_->range_int(lo, hi) : lo; }
-
-bool AbilitySystem::moving(const Obj& o) const {
-    if (host_.moving) return host_.moving(o.id);
-    if (o.combat_unit) return combat_->moved(o.id);  // [port] fallback: position changed since the last tick
-    for (ObjectId m : o.members)
-        if (alive_unit(m) && combat_->moved(m)) return true;
-    return false;
-}
-
-void AbilitySystem::move_order(ObjectId id, Vec3 p, uint32_t frame, uint8_t type) {
-    AbilityEvent e;
-    e.kind = AbilityEventKind::MoveOrder;
-    e.type = type;
-    e.id = id;
-    e.point = p;
-    e.frame = frame;
-    events_.push_back(e);
-}
-
 void AbilitySystem::stop_order(ObjectId id, uint32_t frame, int32_t hold) {
     event(AbilityEventKind::StopOrder, 0, id, kNoObject, frame);
     events_.back().value = hold;
@@ -130,11 +108,6 @@ bool AbilitySystem::bind_spawn(uint32_t serial, ObjectId id) {
             return true;
         }
     return false;
-}
-
-float AbilitySystem::max_health_and_shield(ObjectId id) const {
-    // (max tactical health 0x3727a0 + max shield 0x3725f0)
-    return combat_->max_health(id) + combat_->max_shield_of(id);
 }
 
 bool AbilitySystem::map_rect(Vec3& lo, Vec3& hi) const {

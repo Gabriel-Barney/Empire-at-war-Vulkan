@@ -1,0 +1,24 @@
+// Constants and small rules several ability classes share.
+#pragma once
+#include <cstdint>
+
+#include "alamo/core/dmath.hpp"
+#include "alamo/tactical/abilities/x86_int.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+
+namespace alamo::tactical::abilities {
+
+inline constexpr float kDegToRad = 0.017453292519943295f;
+inline constexpr uint8_t kKind2 = 2, kKind3 = 3, kKind4 = 4, kKind5 = 5, kKind16 = 0x16;  // Take_Damage kinds
+
+inline int32_t frames_of(float secs, uint32_t fps) { return trunc_i32(static_cast<float>(fps) * secs); }
+
+// |angle between the unit's facing and the direction to p| <= deg (XY), via cosines (no acos).
+inline bool facing_within(Vec3 f, Vec3 from, Vec3 p, float deg) {
+    const float dx = p.x - from.x, dy = p.y - from.y;
+    const float lf = dmath::sqrt(f.x * f.x + f.y * f.y), ld = dmath::sqrt(dx * dx + dy * dy);
+    if (!(lf > 0.0f) || !(ld > 0.0f)) return true;
+    return (f.x * dx + f.y * dy) / (lf * ld) >= dmath::cos(deg * kDegToRad);
+}
+
+}  // namespace alamo::tactical::abilities

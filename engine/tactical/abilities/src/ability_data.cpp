@@ -8,6 +8,7 @@
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/data/xml_values.hpp"
+#include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -162,10 +163,6 @@ void parse_class_fields(const AbilityElement& e, SpecialAbilityDesc& s, const Ab
     s.heal_amount = e.float_or("Heal_Amount", 0.0f);
     s.heal_interval = e.float_or("Heal_Interval_In_Secs", 0.0f);
     s.single_target_heal = e.bool_or("Single_Target_Heal", false);
-    s.berserker_speed = e.float_or("Berserker_Speed", 0.0f);
-    s.berserker_damage = e.float_or("Berserker_Damage", 0.0f);
-    s.berserker_damage_range = e.float_or("Berserker_Damage_Range", 0.0f);
-    s.berserker_duration = e.float_or("Berserker_Duration_In_Secs", 0.0f);
     s.catch_dist = e.float_or("Catch_Dist", 0.0f);  // Saber_Throw
     if (r.type_max_speed) {
         const std::string_view saber = e.text("Saber_Name");
@@ -507,6 +504,7 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
     s.damage_absorb_amount = e.float_or("Damage_Absorb_Amount", 0.0f);
     if (s.damage_absorb_amount < 0.0f) s.damage_absorb_amount = 0.0f;
     parse_class_fields(e, s, r);  // OI abilities (service_interval stays -1: per class)
+    if (const ClassRules* rules = class_rules(s.cls); rules && rules->parse) rules->parse({e, r}, s);
     // mcx4 (MCX4_T10_RE_ANSWERS §15, post-parse 0x71c670): Damage_Radius >= Chase_Radius is reported and the two swapped.
     if (s.cls == SpecialClass::BuzzDroids && s.damage_range >= s.chase_radius) {
         note(diag, e.line(), "Buzz_Droids_Ability '" + s.name + "': Damage_Radius must be less than Chase_Radius (swapped)");
