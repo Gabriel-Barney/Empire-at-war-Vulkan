@@ -500,9 +500,22 @@ function(alamo_game_add_exe)
     endif()
   endforeach()
   set(_dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
+  # Production snapshot producers and dedicated owner hooks, usable without creating a render device.
+  add_library(alamo_game_dedicated STATIC
+              ${_dir}/app/session_start.cpp ${_dir}/app/battle_capture.cpp ${_dir}/app/battle_overlays.cpp
+              ${_dir}/app/dedicated_session.cpp ${_dir}/app/dedicated_replay.cpp)
+  target_link_libraries(alamo_game_dedicated PUBLIC alamo_game_core alamo_render_sim alamo_render_galactic
+                                                   alamo_ui_hud alamo_engine_flags)
+  target_link_libraries(alamo_game_dedicated PRIVATE alamo_ui_lua alamo_render_anim)
+
+  if(TARGET alamo_game_live_skirmish_lifecycle_tests)
+    target_link_libraries(alamo_game_live_skirmish_lifecycle_tests PRIVATE alamo_game_dedicated)
+    target_compile_definitions(alamo_game_live_skirmish_lifecycle_tests PRIVATE ALAMO_TEST_DEDICATED=1)
+    add_test(NAME alamo_game_dedicated_session_tests COMMAND alamo_game_live_skirmish_lifecycle_tests --dedicated)
+  endif()
   add_executable(alamo_game ${_dir}/app/console.cpp ${_dir}/app/app_feedback.cpp ${_dir}/app/app_encyclopedia.cpp
-                           ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/battle_overlays.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
-                           ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/battle_capture.cpp ${_dir}/app/bench_threaded.cpp ${_dir}/app/dedicated_session.cpp ${_dir}/app/dedicated_replay.cpp ${_dir}/app/session_start.cpp ${_dir}/app/present_latency.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
+                           ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
+                           ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/bench_threaded.cpp ${_dir}/app/present_latency.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
                            ${_dir}/app/game_display.cpp ${_dir}/app/video_options.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
                            ${_dir}/app/options_pages.cpp ${_dir}/app/app_dedicated.cpp ${_dir}/app/app_probe.cpp ${_dir}/app/frame_stats.cpp ${_dir}/app/overlay_anchor.cpp)
   alamo_use_cpu_check(alamo_game WINDOWED)
@@ -511,7 +524,7 @@ function(alamo_game_add_exe)
                    --windowed $<TARGET_FILE:alamo_game> $<TARGET_FILE:alamo_play>)
   set_tests_properties(alamo_cpu_check_tests PROPERTIES TIMEOUT 120)
   add_dependencies(alamo_cpu_check_tests alamo_cpu_check_probe alamo_headless alamo_mod_check alamo_game alamo_play)
-  target_link_libraries(alamo_game PRIVATE alamo_core alamo_game_core alamo_render_galactic alamo_render_sim alamo_ui_draw alamo_ui_hud
+  target_link_libraries(alamo_game PRIVATE alamo_game_dedicated alamo_core alamo_game_core alamo_render_galactic alamo_render_sim alamo_ui_draw alamo_ui_hud
                                            alamo_ui_rhi alamo_engine_flags alamo_crash)
   target_compile_definitions(alamo_game PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
   if(TARGET alamo_render_particles_sim)
@@ -555,8 +568,8 @@ function(alamo_game_add_exe)
   set_tests_properties(alamo_game_export_unicode_paths PROPERTIES TIMEOUT 900)
   alamo_label_slow(alamo_game_export_unicode_paths)
   # Battle overlay state from a stub view, without a GPU or game data.
-  add_executable(alamo_game_battle_overlay_tests ${_dir}/tests/test_battle_overlays.cpp ${_dir}/app/battle_overlays.cpp)
-  target_link_libraries(alamo_game_battle_overlay_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_ui_hud alamo_engine_flags alamo_test_support)
+  add_executable(alamo_game_battle_overlay_tests ${_dir}/tests/test_battle_overlays.cpp)
+  target_link_libraries(alamo_game_battle_overlay_tests PRIVATE alamo_game_dedicated alamo_test_support)
   add_test(NAME alamo_game_battle_overlay_tests COMMAND alamo_game_battle_overlay_tests)
 
   # #1909 (10s · streaming): pinned replay inputs, concurrent VFS reads, scene/GPU retirement, slot isolation (09a-09c).
@@ -572,7 +585,7 @@ function(alamo_game_add_exe)
   set_tests_properties(alamo_game_sim_owner_exchange_tests PROPERTIES TIMEOUT 120)
   foreach(_tool debug_draw unit_inspector)
     if(ALAMO_DEV_TOOLS)
-      target_sources(alamo_game PRIVATE ${_dir}/app/${_tool}.cpp)
+      target_sources(alamo_game_dedicated PRIVATE ${_dir}/app/${_tool}.cpp)
     endif()
     add_executable(alamo_game_${_tool}_tests ${_dir}/tests/test_${_tool}.cpp ${_dir}/app/${_tool}.cpp)
     target_link_libraries(alamo_game_${_tool}_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_ui_hud alamo_engine_flags alamo_test_support)

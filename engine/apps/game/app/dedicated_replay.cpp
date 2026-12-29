@@ -1,5 +1,4 @@
-#include "bench_threaded.hpp"
-#include "alamo/render/galactic/galactic_view_options.hpp"
+#include "dedicated_session.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -106,7 +105,7 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
             s.record_to(rec);
         }
         if (s.pause_requested()) s.set_paused(false);
-        if (!BattleView::capture_start_info(s, start_info_, &ready_err)) return false;
+        if (!capture_battle_start(s, start_info_, &ready_err)) return false;
         current_frame_ = s.host().frame();
         seed_ = s.spec().seed;
         crc_cadence_ = s.host().crc_cadence();
@@ -177,17 +176,12 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
             cap_err = "ThreadedBenchReplay: BattleCapture not initialized";
             return false;
         }
-        BattleCaptureInput in;
-        in.fog_reinforce = false;
-        in.fog_master = true;
-        in.fog_distance = true;
-        in.fow_render_hidden = false;
-        in.discontinuity = (seq == 0);
-        in.capture_full_hud = !reduced_;
+        BattleCaptureInput in = owner_capture_input(seq);
         in.show_path_lines = show_path_lines_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         TacticalHudView hv;
         if (reduced_) {
+            in.capture_full_hud = false;
             hv = build_reduced_tactical_hud_view(s, sel_scratch_);
             in.hud_view = &hv;
         }
@@ -246,33 +240,14 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
     return owner_.start(std::move(sc), std::move(hooks), err);
 }
 
-bool ThreadedBenchReplay::attach_view_and_capture_initial(const BattleView& bview, const GameData& data,
-                                                          std::string* err) {
-    BattleCaptureConfig cap_cfg;
-#ifdef ALAMO_DEV_TOOLS
-    cap_cfg.debug = bview.debug;
-#endif
-    cap_cfg.table = bview.pinned_table();
-    cap_cfg.beam_styles = bview.pinned_beam_styles();
-    cap_cfg.types = &data.types;
-    cap_cfg.local_player = bview.local_player();
-    cap_cfg.space = bview.space();
-    cap_cfg.standalone = start_info_.standalone;
-    cap_cfg.fleet_groups_option = start_info_.fleet_groups_option;
-    cap_cfg.faction_icon = start_info_.faction_icon;
-    cap_cfg.status_bones = bview.status_bones();
-    cap_cfg.target_poses = bview.target_poses();
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-    cap_cfg.hud_types = hud_types_;
-#endif
-    capture_ = std::make_unique<BattleCapture>(std::move(cap_cfg));
+bool ThreadedBenchReplay::attach_and_capture_initial(BattleCaptureResources resources, std::string* err) {
+    capture_ = std::make_unique<BattleCapture>(start_info_, std::move(resources), data_->types, hud_types_);
     owner_audio_.begin(audio_rules_, start_info_.player_factions);
     return owner_.trigger_initial_capture(err);
 }
 
-uint32_t ThreadedBenchReplay::drain_into(BattleView& bview,
-                                         std::vector<BenchReplayRuntime::PendingTick>* out_pending,
-                                         bool drain_all_remaining) {
+uint32_t ThreadedBenchReplay::drain(const std::function<void(const BattleCaptureOutput&)>& accept,
+                                    std::vector<BenchReplayRuntime::PendingTick>* out_pending, bool drain_all_remaining) {
     std::vector<std::shared_ptr<const SimOwnerPublication>> pubs;
     while (auto pub = owner_.pop_publication()) {
         if (pub->payload) pubs.push_back(std::move(pub));
@@ -314,9 +289,9 @@ uint32_t ThreadedBenchReplay::drain_into(BattleView& bview,
         if (i + 1 == pubs.size() && !transients.empty()) {
             BattleCaptureOutput merged = *res;
             merged.events.insert(merged.events.begin(), transients.begin(), transients.end());
-            bview.accept_published(merged);
+            accept(merged);
         } else {
-            bview.accept_published(*res);
+            accept(*res);
         }
         current_frame_ = pub->timing.sim_frame;
         if (pub->timing.sequence > 0) {

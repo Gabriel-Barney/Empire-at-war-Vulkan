@@ -1,5 +1,6 @@
 // #1905 (03): extracted battle snapshot producer (see battle_capture.hpp).
 #include "battle_capture.hpp"
+#include "session_start.hpp"
 
 #include <algorithm>
 #include <array>
@@ -139,36 +140,32 @@ void deterministic_transient_summary_from_events(uint64_t sim_tick, std::span<co
     hash_transient_vectors(sim_tick, {}, {}, {}, {}, count, digest);
 }
 
-BattleCapture::BattleCapture(BattleCaptureConfig cfg)
+BattleCapture::BattleCapture(const BattleStartInfo& start, BattleCaptureResources resources, const objects::GameObjectTypes& types,
+                             std::span<const ui::HudTypeInfo> hud_types,
+                             uint64_t generation, uint64_t mode_instance)
     :
 #ifdef ALAMO_DEV_TOOLS
-      debug_(std::move(cfg.debug)),
+      debug_(std::move(resources.debug)),
 #endif
-      table_(std::move(cfg.table)),
-      beam_styles_(std::move(cfg.beam_styles)),
-      types_(cfg.types),
-      local_player_(cfg.local_player),
-      space_(cfg.space),
-      standalone_(cfg.standalone),
-      fleet_groups_option_(cfg.fleet_groups_option),
-      faction_icon_(cfg.faction_icon),
-      generation_(cfg.generation),
-      mode_instance_(cfg.mode_instance),
-      status_bones_(std::move(cfg.status_bones)),
-      target_poses_(cfg.target_poses)
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-      ,
-      hud_types_(cfg.hud_types)
-#endif
-{
+      table_(std::move(resources.table)),
+      beam_styles_(std::move(resources.beam_styles)),
+      types_(&types),
+      local_player_(start.local_player),
+      space_(start.space),
+      standalone_(start.standalone),
+      fleet_groups_option_(start.fleet_groups_option),
+      faction_icon_(start.faction_icon),
+      generation_(generation),
+      mode_instance_(mode_instance),
+      status_bones_(std::move(resources.status_bones)),
+      target_poses_(resources.target_poses),
+      hud_types_(hud_types) {
 #ifdef ALAMO_GAME_HAVE_UI
-    if (types_) pick_spheres_ = mouse_spheres(*types_);
+    pick_spheres_ = mouse_spheres(types);
 #endif
-    if (types_) {
-        surface_fx_types_.resize(types_->size(), 0);
-        for (size_t t = 0; t < types_->size(); ++t) {
-            surface_fx_types_[t] = ascii_trim(types_->get_string(static_cast<objects::TypeIndex>(t), "SurfaceFX_Name")).empty() ? 0 : 1;
-        }
+    surface_fx_types_.resize(types.size(), 0);
+    for (size_t t = 0; t < types.size(); ++t) {
+        surface_fx_types_[t] = ascii_trim(types.get_string(static_cast<objects::TypeIndex>(t), "SurfaceFX_Name")).empty() ? 0 : 1;
     }
 }
 
@@ -209,7 +206,7 @@ std::vector<render::SnapshotEffect> BattleCapture::lob_chargeup_effects(const si
     // The order is gone (cancelled, unit dead) or charged: no particle.
     std::erase_if(lob_chargeups_, [&rv](const TswCue& c) { return rv.fire_at_position_state(c.object) != 1; });
     std::vector<render::SnapshotEffect> fx;
-    if (lob_chargeups_.empty() || types_ == nullptr) return fx;
+    if (lob_chargeups_.empty()) return fx;
     for (const TswCue& c : lob_chargeups_) {
         if (c.type == objects::kNone || c.type >= types_->size()) continue;
         const std::string_view particle = types_->get_string(c.type, "Lobbing_Superweapon_Chargeup_Particle");
@@ -537,7 +534,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     std::shared_ptr<const PublishedPickView> pick_view;
     size_t pick_view_bytes = 0;
 #endif
-    if (tactical && types_) {
+    if (tactical) {
         if (const sim::TacticalMode* tm = host.modes().top_tactical()) {
             std::span<const objects::ObjectId> sel;
             if (local_player_ >= 0 && static_cast<uint32_t>(local_player_) < host.players())

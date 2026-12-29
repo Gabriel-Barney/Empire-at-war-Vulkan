@@ -1,19 +1,11 @@
 #include "bench_threaded.hpp"
-#include "alamo/render/galactic/galactic_view_options.hpp"
-
-#include <cmath>
-#include <cstdio>
-#include <sstream>
-
-#include "alamo/core/bytes.hpp"
-#include "alamo/sim/battle_ai.hpp"
-#include "alamo/sim/battle_read_view.hpp"
-#include "alamo/sim/sim_host.hpp"
-#include "alamo/lua/presentation.hpp"
-#include "alamo/lua/story_model.hpp"
-#include "alamo/sim/story_session.hpp"
 
 namespace alamo::game {
+
+uint32_t drain_benchmark_into(ThreadedBenchReplay& replay, BattleView& view,
+                              std::vector<BenchReplayRuntime::PendingTick>* pending, bool remaining) {
+    return replay.drain([&view](const BattleCaptureOutput& tick) { view.accept_published(tick); }, pending, remaining);
+}
 
 uint32_t drain_live_skirmish_into(LiveSessionHost& live, BattleView& bview) {
     uint32_t drained = 0;
@@ -38,14 +30,7 @@ uint32_t drain_live_skirmish_into(LiveSessionHost& live, BattleView& bview) {
 uint32_t drain_live_campaign_into(LiveSessionHost& live, GalacticView& gview, BattleView& bview, bool& out_discontinuity) {
     uint32_t drained = 0;
     out_discontinuity = false;
-    if (auto st = std::static_pointer_cast<SharedCampaignCapture>(live.host_context())) {
-        std::optional<GalacticView::PaletteUpdate> u;
-        {
-            std::lock_guard<std::mutex> lk(st->palette_mu);
-            u.swap(st->palette_update);
-        }
-        if (u) gview.apply_palette(std::move(*u));
-    }
+    if (auto update = take_campaign_palette(live)) gview.apply_palette(std::move(*update));
     auto accept = [&](const std::shared_ptr<const SimOwnerPublication>& pub) {
         if (!pub) return;
         if (pub->discontinuity) out_discontinuity = true;

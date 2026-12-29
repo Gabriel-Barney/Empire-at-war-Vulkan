@@ -757,26 +757,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     active_frame_ = {};
     reinforce_overlay_.sync.reset();
     reinforce_overlay_.mask.reset();
-    BattleCaptureConfig cap_cfg;
-#ifdef ALAMO_DEV_TOOLS
-    cap_cfg.debug = debug;
-#endif
-    cap_cfg.table = table_;
-    cap_cfg.beam_styles = beam_styles_;
-    cap_cfg.types = types_;
-    cap_cfg.local_player = start_info_.local_player;
-    cap_cfg.space = start_info_.space;
-    cap_cfg.standalone = start_info_.standalone;
-    cap_cfg.fleet_groups_option = start_info_.fleet_groups_option;
-    cap_cfg.faction_icon = start_info_.faction_icon;
-    cap_cfg.status_bones = status_bones_;
-    cap_cfg.target_poses = target_poses_;
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-    cap_cfg.hud_types = hud_types;
-#else
-    (void)hud_types;
-#endif
-    capture_ = std::make_unique<BattleCapture>(std::move(cap_cfg));
+    capture_ = std::make_unique<BattleCapture>(start_info_, capture_resources(), data.types, hud_types);
     captured_any_ = false;
     pending_ticks_ = 0;
     stats_ = {};

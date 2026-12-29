@@ -36,24 +36,15 @@
 
 namespace alamo::game {
 
-struct BattleCaptureConfig {
-#ifdef ALAMO_DEV_TOOLS
-    std::shared_ptr<const BattleDebugRequest> debug;
-#endif
+struct BattleStartInfo;
+
+struct BattleCaptureResources {
     std::shared_ptr<const render::SnapshotTypeTable> table;
     std::shared_ptr<const render::BeamStyleTable> beam_styles;
-    const objects::GameObjectTypes* types = nullptr;
-    int32_t local_player = 0;
-    bool space = true;
-    bool standalone = false;
-    bool fleet_groups_option = false;
-    int32_t faction_icon = 3;
-    uint64_t generation = 1;
-    uint64_t mode_instance = 1;
     std::string status_bones = "B_HEAD, Turret_00, B_Turret_00, B_Turret, B_Turret_Base, ROOT";
     render::TargetPoseConstants target_poses;
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-    std::span<const ui::HudTypeInfo> hud_types;
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<const BattleDebugRequest> debug;
 #endif
 };
 
@@ -98,7 +89,9 @@ struct BattleCaptureOutput {
 
 class BattleCapture {
 public:
-    explicit BattleCapture(BattleCaptureConfig cfg);
+    BattleCapture(const BattleStartInfo& start, BattleCaptureResources resources, const objects::GameObjectTypes& types,
+                  std::span<const ui::HudTypeInfo> hud_types,
+                  uint64_t generation = 1, uint64_t mode_instance = 1);
 
     // Replaces the pinned immutable table for subsequent captures (never mutates any previously published table).
     void set_table(std::shared_ptr<const render::SnapshotTypeTable> table);

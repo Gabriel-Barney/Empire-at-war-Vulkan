@@ -1,26 +1,13 @@
-#include "game_render.hpp"
-#include "battle_overlays.hpp"
+#include "session_start.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <cstdio>
-
-#include "alamo/core/ascii.hpp"
-#include "alamo/core/log.hpp"
-#include "alamo/galactic/economy.hpp"  // #314 kFramesPerSecond
-#include "alamo/core/host_fs.hpp"
-#include "alamo/data/values.hpp"
-#include "alamo/data/xml.hpp"
-#include "alamo/game/mod_check.hpp"  // prebuild_mod_effects
 #include "alamo/game/hud_feeds.hpp"
-#include "alamo/render/galactic/galactic_view_options.hpp"
-#include "alamo/render/pipelines.hpp"
 #include "alamo/sim/battle_read_view.hpp"
-#include "alamo/ui/render_bridge.hpp"
+#include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/story_session.hpp"
 
 namespace alamo::game {
 
-bool BattleView::capture_start_info(const GameSession& session, StartInfo& out, std::string* err) {
+bool capture_battle_start(const GameSession& session, BattleStartInfo& out, std::string* err) {
     const sim::TacticalBattle* b = session.battle();
     const sim::TacticalMode* tm = session.host().modes().top_tactical();
     if (!b || !tm) {
