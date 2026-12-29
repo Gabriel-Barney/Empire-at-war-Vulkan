@@ -40,7 +40,7 @@ struct BattleOutcome {
     galactic::BattleResult result;
     std::vector<BattleHostState::RemovalRecord> losses;
     const galactic::ConflictInfo& conflict;
-    uint32_t frames;
+    TacticalConclusion tactical;
     std::vector<int64_t> bounty;
     bool automatic;
 };

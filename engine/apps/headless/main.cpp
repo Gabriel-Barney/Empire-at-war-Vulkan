@@ -63,6 +63,7 @@
 //       [--ai-lane] [--ai-lane-k K] (any run with a tactical AI, --bench included): sp3 AI lane (docs/SIMULATION.md
 //       5.1), off by default; K = ticks from an AI update to the apply of its command batch (default 2).
 //   alamo_headless --skirmish-ai synthetic|foc|foc-land|foc-land-campaign|foc-station|skirmish [--map NAME] [--ticks N] [--crc-out F] [--golden F] [--check-workers]
+//       [--skirmish-result FILE]: write the run and battle verdict for tools as JSON.
 //       [--expect-battle-end]: fail unless the battle ends with a winner before its frame limit (--battle-max-frames N, 14400).
 //       [--expect-combat]: fail unless the AI issues orders and shots are fired (an AI that never acts).
 //       [--expect-skirmish-base]: foc-land only (t50): fail unless both sides start with a pre-built base, the AI acts and shots are fired.
@@ -140,6 +141,7 @@
 #include "alamo/jobs/jobs.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "skirmish_checks.hpp"
 #ifdef ALAMO_HEADLESS_HAVE_SIM
 #include "alamo/sim/battle_ai.hpp"       // ai_lane_live_reads, ai_lane_counts
 #include "alamo/sim/bench_scenario.hpp"  // BM1 --bench-regen
@@ -233,12 +235,7 @@ struct Options {
     int64_t pp_latency = -1;                // --pp-latency F
     std::string skirmish_ai;  // A1 stage 2 tactical AI (skirmish_run.hpp): --skirmish-ai synthetic|foc
     std::string skirmish_factions;  // --ai FACTION[,FACTION]
-    bool expect_battle_end = false;  // S10 land outcome: --expect-battle-end
-    bool expect_combat = false;  // --expect-combat
-    bool expect_skirmish_base = false;  // t50: --expect-skirmish-base
-    bool fail_on_lua_errors = false;  // --fail-on-lua-errors
-    bool report_fielded = false;  // --report-fielded
-    bool outcome_crc = false;
+    SkirmishChecks checks;
     // N1 save / load (save_run.hpp)
     std::string save_session, save_file, load_file;
     std::string save_when = "any";  // N1 stage 2: --save-when any|battle|galactic|pending|scheduled
@@ -1004,12 +1001,13 @@ static int headless_main(int argc, char** argv) {
         else if (a == "--galactic-ai") opt.galactic_ai = true;  // A2
         else if (a == "--skirmish-ai") opt.skirmish_ai = next();  // A1 stage 2
         else if (a == "--ai") opt.skirmish_factions = next();     // q6 t02
-        else if (a == "--expect-battle-end") opt.expect_battle_end = true;  // S10 land outcome
-        else if (a == "--expect-combat") opt.expect_combat = true;
-        else if (a == "--expect-skirmish-base") opt.expect_skirmish_base = true;  // t50
-        else if (a == "--fail-on-lua-errors") opt.fail_on_lua_errors = true;  // a1j t07
-        else if (a == "--outcome-crc") opt.outcome_crc = true;
-        else if (a == "--report-fielded") opt.report_fielded = true;  // tst2 t04
+        else if (a == "--skirmish-result") opt.checks.skirmish_result = next();
+        else if (a == "--expect-battle-end") opt.checks.expect_battle_end = true;  // S10 land outcome
+        else if (a == "--expect-combat") opt.checks.expect_combat = true;
+        else if (a == "--expect-skirmish-base") opt.checks.expect_skirmish_base = true;  // t50
+        else if (a == "--fail-on-lua-errors") opt.checks.fail_on_lua_errors = true;  // a1j t07
+        else if (a == "--outcome-crc") opt.checks.outcome_crc = true;
+        else if (a == "--report-fielded") opt.checks.report_fielded = true;  // tst2 t04
         else if (a == "--ai-log") opt.ai_log = next();
         else if (a == "--ai-golden") opt.ai_golden = next();
         else if (a == "--human") opt.ai_human = next();                // A2 galactic
@@ -1245,15 +1243,10 @@ static int headless_main(int argc, char** argv) {
         m.flags = opt.flags;  // #1515
         if (!opt.skirmish_ai.empty()) {  // A1 stage 2: --skirmish-ai synthetic|foc [--map NAME]
             m.map = opt.map;
-            m.expect_battle_end = opt.expect_battle_end;
+            m.checks = opt.checks;
             if (opt.battle_max_frames) m.battle_max_frames = *opt.battle_max_frames;
-            m.expect_combat = opt.expect_combat;
-            m.expect_skirmish_base = opt.expect_skirmish_base;
             m.human = opt.ai_human;  // skai: --skirmish-ai skirmish --human FACTION
             m.ai_factions = opt.skirmish_factions;  // q6 t02
-            m.fail_on_lua_errors = opt.fail_on_lua_errors;
-            m.outcome_crc = opt.outcome_crc;
-            m.report_fielded = opt.report_fielded;  // tst2 t04
             m.control_points = opt.control_points;  // ccpgt t02
             return skirmish_ai_run(m, opt.skirmish_ai, opt.ai_log, opt.trace_out);  // --trace-out
         }

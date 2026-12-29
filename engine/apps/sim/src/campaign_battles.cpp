@@ -763,9 +763,9 @@ void CampaignBattles::hook(SimHost& host) {
 }
 
 void CampaignBattles::settle_battle(SimHost& host) {
-    log_.push_back(battle_->summary());
     BattleOutcome outcome{battle_->result(), battle_losses(*battle_, direct_ || opt_.battle.skirmish ? nullptr : host.galactic_mode()),
-                          battle_->request().info, battle_->frame(), battle_->stats().bounty_by_player, ar_requested_};
+                          battle_->request().info, battle_->conclusion(), battle_->stats().bounty_by_player, ar_requested_};
+    log_.push_back(battle_->summary(outcome.tactical));
     ar_requested_ = false;
     CampaignMissions::BattleEnd mission;
     BattleEndActions actions;

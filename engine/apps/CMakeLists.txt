@@ -444,6 +444,9 @@ if(_alamo_sim)
   # synthetic battles' behaviour check (alamo_headless_skirmish_ai_synthetic_ai_lane REFERENCE); foc has no stored
   # reference. ---
   target_sources(alamo_headless PRIVATE headless/skirmish_run.cpp headless/tactical_trace.cpp)
+  add_executable(alamo_headless_skirmish_verdict_tests headless/test_skirmish_verdict.cpp)
+  target_link_libraries(alamo_headless_skirmish_verdict_tests PRIVATE alamo_sim)
+  add_test(NAME alamo_headless_skirmish_verdict_tests COMMAND alamo_headless_skirmish_verdict_tests)
   # #1668 --sweep (headless/sweep_run.hpp): the synthetic sweep at 0 / 4 workers, its planted type whose weapon never
   # fires, a crash attributed to the group being fielded, (#1858) the scripted-object sweep's planted script errors and
   # (#1869) the synthetic story sweep (headless/check_sweep.cmake); then a FoC space and land sweep of a few types and a

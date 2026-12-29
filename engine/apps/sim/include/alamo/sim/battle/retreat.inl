@@ -54,7 +54,9 @@
     // CampaignBattles::auto_resolve_battle). False when the gate refuses.
     bool stop_for_auto_resolve(int32_t player);
     // --- end P4 sim ---
-    std::string summary() const;
+    TacticalConclusion conclusion() const;
+    std::string summary(const TacticalConclusion& end) const;
+    std::string summary() const { return summary(conclusion()); }
     // ref2 t04 test seam (outside the CRC, const): the adoption invariant. Every live battle unit is a live store object,
     // a combat unit, and a movement unit when movable (not while inside a garrison); every live store object of a type in the battle tables, or with a
     // LOCOMOTOR, is a battle unit or a battle container, unless a neutral player owns it (the map load leaves neutral mobile

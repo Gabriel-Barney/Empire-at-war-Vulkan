@@ -106,7 +106,8 @@ def _run_blockers(name: str, run: dict | None, asan: bool = False) -> tuple[list
     if asan and run.get("sanitizer"):
         out.append(f"{name}: sanitizer report: {run['sanitizer']}")
     if run.get("parsed") is False:
-        out.append(f"{name}: no summary line")
+        reason = "no summary line" if name in ("galactic", "asan galactic") else "missing or invalid skirmish JSON"
+        out.append(f"{name}: {reason}")
         return out, []
     if name != "galactic" and run.get("deterministic") is False:
         out.append(f"{name}: workers 0 vs 4 differ" + (f": {run['compare']}" if run.get("compare") else ""))
@@ -309,6 +310,10 @@ def selftest() -> int:
     res = _full()
     res["runs"]["space"] = {"status": "timeout", "seconds": 900}
     check("timeout", grade(res)["blocking"], ["space: timeout after 900 s"])
+    res = _full()
+    res["runs"]["space"] = _ok_run(parsed=False)
+    res["runs"]["galactic"] = _ok_run(parsed=False)
+    check("missing run results", grade(res)["blocking"], ["space: missing or invalid skirmish JSON", "galactic: no summary line"])
     res = _full()
     res["runs"]["space"] = _ok_run(status="failed", exit=3221225477, error="crash")
     check("crash", grade(res)["blocking"][0], "space: exit 3221225477 (crash)")

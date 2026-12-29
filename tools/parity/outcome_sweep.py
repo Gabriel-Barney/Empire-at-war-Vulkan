@@ -13,8 +13,8 @@ hold over those seeds:
   count_by        a frame: the report also counts the seeds that ended by it (never judged, like the median end frame);
   max_lua_seeds   seeds allowed to log a Lua error that is not one of retail's documented errors (default 0;
                   skirmish_run.cpp kRetailLuaErrors, docs/SIMULATION.md "Retail Lua errors in outcome tests");
-  fielded         [{"label", "types", "min_seeds", "why"} (+ "min_walked", default 1)]: the run's --report-fielded lines
-                  (skirmish_run.cpp): at least min_seeds seeds must field one of `types` (unit type names, any
+  fielded         [{"label", "types", "min_seeds", "why"} (+ "min_walked", default 1)]: --report-fielded adds unit rows
+                  to the skirmish JSON. At least min_seeds seeds must field one of `types` (unit type names, any
                   case, either slot) whose units walk min_walked or more in all (2-D distance summed over those types), so a
                   movement scenario keeps the unit kinds it was made for (Walk_Transition walkers, Destroyer droids);
   known_lua       [{"text", "group", "why"}]: a Lua error containing text is a known port bug that the open roadmap
@@ -32,57 +32,40 @@ the scenario.
 """
 import math
 import os
-import re
 import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from skirmish_result import prepare_result, read_result  # noqa: E402
 
 ALPHA = 0.05
 FRAME_MARGIN = 3000
 KEYS = {"args", "seeds", "why", "min_end_share", "end_frames", "count_by", "max_lua_seeds", "known_lua", "retail", "fielded"}
 FIELDED_KEYS = {"label", "types", "min_seeds", "why", "min_walked"}
 
-SUMMARY_RE = re.compile(r"^skirmish-ai \S+ workers -?\d+: (\d+) ticks .*?, (\d+) Lua errors, final CRC", re.M)
-OUTCOME_RE = re.compile(r"^battle outcome: (ended|NOT ENDED), winner (\S+), victory (\S+), (\d+) of (\d+) frames", re.M)
-BATTLE_RE = re.compile(r"^  (?:land|space) battle [^:]*: (\d+) frames.*?, winner (\S+?), victory (\S+?)(?:,|$)", re.M)
-FIELDED_RE = re.compile(r"^  fielded p\d+ \S+ (\S+) x(\d+) walked (\d+)", re.M)
-RETAIL_LUA = "  Lua error (retail, documented): "
-OTHER_LUA = "  Lua error: "
-
-
 def ticks_of(args):
     return int(args[args.index("--ticks") + 1]) if "--ticks" in args else None
 
 
-def parse_run(text, ticks, rc=0):
-    """One alamo_headless --skirmish-ai run's output -> its outcome."""
-    r = {"rc": rc, "ran": False, "ended": False, "frame": None, "winner": "-", "victory": "-", "lua_total": 0,
-         "lua_retail": text.count(RETAIL_LUA),
-         "lua_texts": [ln[len(OTHER_LUA):] for ln in text.splitlines() if ln.startswith(OTHER_LUA)]}
-    s = SUMMARY_RE.search(text)
-    if s:
-        r["ran"] = True
-        r["lua_total"] = int(s.group(2))
-    o = OUTCOME_RE.search(text)
-    if o:  # --expect-battle-end: the host's own verdict
-        r.update(ended=o.group(1) == "ended", winner=o.group(2), victory=o.group(3), frame=int(o.group(4)))
-    else:
-        b = BATTLE_RE.search(text)
-        if b:
-            frame = int(b.group(1))
-            r.update(winner=b.group(2), victory=b.group(3), frame=frame,
-                     ended=b.group(2) not in ("-", "none") and (ticks is None or frame < ticks))
-    if not r["ended"]:
-        r["frame"] = None
-    r["lua_other"] = max(0, r["lua_total"] - r["lua_retail"])
-    r["fielded"] = {}  # TYPE (upper case) -> [units fielded, distance walked], both slots summed (--report-fielded)
-    for m in FIELDED_RE.finditer(text):
-        acc = r["fielded"].setdefault(m.group(1).upper(), [0, 0])
-        acc[0] += int(m.group(2))
-        acc[1] += int(m.group(3))
-    return r
+def from_result(doc, ticks, rc):
+    if doc is None:
+        return dict(rc=rc, ran=False, ended=False, frame=None, winner="-", victory="-", lua_total=0,
+                    lua_retail=0, lua_other=0, lua_texts=[], fielded={})
+    b = doc["battle"] or {}
+    winner, frame = b.get("winner"), b.get("frames")
+    ended = doc.get("ended", winner is not None and (ticks is None or frame < ticks))
+    fielded = {}
+    for unit, count, distance in doc["fielded"]:
+        acc = fielded.setdefault(unit.upper(), [0, 0])
+        acc[0] += count
+        acc[1] += distance
+    return dict(rc=rc, ran=True, ended=ended, frame=frame if ended else None, winner=winner if winner is not None else "-",
+                victory=b.get("victory", "-"), lua_total=doc["lua_errors"], lua_retail=doc["retail_lua_errors"],
+                lua_other=doc["lua_errors"] - doc["retail_lua_errors"], lua_texts=doc["lua_texts"], fielded=fielded)
 
 
 def walked(r, types):
-    """Units fielded and distance walked of `types` in one run (parse_run result)."""
+    """Units fielded and distance walked of `types` in one run (outcome)."""
     n = d = 0
     for t in types:
         n, d = n + r["fielded"].get(t.upper(), [0, 0])[0], d + r["fielded"].get(t.upper(), [0, 0])[1]
@@ -116,7 +99,7 @@ def known_count(scen, r):
 
 def seed_text(seed, r, fielded=()):
     if not r["ran"]:
-        return "seed %d: CRASHED or no summary (exit %s)" % (seed, r["rc"])
+        return "seed %d: missing or invalid skirmish JSON (exit %s)" % (seed, r["rc"])
     t = "seed %d: %s" % (seed, ("ended %d, winner %s, victory %s" % (r["frame"], r["winner"], r["victory"]))
                          if r["ended"] else "no end")
     if r.get("fielded") and fielded:
@@ -132,7 +115,7 @@ def seed_text(seed, r, fielded=()):
 
 
 def judge(sid, scen, runs):
-    """runs: [(seed, parse_run result)]. Returns (ok, report lines)."""
+    """runs: [(seed, outcome)]. Returns (ok, report lines)."""
     n = len(runs)
     expect_end = "--expect-battle-end" in scen["args"]
     ended = [(s, r["frame"]) for s, r in runs if r["ended"]]
@@ -217,20 +200,21 @@ def check_scenarios(scens):
 
 
 def run_seed(exe, out_dir, scen, seed, reuse=False):
-    """Runs (or, with reuse, rereads) one seed; returns (seed, parse_run result). Log: out_dir/seed_<s>.out."""
+    """Run one seed or reuse its seed_<s>.out.json result and seed_<s>.out.rc exit code."""
     log = os.path.join(out_dir, "seed_%d.out" % seed)
     rc_path = log + ".rc"
-    if not (reuse and os.path.exists(log) and os.path.exists(rc_path)):
-        cmd = [exe] + list(scen["args"]) + ["--seed", str(seed)]
+    result_path = log + ".json"
+    cached = reuse and os.path.exists(rc_path)
+    if not cached:
+        cmd = [exe] + list(scen["args"]) + ["--seed", str(seed)] + prepare_result(result_path)
         with open(log, "w", encoding="utf-8", errors="replace") as fh:
             rc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT).returncode
         with open(rc_path, "w") as fh:
             fh.write("%d\n" % rc)
-    with open(log, "r", encoding="utf-8", errors="replace") as fh:
-        text = fh.read()
     with open(rc_path) as fh:
         rc = int(fh.read().strip() or "0")
-    return seed, parse_run(text, ticks_of(scen["args"]), rc)
+    ticks = ticks_of(scen["args"])
+    return seed, from_result(read_result(result_path), ticks, rc)
 
 
 def selftest(check):
@@ -238,29 +222,47 @@ def selftest(check):
     check(abs(fisher_two_sided(10, 10, 3, 5) - 0.0952) < 1e-3, "outcome: Fisher p of 10/10 vs 3/5")
     check(fisher_two_sided(1, 10, 1, 4) > 0.5 and fisher_two_sided(5, 10, 0, 1) == 1.0, "outcome: Fisher p near 1")
     check(fisher_two_sided(10, 10, 0, 5) < 0.001, "outcome: Fisher p of 10/10 vs 0/5")
-    head = "skirmish-ai foc-land workers 0: 36000 ticks (1 ms), AI orders 5 rejected 0, 3 decisions, %d Lua errors, " \
-           "final CRC 0123456789abcdef\n"
-    land = "  land battle _MP_LAND_UTAPAU: 18429 frames, 158 spawned, winner Empire, victory 14, retreated -\n"
-    r = parse_run(head % 0 + land, 36000)
-    check(r["ran"] and r["ended"] and r["frame"] == 18429 and r["winner"] == "Empire", "outcome: land battle line")
-    r = parse_run(head % 0 + land.replace("winner Empire", "winner -"), 36000)
-    check(r["ran"] and not r["ended"] and r["frame"] is None, "outcome: no winner is no end")
-    r = parse_run(head % 0 + land.replace("18429", "36000"), 36000)
-    check(not r["ended"], "outcome: an end at the tick limit is no end")
-    space = "  space battle _MP_SPACE_GEONOSIS: 7418 frames, winner Empire, victory all-destroyed\n"
-    check(parse_run(head % 0 + space, 16000)["frame"] == 7418, "outcome: space battle line")
-    exp = "battle outcome: NOT ENDED, winner -, victory -, 20000 of 20000 frames\n"
-    r = parse_run(head % 0 + land + exp, 20000)
-    check(not r["ended"], "outcome: the host's battle outcome line wins over the battle log")
-    r = parse_run(head % 3 + "  Lua error (retail, documented): Move_To -- Target is already dead\n" * 2, 36000)
-    check(r["lua_total"] == 3 and r["lua_retail"] == 2 and r["lua_other"] == 1, "outcome: retail Lua errors apart")
-    check(not parse_run("skirmish-ai: run failed\n", 100, 3)["ran"], "outcome: no summary line is a crash")
+    doc = dict(battle=dict(winner="Empire", victory="14", frames=18429, starbase_lost=False),
+               fielded=[["X", 1, 15], ["x", 2, 20]], lua_errors=3, retail_lua_errors=2, lua_texts=["bad"])
+    import json
+    import tempfile
+    from pathlib import Path
+
+    doc.update(schema="alamo.skirmish", version=1, ticks=18429, orders=3, rejected=0, decisions=10, final_crc="0123456789abcdef")
+    with tempfile.TemporaryDirectory() as directory:
+        log = Path(directory) / "seed_1.out"
+        log.write_text("skirmish-ai synthetic workers 0: 10 ticks (1 ms), 0 Lua errors, final CRC abcd\n")
+        Path(str(log) + ".rc").write_text("0")
+        scenario = {"args": ["--ticks", "36000"]}
+        _, missing = run_seed(None, directory, scenario, 1, reuse=True)
+        check(not missing["ran"], "outcome: no verdict from a cached log")
+        check("missing or invalid skirmish JSON" in seed_text(1, missing), "outcome: identify missing result")
+        log.unlink()  # Reusing a result needs no console log.
+        path = Path(str(log) + ".json")
+        path.write_text(json.dumps(doc))
+        _, typed = run_seed(None, directory, scenario, 1, reuse=True)
+        check(prepare_result(path) == ["--skirmish-result", str(path)] and not path.exists(), "outcome: remove stale result")
+        path.write_text(json.dumps(dict(doc, battle=None, ended=False)))
+        check(not from_result(read_result(path), 36000, 0)["ended"], "outcome: unfinished battle")
+        for invalid in (dict(version=2), dict(schema="other"), dict(battle=None, ended=True), dict(retail_lua_errors=4),
+                        dict(final_crc="abc"), dict(final_crc="0123456789abcdeg")):
+            path.write_text(json.dumps(dict(doc, **invalid)))
+            check(read_result(path) is None, f"outcome: reject malformed document with {invalid}")
+    check(typed["ended"] and typed["frame"] == 18429 and typed["lua_other"] == 1 and typed["fielded"] == {"X": [3, 35]},
+          "outcome: typed result and counters")
+    check(not from_result(dict(doc, ended=False), 36000, 1)["ended"], "outcome: explicit verdict takes precedence")
+    check(not from_result(doc, 18429, 0)["ended"], "outcome: frame limit excludes equal frames")
+    check(not from_result(None, 36000, 0)["ran"], "outcome: a missing document fails the run")
+    check(not from_result(dict(doc, battle=dict(doc["battle"], winner=None)), 36000, 0)["ended"], "outcome: no winner")
+    check(from_result(dict(doc, battle=dict(doc["battle"], winner="none")), 36000, 0)["ended"], "outcome: faction named none")
+    check(typed["winner"] == "Empire" and typed["lua_retail"] == 2, "outcome: faction and documented Lua errors")
 
     def runs(frames, lua=(), rc=None):
         out = []
         for i, f in enumerate(frames, 1):
-            text = head % (1 if i in lua else 0) + (land.replace("18429", str(f)) if f else "")
-            out.append((i, parse_run(text, 36000, (rc or {}).get(i, 1 if i in lua else 0))))
+            entry = dict(doc, battle=dict(doc["battle"], frames=f) if f else None, fielded=[],
+                         lua_errors=int(i in lua), retail_lua_errors=0, lua_texts=[])
+            out.append((i, from_result(entry, 36000, (rc or {}).get(i, 1 if i in lua else 0))))
         return out
     sc = {"args": ["--ticks", "36000"], "seeds": 4, "why": "t", "min_end_share": 0.5, "end_frames": [10000, 35999]}
     check(judge("x", sc, runs([12000, None, 15000, None]))[0], "outcome: 2/4 ended passes at 50%")
@@ -272,12 +274,12 @@ def selftest(check):
     check(judge("x", dict(sc, max_lua_seeds=1), runs([12000, 13000, None, None], lua=(3,)))[0],
           "outcome: max_lua_seeds allows one")
     check(not judge("x", sc, runs([12000, 13000, None, None], rc={1: 1}))[0], "outcome: an unexplained exit 1 fails")
-    mdu = head % 1 + "  Lua error: AI_PLAN_X: SCRIPT ERROR: GameObjectWrapper::Build -- Object U is not a valid build location.\n"
-    kr = runs([12000, 13000, None, None])
-    kr[2] = (3, parse_run(mdu, 36000, 1))
+    mdu = "AI_PLAN_X: SCRIPT ERROR: GameObjectWrapper::Build -- Object U is not a valid build location."
+    kr = runs([12000, 13000, None, None], lua=(3,))
+    kr[2][1]["lua_texts"] = [mdu]
     kn = dict(sc, known_lua=[{"text": "is not a valid build location", "group": "mdu1", "why": "w"}])
     check(judge("x", kn, kr)[0] and not judge("x", sc, kr)[0], "outcome: a known_lua error is reported, not failed")
-    kr[3] = (4, parse_run(mdu.replace("valid build location", "valid target") , 36000, 1))
+    kr[3][1].update(lua_other=1, lua_total=1, rc=1, lua_texts=[mdu.replace("valid build location", "valid target")])
     check(not judge("x", kn, kr)[0], "outcome: another non-retail error still fails beside a known one")
     check(not judge("x", sc, runs([12000, 13000, None, None], rc={2: 3}))[0], "outcome: a crash exit fails")
     ex = dict(sc, args=["--ticks", "36000", "--expect-battle-end"])
@@ -288,18 +290,17 @@ def selftest(check):
     sk = {"args": ["--ticks", "36000"], "seeds": 10, "why": "t", "retail": rt}
     check(not judge("x", sk, runs([18000] * 10))[0], "outcome: retail frames - every port end too early fails")
     check(judge("x", sk, runs([24000] * 6 + [None] * 4))[0], "outcome: retail rate and frames pass")
-    # --report-fielded lines and the fielded judgement.
-    fl = "  fielded p0 Empire AT_ST_WALKER x2 walked 950\n  fielded p1 Underworld Destroyer_Droid x3 walked 40\n"
-    r = parse_run(head % 0 + fl, 36000)
-    check(r["fielded"] == {"AT_ST_WALKER": [2, 950], "DESTROYER_DROID": [3, 40]}, "outcome: fielded lines")
+    fl = [["AT_ST_WALKER", 2, 950], ["Destroyer_Droid", 3, 40]]
+    r = from_result(dict(doc, fielded=fl), 36000, 0)
+    check(r["fielded"] == {"AT_ST_WALKER": [2, 950], "DESTROYER_DROID": [3, 40]}, "outcome: fielded units")
     check(walked(r, ["at_st_walker", "AT_AA_WALKER"]) == (2, 950), "outcome: fielded types any case, summed")
     fs = dict(sc, args=["--ticks", "36000", "--report-fielded"],
               fielded=[{"label": "walkers", "types": ["AT_ST_WALKER"], "min_seeds": 1, "min_walked": 100, "why": "w"},
                        {"label": "droids", "types": ["DESTROYER_DROID"], "min_seeds": 1, "min_walked": 100, "why": "w"}])
     fr = runs([12000, 13000, None, None])
-    fr[0] = (1, parse_run(head % 0 + land.replace("18429", "12000") + fl, 36000))
+    fr[0][1]["fielded"] = r["fielded"]
     check(not judge("x", fs, fr)[0], "outcome: droids walking 40 < 100 fail the fielded check")
-    fr[1] = (2, parse_run(head % 0 + land.replace("18429", "13000") + fl.replace("walked 40", "walked 400"), 36000))
+    fr[1][1]["fielded"] = dict(r["fielded"], DESTROYER_DROID=[3, 400])
     ok_f, fl_lines = judge("x", fs, fr)
     check(ok_f and any("fielded: walkers x2 walked 950; droids x3 walked 400" in ln for ln in fl_lines),
           "outcome: one seed each passes, seed lines list the fielded types")

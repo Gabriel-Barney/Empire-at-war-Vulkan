@@ -397,6 +397,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 | `alamo.effect_audit` | 1 | `alamo_effect_audit --json` | tools |
 | `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
 | `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE`, `--economy --galactic-ai ... --audit-out FILE` or `--sweep ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
+| `alamo.skirmish` | 1 | `alamo_headless --skirmish-ai ... --skirmish-result FILE` writes counters, Lua diagnostics and fielded units. `battle` is null until settlement and `battle.winner` is null without a winner. `--expect-battle-end` adds `ended`. | `tools/skirmish_result.py` for outcome sweeps and the mod corpus |
 | `alamo.sweep` | 4 | `alamo_headless --sweep space\|land\|synthetic\|story\|story-synthetic [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
 
 ### The mod picker

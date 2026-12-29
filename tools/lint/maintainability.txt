@@ -1,7 +1,7 @@
 # Lower with python -I tools/lint/check_maintainability.py --update
 includers game_app.hpp 19
 includers tactical_battle.hpp 11
-lines engine/apps/headless/skirmish_run.cpp 1522 # The skirmish runner owns the fixture through the final AI outcome checks.
+lines engine/apps/headless/skirmish_run.cpp 1511 # The skirmish runner owns the fixture through the final AI outcome checks.
 lines engine/apps/sim/src/battle_catalog.cpp 1639 # Table construction and model lookups share the private battle build state.
 lines engine/lua/src/vm_persist.cpp 1643 # Heap traversal and reconstruction must agree on object IDs and record order.
 lines engine/shaderxlat/src/translate.cpp 1657 # The opcode emitters share register and control flow state for one shader.
@@ -26,7 +26,7 @@ members TacticalBattle 58
 members ai::PlayerAi 14
 members engine/apps/game/app/game_render.hpp BattleView 64
 members engine/apps/game/include/alamo/game/game_session.hpp GameSession 64
-members engine/apps/headless/main.cpp Options 91
+members engine/apps/headless/main.cpp Options 86
 members engine/apps/sim/include/alamo/sim/sim_host.hpp SimHost 62
 members engine/galactic/include/alamo/galactic/galactic_rules.hpp TypeInfo 74
 members engine/galactic/include/alamo/galactic/special_data.hpp SpecialAbilityDef 63

@@ -126,7 +126,10 @@ void CampaignBattles::ai_end() {
     for (const std::string& e : ai_->world().lua_errors()) ai_log_.push_back("  lua: " + e);
     for (const ai::tactical::TacticalAiDecision& d : ai_->world().decision_log())
         ai_log_.push_back("  " + std::to_string(d.frame) + " p" + std::to_string(d.player) + " " + d.text);
-    for (const auto& [k, n] : ai_->world().stats()) ai_log_.push_back("  stat " + k + " " + std::to_string(n));
+    for (const auto& [k, n] : ai_->world().stats()) {
+        if (opt_.ai_stat) opt_.ai_stat(k, n);
+        ai_log_.push_back("  stat " + k + " " + std::to_string(n));
+    }
     // the AI's Lua VMs are freed by a background job instead of inside the battle-end tick.
     if (lua_close_wait_) lua_close_wait_();
     lua_close_wait_ = ai_->world().release_scripts();

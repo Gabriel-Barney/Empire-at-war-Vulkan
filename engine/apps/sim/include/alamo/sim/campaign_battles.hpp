@@ -33,6 +33,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/tactical_conclusion.hpp"
 #include "alamo/sim/battle_host.hpp"
 #include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // the L1 loaders (alamo_sim_battle)
@@ -127,6 +128,8 @@ struct CampaignBattleOptions {
     // battle is dropped, so a host can drain what the last tick emitted (BattleRecords::drain_presentation); the host's
     // own per-tick drain runs after the tick, when the battle is already gone. Unset: nothing.
     std::function<void(TacticalBattle& battle)> battle_dropping;
+    // Final diagnostics, after the tactical AI lane has drained.
+    std::function<void(std::string_view, uint32_t)> ai_stat;
     // --- end battle host ---
     // A1 land campaign-battle credit transfer (tactical_credits.hpp): for a LAND battle each non-human
     // participant's credits are swapped for its Tactical_Budget_Allowance share at the push and the
@@ -206,6 +209,7 @@ public:
         uint32_t planet = 0xFFFFFFFFu;
         // #1150: the Bounty_On_Faction credits each player (index = player id) collected in the battle (BattleStats)
         std::vector<int64_t> bounty;
+        std::optional<TacticalConclusion> tactical;  // absent for a projected quit
         int64_t bounty_of(int32_t p) const {
             return p >= 0 && static_cast<size_t>(p) < bounty.size() ? bounty[static_cast<size_t>(p)] : 0;
         }

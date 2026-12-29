@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "battle_flags.hpp"
+#include "skirmish_checks.hpp"
 
 namespace alamo {
 class FileProvider;
@@ -27,19 +28,11 @@ struct MapRunOptions {
     bool ai = true;             // AI stand-in controllers (synced RNG, execute_direct)
     bool quiet = false;
     uint32_t battle_max_frames = 30 * 480;  // --skirmish-ai, no skirmish map: the battle limit [port] (S10: 15 min)
-    bool expect_battle_end = false;  // --skirmish-ai: fail unless the battle ends with a winner before the frame limit
-    bool expect_combat = false;  // --skirmish-ai: fail unless the AI issues orders and shots are fired
-    bool expect_skirmish_base = false;  // --skirmish-ai foc-land (t50): fail unless both sides start with their pre-built base and fight
+    SkirmishChecks checks;
     std::string human;          // --skirmish-ai foc-land / skirmish (skai): the faction whose slot is an idle human
     // --skirmish-ai foc-land / skirmish --ai FACTION[,FACTION]: the slots' factions (empty = Empire, Rebel). Two names:
     // slot 0, slot 1 (--human may name one of them); one name: the AI slot (slot 1) beside the --human faction (slot 0).
     std::string ai_factions;
-    bool fail_on_lua_errors = false;  // --skirmish-ai: fail on any tactical AI Lua error (foc-station always does)
-    // --skirmish-ai --report-fielded: after the run, per slot player and unit type (objects with a locomotor)
-    // the number fielded in the battle and the 2-D distance they walked, one "  fielded ..." line each (read-only, never hashed;
-    // tools/parity outcome sweeps judge it with their "fielded" key).
-    bool report_fielded = false;
-    bool outcome_crc = false;
     // OPT2 t01 / t02 parity knobs (--galactic-ai, --skirmish-ai): --ai-latency F (AI path recompute latency, default
     // galactic::kDefaultAllPairsLatency; 0 = the original timing) and --no-ai-stagger (every AI player plans on the same
     // frames, as the original). Not recorded in saves.
