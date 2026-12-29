@@ -60,12 +60,12 @@ std::vector<ui::StoryDialogInfo> App::take_live_story_dialogs(std::vector<StoryM
 bool App::story_present_restore() {
     std::optional<std::vector<uint8_t>> saved;
     if (session_) saved = session_->take_loaded_presentation();
-    else if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) saved = live->take_loaded_presentation();
+    else if (auto* live = session_ui_.live_sim.get()) saved = live->take_loaded_presentation();
     if (!saved) return false;
     ByteReader r(*saved);
     if (session_ui_.presenter.read(r, now_s_) && ui_.galactic_hud.read_fleet_order(r)) {
         // #2286 (0x28fda0): the start of a battle clears the text column. [AutoSave] was written just before.
-        const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
+        const auto* live = session_ ? nullptr : session_ui_.live_sim.get();
         if (session_ ? session_->battle_at_start() : live->in_battle() && session_ui_.live_story.state.battle_frame == 0)
             session_ui_.presenter.remove_all_text();
         return true;
@@ -91,7 +91,7 @@ void App::story_present_lua(const lua::PresentationEvent& e) {
 // ticks after the mode starts, then every Advisor_Hint_Interval seconds; the hint sound per queue entry (6.6). Retail runs it per
 // sim tick of the mode: a battle uses its frame (a pause stops it), the galactic mode the render clock since it began [port].
 void App::story_advisor_frame() {
-    const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    const auto* live = session_ui_.live_sim.get();
     if ((!session_ && !live) || bench_active() || demo_session()) return;
     // #149: the clock (mode, tick, galactic seconds) is the presenter's (advisor_step), so a save carries it and a load
     // continues the schedule; the galactic seconds stop while the session is paused.
@@ -162,7 +162,7 @@ void App::story_present_frame() {
         if (sh && screen() == Screen::Galactic) {
             std::optional<int32_t> gal_day;
             if (const galactic::GalacticSim* g = galaxy()) gal_day = static_cast<int32_t>(g->galactic_day());
-            else if (game::live_session_host_ptr(session_ui_.live_sim))
+            else if (session_ui_.live_sim)
                 gal_day = static_cast<int32_t>(session_ui_.live_story.state.galactic_day);
             if (gal_day) {
                 const std::u16string* day = ui_.text.find("TEXT_LOG_CYCLE_01");

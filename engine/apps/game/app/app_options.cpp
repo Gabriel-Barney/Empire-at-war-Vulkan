@@ -57,7 +57,7 @@ void App::apply_gameplay_options() {
         fs.set_tactical_speed(game_speed_index(menu_.options.gameplay.game_speed));
         fs.set_galactic_speed(game_speed_index(menu_.options.gameplay.strategic_speed));
     }
-    if (!session_ && game::live_session_host_ptr(session_ui_.live_sim)) {  // #2045: dedicated play, through the owner's controls
+    if (session_ui_.live_sim) {  // #2045: dedicated play, through the owner's controls
         (void)submit_control({game::ControlOpKind::SetAlwaysAutoResolve, menu_.options.gameplay.auto_resolve, game::SimHold::None});
         if (live_input()) {
             const auto speed = [](bool galactic, uint32_t index) {

@@ -1,5 +1,5 @@
-// The host's dedicated-play paths (--sim-thread dedicated: session_ null, session_ui_.live_sim set): the inline
-// session's state read through the live session host or the owner's published snapshots instead (#2032).
+// The App adapters for inline and dedicated play. Simulation reads stay on the owner.
+// Orders and saves use RunningGame. Frame, HUD and screen consumers ask for presentation facts.
 #include "game_app.hpp"
 
 #include <algorithm>
@@ -18,18 +18,18 @@ namespace alamo_game_app {
 
 const SessionSpec* App::active_spec() const {
     if (session_) return &session_->spec();
-    if (const auto* live = game::live_session_host_ptr(session_ui_.live_sim)) return &live->spec();
+    if (const auto* live = session_ui_.live_sim.get()) return &live->spec();
     return nullptr;
 }
 
 bool App::pause_requested_now() const {
     if (session_) return session_->pause_requested();
-    return game::live_session_host_ptr(session_ui_.live_sim) && session_ui_.live_story.state.pause_requested;
+    return session_ui_.live_sim && session_ui_.live_story.state.pause_requested;
 }
 
 bool App::fast_forward_now() const {
     if (session_) return session_->fast_forward();
-    return game::live_session_host_ptr(session_ui_.live_sim) && session_ui_.live_story.state.fast_forward;
+    return session_ui_.live_sim && session_ui_.live_story.state.fast_forward;
 }
 
 void App::close_special_dialog() {
@@ -38,25 +38,24 @@ void App::close_special_dialog() {
         capture_galactic_view();
         return;
     }
-    if (game::live_session_host_ptr(session_ui_.live_sim))
+    if (session_ui_.live_sim)
         (void)submit_control({game::ControlOpKind::CloseSpecialDialog, false, game::SimHold::None});
 }
 
 void App::set_presentation_rate_lock(bool on) {
     if (session_) session_->set_presentation_rate_lock(on);
-    else if (game::live_session_host_ptr(session_ui_.live_sim))
+    else if (session_ui_.live_sim)
         (void)submit_control({game::ControlOpKind::SetPresentationRateLock, on, game::SimHold::None});
 }
 
 void App::toggle_pause() {
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    if (!session_ && !live) return;
+    if (!has_game()) return;
     const bool want = !pause_requested_now();
     const game::ControlOpKind op = want ? game::ControlOpKind::Pause : game::ControlOpKind::Resume;
     const game::AdmissionAck ack = submit_control({op, want, game::SimHold::None});
     if (!admitted(ack)) return;
     controls_.hotkeys.set_paused(want);
-    if (session_) {
+    if (ack.scheduled()) {
         std::printf("pause: %s at tick %" PRIu64 "\n", want ? "requested" : "resumed", session_->host().frame());
         return;
     }
@@ -65,28 +64,6 @@ void App::toggle_pause() {
     session_ui_.live_story.state.pause_requested = want;
     std::printf("pause: %s (dedicated, published tick %" PRIu64 ")\n", want ? "requested" : "resumed",
                 session_ui_.live_story.state.host_frame);
-}
-
-// #2041: the owner captures the checkpoint (check_save included); this thread adds the presentation sections inline
-// play's writers give GameSession (presenter, fleet order, build tab, story overlay) and writes the file.
-std::optional<bool> App::save_game_dedicated(const std::string& typed) {
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    if (session_ || !live) return std::nullopt;
-    if (menu_.saves.directory.empty()) {
-        save_message(txt("TEXT_SAVE_FAILED", kSaveFailed), "no saved games folder");
-        return true;
-    }
-    game::SaveCheckpointRequest req;
-    req.name = typed;
-    req.title = session_title();
-    req.saved_at = unix_now();
-    req.dir = menu_.saves.directory;
-    if (!menu_.saves.dedicated_pending.empty() || !live->request_save(std::move(req))) {
-        save_message(port_text(kCannotSave), "a save is already in progress");
-        return true;
-    }
-    menu_.saves.dedicated_pending = typed;
-    return true;
 }
 
 GamePresentationSaveData App::presentation_save_data() {
@@ -104,53 +81,13 @@ GamePresentationSaveData App::presentation_save_data() {
     return pres;
 }
 
-void App::write_dedicated_save() {
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    std::optional<game::SaveCheckpointResult> cp = std::exchange(menu_.saves.dedicated_checkpoint, std::nullopt);
-    if (!live || !cp) return;
-    const std::string name = std::exchange(menu_.saves.dedicated_pending, std::string());
+void App::finish_pending_save() {
+    auto cp = std::exchange(menu_.saves.pending_checkpoint, std::nullopt);
+    if (!cp) return;
+    const auto name = std::exchange(menu_.saves.pending_name, std::string());
     if (cp->cancelled) return;
-    std::string path, err = cp->err;
-    bool written = false;
-    if (cp->ok) {
-        written = game::write_checkpoint_file(*cp, presentation_save_data(), menu_.saves.directory, name, &path, &err);
-    }
-    if (!written) {
-        save_message(cp->refused ? port_text(kCannotSave) : txt("TEXT_SAVE_FAILED", kSaveFailed), err);
-    } else {
-        if (cp->has_pending_crc) (void)live->commit_saved_crc(cp->pending_crc, cp->session_generation);
-        ++menu_.saves.written;
-        std::printf("saves: saved %s at tick %" PRIu64 " (dedicated)\n", path.c_str(), cp->save_tick);
-        screen_line(txt("TEXT_SAVED_OK", U"Game Saved"), ui::Rgba8{255, 255, 255, 255});
-    }
-    ui_.front.refresh_saves();
-}
-
-// #2041 / #2070: in dedicated play a campaign save loads on a dedicated host of its own, from the main menu or over any
-// running game (which goes on when the load fails). Skirmish saves and replays load inline.
-std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow_different_data) {
-    if (path.empty() || !dedicated_play()) return std::nullopt;
-    const auto inline_load = [](const char* reason) {
-        std::printf("sim_thread: session=inline fallback_reason=%s\n", reason);
-        return std::nullopt;
-    };
-    if (gpu_.render_pool == nullptr) return inline_load("load_without_render_pool");
-    uint64_t tick = 0;
-    std::string description;
-    SaveMeta meta;
-    if (!read_save_header(path, tick, description) || !decode_description(description, meta) || meta.kind != "campaign")
-        return inline_load("load_not_a_campaign_save");
-    DedicatedCampaignStart start;
-    start.spec.kind = SessionKind::Campaign;
-    start.spec.campaign = meta.campaign;
-    start.save_path = path;
-    start.allow_different_data = allow_different_data;
-    std::string err;
-    bool different_data = false;
-    if (start_dedicated_campaign(start, &err, &different_data)) return true;
-    if (different_data && !allow_different_data) show_different_data_load(path, err);
-    else save_message(port_text(U"The saved game could not be loaded"), err);
-    return false;
+    const auto presentation = cp->ok ? presentation_save_data() : GamePresentationSaveData{};
+    report_save(running_game().finish_save(*cp, presentation, menu_.saves.directory, name));
 }
 
 // A new campaign, or a campaign save (save_path set), on a dedicated host of its own. The host starts beside whatever runs
@@ -194,7 +131,7 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
     dcfg.audio_stream = audio_stream.get();
     dcfg.notice_stream = notice_stream.get();
 
-    auto* outgoing = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* outgoing = session_ui_.live_sim.get();
     SimOwnerPark park(outgoing ? outgoing->owner() : nullptr);
     if (!park.ok()) {
         if (err) *err = "timed out waiting to park the running simulation";
@@ -256,7 +193,7 @@ void App::dedicated_save_loaded(game::LiveSessionHost& live, const std::string& 
     if (snap.loaded_with_different_data)
         control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
     live.begin_run(clock_ns(t0_));  // #2064
-    if (snap.in_battle) step_dedicated_live_session();  // enters the battle now: a galaxy frame first would clear the story text
+    if (snap.in_battle) step_sim();  // enters the battle now: a galaxy frame first would clear the story text
     else audio_.music(MusicScene::Galactic, local_faction());
     std::printf("saves: loaded %s on the dedicated sim thread (generation %" PRIu64 ", %s)\n", path.c_str(),
                 session_ui_.admission.session_generation, snap.in_battle ? "battle" : "galaxy");
@@ -283,7 +220,7 @@ void App::toggle_fleet_cohesion() {
     if (!session_) {
         // #2043: the dedicated owner started from the option (DedicatedSessionConfig / DedicatedCampaignConfig
         // fleet_cohesion) and only this toggle changes it, so the option is its state.
-        if (!game::live_session_host_ptr(session_ui_.live_sim)) return;
+        if (!session_ui_.live_sim) return;
         const bool want = !menu_.options.camera.fleet_cohesion;
         if (submit_control({game::ControlOpKind::SetFleetCohesion, want, game::SimHold::None}).refused()) return;
         menu_.options.camera.fleet_cohesion = want;
@@ -312,7 +249,7 @@ void App::dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter) {
     // #998: the linked overlay applies once this battle is visible
     const auto start = session_ui_.transition.story_start(entry, ++totals_.battles);
     story_.linked().begin(start.input_block, enter.battle_frame);
-    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && enter.autosave) {
+    if (auto* live = session_ui_.live_sim.get(); live && enter.autosave) {
         if (live->write_battle_autosave(*enter.autosave, presentation_save_data())) ui_.front.refresh_saves();
         else log::errorf("autosave", "%s", live->autosave_error().c_str());
     }
@@ -341,7 +278,7 @@ void App::begin_dedicated_battle(game::BattlePresentation::DedicatedStart start,
 
 void App::start_dedicated_battle_view() {
     const auto start = *std::exchange(session_ui_.battle.dedicated_start, std::nullopt);
-    auto& live = *game::live_session_host_ptr(session_ui_.live_sim);
+    auto& live = *session_ui_.live_sim;
     const auto& info = *std::static_pointer_cast<const BattleView::StartInfo>(start.info);
     std::string err;
     if (enter_battle_view(game::BattlePresentation::Start::Dedicated, info, [&] { return start.attach(live, &err); }, err)) return;
@@ -359,7 +296,7 @@ void App::start_dedicated_battle_view() {
 
 // The battle is on screen, or never will be: its owner ticks from here.
 void App::reveal_dedicated_battle() {
-    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) (void)live->resume_after_battle_enter();
+    if (auto* live = session_ui_.live_sim.get()) (void)live->resume_after_battle_enter();
 }
 
 void App::dedicated_battle_left(bool skipped_dialog) {
@@ -378,6 +315,14 @@ void App::reconcile_published_battle_selection() {
     if (facts && session_ui_.admission.selection.on_published_tick(pub->timing.tick, facts->synced_selection))
         session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
 #endif
+}
+
+void App::reconcile_published_galactic_selection() {
+    const auto snap = gview_.latest_snapshot();
+    if (!snap || !snap->panels) return;
+    auto& selection = session_ui_.admission.selection;
+    const auto auth = game::galactic_authoritative_selection(*snap->panels, selection.selection());
+    if (selection.on_published_tick(snap->tick, auth)) session_ui_.orders.set_selection(selection.selection());
 }
 
 void App::post_tick() {
@@ -460,7 +405,8 @@ void App::post_tick() {
             }
         }
         // Selection mirror <- the synced selection once the local orders were drained.
-        if (session_->host().frame() > session_ui_.last_submit_frame) session_ui_.orders.set_selection(synced_selection());
+        if (const auto pub = bview_.latest_publication(); pub && pub->timing.tick > session_ui_.last_submit_frame)
+            if (const auto facts = published_order_facts(*pub)) session_ui_.orders.set_selection(facts->synced_selection);
         if (live_battle_bench) {
             session_ui_.story_capture.append_messages(*session_, session_ui_.live_story.batch);
             story_lua_log();
@@ -515,33 +461,20 @@ void App::step_sim() {
         bench_step_sim();
         return;
     }
-    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && !session_) {
-        step_dedicated_live_session();
-        return;
-    }
     if (demo_session() && driver_.warming() && session_->in_battle() && !bview_.active()) {
         begin_battle();  // a failed view clears the fade, so this runs only once
         return;
     }
-    // #1915 (06): always service queued controls/commands first (including while paused or held by a gate).
-    if (session_) drain_and_reconcile_admission();
-    const game::SimGateInput start = sim_gate_input();
-    const game::SimTickPlan plan = game::sim_tick_plan(start);
-    if (session_ && plan.hold != session_ui_.admission.active_gate_hold) {
-        submit_control({game::ControlOpKind::SetGateHold, false, plan.hold});
-    }
+    const auto start = sim_gate_input();
+    running_game().step(start, [&](const auto& plan) { step_inline(start, plan); },
+                        [this] { step_dedicated_live_session(); });
+}
+
+void App::step_inline(const game::SimGateInput& start, const game::SimTickPlan& plan) {
     auto after_tick_reconcile = [this] {
         post_tick();
-        if (session_->in_battle()) {
-            const auto pub = bview_.latest_publication();
-            const uint64_t pub_tick = pub ? pub->timing.tick : session_->ticks();
-            if (session_ui_.admission.selection.on_published_tick(pub_tick, synced_selection()))
-                session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
-        } else if (const auto snap = gview_.latest_snapshot(); snap && snap->panels) {
-            const auto auth = game::galactic_authoritative_selection(*snap->panels, session_ui_.admission.selection.selection());
-            if (session_ui_.admission.selection.on_published_tick(snap->tick, auth))
-                session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
-        }
+        if (session_->in_battle()) reconcile_published_battle_selection();
+        else reconcile_published_galactic_selection();
         session_ui_.last_submit_frame = session_ui_.admission.selection.pending() ? UINT64_MAX : 0;
     };
     const bool campaign = plan.schedule == game::SimSchedule::Realtime && screen() == Screen::Galactic;
@@ -593,8 +526,15 @@ void App::step_sim() {
     }
 }
 
+game::RunningGame App::running_game() {
+    auto& admission = session_ui_.admission;
+    if (session_) return game::RunningGame(admission, *session_, [this](auto replies) { reconcile_replies(replies); });
+    if (auto& live = session_ui_.live_sim) return game::RunningGame(admission, *live);
+    return game::RunningGame(admission);
+}
+
 void App::capture_galactic_view() {
-    if (auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim)) {  // #2068 the owner captures
+    if (auto* live = session_ ? nullptr : session_ui_.live_sim.get()) {  // #2068 the owner captures
         (void)game::set_dedicated_campaign_preview(*live, session_ui_.panels.preview, session_ui_.panels.preview_planet);
         return;
     }
@@ -609,7 +549,7 @@ void App::capture_galactic_view() {
 
 bool App::simplified_colors_now() const {
     if (!session_)  // #2045: dedicated play has the option only (the tutorial's marked player is the owner's story state)
-        return game::live_session_host_ptr(session_ui_.live_sim) && local_player() >= 0 && menu_.options.gameplay.simplified_colors;
+        return session_ui_.live_sim && local_player() >= 0 && menu_.options.gameplay.simplified_colors;
     if (local_player() < 0) return false;  // 0x33e340 [H]: only with a local player
     if (menu_.options.gameplay.simplified_colors) return true;
     if (const sim::StorySession* story = session_->host().story()) {  // local_player+0x3c0 (SET_TUTORIAL_PLAYER 0x456970) [H]
@@ -619,32 +559,44 @@ bool App::simplified_colors_now() const {
     return false;
 }
 
+void App::sync_game_palette(const render::SimplifiedColors& sc) {
+    if (!session_) {  // #2045: dedicated campaign play; the owner rebuilds the galactic palette
+        auto* live = session_ui_.live_sim.get();
+        if (live && live->campaign_poll()) (void)game::set_dedicated_campaign_simplified_colors(*live, sc);
+    } else {
+        const galactic::GalacticSim* g = session_->galaxy();
+        if (g && gview_.attached() && gview_.set_simplified_colors(*g, sc)) capture_galactic_view();
+    }
+}
+
+void App::focus_game_hud(game::HudFocus focus, std::shared_ptr<const game::TacticalHudCopy>& hc) {
+    if (session_) {
+        if (auto refreshed = bview_.focus_hud(*session_, std::move(focus))) hc = std::move(refreshed);
+    } else if (auto* live = session_ui_.live_sim.get(); live && live->hud_focus()) {
+        if (live->hud_focus()->set(std::move(focus))) live->refresh_hud();
+        hc = live->hud_focus()->newest(std::move(hc));
+    }
+}
+
 // #2068: the victory outcome reaches the panels on the tick it happens; the owner's GameScoring stats for the end
 // screen (LiveSessionHost::campaign_end) are recorded after it, so a dedicated end screen waits for them.
 bool App::end_stats_ready() const {
-    const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
+    const auto* live = session_ ? nullptr : session_ui_.live_sim.get();
     return !live || live->campaign_end().has_value();
 }
 
-// HUD_GAPS §1.4: OR of CombatSystem::can_repair_hardpoints over the local player's selected units.
-bool App::selection_can_repair() const {
-    const sim::TacticalBattle* b = bench_live_battle() ? nullptr : battle();
-    if (!b) {
-        const auto pub = bview_.latest_publication();
-        const auto pv = pub ? published_pick_view(*pub) : nullptr;
-        if (!pv) return false;
-        for (const uint32_t u : session_ui_.orders.selection()) {
-            const game::PublishedPickObject* po = pv->find(u);
-            if (po && po->owner == local_player() && po->can_repair_hardpoints) return true;
-        }
-        return false;
-    }
-    const sim::LiveBattleReadView rv(*b);  // #811
-    for (const uint32_t u : session_ui_.orders.selection()) {
-        const auto uid = static_cast<tactical::combat::ObjectId>(u);
-        if (rv.combat_owner(uid) == local_player() && rv.can_repair_hardpoints(uid)) return true;
-    }
-    return false;
+uint64_t App::game_frame() const {
+    return session_ ? session_->host().frame() : session_ui_.live_story.state.host_frame;
+}
+
+std::string_view App::skirmish_planet() const {
+    return session_ ? session_->skirmish_map_planet() : session_ui_.live_story.state.skirmish_map_planet;
+}
+
+bool App::load_is_stale() const {
+    if (session_) return !session_->in_battle() && session_ui_.transition.stale(game_frame());
+    const auto& live = session_ui_.live_sim;
+    return live && !live->in_battle() && !bview_.active() && session_ui_.transition.stale(game_frame());
 }
 
 // [port: Gabriel] render interpolation between the last two sim snapshots (InterpMode::Smooth), so motion stays smooth
@@ -659,7 +611,7 @@ float App::render_alpha() {
         return pub ? render::snapshot_alpha(pub->timing, motion_.now_ns()) : 1.0f;
     }
     // BM2a: a real-time benchmark interpolates like live play.
-    const bool dedicated = !session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
+    const bool dedicated = session_ui_.live_sim != nullptr;
     if ((!live_input() && !bench_active()) || (!session_ && !bview_.active() && !dedicated)) return 1.0f;
     const auto interpolate = [this](uint32_t p) {
         return demo_session() && !bench_active() ? driver_.demo.interpolation(now_s_, p) : motion_.alpha(p);
@@ -677,40 +629,106 @@ float App::render_alpha() {
 }
 
 bool App::load_save_file(const std::string& path, const commands::CommandRecording* replay, bool allow_different_data) {
-    if (!replay)
-        if (const auto dedicated = load_save_dedicated(path, allow_different_data)) return *dedicated;  // #2041
     std::string err;
     bool different_data = false;
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    SimOwnerPark park(live ? live->owner() : nullptr);  // a dedicated game shares js_ with the load
-    if (!park.ok()) {
+    game::RunningGame::CampaignLoader campaign;
+    if (!replay && !path.empty() && dedicated_play()) {
+        if (!gpu_.render_pool) std::printf("sim_thread: session=inline fallback_reason=load_without_render_pool\n");
+        else campaign = [&](const std::string& name) {
+            DedicatedCampaignStart start;
+            start.spec.kind = SessionKind::Campaign;
+            start.spec.campaign = name;
+            start.save_path = path;
+            start.allow_different_data = allow_different_data;
+            return start_dedicated_campaign(start, &err, &different_data);
+        };
+    }
+    std::unique_ptr<GameSession> s;
+    auto load_inline = [&] {
+        if (path.empty()) return false;
+        s = load_game(data_, *js_, path, &err, replay, nullptr, nullptr, allow_different_data, &different_data,
+                      ui_.story_text_lookup());
+        return s != nullptr;
+    };
+    if (!running_game().load(path, load_inline, campaign, err)) {
+        if (different_data && !replay && !allow_different_data) show_different_data_load(path, err);
         // [port-text: the detail lines go through port_text inside save_message]
-        save_message(port_text(U"The saved game could not be loaded"), "timed out waiting to park the running simulation");
+        else save_message(port_text(U"The saved game could not be loaded"), path.empty() ? std::string("no save name") : err);
         return false;
     }
-    std::unique_ptr<GameSession> s =
-        path.empty() ? nullptr
-                     : load_game(data_, *js_, path, &err, replay, nullptr, nullptr, allow_different_data, &different_data,
-                                 ui_.story_text_lookup());
-    if (!s && different_data && !replay) {
-        show_different_data_load(path, err);
-        return false;
-    }
-    if (!s) {
-        // [port-text: the detail lines go through port_text inside save_message]
-        save_message(port_text(U"The saved game could not be loaded"), path.empty() ? std::string("no save name") : err);
-        return false;
-    }
+    if (!s) return true;  // the campaign owner has entered the game
     if (s->loaded_with_different_data()) {  // D3: the session is marked; bugs in it are not port bugs
         std::printf("saves: %s loaded with different data (not supported)\n", path.c_str());
         control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
     }
-    park.release();
     return enter_session(std::move(s), path, replay);
 }
 
 void App::show_battle_end(bool dialog) {
     show_battle_end(session_ ? game::capture_battle_end_facts(*session_, local_player()) : game::BattleEndFacts{}, dialog);
+}
+
+game::ScoringStats App::campaign_stats() {
+    ScoringStats stats;
+    if (!session_) {
+        if (const auto* live = session_ui_.live_sim.get())
+            if (const auto cend = live->campaign_end()) {
+                stats.ok = cend->scoring_ok;
+                stats.military = cend->military;
+                stats.conquest = cend->conquest;
+                stats.kill = cend->kill;
+                stats.title_key = cend->title_key;
+            }
+    } else {
+        sim::SimHost& host = session_->host();
+        double v = 0.0;
+        std::string t;
+        bool num = false;
+        auto stat = [&](const char* id, double& out) {
+            if (host.scoring_game_stat(local_player(), id, false, v, t, num) && num) {
+                out = v;
+                return true;
+            }
+            return false;
+        };
+        stats.ok = stat("IDC_MILITARY_EFFICIENCY_STATIC", stats.military) && stat("IDC_CONQUEST_EFFICIENCY_STATIC", stats.conquest) &&
+                   stat("IDC_KILL_EFFICIENCY_STATIC", stats.kill);
+        if (stats.ok && host.scoring_game_stat(local_player(), "IDC_TITLE_STATIC", false, v, t, num) && !num) stats.title_key = t;
+    }
+    return stats;
+}
+
+bool App::lua_controls_locked() const {
+    if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)
+        if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;
+    if (session_ui_.live_sim != nullptr)
+        return session_ui_.live_story.state.controls_locked;
+    return false;
+}
+
+void App::continue_after_results() {
+    if (const auto* spec = active_spec(); spec && spec->kind == SessionKind::Skirmish) leave_skirmish();
+    else if (auto& live = session_ui_.live_sim) (void)live->resume_galaxy_after_battle_end();
+}
+
+void App::auto_resolve_now() {
+    if (session_) (void)session_->auto_resolve_battle();
+    else if (session_ui_.live_sim) (void)submit(game::tactical_auto_resolve_event());
+}
+
+game::HolocronSummaryView App::story_summary() {
+    if (session_) return holocron_summary(*session_, session_ui_.story_scripts, ui_.text,
+                                          session_ui_.summary_completed, session_ui_.summary_entry);
+    return holocron_summary_from_records(session_ui_.live_sim->holocron_records(), session_ui_.story_scripts, ui_.text,
+                                         session_ui_.summary_completed, session_ui_.summary_entry);
+}
+
+void App::mark_chapter_read(size_t index) {
+    if (session_) {
+        if (auto* story = session_->host().story()) story->mark_holocron_read(index);
+    } else if (auto& live = session_ui_.live_sim) {
+        (void)live->mark_holocron_read(index);
+    }
 }
 
 const ui::WorldPickTests* App::world_pick_tests() {
@@ -760,6 +778,158 @@ void App::tsw_press() {
     ev.set("weapon", static_cast<uint32_t>(tsw)).set("op", 2);
     submit(std::move(ev), false);
     audio_.ui(data_.types.get_string(tm->primary().type(h), "TSW_SFXEvent_GUI_Bttton_Press"));
+}
+
+std::optional<game::BattleInputResult> App::route_battle_orders() {
+    const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
+    const auto pub = bview_.latest_publication();
+    const auto pv = (!tm && pub) ? published_pick_view(*pub) : nullptr;
+    if (!tm && !pv) return std::nullopt;
+    const uint32_t w = targets_.width, h = targets_.height;
+    update_battle_camera(w, h);
+    const ui::CameraParams cp = bview_.camera_params(w, h);
+    ui::OrderContext ctx;
+    ctx.mode = bview_.space() ? ui::UiMode::Space : ui::UiMode::Land;
+    ctx.local_player = local_player();
+    ctx.view = ui::make_view(cp, w, h);
+    if (!bview_.space() && bview_.scene()) {
+        const terrain::MapData* m = &bview_.scene()->map();
+        ctx.ground_height = [m](float x, float y) { return m->terrain.sample_height(x, y); };
+    }
+    const bool world_blocked = story_.linked().input_blocked();
+    if (controls_.world.key_pressed(ui::vk::kEscape) && controls_.routed.keys_to_world) cancel_picks();
+    std::optional<sim::LiveBattleReadView> pick_view;
+    const auto pick_ctx = targeting_context(pick_view);
+    const auto pick_click_v = game::pick_click(controls_.world.button(ui::Button::Left).click, controls_.world.button(ui::Button::Right).click, controls_.world.button(ui::Button::Right).in_double_press);
+    game::TargetingInput pick_input{ui::pixel_ray(ctx.view, controls_.world.mouse_x(), controls_.world.mouse_y()), pick_click_v, ctx.ground_height, world_blocked};
+    const auto& left = controls_.target.button(ui::Button::Left);
+    const uint32_t reserve = ui_.tactical_hud.dragged_reinforcement();
+    if (reserve && left.released && reserve == session_ui_.battle.targeting.picks().reinforcement_unit()) {
+        const bool blocked = !controls_.world.frame().mouse_inside || ui_.gui.has_focus() || over_tactical_ui();
+        pick_input.released_reserve = reserve;
+        if (blocked || !left.drag_ended) pick_input.click = game::PickClick::Cancel;
+    }
+    game::BattleInputQueries reads;
+    auto& queries = reads.target;
+    queries.aim = [this] { return space_aim(false); };
+    queries.has_move_sfx = [this](uint32_t type) {
+        return type < data_.types.size() && !data_.types.get_string(static_cast<objects::TypeIndex>(type), "SFXEvent_Fleet_Move").empty();
+    };
+    queries.good = hud_consts_.reinforcement_overlay_good;
+    queries.bad = hud_consts_.reinforcement_overlay_bad;
+    reads.reticle = [&] { return battle_reticle(ctx); };
+    const auto* sb = pick_ctx.view;
+    if (tm) {
+        ctx.trees = &tm->trees();
+        ctx.pick_tests = world_pick_tests();
+        if (const int32_t me = local_player(); me >= 0)
+            ctx.hostile = [this, me](int32_t owner) { return owner >= 0 && owner != me && hostile(me, owner); };
+        const objects::ObjectStore* st = &tm->primary();
+        ctx.type_of = [st](uint32_t id) {
+            const objects::ObjectHandle hh = st->find(static_cast<objects::ObjectId>(id));
+            return st->exists(hh) ? static_cast<uint32_t>(st->type(hh)) : 0xFFFFFFFFu;
+        };
+        ctx.not_really_selectable = [this, type_of = ctx.type_of](uint32_t id) {
+            const uint32_t t = type_of(id);
+            return t < ui_.hud_types.size() && ui_.hud_types[t].not_really_selectable;
+        };
+        if (const sim::TacticalBattle* tb = session_->battle())
+            ctx.squad = [tb, st](uint32_t id, std::vector<uint32_t>& members) {
+                const sim::LiveBattleReadView rv(*tb);
+                const objects::ObjectId c = rv.container_of(static_cast<objects::ObjectId>(id));
+                if (c == objects::kNoObjectId) return;
+                for (const objects::ObjectId m : rv.members_of(c))
+                    if (m > 0 && m != objects::kNoObjectId && st->exists(st->find(m))) members.push_back(static_cast<uint32_t>(m));
+                if (!members.empty() && std::find(members.begin(), members.end(), id) == members.end()) members.push_back(id);
+            };
+        queries.position = [st](objects::ObjectId user) -> std::optional<Vec3> {
+            const auto h = st->find(user);
+            if (!st->alive(h)) return std::nullopt;
+            const auto p = st->position(h);
+            return Vec3{p.x, p.y, p.z};
+        };
+        queries.pick_target = [&] {
+            tactical::QueryContext qc;
+            const auto hit = ui::pick_world(tm->trees().all(), ctx.view, pick_input.ray, tactical::kSkipDead, qc, ctx.pick_tests);
+            return hit ? hit->id : commands::kNoObject;
+        };
+        queries.can_target = [sb, tm](objects::ObjectId source, objects::ObjectId target) { return sb->sw_can_target(*tm, source, target); };
+        queries.drop_ok = [this, sb, tm](objects::ObjectId key, float x, float y) { return sb->reinforce_point_ok(*tm, local_player(), key, x, y); };
+        queries.drop_half_size = [this, sb](uint32_t type, float x, float y) {
+            const auto lay = sim::land_drop_layout(sb->land_drop_shape(type), x, y, sb->player_drop_yaw(local_player()));
+            return lay.ok ? std::max(lay.half_x, lay.half_y) : 0.0f;
+        };
+        const int32_t player = local_player();
+        reads.setup = sb && !bview_.space() && sb->fog_setup_phase() && sb->has_fog();
+        reads.grab = [tm, sb, player](uint32_t unit) -> std::optional<game::SetupDrag> {
+            const auto id = static_cast<objects::ObjectId>(unit);
+            const auto& store = tm->primary();
+            const auto handle = store.find(id);
+            if (!store.alive(handle) || store.owner(handle) != player || !sb->has_movement(id)) return std::nullopt;
+            const auto pos = store.position(handle);
+            const auto facing = store.facing(handle);
+            return game::SetupDrag{unit, 0, 0, pos.x, pos.y, pos.z, game::facing_degrees(facing.x, facing.y)};
+        };
+        reads.alive = [tm](uint32_t unit) { return tm->primary().alive(tm->primary().find(static_cast<objects::ObjectId>(unit))); };
+        reads.clear = [tm, sb, player](uint32_t unit, float x, float y) {
+            return game::setup_drag_valid(sb->fog_grid(player), x, y) && sb->setup_drop_clear(*tm, static_cast<objects::ObjectId>(unit), x, y);
+        };
+        reads.sell = [tm, sb, player](uint32_t unit) {
+            return sb && sb->sell_refund(tm->primary(), static_cast<uint8_t>(player), static_cast<objects::ObjectId>(unit));
+        };
+#ifdef ALAMO_UI_HAVE_ABILITIES
+        reads.palette = [tm, sb, player](uint32_t unit) {
+            const auto handle = tm->primary().find(static_cast<objects::ObjectId>(unit));
+            if (!sb || !tm->primary().alive(handle) || tm->primary().owner(handle) != player) return false;
+            ui::SelectedGroup group;
+            group.ids = {unit};
+            std::vector<ui::HudAbility> abilities;
+            ui::group_abilities([sb](int32_t id, uint8_t type) {
+                return sb->ability_display(id, type);
+            }, group, abilities);
+            return !abilities.empty();
+        };
+#endif
+    } else {
+        auto poses = std::make_shared<std::vector<game::DisplayedPose>>(displayed_poses_from_objects(bview_.frame().objects));
+        game::populate_published_battle_input(pv, std::move(poses), pick_input.ray, bview_.space(), local_player(), pick_ctx.fog_visible, pick_ctx.passable_at, ctx, reads);
+    }
+    const bool hud_press = controls_.routed.owner[static_cast<size_t>(ui::Button::Left)] == ui::PointerTarget::Hud;
+    auto& hud = session_ui_.battle.hud;
+    auto result = hud.input.route({controls_.world, controls_.target, ui_.bindings, ctx, pick_ctx, pick_input, hud_press},
+                                  reads, session_ui_.battle.targeting, session_ui_.orders);
+    show_battle_picks(result);
+    const bool preview = tm && pick_view && session_ && session_->spec().fleet_groups && sb->fleet_groups_enabled();
+    if (tm)
+        session_ui_.battle.observers.preview(pick_ctx.view, *tm, local_player(), session_ui_.orders.selection(),
+                          preview ? session_ui_.orders.move_aim(controls_.world, ctx) : std::nullopt);
+    return result;
+}
+
+void App::set_group_hotkeys() {  // [port] fleet groups: the lock hotkey locks unless every fleet group of the selection is locked already
+    const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;
+    const auto tb = sim::live_battle_view(cb ? cb->battle() : nullptr);
+    const bool on = session_ && session_->spec().fleet_groups && tb && tb->fleet_groups_enabled();
+    bool any = false, all_locked = true;
+    if (on)
+        for (const uint32_t id : session_ui_.orders.selection())
+            if (const sim::FleetGroup* g = tb->fleet_group_of(static_cast<objects::ObjectId>(id))) {
+                any = true;
+                all_locked = all_locked && g->locked;
+            }
+    const bool dedicated_on = !session_ && dedicated_fleet_groups(any, all_locked);  // #2069
+    controls_.hotkeys.set_fleet_groups(on || dedicated_on, any && all_locked);
+}
+
+objects::TypeIndex App::ability_user_type(uint32_t id) const {
+    if (const auto* mode = session_ ? session_->host().modes().top_tactical() : nullptr) {
+        const auto& store = mode->primary();
+        const auto handle = store.find(static_cast<objects::ObjectId>(id));
+        return store.alive(handle) ? store.type(handle) : objects::kNone;
+    }
+    for (const auto& object : bview_.frame().objects)
+        if (object.id == static_cast<objects::ObjectId>(id)) return object.type;
+    return objects::kNone;
 }
 
 // ui1 t01 (legacy docs/re/UI.md §3.1 gives the pointer set, not the rules; [port] legacy docs/PHASE4.md "UI1 cursor"): the object under the
@@ -887,13 +1057,92 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
     }
 }
 
+void App::target_cursor(ui::CursorContext& c) {
+    const auto live_tm = [&]() -> const sim::TacticalMode* {
+        if (bench_live_battle()) return nullptr;
+        const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
+        return tm;
+    };
+    const sim::TacticalMode* tm = live_tm();
+    const auto tb = tm ? sim::live_battle_view(battle()) : std::optional<sim::LiveBattleReadView>{};
+    const ui::TargetingController& targeting = session_ui_.battle.targeting.picks().ability();
+    if (session_ui_.battle.targeting.picks().is(game::WorldPick::Ability)) {
+        bool hit_friendly = false;
+        if (targeting.target_kind() == ui::TargetKind::Object) {
+            const ui::View v = ui::make_view(bview_.camera_params(targets_.width, targets_.height), targets_.width, targets_.height);
+            const tactical::Ray ray = ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y());
+            if (tm && tb) {
+                tactical::QueryContext qc;
+                const auto hit = ui::pick_world(tm->trees().all(), v, ray, tactical::kSkipDead, qc, world_pick_tests());
+                c.target_valid = hit.has_value();  // no object under the cursor: the pick keeps waiting
+                hit_friendly = hit && !tb->is_enemy(local_player(), tb->combat_owner(static_cast<tactical::combat::ObjectId>(hit->id)));
+            } else if (const auto pub = bview_.latest_publication()) {
+                if (const auto pv = published_pick_view(*pub)) {
+                    const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+                    const auto hit = game::pick_displayed_world(*pv, poses, v, ray);
+                    c.target_valid = hit.has_value();
+                    const game::PublishedPickObject* po = hit ? pv->find(static_cast<uint32_t>(hit->id)) : nullptr;
+                    hit_friendly = po && !pv->is_enemy(po->owner);
+                }
+            }
+        }
+        c.targeting = ui::ability_pick_cursor(targeting.target_kind(), targeting.ability_type(), bview_.space(), hit_friendly);
+    } else if (session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement)) {
+        c.targeting = ui::CursorContext::Targeting::Reinforcement;
+        const uint32_t held = ui_.tactical_hud.dragged_reinforcement();
+        c.reserve_drag = bview_.space() && held && held == session_ui_.battle.targeting.picks().reinforcement_unit();
+        c.target_valid = session_ui_.battle.targeting.drop_valid();
+    } else if (session_ui_.battle.targeting.picks().strike()) {
+        // POINTER_BOMBING_RUN_TARGET (HUD_GAPS §9.5); #717 0x2f5c80 gives the bombardment pick the same cursor (0x21)
+        c.targeting = ui::CursorContext::Targeting::BombingRun;
+    } else if (session_ui_.battle.targeting.picks().is(game::WorldPick::SpecialWeapon)) {  // POINTER_ATTACK_WITH_SPECIAL_WEAPON_n / _INVALID
+        c.targeting = ui::CursorContext::Targeting::SpecialWeapon;
+        c.special_weapon = session_ui_.battle.targeting.picks().special_weapon_pointer();
+        // #460 (0x491f80 / 0x386220 [H]): _INVALID unless the object under the cursor is a valid target.
+        const auto hovered = static_cast<objects::ObjectId>(bview_.hover());
+        c.target_valid = tm && tb && hovered != 0 && tb->sw_can_target(*tm, session_ui_.battle.targeting.picks().special_weapon(), hovered);
+    }
+}
+
+void App::update_map_pause() {
+    // #727 0x2be640: the galactic pause, the mode's pause count (GalacticSim::paused: the battle banner, a story block)
+    // or the player's pause, from its request on.
+    const bool galaxy_paused = galaxy() ? galaxy()->paused()
+                                        : (session_ui_.live_sim &&
+                                           session_ui_.live_story.state.galaxy_paused);  // #2061: the owner's
+    gview_.set_paused(pause_requested_now() || galaxy_paused);
+}
+
+void App::begin_entry_camera() {
+    const auto* live = session_ ? nullptr : session_ui_.live_sim.get();
+    // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
+    // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
+    const auto b = sim::live_battle_view(battle());
+    const auto entered = live ? live->battle_enter() : std::nullopt;
+    const bool linked_battle = entered ? entered->linked : b && b->battle_request()->linked;
+    if (camera_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
+        objects::ObjectId ship = objects::kNoObjectId;
+        if (b && session_->spec().kind == game::SessionKind::Campaign && b->battle_request()->info.attacker == local_player()) {
+            for (size_t i = 0; i < b->combat_unit_count(); ++i) {
+                const auto id = b->combat_unit_at(i);
+                if (b->combat_owner(id) != local_player()) continue;
+                const auto mover = b->movement(id);
+                if (!mover || mover->max_speed <= 0.0f || mover->locomotor == tactical::movement::LocomotorKind::Fighter) continue;
+                ship = id;
+                break;
+            }
+        }
+        cine().begin_entry(bview_.camera(), ship);
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ presentation on/off check
 bool App::crc_check() {
     auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
     if (!session_ && !tb) {
         // #2045: --sim-thread dedicated records no command stream to replay (start_session keeps smoke and bench runs,
         // the only callers, on the inline session or the threaded bench), so it has no presentation-off log to compare.
-        const bool dedicated = game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
+        const bool dedicated = session_ui_.live_sim != nullptr;
         log::errorf("replay", "crc check: %s", dedicated ? "the dedicated sim thread records no command stream" : "no session");
         return false;
     }
@@ -938,5 +1187,102 @@ bool App::crc_check() {
                 recording_.batches.size(), on.records.size(), off.records.size(), final_crc(on), final_crc(off), d.message.c_str());
     return !d.diverged && on.records.size() == off.records.size() && !on.records.empty();
 }
+
+bool App::fast_mode_active() const {
+    return session_ ? session_->fast_forward_active() : fast_forward_now() && !pause_requested_now();
+}
+
+std::optional<game::SaveEligibilityResult> App::poll_save_eligibility() {
+    if (menu_.saves.async_ops)
+        if (auto result = menu_.saves.async_ops->poll_eligibility()) return result;
+    if (auto& live = session_ui_.live_sim) return live->poll_save_eligibility();
+    return {};
+}
+
+bool App::story_escape() {
+    if (session_) return session_->story_esc();
+    const auto& live = session_ui_.live_sim;
+    if (!live || !session_ui_.live_story.state.esc_goes_to_story) return false;
+    const auto tick = screen() == Screen::Battle && bview_.active()
+                          ? published_battle_tick()
+                          : (gview_.latest_snapshot() ? gview_.latest_snapshot()->tick : 0);
+    const auto rec = session_ui_.story_feedback().submit_story_esc(
+        session_ui_.admission.session_generation, live->mode_instance(), tick, game::kNoStoryOpKey, session_ui_.admission.queue());
+    if (rec.submitted()) live->wake_controls();
+    return rec.submitted();
+}
+
+void App::prepare_input() {
+    // #2035: reconcile last frame's feedback before the next player order. Inline replies were synchronous.
+    if (session_ui_.live_sim) drain_and_reconcile_admission();
+}
+
+void App::finish_frame_streams() {
+    if (session_ui_.live_sim && bview_.active() && screen() == Screen::Battle) consume_published_battle_streams();
+}
+
+uint64_t App::game_clock() const {
+    if (screen() == Screen::Galactic) {
+        const auto panels = galactic_panels();
+        return panels ? static_cast<uint64_t>(panels->mode_frame) : 0;
+    }
+    return published_battle_tick();
+}
+
+int32_t App::local_player() const {
+    if (session_) return session_->local_player();
+    if (bview_.active()) return bview_.local_player();
+    if (const auto gp = galactic_panels()) return gp->local_player;
+    return 0;
+}
+
+void App::set_panel_preview(uint32_t panel) {
+    if (session_ui_.panels.preview == panel) return;
+    session_ui_.panels.preview = panel;
+    capture_galactic_view();
+}
+
+game::RetreatState App::retreat_state() const {
+    const int32_t me = local_player();
+    if (const auto rb = sim::live_battle_view(battle()))
+        return {rb->retreat_cancellable(me), rb->retreating_player() == me, rb->retreat_refusal(me)};
+    if (const auto pub = bview_.latest_publication())
+        if (const auto facts = published_order_facts(*pub))
+            return {facts->local_retreat_cancellable, facts->retreating_player == me, facts->local_retreat_refusal};
+    return {};
+}
+
+uint32_t App::battle_planet_id() const {
+    const auto planet = session_ui_.transition.prompt.planet;
+    if (!session_ui_.transition.choosing() || planet == kInvalidPlanet) return 0;
+    if (const auto* g = galaxy()) {
+        if (planet >= g->planets().size() || !g->store().exists(g->planets()[planet].object)) return 0;
+        return static_cast<uint32_t>(g->store().id(g->planets()[planet].object));
+    }
+    const auto snap = gview_.latest_snapshot();
+    return snap && planet < snap->planets.size() ? static_cast<uint32_t>(snap->planets[planet].id) : 0;
+}
+
+// HUD_GAPS §1.4: OR of CombatSystem::can_repair_hardpoints over the local player's selected units.
+bool App::selection_can_repair() const {
+    const sim::TacticalBattle* b = bench_live_battle() ? nullptr : battle();
+    if (!b) {
+        const auto pub = bview_.latest_publication();
+        const auto pv = pub ? published_pick_view(*pub) : nullptr;
+        if (!pv) return false;
+        for (const uint32_t u : session_ui_.orders.selection()) {
+            const game::PublishedPickObject* po = pv->find(u);
+            if (po && po->owner == local_player() && po->can_repair_hardpoints) return true;
+        }
+        return false;
+    }
+    const sim::LiveBattleReadView rv(*b);  // #811
+    for (const uint32_t u : session_ui_.orders.selection()) {
+        const auto uid = static_cast<tactical::combat::ObjectId>(u);
+        if (rv.combat_owner(uid) == local_player() && rv.can_repair_hardpoints(uid)) return true;
+    }
+    return false;
+}
+
 
 }  // namespace alamo_game_app

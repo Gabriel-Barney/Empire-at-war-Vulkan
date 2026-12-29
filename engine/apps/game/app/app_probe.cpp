@@ -37,7 +37,7 @@ std::optional<Vec3> App::moving_fleet() const {
 }
 
 bool App::in_battle() const {
-    if (const auto* live = game::live_session_host_ptr(session_ui_.live_sim)) return live->in_battle();  // #2071
+    if (const auto* live = session_ui_.live_sim.get()) return live->in_battle();  // #2071
     return battle() != nullptr;
 }
 

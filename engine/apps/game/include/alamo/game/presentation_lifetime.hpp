@@ -151,10 +151,10 @@ struct SessionPresentation {
     SessionPresentation& operator=(SessionPresentation&&) = default;
     ~SessionPresentation() { live_sim.reset(); }
 
-    // #1931/#1932: type-erased LiveSessionHost (keeps App member count at cap). #2042: its SimOwner polls media_gate_ptr
+    // #1931/#1932: the dedicated session host. #2042: its SimOwner polls media_gate_ptr
     // and writes battle.audio_stream / notice_stream through raw pointers until it is joined, so it goes before them: the
     // destructor resets it, and as the first member it is what a move-assignment replaces first (#2077).
-    std::shared_ptr<void> live_sim;
+    std::shared_ptr<LiveSessionHost> live_sim;
     GalacticPanels panels;
     Holocron holocron;
     bool summary_completed = false;

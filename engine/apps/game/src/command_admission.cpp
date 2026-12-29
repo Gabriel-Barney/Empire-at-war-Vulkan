@@ -859,7 +859,9 @@ bool SelectionReconciler::on_ack(const AdmissionAck& ack, std::span<const uint32
         else if (ack.stage == AckStage::Scheduled) g.effect_tick = ack.effect_tick;
     }
     // Ignore stale acknowledgements / refusals for superseded local selections.
-    if (ack.id != latest_req_) return false;
+    // Only the first terminal reply can settle a prediction. A repeated scheduling
+    // notice after publication must not reopen the wait for its effect tick.
+    if (ack.id != latest_req_ || !awaiting_ack_) return false;
     if (ack.stage == AckStage::Scheduled) {
         awaiting_ack_ = false;
         awaiting_effect_tick_ = true;

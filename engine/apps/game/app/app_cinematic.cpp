@@ -109,7 +109,7 @@ void App::cinematic_step() {
 // (Lock_Controls on, cinematic camera or mode on) for the P11 block. No battle: nothing held.
 std::optional<game::StoryOverlay::Link> App::story_link() {
     if (!session_) {
-        const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        const auto* live = session_ui_.live_sim.get();
         if (!live || !live->in_battle() || !bview_.active()) return std::nullopt;
         const auto& st = session_ui_.live_story.state;
         return game::StoryOverlay::Link{static_cast<uint32_t>(st.battle_frame),

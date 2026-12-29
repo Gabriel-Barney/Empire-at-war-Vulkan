@@ -37,6 +37,7 @@
 #include "alamo/core/ascii.hpp"
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include "alamo/game/presentation_lifetime.hpp"
+#include "observed_session_host.hpp"
 #endif
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/hash.hpp"
@@ -477,12 +478,11 @@ void test_presentation_lifetime_live_sim() {
         bool released = false, gate = false, feedback = false, streams = false;
     };
     auto watch = [](game::SessionPresentation& sp, Seen& seen) {
-        sp.live_sim = std::shared_ptr<void>(new int(0), [&sp, &seen](void* p) {
+        sp.live_sim = test::observed_session_host([&sp, &seen] {
             seen.released = true;
             seen.gate = sp.media_gate_ptr != nullptr;
             seen.feedback = sp.story_feedback_ptr != nullptr;
             seen.streams = sp.battle.audio_stream != nullptr && sp.battle.notice_stream != nullptr;
-            delete static_cast<int*>(p);
         });
     };
     auto sp = std::make_unique<game::SessionPresentation>();
@@ -5790,6 +5790,13 @@ void command_admission_1915_test(const game::GameData& data, const game::Session
         CHECK(sel.selection() == std::vector<uint32_t>({88}));
         CHECK(sel.on_published_tick(20, std::vector<uint32_t>{88, 99}));  // at effect_tick: adopt authoritative
         CHECK(sel.selection() == std::vector<uint32_t>({88, 99}));
+        CHECK(!sel.on_ack(req11_sched, synced_before));  // a duplicate cannot re-open an applied selection
+        CHECK(!sel.pending());
+        sel.on_local_select(12, {101});
+        stale_refusal.id = 12;
+        CHECK(sel.on_ack(stale_refusal, synced_before));
+        CHECK(!sel.on_ack(stale_refusal, std::vector<uint32_t>{42}));
+        CHECK(sel.selection() == synced_before);
         // #2284: a control group assigned here counts until the simulation has it; a refused one is forgotten.
         CHECK(!sel.local_group(2));
         sel.on_local_group(12, 2, {9, 7, 9});
