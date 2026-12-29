@@ -1,6 +1,7 @@
 // TacticalBattle member declarations. Included inside the class in tactical_battle.hpp.
-    // #2308: what a new order ends of what its units were doing. order_ends (tactical_battle_order_ends.cpp) is the one
-    // table; an order path only names its order and the moment. The player's and the AI's orders keep their own rows.
+    // #2308: what a new order ends of what its units were doing. order_ends (tactical_battle_order_ends.cpp) is the
+    // table; an order path only names its order and the moment, and then sets what the order itself brings (an attack goal,
+    // a formation). The player's and the AI's orders keep their own rows. `ai`: required for the AI's and Lua's orders.
     enum class NewOrder : uint8_t {
         Move,
         AttackMove,

@@ -281,6 +281,7 @@ std::vector<Order> orders() {
         {"queue starts a move to object", [](World& w) { return start(w, queued(K::MoveToObject, w.other)); }},
         {"queue starts an attack", [](World& w) { return start(w, queued(K::Attack, w.other)); }},
         {"garrison", [](World& w) { return w.b->order_garrison(*w.mode, 0, w.actors, w.bunker, w.rng()); }, false, false, true},
+        {"leave garrison", [](World& w) { return w.b->order_leave_garrison(*w.mode, 0, w.actors); }, false, false, true},
         {"ability command",
          [](World& w) {
              commands::EventData e(commands::EventType::SetAbilityAutofire);
@@ -343,6 +344,7 @@ const std::vector<Result> on_land = {
     {"queue starts a move to object", "HM--------", ""},
     {"queue starts an attack", "HM-GT-O---", ""},
     {"garrison", "HM-G------", "R"},
+    {"leave garrison", "HMQ-TBO-LF", "R"},
     {"ability command", "HM-GTBO-LF", ""},
     {"stop and hold by an ability", "HMQG--O-LF", ""},
     {"AI move", "H-QG------", "F"},

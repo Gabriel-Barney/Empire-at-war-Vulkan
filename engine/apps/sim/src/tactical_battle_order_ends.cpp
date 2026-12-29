@@ -1,3 +1,5 @@
+#include <cassert>
+
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {
@@ -8,13 +10,13 @@ namespace {
 enum Activity : uint32_t {
     kModes = 1u << 0,          // BARRAGE, LUCKY_SHOT, ION_CANNON_SHOT and HUNT (order cancel 0x38f5d0)
     kMoveEffects = 1u << 1,    // specials with Terminate_Effect_On_Move_Command (MCX4_T10_RE_ANSWERS §13)
-    kQueue = 1u << 2,          // [port] the shift queue
+    kQueue = 1u << 2,          // [port] the shift queue (DECISIONS "Queueable unit actions")
     kSignal = 1u << 3,         // tell the order-replaced listeners (signal 0xb, A1_READINGS §33.3)
     kFollow = 1u << 4,         // the AI's object follow (A1_READINGS §33.4)
     kGarrisonEntry = 1u << 5,  // the approach to a garrison, for the whole squad (FIGHTER_FLYING §7.4)
-    kTeamAttack = 1u << 6,     // the attack on a TEAM container, and the land attack block
+    kObjectAttack = 1u << 6,   // the attack on a TEAM container, and the land attack block
     kCombatOrder = 1u << 7,    // the ordered target
-    kSquadTargets = 1u << 8,   // every target of a fighter squadron's member (FIGHTER_FLYING §4.10 B writer 3)
+    kSquadTargets = 1u << 8,   // every target of a fighter squadron's member (0x39f800, FIGHTER_FLYING §4.10 B writer 3)
     kAttackGoal = 1u << 9,     // the formation's attack goal (TACTICAL_COMBAT §2.8)
     kFormation = 1u << 10,     // the formation record
 };
@@ -32,48 +34,50 @@ TacticalBattle::OrderEnds TacticalBattle::order_ends(NewOrder order, bool space)
         case NewOrder::Move:  // the group move 0x4f6b60. A position block has no attack goal (TACTICAL_COMBAT §2.8)
             return {.given = kModes | kMoveEffects,
                     .taken = kQueue | kSignal,
-                    .started = kGarrisonEntry | kTeamAttack | kCombatOrder | kSquadTargets | kAttackGoal};
-        case NewOrder::AttackMove:  // keeps the ordered target and engages on the way
+                    .started = kGarrisonEntry | kObjectAttack | kCombatOrder | kSquadTargets | kAttackGoal};
+        case NewOrder::AttackMove:  // Unexplained: the ordered target and the squadron's targets stay
             return {.given = kModes | kMoveEffects,
                     .taken = kQueue | kSignal,
-                    .started = kGarrisonEntry | kTeamAttack | kAttackGoal};
+                    .started = kGarrisonEntry | kObjectAttack | kAttackGoal};
         case NewOrder::Attack:  // then sets its own target, goal and formation. Unexplained: a pending garrison entry stays
-            return {.given = kModes, .taken = kQueue | kSignal, .started = kTeamAttack};
+            return {.given = kModes, .taken = kQueue | kSignal, .started = kObjectAttack};
         case NewOrder::QueuedMoveToObject:  // starts as Move or AttackMove. Unexplained: modes and move effects stay
             return {.taken = kQueue | kSignal};
         case NewOrder::QueuedAttack:  // the queue starts it. Unexplained: the attack on a TEAM container stays
             return {};
         case NewOrder::Face:  // [port] a move on the spot that keeps attack orders and queue (orders.inl). Unexplained: the
                               // attack goal goes in space only, and a pending garrison entry and move effects stay
-            return {.given = kModes, .taken = kSignal, .started = kTeamAttack | (space ? kAttackGoal : 0u)};
-        case NewOrder::Stop:  // [port: Gabriel] Stop clears the queue. Not one of the orders of 0x38f5d0, so modes stay.
-                              // Unexplained: no signal 0xb, and a pending garrison entry stays (it sends the unit off again)
-            return {.taken = kQueue, .started = kTeamAttack | kCombatOrder | kAttackGoal | kFormation};
+            return {.given = kModes, .taken = kSignal, .started = kObjectAttack | (space ? kAttackGoal : 0u)};
+        case NewOrder::Stop:  // [port] Stop clears the queue. Not one of the orders of 0x38f5d0, so modes stay.
+                              // Unexplained: no signal 0xb, and a pending garrison entry and a squadron's targets stay
+            return {.taken = kQueue, .started = kObjectAttack | kCombatOrder | kAttackGoal | kFormation};
         case NewOrder::EnterGarrison:  // the approach then starts as Move. Unexplained: modes and move effects stay
+            return {.taken = kQueue | kSignal};
         case NewOrder::LeaveGarrison:
-            return {.taken = order == NewOrder::EnterGarrison ? kQueue | kSignal : +kSignal};
-        case NewOrder::AbilityCommand:  // [port: Gabriel] a plain ability command runs in place of the queue. The abilities
+            return {.taken = kSignal};
+        case NewOrder::AbilityCommand:  // [port] a plain ability command runs in place of the queue. The abilities
                                         // raise signal 0xb themselves (ability_raises_order_replaced)
             return {.taken = kQueue};
-        case NewOrder::AbilityStop:  // the unit leaves its coordinator (MOVEMENT §4.7.2), so no attack block moves it
-            return {.started = kTeamAttack};
+        case NewOrder::AbilityStop:  // the unit leaves its coordinator (MOVEMENT §4.7.2), so no attack block moves it.
+                                     // Unexplained: a pending garrison entry stays
+            return {.started = kObjectAttack};
         // The AI's orders have no queue, and BattleAi::order_signals raises signal 0xb. Unexplained in all of them: ability
-        // modes and a pending garrison entry stay.
+        // modes, a pending garrison entry and a squadron's targets stay.
         case NewOrder::AiMove:
-            return {.given = kMoveEffects, .taken = kFollow | kTeamAttack, .started = kCombatOrder | kAttackGoal};
+            return {.given = kMoveEffects, .taken = kFollow | kObjectAttack, .started = kCombatOrder | kAttackGoal};
         case NewOrder::AiAttack:  // then sets its own target, goal and formation
-            return {.taken = kFollow | kTeamAttack};
+            return {.taken = kFollow | kObjectAttack};
         case NewOrder::AiStop:
-            return {.taken = kFollow | kTeamAttack, .started = kCombatOrder | kAttackGoal | kFormation};
+            return {.taken = kFollow | kObjectAttack, .started = kCombatOrder | kAttackGoal | kFormation};
         // The Lua group orders set the attack goal themselves: the attacked object or none.
         case NewOrder::LuaMove:  // Move_To, and Guard_Target without a land guard block
-            return {.given = kMoveEffects, .taken = kFollow | kTeamAttack, .started = kCombatOrder};
+            return {.given = kMoveEffects, .taken = kFollow | kObjectAttack, .started = kCombatOrder};
         case NewOrder::LuaAttackMove:
-            return {.given = kMoveEffects, .taken = kFollow | kTeamAttack};
+            return {.given = kMoveEffects, .taken = kFollow | kObjectAttack};
         case NewOrder::LuaLandGuard:  // a guard block on an object (MOVEMENT §4.3.2). Unexplained: move effects stay
-            return {.taken = kFollow | kTeamAttack, .started = kCombatOrder};
+            return {.taken = kFollow | kObjectAttack, .started = kCombatOrder};
         case NewOrder::LuaLandAttack:  // an attack block on an object (MOVEMENT §4.3.2). Unexplained: move effects stay
-            return {.taken = kFollow | kTeamAttack};
+            return {.taken = kFollow | kObjectAttack};
     }
     return {};
 }
@@ -88,9 +92,10 @@ void TacticalBattle::end_for_order(NewOrder order, OrderStage stage, std::span<c
         }
     if (ends & kQueue) fleet_state_.clear_queues(ids);
     if (ends & kSignal) raise_order_replaced(ids);
-    if ((ends & kFollow) && ai) ai->follow_drop({ids.begin(), ids.end()});
+    assert((ends & kFollow) == 0 || ai);
+    if (ends & kFollow) ai->follow_drop({ids.begin(), ids.end()});
     if (ends & kGarrisonEntry) s4_cancel(ids);
-    if (ends & kTeamAttack) team_attack_drop(ids);
+    if (ends & kObjectAttack) team_attack_drop(ids);
     if (combat_ && (ends & (kCombatOrder | kSquadTargets | kAttackGoal)))
         for (const objects::ObjectId id : ids) {
             if (ends & kCombatOrder) combat_->clear_order(id);
