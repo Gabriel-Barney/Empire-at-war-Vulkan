@@ -17,16 +17,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import grade as gr  # noqa: E402
+sys.path.insert(0, os.path.dirname(HERE))
+from skirmish_result import prepare_result, read_result  # noqa: E402
 
 
-RUNNER_VERSION = 2  # bump when a stage's commands or parsing change (invalidates the cache); 2: --audit-out
+RUNNER_VERSION = 3  # invalidate cached skirmish runs that lack a typed result
 MD_BEGIN, MD_END = "<!-- modcorpus:begin -->", "<!-- modcorpus:end -->"
 COVERAGE_SUFFIX = ".coverage.json"  # a run's alamo.run_coverage document (alamo_headless --audit-out), beside its log
 
-SKIRMISH_RE = re.compile(r"skirmish-ai \S+ workers (\d+): (\d+) ticks \(([\d.]+) ms\), AI orders (\d+) rejected (\d+), (\d+) decisions, "
-                         r"(\d+) Lua errors, final CRC ([0-9a-f]+)")
-RETAIL_ALL_RE = re.compile(r"^Lua errors: (\d+), all retail", re.M)
-RETAIL_SOME_RE = re.compile(r"^Lua errors: \d+ \((\d+) retail", re.M)
 GALACTIC_RE = re.compile(r"galactic-ai (.+?) workers (\d+): (\d+) ticks \(([\d.]+) ms\), galactic frame -?\d+, decisions (\d+), orders (\d+) "
                          r"\(rejected (\d+)\), conflicts (\d+), battles (\d+), planet owner changes (\d+), running plans (\d+), Lua errors (\d+)")
 STORY_RE = re.compile(r"galactic-ai: story: (\d+) events fired, (\d+) Lua notes")
@@ -225,20 +223,19 @@ class Runner:
         crcs = {}
         for w in workers:
             crc = os.path.join(d, f"{prefix}{kind}_w{w}.crc")
+            result_path = crc + ".json"
             cmd = [exe, "--game", self.a.game, "--skirmish-ai", "skirmish", "--map", mp, "--ticks", str(ticks), "--workers", str(w),
-                   "--crc-out", crc] + self.audit_out(d, f"{prefix}{kind}_w{w}", prefix) + list(s.get("skirmish_args", [])) + args
+                   "--crc-out", crc] + prepare_result(result_path) + self.audit_out(d, f"{prefix}{kind}_w{w}", prefix) + list(s.get("skirmish_args", [])) + args
             r = run(cmd, os.path.join(d, f"{prefix}{kind}_w{w}.txt"), timeout, self.env)
             one = {"exit": r["exit"], "seconds": r["seconds"]}
             if r["timed_out"]:
                 res.update(status="timeout", seconds=r["seconds"])
                 res["workers"][str(w)] = one
                 return res
-            mt = SKIRMISH_RE.search(r["text"])
-            if mt:
-                one.update(ticks=int(mt.group(2)), orders=int(mt.group(4)), rejected=int(mt.group(5)), decisions=int(mt.group(6)),
-                           lua_errors=int(mt.group(7)), final_crc=mt.group(8))
-                ra, rs = RETAIL_ALL_RE.search(r["text"]), RETAIL_SOME_RE.search(r["text"])
-                one["retail_lua_errors"] = int(ra.group(1)) if ra else int(rs.group(1)) if rs else 0
+            result = read_result(result_path)
+            if result:
+                for key in ("ticks", "orders", "rejected", "decisions", "lua_errors", "retail_lua_errors", "final_crc", "battle"):
+                    one[key] = result[key]
             san = SANITIZER_RE.search(r["text"])
             if san:
                 one["sanitizer"] = (san.group(1) or san.group(2) or "").strip()

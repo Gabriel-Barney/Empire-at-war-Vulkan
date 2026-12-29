@@ -34,7 +34,7 @@ parsers are tools/parity/trace_parsers.py (the Q2 kit imports them from there).
   parity_harness.py outcome --list
       AI-vs-AI outcome sweep: one scenario of tools/parity/outcomes.json run over seeds 1..N and judged by
       the share of seeds that end, their end frames, non-retail Lua errors and, for the skai exit scenarios, retail's
-      end rate (outcome_sweep.py). Writes <out>/<scenario>/report.txt and the seed logs (default out:
+      end rate (outcome_sweep.py). Writes <out>/<scenario>/report.txt, seed logs and JSON results (default out:
       tools/parity/out/outcome). Exit 0 pass, 1 fail, 2 error, 77 skipped (no ALAMO_FOC_DATA or alamo_headless).
   parity_harness.py selftest
       Small synthetic fixtures (written to a temp folder): metric extraction, tolerance grading, baseline check.
@@ -2153,7 +2153,7 @@ def main(argv=None):
     oc.add_argument("--seeds", type=int, help="seed count (default: the scenario's)")
     oc.add_argument("--jobs", type=int, help="runs at a time (default 4)")
     oc.add_argument("--out", help="output folder (default tools/parity/out/outcome)")
-    oc.add_argument("--reuse-port", action="store_true", help="judge the seed logs of an earlier run again")
+    oc.add_argument("--reuse-port", action="store_true", help="judge an earlier run using its per-seed JSON results and exit codes")
     oc.add_argument("--outcomes", help="scenario file (default tools/parity/outcomes.json)")
     sub.add_parser("selftest")
     a = ap.parse_args(argv)

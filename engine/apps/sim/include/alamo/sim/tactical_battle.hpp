@@ -123,6 +123,7 @@
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
+#include "alamo/sim/tactical_conclusion.hpp"
 #include "alamo/sim/battle_fighters.hpp"
 #include "alamo/sim/battle_land_formations.hpp"
 #include "alamo/sim/battle_income.hpp"
@@ -755,6 +756,7 @@ private:
     BattleCapture capture_;
     // --- end S4 ---
     uint32_t frame_ = 0;
+    std::string faction_name(int32_t p) const;
     // victory monitor state (saved; hashed once declared, held or queued)
     BattleVictoryState victory_;
     bool finished_ = false;

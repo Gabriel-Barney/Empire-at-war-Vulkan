@@ -37,6 +37,8 @@ void test_battle_writeback() {
         BattleWriteback sink{losses, end, active, render};
         galactic::BattleResult result;
         result.winner = 2;
+        result.victory = galactic::kVictoryAllRetreated;
+        result.starbase_destroyed = true;
         galactic::ConflictInfo info;
         info.planet = 5;
         info.attacker = 1;
@@ -51,6 +53,8 @@ void test_battle_writeback() {
         };
         actions.notify = [&](int32_t winner) {
             CHECK(end.valid && end.winner == winner && end.planet == 5 && end.bounty_of(1) == 77);
+            CHECK(end.tactical && end.tactical->winner == "Rebel" && end.tactical->frames == 123);
+            CHECK(end.tactical && end.tactical->starbase_lost && end.tactical->victory == galactic::kVictoryAllRetreated);
             steps.push_back(2);
         };
         actions.fog = [] { return BattleFog{false, true}; };
@@ -62,7 +66,7 @@ void test_battle_writeback() {
             CHECK(resolved == automatic && final.winner == (automatic ? 1 : 2));
             steps.push_back(4);
         };
-        sink.apply({result, {{1, 19, 18, false}}, info, 123, {0, 77}, automatic}, actions);
+        sink.apply({result, {{1, 19, 18, false}}, info, {123, "Rebel", result.victory, result.starbase_destroyed}, {0, 77}, automatic}, actions);
         CHECK(end.frames == 123 && end.space && losses.size() == (automatic ? 2u : 1u));
         CHECK(!losses.empty() && losses[0].original_type == 18);
         if (automatic) {

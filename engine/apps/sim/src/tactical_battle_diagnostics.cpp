@@ -55,20 +55,28 @@ bool TacticalBattle::map_placement_pose(objects::ObjectId id, MapPlacementPose& 
     return true;
 }
 
-std::string TacticalBattle::summary() const {
-    auto faction = [this](int32_t p) -> std::string {
-        if (p < 0 || static_cast<size_t>(p) >= galaxy_->players().size()) return "-";
-        const uint32_t f = galaxy_->players()[static_cast<size_t>(p)].faction;
-        return f < galaxy_->rules().factions.size() ? galaxy_->rules().factions[f].name : "?";
-    };
-    return std::string(space_ ? "space" : "land") + " battle " + req_.map + ": " + std::to_string(stats_.frames) + " frames, " +
+std::string TacticalBattle::faction_name(int32_t p) const {
+    if (p < 0 || static_cast<size_t>(p) >= galaxy_->players().size()) return "-";
+    const uint32_t f = galaxy_->players()[static_cast<size_t>(p)].faction;
+    return f < galaxy_->rules().factions.size() ? galaxy_->rules().factions[f].name : "?";
+}
+
+TacticalConclusion TacticalBattle::conclusion() const {
+    TacticalConclusion end{frame_, std::nullopt, result_.victory, result_.starbase_destroyed};
+    if (result_.winner >= 0 && static_cast<size_t>(result_.winner) < galaxy_->players().size())
+        end.winner = faction_name(result_.winner);
+    return end;
+}
+
+std::string TacticalBattle::summary(const TacticalConclusion& end) const {
+    return std::string(space_ ? "space" : "land") + " battle " + req_.map + ": " + std::to_string(end.frames) + " frames, " +
            std::to_string(stats_.spawned) + " spawned (" + std::to_string(stats_.reinforcements) + " reinforcements), " +
            std::to_string(stats_.deaths) + " deaths, " + std::to_string(combat_ ? combat_->stats().scans : 0) + " scans, " + std::to_string(stats_.shots) + " shots / " + std::to_string(stats_.hits) +
            " hits, " + std::to_string(stats_.hardpoints_destroyed) + " hardpoints destroyed, " + std::to_string(stats_.activations) +
            " ability activations, " + std::to_string(stats_.particles) + " particle objects, " + std::to_string(stats_.props + stats_.death_clones) +
-           " props/clones, winner " + faction(result_.winner) + ", victory " + victory_name(result_.victory) + ", retreated " +
-           faction(result_.retreated) + ", galactic losses " + std::to_string(result_.destroyed.size()) +
-           (result_.starbase_destroyed ? " + starbase" : "") +
+           " props/clones, winner " + end.winner.value_or("-") + ", victory " + end.victory_name() + ", retreated " +
+           faction_name(result_.retreated) + ", galactic losses " + std::to_string(result_.destroyed.size()) +
+           (end.starbase_lost ? " + starbase" : "") +
            (skirmish_land() ? ", skirmish base " + std::to_string(stats_.skirmish_prebuilt) + " pre-built of " + std::to_string(stats_.skirmish_pads) +
                                   " pads, " + std::to_string(stats_.pad_builds) + " structures started"
                             : std::string());

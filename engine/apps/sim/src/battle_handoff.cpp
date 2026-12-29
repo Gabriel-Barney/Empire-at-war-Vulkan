@@ -151,7 +151,8 @@ void BattleWriteback::apply(BattleOutcome outcome, const BattleEndActions& actio
     end.winner = outcome.result.winner;
     end.attacker = outcome.conflict.attacker;
     end.defender = outcome.conflict.defender;
-    end.frames = outcome.frames;
+    end.frames = outcome.tactical.frames;
+    end.tactical = std::move(outcome.tactical);
     end.space = outcome.conflict.kind == galactic::ConflictKind::Space;
     end.planet = outcome.conflict.planet;
     end.bounty = std::move(outcome.bounty);

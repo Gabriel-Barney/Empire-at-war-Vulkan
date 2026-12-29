@@ -76,15 +76,6 @@ inline mv::MapStampHooks land_stamp_hooks(const BattleCatalog* cat) {
     return hooks;
 }
 
-inline std::string victory_name(uint8_t v) {
-    switch (v) {
-        case galactic::kVictoryAllDestroyed: return "all-destroyed";
-        case galactic::kVictoryAllRetreated: return "all-retreated";
-        case galactic::kVictoryStarbaseDestroyed: return "starbase-destroyed";
-        default: return std::to_string(v);
-    }
-}
-
 }  // namespace
 using namespace bo3split;
 
