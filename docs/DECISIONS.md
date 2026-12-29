@@ -199,6 +199,8 @@ where its row says so.
   AddressSanitizer runtimes. A build tool; nothing of it ships.
 - **Particles:** a GPU particle system (a design choice, no library).
 - **SMAA:** the reference SMAA (MIT), vendored unmodified in `engine/render/third_party/smaa/` (Gabriel, 2026-11-13).
+- **XeGTAO:** `engine/render/shaders/ssao.hlsl` adapts parts of Intel's reference shader (MIT); the notice is in
+  `engine/render/third_party/xegtao/` and ships with the package (#1997).
 - **FSR and XeSS:** see "FSR upscaling" and "XeSS upscaling".
 - **Dropped:** no binary XML cache and no Lua bytecode cache (Gabriel, 2026-10-30): scripts and XML load from source.
   No Tracy; no AVX2 dispatch (baseline SSE2, no CPU-feature dispatch).
@@ -479,7 +481,10 @@ galactic Hor+ always applies above 4:3, and the frame is always drawn in 16 bits
   `smaa` and `msaa` independent so they can stack through options and `alamo_render` flags. TAA uses Halton(2,3)
   jitter, depth reprojection with per-object motion vectors (`Instance::motion_id`), and depth-based disocclusion
   rejection; skeleton animation is not in the motion vectors. Alpha-tested foliage gets no MSAA smoothing.
-- **Ambient occlusion:** half-resolution screen-space AO from depth, land battles only.
+- **Ambient occlusion:** half-resolution GTAO from depth, land battles only, off by default, one checkbox and no quality
+  levels. It replaced the 12-tap spiral SSAO on 2026-12-29 (#1997, decided in an unattended run, pending Gabriel's review
+  of the comparison): clearer contact under units and at building bases for about the same GPU time (4K: a tenth more
+  for the pass). Numbers and limits are in `docs/research/ambient-occlusion-recommendation-2026-12-04.md`.
 - **Anisotropic filtering:** Off, 2x, 4x, 8x, 16x (clamped to the device) for every linear-filtered world texture.
 - **Render Scale:** 50, 60, 67, 75, 85 or 100 % of the window's pixels for the 3D scene; HUD and dialogs stay native
   (profile key `render_scale`).
