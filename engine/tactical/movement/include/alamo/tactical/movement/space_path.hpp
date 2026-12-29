@@ -423,7 +423,7 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
 // The calling thread's planner scratch, kept between plans (its buffers stay allocated). A plan clears what it reads, so
 // which scratch a plan uses never changes its result. One plan at a time per thread: never hold it across a plan.
 SpaceScratch& thread_space_scratch();
-// The same plan one try at a time, so tick_space can spread a long retry chain over ticks. `chain` holds what the next try
+// The same plan one try at a time, so plan_timed_paths can spread a long retry chain over ticks. `chain` holds what the next try
 // needs of the ones before it; true: the plan is finished and `out` is its result. Only a try's cost bound is known before it
 // runs: space_try_budget is the most nodes the next one adds. The rescue route after the last try is a step of its own: it
 // costs about as much as that try.

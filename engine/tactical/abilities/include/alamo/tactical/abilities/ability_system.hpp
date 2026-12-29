@@ -1,8 +1,7 @@
 // S9 - AbilitySystem: unit abilities (Unit_Abilities_Data slots, countdowns, command 43 / 40 / 57 /
 // 58 paths, Can_Activate gates, Is_Active, Mod_Multiplier via combat system B) and the special
-// abilities this pass covers (tractor beam, ion cannon shot, lucky shot, concentrate fire, energy
-// weapon, stealth, sensor jamming, laser defense, interdict, missile shield, redirect / absorb
-// blaster listeners). Spec: legacy docs/re/ABILITIES_HARDPOINTS.md (sections in the comments below).
+// abilities (the Abilities block; one module per class in src/classes/).
+// Spec: legacy docs/re/ABILITIES_HARDPOINTS.md (sections in the comments below).
 //
 // WIRING
 //   * Wraps one CombatSystem and installs itself as its CombatHooks; the host keeps calling
@@ -20,9 +19,10 @@
 //     + special-ability updates (unit_after_targeting) -> hardpoints. Team containers are serviced
 //     before the units (before_units, descending id) [port].
 //
-// RNG: no draw anywhere in the ability framework (6.1); the only synced draws S9 adds are in combat
-// (hardpoint creation, death projectile, converted decay) and in the Take_Damage listeners here
-// (redirect / block rolls, TACTICAL_COMBAT 3.8).
+// RNG: every draw is on the synced RNG, in a serial phase of the tick or in a command / Lua call: the first
+// due frame of each special ability with a service interval (sap_init), the rolls of the classes and handlers
+// (ClassHost::draw_*, bind_rng outside a tick) and the Take_Damage listeners (redirect / block rolls,
+// TACTICAL_COMBAT 3.8).
 #pragma once
 
 #include "alamo/tactical/abilities/ability_host.hpp"

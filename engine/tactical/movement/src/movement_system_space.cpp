@@ -150,8 +150,8 @@ void MovementSystem::fly_ship(Unit& u, const FlightStep& step, Flight model, uin
         u.m.speed = step.pose.speed;
         if (step.pose.done) {
             finish_flight(u, frame);
-        } else if (model == Flight::Steered && !u.d.special_submit) {  // a planned path is in the occupancy as a whole
-            space_.set_track_point(u.d.id, u.d.space_layer, u.d.radius, frame, SpaceWaypoint{u.m.pos, u.m.yaw, u.m.speed, 0.0f});
+        } else if (model == Flight::Steered) {  // a planned path is in the occupancy as a whole
+            track_steered(u, frame);
         }
         return;
     }

@@ -59,7 +59,8 @@ struct Battle {
     SimRng rng{3};
     uint32_t frame = 0;
 
-    explicit Battle(const Model& m) : sys(config(m)) { sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f}); }
+    explicit Battle(const Model& m) : Battle(config(m)) {}
+    explicit Battle(const MovementConfig& cfg) : sys(cfg) { sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f}); }
 
     static UnitDesc ship(ObjectId id, V2 pos = {}, float speed = kSpeed) {
         UnitDesc d;
@@ -345,6 +346,89 @@ void test_flight_mode_is_saved() {
     CHECK(steered(1) && !steered(2) && !steered(3));
 }
 
+// [port] #1605: the hulls of a scripted menu battle (space_demo) do not overlap. The larger ship gives way less, a parked
+// ship is set aside at once, and what it does next starts from there.
+void test_demo_hulls() {
+    const auto hull = [](ObjectId id, V2 pos, float size) {
+        UnitDesc d = Battle::ship(id, pos);
+        d.type_hy = 100.0f * size;  // half the length and half the width
+        d.type_hx = 40.0f * size;
+        return d;
+    };
+    for (const bool demo : {false, true}) {
+        MovementConfig cfg = config(kSteered);
+        cfg.space_demo = demo;
+        Battle b(cfg);
+        CHECK(b.sys.add_unit(hull(1, {0.0f, 0.0f}, 1.0f)) && b.sys.add_unit(hull(2, {30.0f, 10.0f}, 3.0f)));
+        b.tick();
+        const V2 small = b.sys.view(1).pos, large = b.sys.view(2).pos;
+        CHECK(small.x == 0.0f && large.x == 30.0f);
+        if (!demo) {
+            CHECK(small.y == 0.0f && large.y == 10.0f);
+            continue;
+        }
+        CHECK(near(large.y - small.y, (40.0f + 120.0f) * 1.025f + 0.01f, 0.001f));
+        CHECK(near(-small.y, 3.0f * (large.y - 10.0f), 0.001f));
+        CHECK(b.sys.space().query_point(small, 1.0f, 1.0f, kLayerFrigate, 2, 1) != 0);
+        CHECK(b.sys.view(1).speed == 0.0f && b.sys.view(1).yaw == 0.0f && !b.sys.view(1).has_goal);
+    }
+
+    // Ships that fly to one point and stop there, and one that is parked on it.
+    MovementConfig cfg = config(kSteered);
+    cfg.space_demo = true;
+    Battle b(cfg), again(cfg);
+    std::vector<ObjectId> flying;
+    for (ObjectId id = 1; id <= 6; ++id) {
+        const float at = static_cast<float>(id) * 60.0f;
+        CHECK(b.sys.add_unit(hull(id, dir_from_deg(at) * 1500.0f, id % 2 ? 1.0f : 0.5f)));
+        flying.push_back(id);
+    }
+    CHECK(b.sys.add_unit(hull(7, {0.0f, 0.0f}, 1.0f)));
+    for (const ObjectId id : flying) b.order(Battle::move({id}, {0.0f, 0.0f}));
+    const auto gap = [&](ObjectId a, ObjectId c) {  // the widest one along the sides of the two hulls; below 0 they overlap
+        const auto rect = [&](ObjectId id) {
+            const float size = id == 7 || id % 2 ? 1.0f : 0.5f;
+            return foot_rect(b.sys.view(id).pos, b.sys.view(id).yaw, 100.0f * size, 40.0f * size);
+        };
+        const FootRect ra = rect(a), rc = rect(c);
+        float widest = -1.0e9f;
+        for (const V2 axis : {ra.a, perp_left(ra.a), rc.a, perp_left(rc.a)})
+            widest = std::max(widest, std::fabs(dot(rc.c - ra.c, axis)) - foot_extent(ra, axis) - foot_extent(rc, axis));
+        return widest;
+    };
+    float narrowest = 1.0e9f;
+    uint32_t flying_aside = 0, parked_aside = 0;
+    for (int i = 0; i < 2500; ++i) {
+        std::vector<UnitView> before;
+        for (const ObjectId id : b.sys.unit_ids()) before.push_back(b.sys.view(id));
+        if (i == 700) {
+            ByteWriter w;
+            b.sys.write(w);
+            ByteReader r(w.bytes());
+            CHECK(again.sys.read(r) && r.done());
+            again.frame = b.frame;
+        }
+        b.tick();
+        for (const UnitView& was : before) {
+            const UnitView now = b.sys.view(was.id);
+            const float moved = distance(was.pos, now.pos);
+            flying_aside += now.speed > 0.0f && std::fabs(moved - now.speed) > 0.01f;
+            parked_aside += was.arrived && now.arrived && moved > 0.0f;
+        }
+        for (const UnitView& a : before)
+            for (const UnitView& c : before)
+                if (a.id < c.id) narrowest = std::min(narrowest, gap(a.id, c.id));
+        if (i < 700) continue;
+        again.tick();
+        for (const UnitView& u : before)
+            CHECK(again.sys.view(u.id).pos == b.sys.view(u.id).pos && again.sys.view(u.id).yaw == b.sys.view(u.id).yaw);
+    }
+    std::printf("demo hulls: flying ships set aside %u times, parked ones %u, narrowest gap %.2f\n", flying_aside, parked_aside, narrowest);
+    CHECK(flying_aside > 0 && parked_aside > 0);
+    CHECK(narrowest > -0.5f);
+    for (const ObjectId id : flying) CHECK(b.sys.view(id).arrived && b.sys.view(id).speed == 0.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -358,6 +442,7 @@ int main() {
     test_takeover_of_a_held_ship();
     test_steering_ships();
     test_flight_mode_is_saved();
+    test_demo_hulls();
     if (g_fail) {
         std::printf("FAILED: %d\n", g_fail);
         return 1;
