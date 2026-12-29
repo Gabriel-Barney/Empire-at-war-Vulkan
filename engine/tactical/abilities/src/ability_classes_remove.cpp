@@ -109,11 +109,6 @@ void AbilitySystem::class_remove(Obj& o, SpecialState& sp, uint32_t frame) {
             lock_pair(o, kLockRemoteBomb, false, frame);
             if (o.combat_unit && combat_->has_unit(o.id)) combat_->set_flag(o.id, combat::kUnitTargetingSuspended, false);  // S8 t25
             break;
-        case C::Earthquake:  // §4.14 remove: FB_Release / FTK_Release one-shot, then the idle loop
-        case C::Telekinesis:
-            play_anim(o, s.cls == C::Earthquake ? kAnimFbRelease : kAnimFtkRelease, {}, kDrawVariant, false, 1.0f, kAnimIdleLoop0, frame,
-                      0.2f);
-            break;
         default: break;
     }
     clear_effect(sp);
@@ -190,49 +185,6 @@ bool AbilitySystem::remote_bomb_toss(Obj& o, const SpecialAbilityDesc& s, Object
     // is killed (0x391310(marker, 1)); the host knows which objects are markers (its Dummy_Barrage_Targets).
     if (target != kNoObject) event(AbilityEventKind::MarkerTossed, kPlaceRemoteBomb, o.id, target, frame);
     return spawned;
-}
-
-// ================================================================================================
-// victim scans
-// ================================================================================================
-
-uint32_t AbilitySystem::wave_victims(Obj& o, SpecialState& sp, float radius, std::vector<ObjectId>& out) {
-    // 0x2a9ff0 (mode 2) around the owner: enemy, applicable filter, alive, not 0x80 / 0x02, not garrisoned, not already
-    // in the per-cast id list; ascending id.
-    out.clear();
-    const SpecialAbilityDesc& s = data_->specials[sp.desc];
-    const Vec3 me = position(o);
-    for (size_t i = 0; i < combat_->unit_count(); ++i) {
-        const ObjectId u = combat_->unit_id_at(i);
-        if (!alive_unit(u) || !enemy(o.owner, combat_->owner(u))) continue;
-        if (combat_->flags(u) & (combat::kUnitGarrisoned | combat::kUnitSkipTargeting)) continue;
-        if (!target_filter(s, u)) continue;
-        if (std::find(sp.victims.begin(), sp.victims.end(), u) != sp.victims.end()) continue;
-        if (combat::distance_xy(me, combat_->position(u)) > radius) continue;
-        out.push_back(u);
-    }
-    return static_cast<uint32_t>(out.size());
-}
-
-void AbilitySystem::lightning_targets(Obj& o, const SpecialAbilityDesc& s, ObjectId primary, std::vector<ObjectId>& out) {
-    // 0x6fcd60: the primary, then per enemy player (list order) that player's objects within the radius of the primary
-    // (ascending id) passing accepts, up to Max_Targets.
-    out.clear();
-    const auto cap = static_cast<size_t>(s.max_targets > 0 ? s.max_targets : 1);
-    if (alive_unit(primary)) out.push_back(primary);
-    if (!alive_unit(primary)) return;
-    const Vec3 c = combat_->position(primary);
-    const auto np = static_cast<int32_t>(combat_->player_count());
-    for (int32_t p = 0; p < np && out.size() < cap; ++p) {
-        if (!enemy(o.owner, p)) continue;
-        for (size_t i = 0; i < combat_->unit_count() && out.size() < cap; ++i) {
-            const ObjectId u = combat_->unit_id_at(i);
-            if (u == primary || combat_->owner(u) != p) continue;
-            if (combat::distance_xy(c, combat_->position(u)) > s.targets_radius) continue;
-            if (!class_accepts(o, s, u, 0)) continue;
-            out.push_back(u);
-        }
-    }
 }
 
 }  // namespace alamo::tactical::abilities

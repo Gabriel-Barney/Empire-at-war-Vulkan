@@ -30,14 +30,20 @@ struct ClassRules {
     void (*parse)(const ClassParse& p, SpecialAbilityDesc& s) = nullptr;
     // vf18: another combat unit was added while this effect is applied. Null: not told.
     void (*unit_added)(ClassCall& c, AbilityObject& added) = nullptr;
+    // Whether the user, listing this ability and in a land battle (else `clip` is -1), is busy with it while its primary slot
+    // shows `clip` (0x39a350). Null: never.
+    bool (*keeps_busy)(const ClassHost& h, const SpecialAbilityDesc& s, const SpecialState& sp, int32_t clip) = nullptr;
     // The faction the ability names, "" = none; the host resolves it (ClassHost::named_faction).
     std::string_view (*faction_name)(const SpecialAbilityDesc& s) = nullptr;
     // vfunc +0x18 (TACTICAL_GAPS §1.4): frames between updates, 0 = never served.
     int32_t service_frames = 1;
+    int32_t services_per_second = 0;  // > 0: every FPS / this frames instead
     // An automatic Activation_Style applies it, to its own user, when the unit is added.
     bool automatic = false;
     // Another clip played over this animation type ends the effect first. -1: none.
     int32_t ends_with_clip = -1;
+    // Its apply is gated by the user's Attack clip, so the clips of weapon shots are recorded too.
+    bool watches_shot_clips = false;
     // The user's speed while the effect is applied (AbilitySystem::speed_override). Null: its own.
     float (*speed)(const SpecialAbilityDesc& s) = nullptr;
 };

@@ -20,18 +20,18 @@ ALAMO_SPECIAL_CLASS(BattlefieldModifier, "Battlefield_Modifier_Ability")  // §2
 ALAMO_SPECIAL_CLASS(ForceHealing, "Force_Healing_Ability")  // §2.3.1
 ALAMO_SPECIAL_CLASS(Berserker, "Berserker_Ability")  // §2.3.2
 ALAMO_SPECIAL_CLASS_OLD(ProximityMines, "Proximity_Mines_Ability")  // §2.3.3
-ALAMO_SPECIAL_CLASS_OLD(Earthquake, "Earthquake_Attack_Ability")  // §2.3.4
-ALAMO_SPECIAL_CLASS_OLD(Telekinesis, "Force_Telekinesis_Ability")  // §2.3.4
+ALAMO_SPECIAL_CLASS(Earthquake, "Earthquake_Attack_Ability")  // §2.3.4
+ALAMO_SPECIAL_CLASS(Telekinesis, "Force_Telekinesis_Ability")  // §2.3.4
 ALAMO_SPECIAL_CLASS_OLD(GrenadeAttack, "Grenade_Attack_Ability")  // §2.3.5
-ALAMO_SPECIAL_CLASS_OLD(ForceLightning, "Force_Lightning_Ability")  // §2.3.6
-ALAMO_SPECIAL_CLASS_OLD(ForceWhirlwind, "Force_Whirlwind_Ability")  // §2.3.7
-ALAMO_SPECIAL_CLASS_OLD(StunWave, "Stun_Ability")  // §2.3.7
-ALAMO_SPECIAL_CLASS_OLD(ForceConfuse, "Force_Confuse_Ability")  // §2.3.7
-ALAMO_SPECIAL_CLASS_OLD(ArcSweep, "Arc_Sweep_Attack_Ability")  // §2.3.8
-ALAMO_SPECIAL_CLASS_OLD(GenericAttack, "Generic_Attack_Ability")  // §2.3.8
-ALAMO_SPECIAL_CLASS_OLD(EatAttack, "Eat_Attack_Ability")  // §2.3.8
+ALAMO_SPECIAL_CLASS(ForceLightning, "Force_Lightning_Ability")  // §2.3.6
+ALAMO_SPECIAL_CLASS(ForceWhirlwind, "Force_Whirlwind_Ability")  // §2.3.7
+ALAMO_SPECIAL_CLASS(StunWave, "Stun_Ability")  // §2.3.7
+ALAMO_SPECIAL_CLASS(ForceConfuse, "Force_Confuse_Ability")  // §2.3.7
+ALAMO_SPECIAL_CLASS(ArcSweep, "Arc_Sweep_Attack_Ability")  // §2.3.8
+ALAMO_SPECIAL_CLASS(GenericAttack, "Generic_Attack_Ability")  // §2.3.8
+ALAMO_SPECIAL_CLASS(EatAttack, "Eat_Attack_Ability")  // §2.3.8
 ALAMO_SPECIAL_CLASS_OLD(SuperLaser, "Super_Laser_Ability")  // §2.3.9
-ALAMO_SPECIAL_CLASS_OLD(DrainLife, "Drain_Life_Ability")  // §2.3.10
+ALAMO_SPECIAL_CLASS(DrainLife, "Drain_Life_Ability")  // §2.3.10
 ALAMO_SPECIAL_CLASS_OLD(LeechShields, "Leech_Shields_Ability")
 ALAMO_SPECIAL_CLASS_OLD(Blast, "Blast_Ability")
 ALAMO_SPECIAL_CLASS_OLD(ForceCloak, "Force_Cloak_Ability")

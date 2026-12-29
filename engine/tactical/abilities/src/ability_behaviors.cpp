@@ -1,8 +1,5 @@
 // OI abilities - the unit-ability framework pieces of legacy docs/re/TACTICAL_GAPS.md §1 / §2.1 / §2.2 / §7.3-7.4 on top of
-// the S9 AbilitySystem: SAP-init draws, Active_By_Default, the autofire driver, order cancel, event-driven classes
-// (Combat_Bonus / Enhance_Defense auras, Battlefield_Modifier, Base_Power, Weatherproof, Retreat_Prevention,
-// Enable_Ability), the handler bodies (DEPLOY, JET_PACK, BARRAGE, SPREAD_OUT, REPLENISH_WINGMEN, instant effects) and
-// the HUNT / SELF_DESTRUCT / CONFUSE behaviours, proximity mines and the combat effect hook.
+// the S9 AbilitySystem: SAP-init draws, Active_By_Default, the autofire driver and order cancel.
 //
 // RNG: every draw goes through draw_*() on the bound synced RNG (the tick's, or bind_rng() outside a tick), in the
 // order the spec gives; no draw happens in a parallel phase (all of this runs in the combat tick's serial phase D or
@@ -23,11 +20,6 @@ using combat::CombatSystem;
 // ================================================================================================
 // helpers
 // ================================================================================================
-
-void AbilitySystem::stop_order(ObjectId id, uint32_t frame, int32_t hold) {
-    event(AbilityEventKind::StopOrder, 0, id, kNoObject, frame);
-    events_.back().value = hold;
-}
 
 void AbilitySystem::change_owner(Obj& o, int32_t owner, uint32_t frame) {
     // 0x38e5a0 (Hack / Tactical_Bribe / convert): the object and, for a team member, its container.

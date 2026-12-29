@@ -1,0 +1,243 @@
+// What each ability class reads of its XML element: every spelling of a field, and the value without it. The expected values are
+// those of the parser that read every class's fields into one record (checked against it when a class moved).
+#include <functional>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "alamo/core/hash.hpp"
+#include "alamo/data/xml.hpp"
+#include "alamo/test/support.hpp"
+#include "class_rules.hpp"
+#include "classes/arc_sweep.hpp"
+#include "classes/battlefield_modifier.hpp"
+#include "classes/berserker.hpp"
+#include "classes/combat_bonus.hpp"
+#include "classes/drain_life.hpp"
+#include "classes/eat_attack.hpp"
+#include "classes/enable_ability.hpp"
+#include "classes/enhance_defense.hpp"
+#include "classes/find_weakness.hpp"
+#include "classes/force_confuse.hpp"
+#include "classes/force_healing.hpp"
+#include "classes/force_lightning.hpp"
+#include "classes/force_whirlwind.hpp"
+#include "classes/garrison_upgrade.hpp"
+#include "classes/generic_attack.hpp"
+#include "classes/grip.hpp"
+#include "classes/stun_wave.hpp"
+#include "classes/weapon_swap.hpp"
+#include "classes/weatherproof.hpp"
+
+using namespace alamo;
+using namespace alamo::tactical;
+using namespace alamo::tactical::abilities;
+using S = SpecialClass;
+
+namespace {
+
+template <class T>
+void add(std::ostringstream& out, const std::vector<T>& list) {
+    out << '[';
+    for (const T& x : list) out << x << ';';
+    out << ']';
+}
+template <class T>
+void add(std::ostringstream& out, const T& x) {
+    out << x;
+}
+template <class... T>
+std::string text(const T&... x) {
+    std::ostringstream out;
+    ((add(out, x), out << ' '), ...);
+    std::string s = out.str();
+    s.pop_back();
+    return s;
+}
+
+using Show = std::function<std::string(const SpecialAbilityDesc&)>;
+template <class Fields, class F>
+Show fields(F show) {
+    return [show](const SpecialAbilityDesc& s) { return show(class_fields<Fields>(s), s.look); };
+}
+#define FIELDS(type, ...) fields<type>([](const type& f, const AbilityLook& l) { (void)l; return text(__VA_ARGS__); })
+
+std::string melee(const MeleeFields& m) {
+    return text(m.chance, m.attack_anim, m.anim_speedup, m.damage_amount, m.damage_percentage, m.damage_type);
+}
+std::string wave(const WaveFields& w) { return text(w.range, w.travel_secs); }
+
+const std::map<S, Show>& shows() {
+    static const Show grip = FIELDS(GripFields, f.chance, f.damage_amount, f.damage_percentage, f.interval_secs);
+    static const std::map<S, Show> all = {
+        {S::CombatBonus, FIELDS(CombatBonusFields, std::vector<float>(f.bonus.begin(), f.bonus.end()), f.specific_faction)},
+        {S::EnhanceDefense, FIELDS(EnhanceDefenseFields, f.enhancement, f.all_allies)},
+        {S::BattlefieldModifier,
+         FIELDS(BattlefieldModifierFields, f.fow_reveal, f.reinforcement_time, f.stealth_duration, f.capture_time,
+                f.reinforcement_deploy, f.base_shield_upgrade, f.bombing_runs, f.special_weapons, f.bombardment, f.all_allies,
+                f.reverse)},
+        {S::ForceHealing, FIELDS(ForceHealingFields, f.range, f.percent, f.amount, f.interval_secs, f.single_target, l.blob_material,
+                                 l.blob_radius, l.blob_color[0], l.blob_color[3])},
+        {S::Berserker, FIELDS(BerserkerFields, f.speed, f.damage, f.damage_range, f.duration_secs)},
+        {S::EnableAbility, FIELDS(EnableAbilityFields, f.ability_name_crc == name_crc("Shield_Up"), f.all_allies)},
+        {S::WeaponSwap, FIELDS(WeaponSwapFields, f.weapon_index)},
+        {S::Weatherproof, FIELDS(WeatherproofFields, f.all_allies)},
+        {S::GarrisonUpgrade, FIELDS(GarrisonUpgradeFields, f.types, f.all_allies)},
+        {S::FindWeakness, FIELDS(FindWeaknessFields, f.damage_bonus)},
+        {S::Earthquake, grip},
+        {S::Telekinesis, grip},
+        {S::ForceLightning, FIELDS(ForceLightningFields, f.victims.max, f.victims.radius, l.lightning_effect, l.lightning_source_bone,
+                                   l.lightning_target_bone, l.start_lightning_frame)},
+        {S::DrainLife, FIELDS(DrainLifeFields, f.victims.max, f.victims.radius, f.damage_per_second, f.duration_secs, f.heals_user,
+                              f.charging_secs, l.drain_effect, l.drain_source_bone, l.drain_target_bone)},
+        {S::ForceWhirlwind, FIELDS(ForceWhirlwindFields, wave(f.wave), f.damage, f.chance.value, f.chance.curve.x)},
+        {S::StunWave, FIELDS(StunWaveFields, wave(f.wave), f.stun_secs, l.stunned_effect)},
+        {S::ForceConfuse, FIELDS(ForceConfuseFields, wave(f.wave), f.confuse_secs)},
+        {S::ArcSweep, FIELDS(ArcSweepFields, melee(f.attack), f.width, f.min_range, f.max_range, f.sweep_secs, f.right_to_left,
+                             f.anim_variant, f.first_damage_frame)},
+        {S::GenericAttack, FIELDS(GenericAttackFields, melee(f.attack), f.damage_frame)},
+        {S::EatAttack, FIELDS(EatAttackFields, melee(f.attack), f.grabbed_anim, f.attachment_frame, f.destruction_frame,
+                              f.health_per_victim)},
+    };
+    return all;
+}
+
+// An empty element shows the values a class has without any field.
+struct Case {
+    S cls;
+    const char* xml;
+    const char* expected;
+};
+const Case kCases[] = {
+    {S::CombatBonus, "", "[0;0;0;0;0;0;0;0;0;0;0;] "},
+    {S::CombatBonus,
+     "<Health_Bonus_Percentage>1</Health_Bonus_Percentage><Damage_Bonus_Percentage>2</Damage_Bonus_Percentage>"
+     "<Energy_Pool_Bonus_Percentage>3</Energy_Pool_Bonus_Percentage><Shield_Bonus_Percentage>4</Shield_Bonus_Percentage>"
+     "<Movement_Speed_Bonus_Percentage>5</Movement_Speed_Bonus_Percentage><Defense_Bonus_Percentage>6</Defense_Bonus_Percentage>"
+     "<Ability_Recharge_Bonus_Percentage>7</Ability_Recharge_Bonus_Percentage>"
+     "<Fire_Range_Bonus_Percentage>8</Fire_Range_Bonus_Percentage>"
+     "<Tactical_Build_Time_Bonus_Percentage>9</Tactical_Build_Time_Bonus_Percentage>"
+     "<Fire_Rate_Bonus_Percentage>10</Fire_Rate_Bonus_Percentage><Specific_Faction>Empire</Specific_Faction>",
+     "[6;2;1;4;3;5;10;0;8;7;9;] Empire"},
+    {S::EnhanceDefense, "", "0 0"},
+    {S::EnhanceDefense,
+     "<Enhancement_Percentage>0.25</Enhancement_Percentage><Apply_To_All_Allies>Yes</Apply_To_All_Allies>", "0.25 1"},
+    {S::BattlefieldModifier, "", "1 1 1 1 1 0 0 0 0 0 0"},
+    {S::BattlefieldModifier,
+     "<FOW_Reveal_Range_Multiplier>2</FOW_Reveal_Range_Multiplier><Reinforcement_Time_Multiplier>3</Reinforcement_Time_Multiplier>"
+     "<Stealth_Duration_Multiplier>4</Stealth_Duration_Multiplier><Capture_Point_Time_Multiplier>5</Capture_Point_Time_Multiplier>"
+     "<Reinforcement_Deploy_Time_Multiplier>6</Reinforcement_Deploy_Time_Multiplier><Base_Shield_Upgrade>Yes</Base_Shield_Upgrade>"
+     "<Enable_Special_Weapons>Yes</Enable_Special_Weapons><Affects_All_Allies>Yes</Affects_All_Allies>",
+     "2 3 4 5 6 1 0 1 0 1 0"},
+    {S::BattlefieldModifier,
+     "<Enable_Bombing_Runs>Yes</Enable_Bombing_Runs><Enable_Planetary_Bombardment>Yes</Enable_Planetary_Bombardment>"
+     "<Reverse_Application_Logic>Yes</Reverse_Application_Logic>",
+     "1 1 1 1 1 0 1 0 1 0 1"},
+    {S::ForceHealing, "", "0 0 0 0 0  0 1 1"},
+    {S::ForceHealing,
+     "<Heal_Range>200</Heal_Range><Heal_Percent>0.25</Heal_Percent><Heal_Amount>-3</Heal_Amount>"
+     "<Heal_Interval_In_Secs>1.5</Heal_Interval_In_Secs><Single_Target_Heal>Yes</Single_Target_Heal>"
+     "<Heal_Range_Blob_Material>Ring</Heal_Range_Blob_Material><Blob_Color>0, 10, 20, 0</Blob_Color>",
+     "200 0.25 -3 1.5 1 Ring 200 0 0"},
+    {S::Berserker, "", "0 0 0 0"},
+    {S::Berserker,
+     "<Berserker_Speed>1</Berserker_Speed><Berserker_Damage>2</Berserker_Damage><Berserker_Damage_Range>3</Berserker_Damage_Range>"
+     "<Berserker_Duration_In_Secs>4</Berserker_Duration_In_Secs>",
+     "1 2 3 4"},
+    {S::EnableAbility, "", "0 0"},
+    {S::EnableAbility, "<Ability_Name>Shield_Up</Ability_Name><Special_Ability_Name>Other</Special_Ability_Name>", "1 0"},
+    {S::EnableAbility, "<Special_Ability_Name>Shield_Up</Special_Ability_Name><Apply_To_All_Allies>Yes</Apply_To_All_Allies>", "1 1"},
+    {S::WeaponSwap, "", "0"},
+    {S::WeaponSwap, "<Weapon_Index>2</Weapon_Index>", "2"},
+    {S::Weatherproof, "", "0"},
+    {S::Weatherproof, "<Apply_To_All_Allies>Yes</Apply_To_All_Allies>", "1"},
+    {S::GarrisonUpgrade, "", "[] 0"},
+    {S::GarrisonUpgrade,
+     "<Additional_Garrison_Units>Type_A, Nobody, Type_B</Additional_Garrison_Units>"
+     "<Additional_Garrison_Units>Type_A</Additional_Garrison_Units><Apply_To_All_Allies>Yes</Apply_To_All_Allies>",
+     "[1;2;1;] 1"},
+    {S::FindWeakness, "", "0"},
+    {S::FindWeakness, "<Damage_Bonus_Percentage>0.5</Damage_Bonus_Percentage>", "0.5"},
+    {S::Earthquake, "", "1 0 0 0"},
+    {S::Earthquake,
+     "<Activation_Chance>0.25</Activation_Chance><Damage_Amount>2</Damage_Amount><Damage_Percentage>3</Damage_Percentage>"
+     "<Damage_Interval_In_Secs>4</Damage_Interval_In_Secs>",
+     "0.25 2 3 4"},
+    {S::Telekinesis, "<Activation_Chance>0, 0, 5, 1</Activation_Chance><Damage_Amount>2</Damage_Amount>", "1 2 0 0"},
+    {S::ForceLightning, "", "0 0    0"},
+    {S::ForceLightning,
+     "<Lightning_Max_Targets>4</Lightning_Max_Targets><Max_Targets>9</Max_Targets>"
+     "<Lightning_Targets_Radius>50</Lightning_Targets_Radius><Lightning_Effect_Name>Bolt</Lightning_Effect_Name>"
+     "<Lightning_Source_Bone_Name>Hand</Lightning_Source_Bone_Name><Lightning_Target_Bone_Name>Chest</Lightning_Target_Bone_Name>"
+     "<Start_Lightning_Frame_Number>8</Start_Lightning_Frame_Number>",
+     "4 50 Bolt Hand Chest 8"},
+    {S::ForceLightning, "<Max_Targets>9</Max_Targets>", "9 0    0"},
+    {S::DrainLife, "", "0 0 0 0 0 0   "},
+    {S::DrainLife,
+     "<Max_Drain_Victims>3</Max_Drain_Victims><Drain_Radius>60</Drain_Radius><Damage_Per_Second>5</Damage_Per_Second>"
+     "<Duration_In_Secs>6</Duration_In_Secs><Should_Heal>Yes</Should_Heal><Charging_Time_In_Seconds>7</Charging_Time_In_Seconds>"
+     "<Drain_Effect_Name>Red</Drain_Effect_Name><Drain_Source_Bone_Name>Hand</Drain_Source_Bone_Name>"
+     "<Drain_Target_Bone_Name>Chest</Drain_Target_Bone_Name>",
+     "3 60 5 6 1 7 Red Hand Chest"},
+    {S::DrainLife, "<Shield_Drain_Per_Second>5</Shield_Drain_Per_Second><Duration_In_Seconds>6</Duration_In_Seconds>", "0 0 5 6 0 0   "},
+    {S::ForceWhirlwind, "", "0 0 0 1 []"},
+    {S::ForceWhirlwind,
+     "<Damage_Range>75</Damage_Range><Travel_Time_In_Secs>1.5</Travel_Time_In_Secs><Damage_Amount>45</Damage_Amount>"
+     "<Activation_Chance>500,1.0, 0,0.0, 5,1.0</Activation_Chance>",
+     "75 1.5 45 1 [0;5;500;]"},
+    {S::ForceWhirlwind, "<Damage_Radius>75</Damage_Radius><Activation_Chance>0.5</Activation_Chance>", "75 0 0 0.5 []"},
+    {S::StunWave, "", "0 0 0 "},
+    {S::StunWave,
+     "<Stun_Range>100</Stun_Range><Stun_Travel_Time_In_Secs>1.5</Stun_Travel_Time_In_Secs><Stun_Time_In_Secs>8</Stun_Time_In_Secs>"
+     "<Stunned_Effect>Stars</Stunned_Effect>",
+     "100 1.5 8 Stars"},
+    {S::ForceConfuse, "", "0 0 0"},
+    {S::ForceConfuse,
+     "<Confuse_Range>100</Confuse_Range><Confuse_Travel_Time_In_Secs>1.5</Confuse_Travel_Time_In_Secs>"
+     "<Confuse_Time_In_Secs>8</Confuse_Time_In_Secs>",
+     "100 1.5 8"},
+    {S::ArcSweep, "", "1  1 0 0 65535 0 0 0 0 0 0 0"},
+    {S::ArcSweep,
+     "<Activation_Chance>0.5</Activation_Chance><Attack_Animation>Sweep</Attack_Animation>"
+     "<Attack_Animation_Speedup>2</Attack_Animation_Speedup><Damage_Amount>3</Damage_Amount><Damage_Percentage>4</Damage_Percentage>"
+     "<Damage_Type>Claw</Damage_Type><Arc_Width_In_Degrees>90</Arc_Width_In_Degrees><Arc_Min_Range>10</Arc_Min_Range>"
+     "<Arc_Max_Range>60</Arc_Max_Range><Damage_Sweep_Time_In_Secs>0.5</Damage_Sweep_Time_In_Secs>"
+     "<Apply_Damage_Right_To_Left>Yes</Apply_Damage_Right_To_Left><Attack_Animation_Subindex>1</Attack_Animation_Subindex>"
+     "<Begin_Applying_Damage_Frame>12</Begin_Applying_Damage_Frame>",
+     "0.5 Sweep 2 3 4 7 90 10 60 0.5 1 1 12"},
+    {S::GenericAttack, "", "1  1 0 0 65535 0"},
+    {S::GenericAttack, "<Damage_Frame_Number>12</Damage_Frame_Number><Damage_Amount>3</Damage_Amount>", "1  1 3 0 65535 12"},
+    {S::EatAttack, "", "1  1 0 0 65535  0 0 0"},
+    {S::EatAttack,
+     "<Target_Grabbed_Animation>Eaten</Target_Grabbed_Animation><Attachment_Frame>1</Attachment_Frame>"
+     "<Target_Destruction_Frame>2</Target_Destruction_Frame><Health_Per_Victim>3</Health_Per_Victim>",
+     "1  1 0 0 65535 Eaten 1 2 3"},
+};
+
+AbilityResolvers resolvers() {
+    AbilityResolvers r;
+    r.object_type = r.projectile = [](std::string_view n) { return n == "Type_A" ? 1 : n == "Type_B" ? 2 : -1; };
+    r.damage = [](std::string_view n) -> uint16_t { return n == "Claw" ? 7 : combat::kNoTypeId; };
+    r.category = [](std::string_view n) -> uint64_t { return n == "Infantry" ? 4 : 0; };
+    return r;
+}
+
+}  // namespace
+
+void test_class_parse() {
+    const AbilityResolvers r = resolvers();
+    for (const Case& c : kCases) {
+        const std::string tag = special_class_name(c.cls);
+        const auto doc = data::XmlDocument::parse("<" + tag + " Name=\"X\">" + c.xml + "</" + tag + ">", "case.xml");
+        const std::string shown = shows().at(c.cls)(parse_special_ability(doc.root(), r, nullptr));
+        CHECK(shown == c.expected);
+        if (shown != c.expected) std::printf("  %s: \"%s\"\n", tag.c_str(), shown.c_str());
+    }
+    // a class that reads fields joins the table
+    for (int i = 0; i < 256; ++i) {
+        const auto cls = static_cast<S>(i);
+        const ClassRules* rules = class_rules(cls);
+        CHECK((rules && rules->parse) == shows().contains(cls));
+    }
+}

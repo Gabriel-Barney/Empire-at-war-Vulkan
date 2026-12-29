@@ -19,11 +19,7 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
     }
     const uint32_t fps = cfg_.fps;
     const Vec3 me = position(o);
-    auto chance_roll_le = [&](float chance) {  // proceed when draw <= chance (Arc / Generic / Eat)
-        if (!(chance > 0.0f)) return false;   // a chance of 0 refuses without drawing
-        return draw_unit() <= chance;
-    };
-    auto chance_roll_lt = [&](float chance) { return draw_unit() < chance; };  // Earthquake / Telekinesis / Thief / Whirlwind
+    auto chance_roll_lt = [&](float chance) { return draw_unit() < chance; };
     switch (s.cls) {
         case C::ProximityMines: {  // 2.3.3 apply 0x71a4d0 + spawn 0x71a650
             if (target != kNoObject && combat_->has_unit(target) && !range_ok(o, s, target)) return false;
@@ -62,37 +58,6 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
             return true;
         }
 
-        case C::Earthquake:
-        case C::Telekinesis: {  // 2.3.4
-            if (!alive_unit(target)) return false;
-            if (sp.applied) class_remove(o, sp, frame);  // remove the previous effect (plays the release clip)
-            // §4.14: Earthquake refuses while the owner shows FB_Release (any phase; also the one the removal just
-            // started); Telekinesis has no animation gate.
-            if (s.cls == C::Earthquake && anim_before(o, frame).type == kAnimFbRelease) return false;
-            // Telekinesis 0x6fe1b0 refuses a target its TELEKINESIS_TARGET behaviour already holds (0x63efa0)
-            if (s.cls == C::Telekinesis && target_affected(target, C::Telekinesis, o.id)) return false;
-            if (moving(o) || !range_ok(o, s, target)) return false;
-            if (!chance_roll_lt(s.activation_chance)) return false;  // one synced draw < Activation_Chance
-            if (s.cls == C::Earthquake) {  // also ends the owner's own Force_Cloak (stealth breaks, 0.3 s)
-                if (o.stealthed) break_stealth(o, frame);
-            }
-            stop_order(o.id, frame);
-            sp.applied = 1;
-            sp.target = target;
-            sp.value = max_health_and_shield(target) * s.damage_percentage + s.damage_amount;  // D
-            // trl2 t03 (TACTICAL_GAPS §2.3.4): the target behaviour starts in state 1 (ramp in) at this frame; no damage
-            // timer yet (`radius` holds the next damage time in seconds once state 2 starts, 0 = none).
-            sp.phase = 1;
-            sp.counter = static_cast<int32_t>(frame);
-            sp.radius = 0.0f;
-            if (s.cls == C::Telekinesis) start_recharge(o, kForceTelekinesis);
-            // §4.14: FB_Attack / FTK_Attack one-shot, then the hold clip loops
-            play_anim(o, s.cls == C::Earthquake ? kAnimFbAttack : kAnimFtkAttack, {}, kDrawVariant, false, 1.0f, kAnimHoldLoop, frame,
-                      0.2f);
-            event(AbilityEventKind::EffectOn, sp.trigger, o.id, target, frame);
-            return true;
-        }
-
         case C::GrenadeAttack: {  // 2.3.5
             if (!alive_unit(target)) return false;
             if (s.requires_direct_command && !direct_ctx_ && combat_->ai_player(o.owner)) return false;
@@ -113,99 +78,6 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
             sp.next = frame;  // toss starts once not moving / turning
             // Disable TARGETING (slot 9) only - the targets are kept (was clear_targets).
             if (o.combat_unit) combat_->set_flag(o.id, combat::kUnitTargetingSuspended, true);
-            return true;
-        }
-
-        case C::ForceLightning: {  // 2.3.6 apply 0x6fd010
-            if (!alive_unit(target) || moving(o)) return false;
-            if (anim_before(o, frame).type == kAnimFlAttack) return false;  // §4.14: refused while FL_Attack runs
-            ObjectId primary = target;
-            if (const Obj* to = obj(target); to && to->container != kNoObject && !alive_unit(primary)) primary = to->container;
-            if (!range_ok(o, s, primary)) return false;
-            stop_order(o.id, frame);
-            lightning_targets(o, s, primary, sp.victims);
-            for (ObjectId v : sp.victims) {  // each target takes its current health (kill-all, damage multipliers only)
-                if (!alive_unit(v)) continue;
-                DamageRequest r;
-                r.victim = v;
-                r.amount = combat_->health(v);
-                r.kind = kKind4;
-                r.source = o.id;
-                combat_->take_damage(r, frame);
-            }
-            start_recharge(o, kForceLightning);
-            play_anim(o, kAnimFlAttack, {}, kDrawVariant, false, 1.0f, kAnimIdle, frame, 0.1f);  // §4.14: the cast lasts the clip
-            event(AbilityEventKind::EffectOn, kForceLightning, o.id, primary, frame);
-            // vis1 t06 (ABILITY_PARTICLES §2.3): the target particle on the first entry of the victim list.
-            if (!s.look.target_particle_effect.empty())
-                visual(AbilityVisualKind::TargetParticle, frame, o.id, sp.victims.empty() ? primary : sp.victims.front(), sp.desc);
-            return true;  // update is visuals only
-        }
-
-        case C::ForceWhirlwind:
-        case C::StunWave:
-        case C::ForceConfuse: {  // 2.3.7
-            const bool direct = direct_ctx_ != 0 || target == kNoObject || target == o.id;
-            const float range = s.cls == C::ForceWhirlwind ? s.damage_range : s.wave_range;
-            if (sp.applied) return true;  // "true at once when a wave runs"
-            if (!direct) {  // auto-use pre-check: distance band, >= 1 eligible victim in range, Whirlwind chance roll
-                if (alive_unit(target)) {
-                    const float d2 = combat::distance2_xy(me, combat_->position(target));
-                    if (d2 < s.min_range * s.min_range || d2 > s.max_range * s.max_range) return false;
-                }
-                sp.victims.clear();
-                const uint32_t n = wave_victims(o, sp, range, scratch);
-                if (n == 0) return false;
-                if (s.cls == C::ForceWhirlwind) {
-                    const float chance = s.chance_curve.empty() ? s.activation_chance : s.chance_curve.eval(static_cast<float>(n));
-                    if (!chance_roll_lt(chance)) return false;  // [M: curve argument = the victim count]
-                }
-            }
-            sp.applied = 1;
-            sp.victims.clear();
-            sp.target = target;
-            const int32_t interval = std::max(1, interval_of(s));
-            sp.value = (s.travel_time > 0.0f) ? (static_cast<float>(interval) / static_cast<float>(fps)) / s.travel_time * range : range;
-            sp.radius = sp.value;
-            start_recharge(o, s.cls == C::ForceWhirlwind ? kForceWhirlwind : (s.cls == C::StunWave ? kStun : kForceConfuse));
-            event(AbilityEventKind::EffectOn, sp.trigger, o.id, target, frame);
-            class_update(o, sp, frame);  // the first ring
-            return true;
-        }
-
-        case C::ArcSweep:
-        case C::GenericAttack:
-        case C::EatAttack: {  // 2.3.8
-            if (!alive_unit(target) || moving(o)) return false;
-            {  // §4.14 gates (owner's primary slot as of the last advance)
-                const AnimView v = anim_before(o, frame);
-                if (s.cls == C::GenericAttack) {  // its own Attack_Animation in any phase, then busy
-                    if ((v.type >= 0 && v.type == anim_type_of(s.attack_anim)) || anim_busy(o, frame)) return false;
-                } else {  // Arc / Eat: the per-owner class state, the literal Attack (5) unless finished; Eat also busy
-                    if (class_state(o, s.cls) || (v.type == kAnimAttack && !v.finished)) return false;
-                    if (s.cls == C::EatAttack && anim_busy(o, frame)) return false;
-                }
-            }
-            if (!range_ok(o, s, target)) return false;
-            if (s.cls != C::EatAttack && o.combat_unit) {
-                const float lim = s.cls == C::ArcSweep ? 15.0f : 5.0f;
-                if (!facing_within(combat_->facing(o.id), me, combat_->position(target), lim)) return false;
-            }
-            if (!chance_roll_le(s.activation_chance)) return false;
-            stop_order(o.id, frame);
-            sp.applied = 1;
-            sp.target = target;
-            sp.next = frame;  // animation start
-            sp.phase = 0;
-            sp.radius = s.right_to_left ? 0.5f * s.arc_width : -0.5f * s.arc_width;  // sweep start angle
-            sp.victims.clear();
-            // §4.14: Attack_Animation one-shot at Speedup, blend 0.2, then the default idle (Arc: the explicit Subindex
-            // variant; Generic / Eat: 0xFFFF; [port] Eat plays at the apply)
-            // r3h review: sp.cooldown = the variant played, whose clip times the attack (class_update)
-            sp.cooldown = static_cast<int32_t>(
-                play_anim(o, -1, s.attack_anim, s.cls == C::ArcSweep ? static_cast<uint32_t>(std::max(0, s.anim_sub_index)) : kDrawVariant,
-                          false, s.anim_speedup, kAnimIdle, frame, 0.2f));
-            event(AbilityEventKind::EffectOn, sp.trigger, o.id, target, frame);
             return true;
         }
 
@@ -230,19 +102,6 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
                           true);
             }
             event(AbilityEventKind::EffectOn, kSuperLaser, o.id, target, frame);
-            return true;
-        }
-
-        case C::DrainLife: {  // 2.3.10
-            if (!alive_unit(target) || !range_ok(o, s, target)) return false;
-            if (s.charging_time > 0.0f && combat::distance_xy(me, combat_->position(target)) > s.targets_radius) return false;
-            lightning_targets(o, s, target, sp.victims);
-            stop_order(o.id, frame, kStopHold);  // stop-and-hold 0x3a9880 (0x71ae72, CU8K_T02_T06_RE §2)
-            sp.applied = 1;
-            sp.target = target;
-            sp.counter = frames_of(s.duration_secs, fps);
-            start_recharge(o, kDrainLife);
-            event(AbilityEventKind::EffectOn, kDrainLife, o.id, target, frame);
             return true;
         }
 

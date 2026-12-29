@@ -76,32 +76,9 @@ bool is_projectile_name(std::string_view n, const AbilityResolvers& r) {
 void parse_class_fields(const ClassParse& p, SpecialAbilityDesc& s) {
     const AbilityElement& e = p.e;
     const AbilityResolvers& r = p.r;
-    // Activation_Chance: one value, or a flat (x, y) list read as a CubicInterpolator (§2.3.7, §3.3).
-    {
-        std::vector<float> v;
-        for (std::string_view t : data::split_list(e.text("Activation_Chance"))) {
-            const auto f = data::parse_float(t);
-            if (f) v.push_back(*f);
-        }
-        if (v.size() == 1) {
-            s.activation_chance = v[0];
-        } else if (v.size() >= 2) {
-            std::vector<std::pair<float, float>> pts;
-            for (size_t i = 0; i + 1 < v.size(); i += 2) pts.emplace_back(v[i], v[i + 1]);
-            s.chance_curve.set(std::move(pts));
-        }
-    }
     s.damage_amount = e.float_or("Damage_Amount", 0.0f);
-    s.damage_percentage = e.float_or("Damage_Percentage", 0.0f);
-    s.damage_interval = e.float_or("Damage_Interval_In_Secs", 0.0f);
-    if (r.damage) {
-        const std::string_view dt = e.text("Damage_Type");
-        if (!dt.empty()) s.damage_type = r.damage(dt);
-    }
-    s.damage_range = p.first_number({"Damage_Range", "Damage_Radius"});
-    s.travel_time = p.first_number({"Travel_Time_In_Secs", "Stun_Travel_Time_In_Secs", "Confuse_Travel_Time_In_Secs"});
-    s.wave_range = p.first_number({"Stun_Range", "Confuse_Range"});
-    s.wave_time = p.first_number({"Stun_Time_In_Secs", "Confuse_Time_In_Secs"});
+    s.activation_chance = p.activation_chance().value;
+    s.damage_range = p.damage_range();
     s.catch_dist = e.float_or("Catch_Dist", 0.0f);  // Saber_Throw
     if (r.type_max_speed) {
         const std::string_view saber = e.text("Saber_Name");
@@ -129,41 +106,21 @@ void parse_class_fields(const ClassParse& p, SpecialAbilityDesc& s) {
     if (s.recharge_time_in_seconds < 0.0f) s.recharge_time_in_seconds = 0.0f;
     s.fuse_time = p.first_number({"Grenade_Explode_Timer_In_Secs", "Detonation_Time_In_Secs"});
     s.requires_direct_command = e.bool_or("Requires_Direct_Player_Command", false);
-    s.max_targets = e.int_or("Lightning_Max_Targets", e.int_or("Max_Drain_Victims", e.int_or("Max_Targets", 0)));
-    s.targets_radius = p.first_number({"Lightning_Targets_Radius", "Drain_Radius"});
-    s.arc_width = e.float_or("Arc_Width_In_Degrees", 0.0f);
-    s.arc_min = e.float_or("Arc_Min_Range", 0.0f);
-    s.arc_max = e.float_or("Arc_Max_Range", 0.0f);
-    s.sweep_time = e.float_or("Damage_Sweep_Time_In_Secs", 0.0f);
-    s.anim_speedup = e.float_or("Attack_Animation_Speedup", 1.0f);
-    s.right_to_left = e.bool_or("Apply_Damage_Right_To_Left", false);
-    s.attack_anim = e.text("Attack_Animation");
-    s.grabbed_anim = e.text("Target_Grabbed_Animation");  // Eat (+0x1d0): the victim loops it while held
-    s.anim_sub_index = e.int_or("Attack_Animation_Subindex", e.int_or("Attack_Anim_Sub_Index", 0));
-    s.damage_frame = e.int_or("Damage_Frame_Number", 0);
-    s.begin_damage_frame = e.int_or("Begin_Applying_Damage_Frame", 0);
-    s.attachment_frame = e.int_or("Attachment_Frame", 0);
-    s.destruction_frame = e.int_or("Target_Destruction_Frame", 0);
-    s.health_per_victim = e.float_or("Health_Per_Victim", 0.0f);
+    s.anim_sub_index = p.anim_variant();
     s.fire_frame = e.int_or("Fire_Frame", 0);
     s.face_target = e.bool_or("Face_Target", false);
     s.turn_rate = e.float_or("Turn_Rate", 10.0f);      // ctor 0x714e30 defaults
     s.firing_cone = e.float_or("Firing_Cone", 45.0f);
     s.fire_delay = e.float_or("Fire_Delay", 0.0f);
     s.fire_continuation = e.float_or("Fire_Continuation", 0.0f);
-    s.damage_per_second = p.first_number({"Damage_Per_Second", "Shield_Damage_Per_Second", "Shield_Drain_Per_Second"});
-    s.charging_time = p.first_number({"Charging_Time_In_Seconds", "Charge_Up_Seconds"});
-    s.should_heal = e.bool_or("Should_Heal", false);
+    s.damage_per_second = p.damage_per_second();
+    s.charging_time = p.charging_time();
     s.damage_multiplier = e.float_or("Damage_Multiplier", 1.0f);
     s.max_damage_per_victim = e.float_or("Max_Damage_Per_Victim", 0.0f);
     s.damage_arc = e.float_or("Damage_Arc_In_Degrees", 0.0f);
     s.distance_to_infect = e.float_or("Distance_To_Infect", 0.0f);
     s.seconds_to_infect = e.float_or("Seconds_To_Infect", 0.0f);
     s.infection_categories = parse_category_mask(e.text("Infection_CategoryMask"), r);
-    for (std::string_view tag : {"Ability_Name", "Special_Ability_Name"}) {
-        const std::string_view n = e.text(tag);
-        if (!n.empty() && s.ability_name_crc == 0) s.ability_name_crc = name_crc(n);
-    }
     // mcx4 (MCX4_T10_RE_ANSWERS §15): Hack / Repair acting member, flame-thrower damage delay, Buzz_Droids pack values
     // (negative ones read as 0, post-parse 0x71c670), Corrupt_Systems scatter radius.
     s.team_member_type = p.object_type("Team_Member_With_Ability");
@@ -173,8 +130,7 @@ void parse_class_fields(const ClassParse& p, SpecialAbilityDesc& s) {
     s.own_damage_per_second = std::max(0.0f, e.float_or("Own_Damage_Per_Second", 0.0f));
     s.enemy_damage_per_second = std::max(0.0f, e.float_or("Enemy_Damage_Per_Second", 0.0f));
     s.inaccuracy_radius = e.float_or("Inaccuracy_Radius", 0.0f);
-    // Durations: the classes spell them Duration_In_Secs / Duration_In_Seconds / Fire_Time_In_Secs.
-    if (s.duration_secs == 0.0f) s.duration_secs = p.first_number({"Duration_In_Seconds", "Fire_Time_In_Secs", "Duration_Of_Infection"});
+    s.duration_secs = p.duration();
 }
 
 }  // namespace
@@ -401,7 +357,6 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
     s.target_damage_increase = e.float_or("Target_Damage_Increase_Percent", 0.0f);
     s.stacking_category = e.int_or("Stacking_Category", 0);
     s.damage_per_frame = e.float_or("Damage_Per_Frame", 0.0f);
-    s.duration_secs = e.float_or("Duration_In_Secs", 0.0f);
     s.force_sight_duration = e.float_or("Force_Sight_Duration_In_Secs", 0.0f);  // fog follow-up
     s.stealth_transition_time = e.float_or("Stealth_Transition_Time", 0.0f);
     {  // the owner's and the target's light effect (0x48e4d0 / 0x48e880), every special ability
@@ -461,27 +416,9 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
     // vis1 t06 (presentation only): the target / status particle names.
     s.look.target_particle_effect = e.text("Target_Particle_Effect");
     for (std::string_view b : p.names("Target_Particle_Bone_Name")) s.look.target_particle_bones.emplace_back(b);
-    s.look.stunned_effect = e.text("Stunned_Effect");
     s.look.infection_particle = e.text("Infection_Particle");
-    // vis1 t08 (presentation only): the Drain_Life lightning.
-    if (s.cls == SpecialClass::DrainLife) {
-        s.look.drain_effect = e.text("Drain_Effect_Name");
-        s.look.drain_source_bone = e.text("Drain_Source_Bone_Name");
-        s.look.drain_target_bone = e.text("Drain_Target_Bone_Name");
-    }
-    // #728 / #1241 (presentation only): Force_Lightning (+0x190) and Hack / Repair (+0x180, readers 0x7013d0 / 0x70c580 [H])
-    if (s.cls == SpecialClass::ForceLightning || s.cls == SpecialClass::Hack || s.cls == SpecialClass::Repair) {
-        // The name is built: a plain literal would also count, in the tag ledger, for Laser_Defense_Ability's
-        // retail-unused field of the same name, which this class-gated read never touches (gen_tag_ledger.py
-        // literal_classes / built_tag_reads).
-        static const std::string kLightningEffect = std::string("Lightning") + "_Effect_Name";
-        s.look.lightning_effect = e.text(kLightningEffect);
-        s.look.lightning_source_bone = e.text("Lightning_Source_Bone_Name");
-        // #1294: the ledger keys this row under Tractor_Beam_Attack_Ability (the field tables' label); retail's reader is
-        // Force_Lightning's 0x6fd880 [H].
-        if (s.cls == SpecialClass::ForceLightning) s.look.start_lightning_frame = e.float_or("Start_Lightning_Frame_Number", 0.0f);
-        s.look.lightning_target_bone = e.text("Lightning_Target_Bone_Name");
-    }
+    // #1241 (presentation only): +0x180, readers 0x7013d0 / 0x70c580 [H]
+    if (s.cls == SpecialClass::Hack || s.cls == SpecialClass::Repair) p.lightning(s.look);
     if (s.cls == SpecialClass::LeechShields) s.look.leech_effect = e.text("Leech_Effect");  // #1294 (presentation only)
     if (s.cls == SpecialClass::Blast) {  // #1294 (presentation only)
         s.look.blast_charging_effect = e.text("Charging_Effect");

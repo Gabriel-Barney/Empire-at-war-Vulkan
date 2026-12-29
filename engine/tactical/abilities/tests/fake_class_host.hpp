@@ -22,6 +22,7 @@ inline combat::UnitDesc class_test_unit(const char* name, float health) {
     u.radius = 5.0f;
     u.category_mask = 1;
     u.has_locomotor = true;
+    u.stunnable = true;
     return u;
 }
 
@@ -51,7 +52,9 @@ public:
     std::vector<PlayerEntry> player_lists;
     std::vector<SourceEntry> sources;
     std::vector<std::pair<int32_t, bool>> enabled;  // set_special_enabled: player, on
+    std::vector<ObjectId> confused;
     int32_t faction = -1;                           // named_faction
+    bool direct = true;                             // direct_order
     uint32_t frame = 1;
     uint32_t plain = 0;  // the short form's type without abilities
 
@@ -150,6 +153,19 @@ public:
         sp.target = kNoObject;
         event(AbilityEventKind::Ended, sp.trigger, o.id, target, at);
     }
+    void ticks(ObjectId user, int n) {
+        for (int i = 0; i < n; ++i) tick(user);
+    }
+    // Every type's model has every clip: `frames` long at 30 per second, one variant. Names resolve to `named`.
+    void give_clips(uint32_t frames, int32_t named) {
+        battle.clip_fn = [frames](int32_t, int32_t, std::string_view, uint32_t, uint32_t& count, float& fps) {
+            count = frames;
+            fps = 30.0f;
+            return true;
+        };
+        battle.clip_variants_fn = [](int32_t, int32_t) { return 1u; };
+        app.anim_type = [named](std::string_view) { return named; };
+    }
     size_t count(AbilityEventKind k) const {
         return static_cast<size_t>(std::count_if(events.begin(), events.end(), [k](const AbilityEvent& e) { return e.kind == k; }));
     }
@@ -167,11 +183,14 @@ public:
     }
     const AbilityObject* obj(ObjectId id) const override { return const_cast<FakeClassHost&>(*this).obj(id); }
     std::span<AbilityObject> objects() override { return objects_; }
+    std::span<const AbilityObject> objects() const override { return objects_; }
+    bool direct_order() const override { return direct; }
     std::vector<PlayerEntry>& player_entries() override { return player_lists; }
     std::vector<SourceEntry>& source_entries() override { return sources; }
     int32_t named_faction(const SpecialState&) const override { return faction; }
     std::vector<AbilityEvent>& event_log() override { return events; }
     std::vector<AbilityAnimPlay>& clip_plays() override { return plays; }
+    std::vector<ObjectId>& scratch() override { return units_of_pass_; }
     void event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectId target, uint32_t at) override {
         AbilityEvent e;
         e.kind = k;
@@ -186,11 +205,14 @@ public:
         spawns.push_back(std::move(r));
         return static_cast<uint32_t>(spawns.size());
     }
+    void break_stealth(AbilityObject& o, uint32_t) override { o.stealthed = 0; }
+    void confuse(AbilityObject& victim, float, uint32_t) override { confused.push_back(victim.id); }
     void set_special_enabled(int32_t player, uint32_t, bool on) override { enabled.emplace_back(player, on); }
 
 private:
     std::unique_ptr<combat::CombatSystem> system_;
     std::vector<AbilityObject> objects_;
+    std::vector<ObjectId> units_of_pass_;
 };
 
 }  // namespace alamo::tactical::abilities

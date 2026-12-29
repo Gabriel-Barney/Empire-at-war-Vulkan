@@ -162,29 +162,17 @@ const char* special_class_name(SpecialClass c) {
 
 int32_t special_service_interval(SpecialClass c, uint32_t fps) {
     // OI abilities: vfunc +0x18 per class (TACTICAL_GAPS §1.4) [H].
-    if (const ClassRules* rules = class_rules(c)) return rules->service_frames;
+    if (const ClassRules* rules = class_rules(c))
+        return rules->services_per_second > 0 ? static_cast<int32_t>(fps) / rules->services_per_second : rules->service_frames;
     using S = SpecialClass;
     switch (c) {
         case S::Unsupported:  // galactic economy / corruption / political classes and unknown tags
-        case S::CombatBonus:
-        case S::EnhanceDefense:
-        case S::BattlefieldModifier:
         case S::RedirectBlaster:
         case S::AbsorbBlaster:
-        case S::EnableAbility:
         case S::ClusterBomb:
         case S::VehicleThief:
-        case S::WeaponSwap:
-        case S::BasePower:
         case S::CancelSpecial:
-        case S::Weatherproof:        // [M: an aura class like Base_Power; not in the §1.4 list]
-        case S::RetreatPrevention:   // [M: same]
-        case S::GarrisonUpgrade:     // apply / remove only
             return 0;
-        case S::StarbaseUpgrade:     // legacy docs/re/STATION_HANGARS_SOUND.md §1.1: interval 2, Skirmish_Automatic, one-shot service
-            return 2;
-        case S::Earthquake:
-        case S::Telekinesis: return static_cast<int32_t>(fps / 10u);
         default: return 1;
     }
 }
