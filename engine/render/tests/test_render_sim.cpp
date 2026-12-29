@@ -609,11 +609,7 @@ static void test_synthetic(const render::SyntheticSimWorld& w) {
         const bool has = std::find(e.systems.begin(), e.systems.end(), "anim") != e.systems.end();
         std::printf("synthetic + sim-owned animation (\"anim\" CRC %s): world %s\n", crc ? "on" : "off", seen ? "exposed" : "MISSING");
         CHECK(same_log(c, e, "snapshots off vs on"));
-#ifdef ALAMO_SIM_HAVE_ANIM
         CHECK(has == crc && seen);
-#else
-        CHECK(!has);
-#endif
     }
 
     // Thread determinism of snapshot building: per-tick digests for every worker count + serial.

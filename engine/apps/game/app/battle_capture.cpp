@@ -12,9 +12,7 @@
 #include "alamo/render/map_scene.hpp"
 #include "alamo/render/reinforce_mask.hpp"
 #include "alamo/render/snapshot_fill.hpp"
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
 #include "alamo/render/anim/anim_pose_cache.hpp"
-#endif
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
@@ -23,9 +21,7 @@
 #include "alamo/sim/ship_names.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/sim_host.hpp"
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_UI_HAVE_LUA)
 #include "alamo/ui/gui_script_lua.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -295,12 +291,10 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
             owned_view.space_weapon_icon = sw.icon;
             owned_view.space_weapon_ready = sw.ready;
         }
-#ifdef ALAMO_SIM_HAVE_STORY
         if (const sim::StorySession* story = host.story()) {
             if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation())
                 owned_view.controls_locked = log->state().controls_locked;
         }
-#endif
         // #2045: the campaign-only field the App fills from the live galaxy in inline play: a selected unit's galactic
         // name (#157, the galaxy's name: the App's pending renames are not on this thread).
         const galactic::GalacticSim* galaxy = session.galaxy();
@@ -347,7 +341,6 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
     extra.fast_forward = session.fast_forward_active();
     extra.end_hold_active = view->end_hold_active();
     extra.end_hold_frames_left = view->end_hold_frames_left();
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const sim::StorySession* story = host.story()) {
         const auto& marked = story->tutorial().marked_players;
         extra.tutorial_player = std::find(marked.begin(), marked.end(), local_player_) != marked.end();
@@ -355,11 +348,8 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
             const lua::PresentationState& ps = log->state();
             extra.presentation_cinematic = ps.cinematic_mode || ps.camera == lua::CameraMode::Cinematic;
         }
-#ifdef ALAMO_UI_HAVE_LUA
         if (const lua::StoryModel* m = story->tactical_model()) objectives = ui::hud_objectives(*m);
-#endif
     }
-#endif
     extra.objectives = objectives;
     if (space_ && store) {  // #2069
         extra.weapons.space = pick_space_weapon(*view, *store, local_player_, false);
@@ -452,7 +442,6 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     std::vector<render::SnapshotEffect> lob_fx, lua_fx;
     if (view && tactical) lob_fx = lob_chargeup_effects(*view, *table);
     in.host_effects = lob_fx;
-#ifdef ALAMO_SIM_HAVE_STORY
     // binding-consumer: GameObjectWrapper.Attach_Particle_Effect (engine/lua/tools/gen_bindings.py effect ledger)
     if (view)
         if (const sim::StorySession* story = host.story())
@@ -464,13 +453,11 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                     const uint64_t since = host.frame() >= tm->frame() ? host.frame() - tm->frame() : 0;
                     lua_fx = render::snapshot_lua_effects(log->particle_effects(), *table, since);
                 }
-#endif
     in.lua_effects = lua_fx;
     std::vector<render::SnapshotCorpse> corpses;
     std::vector<render::SnapshotMuzzle> muzzles;
     std::vector<render::SnapshotFootPlant> foot_plants;
     bool animated = false;
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (const sim::SimAnimation* a = session.animation())
         if (const sim::GameMode* top = host.modes().top(); top && tactical) {
             animated = true;
@@ -478,7 +465,6 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
             muzzles = render::snapshot_muzzles(a->muzzles(*top), host.frame());
             foot_plants = render::snapshot_foot_plants(a->events(*top));
         }
-#endif
     in.corpses = corpses;
     in.muzzles = muzzles;
     in.foot_plants = foot_plants;
@@ -519,19 +505,15 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                 appearance->hidden_proxies.emplace(o.id, d->flame_emitter_model_name);
         }
     }
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
     const anim::AnimWorld* world = nullptr;
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (const sim::SimAnimation* a = session.animation())
         if (const sim::GameMode* top = host.modes().top()) world = a->find_world(*top);
-#endif
     if (world) {
         auto poses = std::make_shared<render::AnimPoseCache>();
         poses->update(world, pf);
         appearance->anim_pose_bytes = poses->byte_size();
         appearance->anim_poses = std::move(poses);
     }
-#endif
 
     size_t hud_bytes = 0;
     std::shared_ptr<const void> hud_payload;
@@ -626,9 +608,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                 }
 #ifdef ALAMO_GAME_HAVE_CONTROLS
                 const lua::StoryModel* story_model = nullptr;
-#ifdef ALAMO_SIM_HAVE_STORY
                 if (const sim::StorySession* story = host.story()) story_model = story->tactical_model();
-#endif
                 orb->radar = capture_radar_tick(*view, tm->primary(), *types_, hud_types_, local_player_, story_model,
                                                 radar_gravity_synced_, radar_gravity_held_);
 #endif
@@ -726,7 +706,6 @@ BattleAudioTickBatch capture_battle_audio_for_session(const GameSession& session
     if (!tm || !view) return {};
     std::vector<GameAudioHost::AnimSound> anim_sounds;
     std::vector<GameAudioHost::SpinDeath> spin_deaths;
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (const sim::SimAnimation* an = session.animation()) {
         if (const sim::GameMode* top = host.modes().top()) {
             for (const sim::SimAnimation::FrameEvent& e : an->events(*top)) {
@@ -742,7 +721,6 @@ BattleAudioTickBatch capture_battle_audio_for_session(const GameSession& session
             }
         }
     }
-#endif
     BattleAudioCaptureInput ain;
     ain.local_player = local_player;
     ain.corruption_mission = session.battles() && session.battles()->active_corruption_player() >= 0;

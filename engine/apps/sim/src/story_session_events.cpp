@@ -376,9 +376,7 @@ bool StorySession::load_tactical(const std::vector<TacticalPlots>& files, int32_
         opt.script_name = script;
         sc.vm = std::make_unique<lua::LuaVm>(host, opt);
         lua::attach_story(*sc.vm, &s.model);
-#if defined(ALAMO_LUA_PLAYERS)
         lua::attach_player_world(*sc.vm, &lua_->players);
-#endif
         lua::attach_object_bridge(*sc.vm, tactical_->bridge);
         lua::attach_presentation(*sc.vm, &lua_->presentation);
         if (global_values_) lua::attach_global_values(*sc.vm, global_values_);  // Int-final

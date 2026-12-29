@@ -118,13 +118,11 @@ std::optional<game::StoryOverlay::Link> App::story_link() {
     const auto b = sim::live_battle_view(battle());
     if (!b) return std::nullopt;
     bool locked = false;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (sim::StorySession* story = session_->host().story())
         if (const lua::PresentationLog* log = story->presentation()) {
             const lua::PresentationState& ps = log->state();
             locked = ps.controls_locked || ps.cinematic_mode || ps.camera == lua::CameraMode::Cinematic;
         }
-#endif
     return game::StoryOverlay::Link{b->frame(), locked};
 }
 

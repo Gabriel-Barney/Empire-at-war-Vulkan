@@ -8,9 +8,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#ifdef ALAMO_GAME_RULES_HAVE_AI
 #include "alamo/ai/ai_definitions.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -83,7 +81,6 @@ SkirmishForceTable load_skirmish_forces(const std::vector<galactic::FactionRules
     return out;
 }
 
-#ifdef ALAMO_GAME_RULES_HAVE_AI
 std::string resolve_ai_type(const std::string& faction, const std::map<std::string, std::string>& basic_ai,
                             const std::vector<std::string>* campaign_control, const ai::AiDefinitions* defs) {
     const auto it = basic_ai.find(ascii_upper(ascii_trim(faction)));
@@ -94,7 +91,6 @@ std::string resolve_ai_type(const std::string& faction, const std::map<std::stri
     if (!t.empty() && defs && !defs->find_player(t)) t.clear();  // "Unrecognized AI player type": no AI
     return t;
 }
-#endif
 
 std::vector<std::string> bench_ship_fleet(const galactic::GalacticRules& rules, const objects::GameObjectTypes& types,
                                           const std::string& faction, uint32_t ships) {

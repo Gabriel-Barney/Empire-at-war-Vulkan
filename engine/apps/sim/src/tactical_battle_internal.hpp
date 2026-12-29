@@ -21,12 +21,10 @@
 #include "alamo/tactical/movement/special_locomotors.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128: the services' counter-based streams
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include <map>
 #include <utility>
 
 #include "alamo/sim/sim_anim.hpp"
-#endif
 
 namespace alamo::sim {
 
@@ -34,11 +32,9 @@ using galactic::kNoPlayer;
 
 namespace bo3split {
 
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
 inline constexpr objects::BehaviorTypeId kDamageTrackingBehavior = 0x3E;  // DAMAGE_TRACKING (serviced, interval 30)
 inline constexpr objects::BehaviorTypeId kWallBehavior = 0x17;            // WALL (EmpireWall stamp bit)
 inline constexpr uint32_t kDamageTrackingInterval = 30;
-#endif
 inline constexpr uint32_t kNoContainer = 0xFFFFFFFFu;
 Vec3 offset_facing(float ox, float oy);
 
@@ -101,7 +97,6 @@ public:
         rng_ = rng;
         gframe_ = global_frame;
     }
-#ifdef ALAMO_SIM_HAVE_ANIM
     void set_anim(SimAnimation* anim, anim::AnimWorld* world, objects::ModeKind kind) {
         anim_ = anim;
         world_ = world;
@@ -160,7 +155,6 @@ public:
         (void)anim_->corpse_clone(*mode_, dying, static_cast<objects::TypeIndex>(clone_type), *rng_, gframe_, kind, persistence_override);
     }
     // --- end R3 anim ---
-#endif
 
     void begin_tick(uint32_t frame) override { a_->begin_tick(frame); }
     void before_units(uint32_t frame, SimRng& rng) override {
@@ -181,7 +175,6 @@ public:
     // animation world nothing is played or drawn [port].
     void attack_idle(tc::ObjectId id, bool arg, uint32_t frame, SimRng& rng) override {
         (void)frame;
-#ifdef ALAMO_SIM_HAVE_ANIM
         if (!world_ || !world_->contains(id)) return;
         const tc::CombatSystem& c = *b_->combat_;
         if (c.flags(id) & tc::kUnitMoving) return;
@@ -204,9 +197,6 @@ public:
         r.blend_seconds = blend;
         r.speed = 1.0f;
         world_->play(id, r, &rng, gframe_);
-#else
-        (void)id, (void)arg, (void)rng;
-#endif
     }
     // the facing snap / [port] turn step of the targeting service moves the locomotor's yaw (combat's facing is
     // re-read from the movement view before each tick).
@@ -245,16 +235,9 @@ public:
     // #263: the flinch refusal is one of 0x54d090's clip gates (own weapon, while the crossfade runs); GARRISON_UNIT state
     // 7 (inside) exempts the pose gate as the TURRET behaviour does.
     bool clip_holds_fire(tc::ObjectId id, bool contained, bool turret) const override {
-#ifdef ALAMO_SIM_HAVE_ANIM
         if (!world_) return false;
         const bool inside = b_->garrison_.garrisoned(id);  // GARRISON_UNIT state 7 (inside)
         return anim::weapon_clip_hold(*world_, id, contained, turret || inside);
-#else
-        (void)id;
-        (void)contained;
-        (void)turret;
-        return false;
-#endif
     }
     bool fire_gate(tc::ObjectId shooter, const tc::HardpointDesc* hardpoint, int32_t& projectile, float& damage_scale) override {
         return a_->fire_gate(shooter, hardpoint, projectile, damage_scale);
@@ -264,7 +247,6 @@ public:
     }
     void shot_fired(tc::ObjectId shooter, tc::ObjectId target, int32_t target_hp, int32_t projectile, uint32_t frame) override {
         a_->shot_fired(shooter, target, target_hp, projectile, frame);
-#ifdef ALAMO_SIM_HAVE_ANIM
         play_attack(shooter);
         // R3 anim: muzzle flash - the hardpoint's fire bones from the fire-bone query of this shot, else the unit's
         // own weapon (bone -1).
@@ -277,7 +259,6 @@ public:
             }
         }
         muzzle_shooter_ = tc::kNoObject;
-#endif
     }
     float lucky_shot(tc::ObjectId source, tc::ObjectId victim, int32_t& hardpoint, tactical::Vec3 impact, bool has_impact) override {
         return a_->lucky_shot(source, victim, hardpoint, impact, has_impact);
@@ -291,12 +272,7 @@ public:
     bool corrupt_inaccuracy(tc::ObjectId id, float& radius) const override { return a_->corrupt_inaccuracy(id, radius); }
     // mcx4 (MCX4_T11_T12_RE_ANSWERS §B4, 0x54d090): the primary clip is the crouched move (0x43).
     bool crouch_moving(tc::ObjectId id) const override {
-#ifdef ALAMO_SIM_HAVE_ANIM
         return world_ && world_->contains(id) && world_->current_type(id) == anim::kAnimCrouchMove;
-#else
-        (void)id;
-        return false;
-#endif
     }
     // legacy docs/re/HARDPOINT_DISABLED.md §9: Set_System_Online offline (destroyed or disabled) / online (repaired to max).
     void hardpoint_offline(tc::ObjectId owner, uint32_t index, tc::HardpointKind kind, bool last_of_kind, bool destroyed,
@@ -335,16 +311,10 @@ public:
     }
     // --- end fog follow-up ---
     bool fire_bones(tc::ObjectId shooter, uint32_t hardpoint, tactical::Vec3& a, tactical::Vec3& b) override {
-#ifdef ALAMO_SIM_HAVE_ANIM
         return anim_fire_bones(shooter, hardpoint, a, b);
-#else
-        (void)shooter, (void)hardpoint, (void)a, (void)b;
-        return false;
-#endif
     }
 
 private:
-#ifdef ALAMO_SIM_HAVE_ANIM
     uint32_t object_type(tc::ObjectId id) const {
         const tc::CombatSystem& c = *b_->combat_;
         const int32_t t = c.data().units[c.desc_index(id)].object_type;
@@ -446,7 +416,6 @@ private:
     std::pair<int32_t, int32_t> muzzle_bones_{-1, -1};        // R3 anim
     int32_t muzzle_hp_ = -1;                                  // R3 anim: HardPoints index of that query
     std::map<std::pair<const anim::AnimModel*, uint32_t>, std::pair<int32_t, int32_t>> bones_;  // lookup only
-#endif
     TacticalBattle* b_;
     ta::AbilitySystem* a_;
     SimRng* rng_ = nullptr;

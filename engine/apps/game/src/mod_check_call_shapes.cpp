@@ -14,14 +14,11 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/vfs/vfs.hpp"
 
-#ifdef ALAMO_GAME_HAVE_LUA_VM
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/script_loader.hpp"
-#endif
 
 namespace alamo::game::mod_check_detail {
 
-#ifdef ALAMO_GAME_HAVE_LUA_VM
 bool under_script_root(std::string_view path) {
     return std::any_of(lua::script_roots().begin(), lua::script_roots().end(), [&](std::string_view root) {
         return path.size() > root.size() && iequals(path.substr(0, root.size()), root);
@@ -133,10 +130,8 @@ void judge(CallShapes& out, const Shape& s, const std::vector<const lua::Binding
 }
 
 }  // namespace
-#endif
 
 void check_call_shapes(const GameData& d, ModCheckReport& r) {
-#ifdef ALAMO_GAME_HAVE_LUA_VM
     if (!d.vfs || !vfs::has_mod_layer(*d.vfs)) return;
     const vfs::Vfs& v = *d.vfs;
     CallShapes& out = r.audit.call_shapes;
@@ -194,10 +189,6 @@ void check_call_shapes(const GameData& d, ModCheckReport& r) {
     std::stable_sort(out.findings.begin(), out.findings.end(), [](const CallShapeFinding& a, const CallShapeFinding& b) {
         return std::tie(a.file, a.line) < std::tie(b.file, b.line);
     });
-#else
-    (void)d;
-    (void)r;
-#endif
 }
 
 }  // namespace alamo::game::mod_check_detail

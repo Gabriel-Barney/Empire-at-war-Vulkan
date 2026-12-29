@@ -1,6 +1,6 @@
 // Bridge from the Lua presentation log (engine/lua presentation.hpp, roadmap L1 presentation) to the
-// audio player. Part of the game host (#814: engine/audio does not link engine/lua); built only when the audio and
-// lua modules are both configured (ALAMO_GAME_HAVE_LUA_AUDIO).
+// audio player. Part of the game host (#814: engine/audio does not link engine/lua); built only when the audio
+// module is configured (ALAMO_GAME_HAVE_AUDIO).
 //
 // Handled ops (args as recorded: receiver first for methods):
 //   Play_Music(name)                      -> play_music(name, mode 12, no resume, forced) (legacy docs/re/AUDIO.md §2.3)

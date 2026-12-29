@@ -69,22 +69,18 @@ void App::audio_flags() {
         }
     }
 #endif
-#ifdef ALAMO_SIM_HAVE_STORY
     if (screen() == Screen::Battle && session_)
         if (const sim::StorySession* story = session_->host().story()) {
             const std::vector<int32_t>& marked = story->tutorial().marked_players;
             tutorial = std::find(marked.begin(), marked.end(), local_player()) != marked.end();
         }
-#endif
     audio_.set_tutorial_player(tutorial);
 }
 
 void App::story_lua_log() {
-#ifdef ALAMO_SIM_HAVE_STORY
     auto& messages = session_ui_.live_story.batch.lua_messages;
     for (const auto& m : messages) log::warnf("session", "[story lua] %s", m.c_str());
     messages.clear();
-#endif
 }
 
 // The Lua presentation's camera is cinematic (listener at the camera, legacy docs/re/AUDIO.md §1.2).
@@ -97,14 +93,10 @@ bool App::presentation_cinematic() const {
         }
     }
 #endif
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!session_) return session_ui_.live_story.state.cinematic_camera;  // #2067 the owner's, galactic mode too
     sim::StorySession* story = session_ ? session_->host().story() : nullptr;  // unique_ptr: non-const pointee
     const lua::PresentationLog* log = story ? story->presentation() : nullptr;
     return log && log->state().camera == lua::CameraMode::Cinematic;
-#else
-    return false;
-#endif
 }
 // --- end OI host ---
 
@@ -145,7 +137,6 @@ void App::movie_step() {
     show_menu_after_intro();
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // Galactic Lua Attach_Particle_Effect on a planet (lua::ParticleEffectRequest; binding-consumer:
 // GameObjectWrapper.Attach_Particle_Effect). The effect is an object of the PARTICLE type attached to the planet: its
 // Galactic_Model_Name plays at the planet (at the bone when its model has it) until Particle_Lifetime_Frames run out.
@@ -174,8 +165,6 @@ void App::galactic_lua_particles(std::span<const lua::ParticleEffectRequest> fx,
     }
 }
 
-#endif
-
 void App::drain_live_story(game::LiveSessionHost& live) {
     session_ui_.live_story.state = live.story_state();
     session_ui_.live_story.pending.apply(session_ui_.live_story.state);  // #2061
@@ -186,7 +175,6 @@ void App::drain_live_story(game::LiveSessionHost& live) {
 // slot, or the HUD advisor slot for *_LOOP* movies [port]; Stop_Bink_Movie stops both; the audio ops go to GameAudio
 // (apply_presentation_audio). The script's movie block finishes on sim frames (movie_frames), not on playback.
 void App::lua_presentation() {
-#ifdef ALAMO_SIM_HAVE_STORY
     auto make_events = [this](const lua::PresentationLog* log) {
         game::StoryOverlay::Events events;
         events.log = log;
@@ -206,7 +194,6 @@ void App::lua_presentation() {
     };
 
     auto apply_gui_events = [this](std::span<const lua::PresentationEvent> evs) {
-#ifdef ALAMO_UI_HAVE_LUA
         std::vector<ui::GuiScriptCall> calls;
         ui::gui_script_calls(evs, calls);
         if (calls.empty()) return;
@@ -215,9 +202,6 @@ void App::lua_presentation() {
         totals_.gui_calls_applied +=
             ui::apply_gui_scripts(std::span<const ui::GuiScriptCall>(calls), ui_.components, buttons, &ui_.text, now_s_, &errs);
         for (const std::string& er : errs) log::warnf("lua", "Lua GUI: %s", er.c_str());
-#else
-        (void)evs;
-#endif
     };
 
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
@@ -259,9 +243,7 @@ void App::lua_presentation() {
         apply_gui_events(batch.lua_events);
         batch.lua_events.clear();
     }
-#endif
 }
-#ifdef ALAMO_SIM_HAVE_STORY
 // mcx6 t05 (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md): a new battle (another TacticalBattle, or its frame went back: a load)
 // starts with no cinematic arrival or cleanup state.
 void App::script_cinematic_frame() {
@@ -303,7 +285,6 @@ void App::script_cinematic_event(const lua::PresentationEvent& e) {
         default: break;
     }
 }
-#endif
 
 // L1/S4 wave 1 (story_ui.hpp): this frame's UI notifications -> GameSession::notify_story_ui (a command; port_event hands
 // it to StorySession::notify_ui at the next command phase, so a replay sees the same story). Galactic screen: the
@@ -322,7 +303,6 @@ void App::script_cinematic_event(const lua::PresentationEvent& e) {
 // ends through the recorded story UI commands. ui2: the presentation rewards (text, pointers, locks, camera, hints) go through
 // StoryPresenter; any MULTIMEDIA / SPEECH / COMMANDBAR_MOVIE movie or speech is a cue here.
 void App::story_reward_step() {
-#ifdef ALAMO_SIM_HAVE_STORY
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
     const void* source = session_ ? static_cast<const void*>(session_.get()) : live;
     if (!source || demo_session() || !session_ui_.live_story.state.story_running) {
@@ -409,11 +389,9 @@ void App::story_reward_step() {
             session_ui_.story_ui.movie_done(c.name);
         }
     }
-#endif
 }
 
 bool App::tactical_story() const {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!session_) {
         const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
         return live && live->in_battle() && session_ui_.live_story.state.has_tactical_story;
@@ -421,9 +399,6 @@ bool App::tactical_story() const {
     if (!session_ || !session_->battle()) return false;
     const sim::StorySession* story = session_->host().story();
     return story && story->tactical_model() != nullptr;
-#else
-    return false;
-#endif
 }
 
 void App::story_ui_step() {
@@ -746,7 +721,6 @@ void App::step_dedicated_live_session() {
 
     // Campaign end / LOAD_CAMPAIGN captured on the owner thread (#1938 19b.1).
     if (const auto cend = live->campaign_end()) {
-#ifdef ALAMO_SIM_HAVE_STORY
         if (cend->load_campaign_pending) {
             sim::StoryLoadCampaign lc;
             lc.name = cend->load_campaign_name;
@@ -755,7 +729,6 @@ void App::step_dedicated_live_session() {
             load_story_campaign(lc);
             return;
         }
-#endif
         if (cend->ended && !session_ui_.campaign_over && end_screen_clear()) {
             show_campaign_end(cend->victory);
         }
@@ -803,7 +776,6 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
     return true;
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // the campaign a story LOAD_CAMPAIGN reward names replaces the running game. Retail (§2.1): the set member whose
 // Starting_Active_Player is faction `side` starts as a fresh game, that faction plays (the active player [M]), difficulty =
 // P3 or 1; the old game's options are kept [M]. [port] P4 (every player's tech level) is not applied (no shipped data sets it).
@@ -835,7 +807,6 @@ void App::load_story_campaign(const sim::StoryLoadCampaign& lc) {
         open_main_menu();
     }
 }
-#endif
 
 void App::init_session_panels() {
     session_ui_.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
@@ -1146,22 +1117,18 @@ void App::stop_battle_view() {
 void App::end_battle() {
     if (session_ && session_->battles())
         for (const std::string& l : session_->battles()->log()) std::printf("  %s\n", l.c_str());
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (session_ && session_->battles() && !session_->battles()->ai_log().empty())
         std::printf("  tactical AI: %s\n", session_->battles()->ai_log().back().c_str());
-#endif
     const BattleViewStats& bs = bview_.stats();
     std::printf("battle view: %u objects (%u drawn, %u fog-hidden), %u effects, %u corpse draws, %" PRIu64 " particles spawned, fog %s, %" PRIu64
                 " scorch decals, %" PRIu64 " muzzle flashes shown\n",
                 bs.objects, bs.drawn, bs.fog_hidden, bs.effects, bs.corpses, bs.particles_spawned, bs.fog_drawn ? "drawn" : (bs.fog ? "present" : "none"),
                 bs.decals, bs.muzzles);
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (session_ && session_->animation()) {
         const sim::SimAnimStats& as = session_->animation()->stats();
         std::printf("animation: %u models (%u with clips), %u rows created, %u muzzle flashes, %u flinches, %u death clips\n", as.models,
                     as.models_with_clips, as.created, as.muzzle_flashes, as.flinches, as.death_clips);
     }
-#endif
     cinematic_reset();  // a shot still running when the battle ends (the hold is released before frame 765)
     story_.linked().reset();  // story t13
     const auto* cb = session_ ? session_->battles() : nullptr;

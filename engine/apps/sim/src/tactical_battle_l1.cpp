@@ -15,9 +15,7 @@
 #include "alamo/sim/l1_loaders.hpp"
 #include "tactical_battle_common.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128 Weapons stream
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
 
 namespace alamo::sim {
 
@@ -522,18 +520,12 @@ uint32_t TacticalBattle::anim_clip_frames(const TacticalMode& mode, objects::Obj
 }
 
 uint32_t TacticalBattle::clip_finish_frames(uint32_t frames, float fps) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     const uint64_t n = anim::one_shot_frames(frames, fps, 1.0f);
     return n >= 0xFFFFFFFFull ? 0xFFFFFFFEu : static_cast<uint32_t>(n);
-#else
-    (void)frames, (void)fps;
-    return 0;
-#endif
 }
 
 bool TacticalBattle::anim_clip_info(const TacticalMode& mode, objects::ObjectId id, int32_t anim_type, uint32_t& frames,
                                     float& fps, uint32_t variant) const {
-#ifdef ALAMO_SIM_HAVE_ANIM
     // static clip data, the same with and without the animation service (refixf t04's rule for death clones): the
     // attached service's models, else the clone-model source, else the battle's own loader over the catalog's files.
     SimAnimation* src = anim_ ? anim_ : visuals_.clone_models;
@@ -551,10 +543,6 @@ bool TacticalBattle::anim_clip_info(const TacticalMode& mode, objects::ObjectId 
     frames = c->clip->frame_count;
     fps = c->clip->fps;
     return true;
-#else
-    (void)mode, (void)id, (void)anim_type, (void)frames, (void)fps, (void)variant;
-    return false;
-#endif
 }
 
 uint32_t TacticalBattle::clip_variant(const TacticalMode& mode, objects::ObjectId id, int32_t anim, SimRng* rng) const {
@@ -568,7 +556,6 @@ uint32_t TacticalBattle::clip_variant(const TacticalMode& mode, objects::ObjectI
 
 bool TacticalBattle::play_clip(const TacticalMode& mode, objects::ObjectId id, uint8_t anim_type, float start_fraction, float speed,
                                uint64_t global_frame, bool loop, uint32_t variant) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     uint32_t frames = 0;
     float fps = 0.0f;
     if (!anim_ || !anim_clip_info(mode, id, anim_type, frames, fps, variant)) return false;
@@ -584,10 +571,6 @@ bool TacticalBattle::play_clip(const TacticalMode& mode, objects::ObjectId id, u
     w.play(id, r, nullptr, global_frame);
     ++stats_.anim_plays;
     return true;
-#else
-    (void)mode, (void)id, (void)anim_type, (void)start_fraction, (void)speed, (void)global_frame, (void)loop, (void)variant;
-    return false;
-#endif
 }
 
 int32_t TacticalBattle::retreat_increment_frames(int32_t player) const {

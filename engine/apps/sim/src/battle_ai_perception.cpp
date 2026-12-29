@@ -1,6 +1,5 @@
 #include "battle_ai_impl.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 #include <map>
 #include <ranges>
@@ -644,4 +643,3 @@ bool BattleAi::attack_position_line_clear(int32_t object_id, const at::Vec3f& a,
 }
 
 }  // namespace alamo::sim
-#endif

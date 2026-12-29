@@ -24,12 +24,10 @@
 #include "alamo/ui/hud_panels.hpp"
 #include "alamo/ui/hud_world.hpp"
 
-#ifdef ALAMO_SIM_HAVE_STORY
 namespace alamo::lua {
 struct StoryDialogEntry;
 class StoryHolocron;
 }
-#endif
 
 namespace alamo::game {
 
@@ -86,10 +84,8 @@ struct HolocronSummaryView {
     std::vector<uint64_t> row_ids;
     size_t selected_index = SIZE_MAX;
 };
-#ifdef ALAMO_SIM_HAVE_STORY
 CopiedStoryDialogEntry copy_story_dialog_entry(const lua::StoryHolocron& holo, const lua::StoryDialogEntry& e);
 std::vector<HolocronRecord> copy_holocron_records(const lua::StoryHolocron& holo);
-#endif
 HolocronSummaryView holocron_summary_from_records(const std::vector<HolocronRecord>& records, const StoryDialogCache& cache,
                                                   const ui::TextDatabase& text, bool completed, uint64_t selected_id);
 HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, bool completed,

@@ -7,11 +7,9 @@
 #include "alamo/core/dmath.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "tactical_battle_common.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/anim/anim_state.hpp"
 #include "alamo/anim/anim_types.hpp"
 #include "alamo/sim/sim_anim.hpp"
-#endif
 
 namespace alamo::sim {
 
@@ -161,7 +159,6 @@ public:
         variants = 0;
         frames = 0;
         fps = 0.0f;
-#ifdef ALAMO_SIM_HAVE_ANIM
         if (!b_.anim_) return false;
         const objects::ObjectHandle h = st_.find(id);
         if (!st_.exists(h)) return false;
@@ -177,15 +174,10 @@ public:
             fps = c->clip->fps;
         }
         return true;
-#else
-        (void)id, (void)anim, (void)variant;
-        return false;
-#endif
     }
     void play(tc::ObjectId id, std::string_view anim, uint32_t variant) override {
         // r3h t02 (HERO_CLASH §3.6): the exchange clip on the battle's animation world (Play_Animation: one-shot, blend 0.1,
         // speed 1, the manager's variant - no draw here).
-#ifdef ALAMO_SIM_HAVE_ANIM
         anim::AnimWorld* w = b_.anim_world_now();
         if (!b_.anim_ || !w || !w->contains(id)) return;
         anim::PlayRequest r;
@@ -196,9 +188,6 @@ public:
         r.blend_seconds = 0.1f;
         r.speed = 1.0f;
         if (w->play(id, r, nullptr, gframe_) == anim::PlayResult::Played) ++b_.stats_.anim_plays;
-#else
-        (void)id, (void)anim, (void)variant;
-#endif
     }
     void damage(tc::ObjectId victim, float amount, tc::ObjectId source) override {
         // Take_Damage kind 1, the winner as a non-projectile source, no hardpoint: queued for combat phase D of this tick

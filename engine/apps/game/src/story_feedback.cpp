@@ -62,7 +62,6 @@ StoryCallbackClass classify_story_reward(std::string_view reward_type, bool movi
     return StoryCallbackClass::PresentationOnly;
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 using PresOp = lua::PresentationOp;
 
 StoryCallbackClass classify_lua_presentation_op(PresOp op, bool movie_pauses_game) noexcept {
@@ -76,7 +75,6 @@ StoryCallbackClass classify_lua_presentation_op(PresOp op, bool movie_pauses_gam
             return StoryCallbackClass::PresentationOnly;
     }
 }
-#endif
 
 StoryCallbackClass classify_story_ui_kind(sim::StoryUiEvent kind) noexcept {
     switch (kind) {
@@ -286,14 +284,9 @@ bool CopiedStoryReward::operator==(const CopiedStoryReward& other) const {
 }
 
 bool StoryPresentationBatch::empty() const noexcept {
-#ifdef ALAMO_SIM_HAVE_STORY
     return rewards.empty() && lua_events.empty() && !stop_advisor;
-#else
-    return rewards.empty() && !stop_advisor;
-#endif
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 CopiedStoryReward capture_story_reward_copy(const lua::StoryFired& fired, uint8_t mode,
                                             const StoryTextLookup& text_lookup, bool movie_pauses_game,
                                             bool lasting, bool tactical) {
@@ -391,7 +384,6 @@ StoryPresentationBatch capture_story_presentation_batch(
     }
     return batch;
 }
-#endif
 
 // ---- 3. Gameplay notification router ----
 

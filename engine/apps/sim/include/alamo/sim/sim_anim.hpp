@@ -49,14 +49,7 @@
 // AnimBehaviors::hash.
 // Animation draws on the synced RNG, so enabling the service changes the "rng" CRC of runs that use it;
 // it is off unless a host attaches it (existing goldens unchanged).
-// Build hygiene (battle host): without engine/anim (ALAMO_SIM_HAVE_ANIM unset) this header only declares the class,
-// so translation units that include it unconditionally still compile; every use is guarded by ALAMO_SIM_HAVE_ANIM.
 #pragma once
-#ifndef ALAMO_SIM_HAVE_ANIM
-namespace alamo::sim {
-class SimAnimation;
-}  // namespace alamo::sim
-#else
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -317,4 +310,3 @@ private:
 };
 
 }  // namespace alamo::sim
-#endif  // ALAMO_SIM_HAVE_ANIM

@@ -23,18 +23,14 @@ void count_content(const GameData& d, ModCheckReport& r) {
     // Q2), and the sim's player ids stop at sim::kMaxPlayers (start_galactic refuses more).
     if (r.counts.factions > sim::kMaxPlayers)
         r.limits.push_back({"sim::kMaxPlayers (one player per faction)", sim::kMaxPlayers, r.counts.factions});
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     if (d.ai) {
         r.counts.ai = true;
         r.counts.ai_plans = d.ai->plan_files.size();
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (d.ai->tactical) {
             r.counts.tactical_space_plans = d.ai->tactical->space_plans.size();
             r.counts.tactical_land_plans = d.ai->tactical->land_plans.size();
         }
-#endif
     }
-#endif
     if (d.vfs) {
         const SkirmishMapCatalog cat = build_skirmish_map_catalog(*d.vfs);
         const std::vector<SkirmishMapEntry> rows = skirmish_map_rows(cat, false), custom = skirmish_map_rows(cat, true);

@@ -33,7 +33,6 @@
 // stub locomotor of the TacticalMode, not the battle's MovementSystem / CombatSystem (integrator ask in
 // legacy docs/PHASE4.md); the AI uses its own CommandPipeline::execute_direct whose handler is BattleAi::execute.
 #pragma once
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -674,11 +673,8 @@ private:
     // battle host: the tactical AI VMs' hooks (script_hooks.hpp, by domain: special weapons, Divert, land strikes, damage
     // stats, fields, weather, shields, ...)
     lua::ScriptHooks script_hooks_;
-#ifdef ALAMO_LUA_HAVE_FOG
     // object_hidden (Find_Nearest's FOW_Object_Hidden test); fog = the battle's fog (FogOfWar.*).
     lua::FogScriptHooks fog_hooks_;
-#endif
 };
 
 }  // namespace alamo::sim
-#endif

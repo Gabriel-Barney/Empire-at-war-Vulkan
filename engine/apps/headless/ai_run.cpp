@@ -16,7 +16,7 @@
 #include <span>
 #include <utility>
 
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_BATTLES)
+#ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/battle_stats.hpp"
 #include "alamo/ai/ai_context.hpp"
@@ -42,18 +42,14 @@
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/galactic_ai_wiring.hpp"
 #include "alamo/sim/session_assembly.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"  // the holocron list
 #include "alamo/sim/story_session.hpp"
-#if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"  // q6: the story player world's perception source
-#endif
-#endif
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "port_trace.hpp"
 #include "tactical_trace.hpp"  // --tactical-trace-out
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_HEADLESS_HAVE_SPEECH)
+#ifdef ALAMO_HEADLESS_HAVE_SPEECH
 #include "story_speech.hpp"  // the story speech clock
 #endif
 
@@ -263,7 +259,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
         // of a story script makes battle units and companies only through them); --no-object-scripts turns them off.
         cfg.object_scripts = opt.object_scripts && aopt.battles != "auto";
         ai::GalacticAiWorld* world_ptr = nullptr;
-#ifdef ALAMO_SIM_HAVE_STORY
         std::vector<sim::StorySwitchControl> switch_pending;  // q6: SWITCH_CONTROL rewards before the AI world exists
         auto apply_switch = [&](const sim::StorySwitchControl& sw) {
             std::string note = std::to_string(sw.frame) + " SWITCH_CONTROL " + sw.player_text + " " + sw.ai_type + ": ";
@@ -280,12 +275,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
             }
             if (print && aopt.verbose) std::printf("galactic-ai: %s\n", note.c_str());
         };
-#else
-        if (aopt.story) {
-            std::fprintf(stderr, "galactic-ai: --story: this build has no story session\n");
-            return false;
-        }
-#endif
         if (aopt.story && !cdef) return false;
         // the state trace reads the sim after each tick (never writes it); the first run only.
         PortStateTrace trace;
@@ -342,7 +331,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
                     vl += " p" + std::to_string(r.player) + "=" + std::to_string(static_cast<int>(r.type)) + (r.implicit ? "i" : r.human_side ? "h" : "");
                 std::printf("%s\n", vl.c_str());
             }
-#ifdef ALAMO_SIM_HAVE_STORY
             // q6: story reward SWITCH_CONTROL (AI_GALACTIC §1.2: Set_AI_Type, then the difficulty) -> the galactic AI, while
             // the reward applies (T9): the new AI is in place for the next T7, as in the original. Difficulty = the run's
             // Normal [port: the original reads the session difficulty global]. The scripted human keeps its control [port].
@@ -356,9 +344,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
                     }
                     apply_switch(sw);
                 });
-#else
-            (void)h;
-#endif
             return true;
         };
         size_t plot_sets = 0;  // the campaign's
@@ -430,7 +415,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
         galactic::GalacticSim* gs = sr.gs;
         ai::GalacticAiWorld& world = *galactic_ai.world();
         world_ptr = &world;
-#ifdef ALAMO_SIM_HAVE_STORY
         if (aopt.story && host.story()) {
             if (host.story()->plot_set_count() < plot_sets)  // #1884: a dropped plot set
                 for (const auto& m : sdiag) std::fprintf(stderr, "galactic-ai: %s\n", m.c_str());
@@ -438,7 +422,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
             for (const sim::StorySwitchControl& sw : switch_pending) apply_switch(sw);
             switch_pending.clear();
         }
-#endif
         // The scripted human (--human): its recorded commands go through the scheduled pipeline (SimHost::submit).
         std::vector<std::string> human_log;
         size_t next_cmd = 0;
@@ -503,7 +486,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
             uint64_t applied_host = 0;      // host frame of the tick whose command phase applied it (0 = not applied)
             uint32_t calls = 0;             // Story_Handle_Esc calls made (StorySession::handle_esc)
         } esc;
-#ifdef ALAMO_SIM_HAVE_STORY
         if (aopt.story_esc_at >= 0)
             host.set_port_event_hook([&esc, human](sim::SimHost& h, uint8_t p, const commands::EventData& ev) {
                 if (ev.type() != commands::EventType::PortExtension || ev.u("subtype") != sim::kStoryEscSubtype)
@@ -513,7 +495,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
                 esc.applied_host = h.frame();
                 return commands::RejectReason::None;
             });
-#endif
         // Players without an AI still get a perception refresh through the first AI player's call.
         const auto t0 = std::chrono::steady_clock::now();
         uint64_t n = 0;
@@ -524,7 +505,7 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
         uint32_t owner_changes = 0;
         bool campaign_end = false;  // the galactic victory monitor's result (reported once; the run goes on)
         if (trace.is_open()) trace.start(*gs, cfg.seed);
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_HEADLESS_HAVE_SPEECH)
+#ifdef ALAMO_HEADLESS_HAVE_SPEECH
         // storyb t17 (story_speech.hpp): the --human player's story speech ends at the line's length, not the 60 s Timeout.
         std::unique_ptr<alamo_headless::StorySpeechClock> speech;
         if (aopt.story && host.story() && human >= 0) {
@@ -538,10 +519,9 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
 #endif
         while (n < opt.ticks && host.tick_once()) {
             ++n;
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_HEADLESS_HAVE_SPEECH)
+#ifdef ALAMO_HEADLESS_HAVE_SPEECH
             if (speech && host.story()) speech->step(*host.story(), human);
 #endif
-#ifdef ALAMO_SIM_HAVE_STORY
             // the Esc key between ticks, once the battle on top has reached battle frame --story-esc-at.
             if (const auto battle = sim::live_battle_view(battles.battle());
                 aopt.story_esc_at >= 0 && !esc.pressed && host.story() && battle && host.tactical() &&
@@ -552,7 +532,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
                 if (host.story()->esc_goes_to_story())
                     esc.sent = host.submit(static_cast<uint8_t>(human), commands::ev::port_extension(sim::kStoryEscSubtype, {})).ok();
             }
-#endif
             if (trace.is_open()) {
                 const sim::GameMode* top = host.modes().top();
                 PortStateTrace::Sample ts;
@@ -715,7 +694,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
                         host.scoring_services(), host.scoring_calls(), host.scoring_releases(),
                         host.scoring_vm() ? "running" : "gone");
         }
-#ifdef ALAMO_SIM_HAVE_STORY
         if (print && aopt.story && host.story()) {  // q6: the plot scripts' Lua notes (errors, load failures)
             const sim::StorySession& st = *host.story();
             std::printf("galactic-ai: story: %zu events fired, %zu Lua notes\n", st.log().size(), st.lua_messages().size());
@@ -748,7 +726,6 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
                     }
             }
         }
-#endif
         if (print && aopt.verbose) {
             std::map<std::string, uint32_t> errs;
             for (std::string e : le) {
@@ -823,7 +800,7 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
 #else
 
 int ai_campaign_run(const MapRunOptions&, const AiRunOptions&) {
-    std::fprintf(stderr, "--galactic-ai: this build has no galactic AI (engine/ai + engine/lua) or no S10 battles\n");
+    std::fprintf(stderr, "--galactic-ai: this build has no S10 battles\n");
     return 2;
 }
 

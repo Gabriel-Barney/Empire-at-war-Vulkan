@@ -92,7 +92,6 @@ std::string sight_patch(std::string t) {
 
 // ---- t01: Force_Sight's three clips on the AnimWorld row ----
 void test_force_sight_rows() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3h_tests_sight";
     auto d = make_data({}, {.types = sight_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
@@ -139,16 +138,12 @@ void test_force_sight_rows() {
     std::printf("  r3h force sight rows (frame:type):%s\n", trace.c_str());
     std::printf("  r3h force sight: begin +%d, loop +%d, end +%d, next clip +%d\n", begin, loop, end, idle);
     CHECK(begin == 1 && loop == 18 && end == 60 && idle == 71);
-#else
-    std::printf("  r3h force sight rows: skipped (no engine/anim)\n");
-#endif
 }
 
 // r3h review S2-2: a trooper killed by a lethal script Take_Damage while its Force_Sight loop runs - the dying removes
 // the special (Force_Revel_End queued) and the death clip starts; no ability clip is played over the death clip / corpse.
 // Without a Die clip the row stays as an unlocked corpse (no death clip locks it): the queued End must not play on it.
 void test_force_sight_death(bool die_clip) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = die_clip ? "alamo_sim_r3h_tests_death" : "alamo_sim_r3h_tests_corpse";
     auto d = make_data({}, {.types = sight_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
@@ -193,17 +188,12 @@ void test_force_sight_death(bool die_clip) {
     });
     std::printf("  r3h force sight death (%s) rows (frame:type):%s\n", die_clip ? "Die clip" : "no Die clip", trace.c_str());
     CHECK(killed == 30 && death_seen && !ability_after_death);
-#else
-    (void)die_clip;
-    std::printf("  r3h force sight death: skipped (no engine/anim)\n");
-#endif
 }
 
 // r3h review (stuck gate): a model with Force_Revel_Begin and _Loop but no _End - when the 2 s run out the closing play
 // fails; the record must end the hold so the unit's own clips (the locomotor) take over again instead of the loop
 // running for good behind a gate that skips the locomotor / IDLE service.
 void test_force_sight_no_end() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3h_tests_noend";
     auto d = make_data({}, {.types = sight_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
@@ -239,13 +229,9 @@ void test_force_sight_no_end() {
     });
     std::printf("  r3h force sight without End rows (frame:type):%s\n", trace.c_str());
     CHECK(after >= 60 && after <= 62);
-#else
-    std::printf("  r3h force sight without End: skipped (no engine/anim)\n");
-#endif
 }
 
 // ---- Pad_Sell at a skirmish start without pre-build ----
-#ifdef ALAMO_SIM_HAVE_ANIM
 std::string pad_patch(std::string t) {
     // An Empire / Underworld build pad whose Multiplayer row lists an under-construction turret (the pre-placed type the
     // port reads), the turret it builds.
@@ -269,7 +255,6 @@ void pad_start(bool prebuild, int32_t& type, bool& built, std::array<int32_t, 3>
     type = -2;
     built = false;
     if (offers) offers->fill(-2);
-#ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = prebuild ? "alamo_sim_r3h_tests_pad_pre" : "alamo_sim_r3h_tests_pad";
     auto d = make_data({}, {.types = pad_patch});
     const objects::TypeIndex pad_t = d->types.resolve_name("R3H_Pad");
@@ -334,17 +319,12 @@ void pad_start(bool prebuild, int32_t& type, bool& built, std::array<int32_t, 3>
         break;
     }
     animation.detach(host);
-#else
-    (void)prebuild;
-#endif
 }
-#endif
 
 void test_pad_sell_start() {
     // tru3 t06 (SKIRMISH_SETUP 2.6, pad vf13 0x42df80 [H]): a skirmish whose pre-built-bases option is off plays Pad_Sell
     // (117) on each empty pad that holds a pre-placed type, from the first tick (the pad's row exists from then on); with
     // the option on the pad builds its structure instead and plays nothing.
-#ifdef ALAMO_SIM_HAVE_ANIM
     int32_t type = 0;
     bool built = false;
     pad_start(false, type, built);
@@ -357,9 +337,6 @@ void test_pad_sell_start() {
     // #477: the built turret's sell offer is its UC price x Tactical_Sell_Percentage, for its owner only; the pad has none.
     std::printf("  #477 sell offer: owner %d, other player %d, the pad %d\n", offers[0], offers[1], offers[2]);
     CHECK(offers[0] == 100 && offers[1] == -1 && offers[2] == -1);
-#else
-    std::printf("  tru3 pad sell: skipped (no engine/anim)\n");
-#endif
 }
 
 // ---- #504 (#263's acceptance, docs/re/WEAPON_CLIP_GATES.md §3): the weapon clip gates in a battle ----
@@ -385,7 +362,6 @@ std::string clip_turret_patch(std::string t) {
 }
 
 void test_weapon_clip_gates(bool turret) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = turret ? "alamo_sim_r3h_tests_clip_turret" : "alamo_sim_r3h_tests_clip";
     auto d = make_data({.anim = true}, {.types = turret ? clip_turret_patch : clip_flinch_patch});  // the R3 anim types: the trooper has IDLE, so hits flinch
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
@@ -466,10 +442,6 @@ void test_weapon_clip_gates(bool turret) {
     // not IDLE), and nothing fires from an idle or walk clip
     if (turret) CHECK(c.idle_held == 0 && c.move_held == 0);
     else CHECK(c.pose_shots == 0 && c.move_held > 0);
-#else
-    (void)turret;
-    std::printf("  #504 clip gates: skipped (no engine/anim)\n");
-#endif
 }
 
 }  // namespace
@@ -531,7 +503,6 @@ std::string clone_patch(std::string t) {
 // once) while its row runs Move variant 1 looped at half speed from frame 7; its clone's row starts on that slot - no idle clip, no
 // synced start-frame draw. The clone model has no Die clip, so its death plays nothing over the copied slot.
 void test_clone_copies_slot() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3h_tests_359_slot";
     g_clone_primary = true;
     auto d = make_data({}, {.types = clone_patch});
@@ -580,15 +551,11 @@ void test_clone_copies_slot() {
     CHECK(clone != objects::kNoObjectId);
     CHECK(first.type == anim::kAnimMove && first.variant == 1 && first.mode == anim::SlotMode::Loop && first.speed == 0.5f);
     CHECK(first.frame >= 7.0f && first.frame <= 8.0f);  // the copied frame, advanced at most two half-speed frames
-#else
-    std::printf("  #359 clone slot: skipped (no engine/anim)\n");
-#endif
 }
 
 // #729 Should_Death_Clone_Play_Idle (legacy docs/re/MCX4_PRES_RE_ANSWERS_3.md Q7 [H read]): a trooper dies while its row runs no
 // clip; a clone type with the flag starts Idle (any variant), one without it plays nothing there.
 void test_clone_plays_idle() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     for (const bool flag : {true, false}) {
         g_temp_prefix = flag ? "alamo_sim_r3h_tests_729_idle" : "alamo_sim_r3h_tests_729_none";
         g_clone_primary = true;
@@ -628,15 +595,11 @@ void test_clone_plays_idle() {
         if (flag) CHECK(first.type == anim::kAnimIdle && first.variant <= 1);
         else CHECK(first.type == anim::kNoAnimType);
     }
-#else
-    std::printf("  #729 clone idle: skipped (no engine/anim)\n");
-#endif
 }
 
 // #359 (gap 20, [port] as "with a Death_Clone the original plays no death clip"): a trooper whose clone takes the infantry corpse path
 // and has no animated model leaves nothing behind - no death clip, no corpse of its own type.
 void test_corpse_path_no_model() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3h_tests_359_corpse";
     g_clone_primary = false;
     auto d = make_data({}, {.types = clone_patch});
@@ -667,9 +630,6 @@ void test_corpse_path_no_model() {
     });
     std::printf("  #359 corpse path without a clone model: corpse %d, row %d, death clip %d\n", corpse ? 1 : 0, row ? 1 : 0, died_on_row ? 1 : 0);
     CHECK(victim != objects::kNoObjectId && !corpse && !row && !died_on_row);
-#else
-    std::printf("  #359 corpse path: skipped (no engine/anim)\n");
-#endif
 }
 
 // #358 (0x58cf90 phase 0 [H]: synced 0x1ffb40(0, n - 1), no draw for n = 1; spawned at 0x398440 = position + (0, 0,

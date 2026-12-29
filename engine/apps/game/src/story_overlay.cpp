@@ -11,7 +11,6 @@
 
 namespace alamo::game {
 
-#ifdef ALAMO_SIM_HAVE_STORY
 namespace {
 
 // Play_Lightning_Effect's drawn length in battle frames without a story log (the Lua config default,
@@ -57,7 +56,6 @@ bool key_call(const lua::PresentationEvent& e, bool transition, ScriptKeyCall& k
 }
 
 }  // namespace
-#endif
 
 void StoryOverlay::step(Mode mode, StoryPlayback& playback, StoryPresenter& presenter, BattleTransition& transition,
                         const Frame& host) {
@@ -73,7 +71,6 @@ void StoryOverlay::step(Mode mode, StoryPlayback& playback, StoryPresenter& pres
     if (host.notifications) host.notifications();
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 void StoryOverlay::dispatch(StoryPlayback& playback, const lua::PresentationEvent& e, const Scene& scene, const Events& host) {
     if (!playback.next_event(e.seq)) return;
     using Op = lua::PresentationOp;
@@ -88,8 +85,6 @@ void StoryOverlay::dispatch(StoryPlayback& playback, const lua::PresentationEven
                          e.op == Op::StartCinematicCamera || e.op == Op::EndCinematicCamera))
         linked_.script_controls();
 }
-
-#endif
 
 void StoryOverlay::load(std::optional<std::vector<uint8_t>> bytes, Screen screen) {
     pending_ = std::move(bytes);
@@ -147,7 +142,6 @@ void StoryOverlay::restore(const std::vector<uint8_t>& bytes) {
     }
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // One Lua presentation event (lua_presentation); the camera and screen ops only.
 void StoryOverlay::script(const lua::PresentationEvent& e, const Scene& scene, const lua::PresentationLog* log) {
     using Op = lua::PresentationOp;
@@ -270,8 +264,6 @@ void StoryOverlay::script(const lua::PresentationEvent& e, const Scene& scene, c
         default: break;
     }
 }
-
-#endif
 
 void StoryOverlay::update(const Scene& scene) {
     box_.update(clock_.now());

@@ -319,15 +319,11 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
 }
 
 SimAnimation* TacticalBattle::bt_map_models() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (anim_) return anim_;
     if (visuals_.clone_models) return visuals_.clone_models;
     if (!catalog_->files()) return nullptr;
     if (!own_clone_models_) own_clone_models_ = std::make_unique<SimAnimation>(catalog_->types(), *catalog_->files());
     return own_clone_models_.get();
-#else
-    return nullptr;
-#endif
 }
 
 std::vector<objects::TypeIndex> TacticalBattle::bt_map_model_types() const {
@@ -488,7 +484,6 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
     objects::ObjectStore& map_store = mode.primary();
     if (!team_swaps) {
         map_store.on_model_create = [this, &mode, &rng](objects::ObjectStore& st, objects::ObjectHandle h) {
-#ifdef ALAMO_SIM_HAVE_ANIM
             const objects::TypeIndex mt = st.type(h);
             if (mt == objects::kNone || mt >= catalog_->types().size()) return;
             if (anim_) {
@@ -496,29 +491,15 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             } else if (SimAnimation* src = bt_map_models()) {
                 src->draw_start_frame_on_load(mode, mt, rng);
             }
-#else
-            (void)st, (void)h;
-#endif
         };
         map_store.on_behavior_attach = [this, &mode, &rng](objects::ObjectStore& st, objects::ObjectHandle h, objects::BehaviorTypeId id) {
             if (id == kUnitAi && kUnitAi != objects::kNoBehavior) {
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
                 const ai::tactical::UnitAiStamps s = ai::tactical::draw_unit_ai_stamps(rng, frame_);
                 const int32_t reproj = s.reprojection_check, second = s.second;
-#else
-                const auto f = static_cast<int32_t>(frame_);
-                const int32_t reproj = f + rng.range_int(0, 300) - 300;
-                const int32_t second = f + rng.range_int(0, 150) - 150;
-#endif
                 map_state_.map_unit_ai_stamps.push_back({st.id(h), reproj, second});
             } else if (id == objects::beh::Idle) {
-#ifdef ALAMO_SIM_HAVE_ANIM
                 if (anim_) anim_->attach_idle_on_load(mode, st.id(h), rng, events_.oi_global_frame);
                 else (void)SimAnimation::draw_idle_timer(rng, events_.oi_global_frame);
-#else
-                (void)mode, (void)st, (void)h;
-                (void)rng.range_int(210, 450);
-#endif
             }
         };
         if (!space_) {

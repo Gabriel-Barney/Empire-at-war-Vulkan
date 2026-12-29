@@ -30,10 +30,8 @@
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_ui.hpp"
 #include "alamo/jobs/job_system.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/presentation.hpp"
 #include "alamo/lua/story_model.hpp"
-#endif
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/test/galactic_dummies.hpp"
@@ -765,7 +763,6 @@ void playback_test() {
     p.reset_session();
     CHECK(!p.mode(Screen::Battle, 1, &session).clear_text);  // restored text survives address reuse
     CHECK(p.next_event(0) && p.next_effect(0));
-#ifdef ALAMO_SIM_HAVE_STORY
     lua::StoryFired late, early, speech;
     late.reward_type = early.reward_type = "DISABLE_RETREAT";
     late.frame = 42;
@@ -803,7 +800,6 @@ void playback_test() {
     p.reset_session();  // #2286: [AutoSave] was written before its battle's first rewards were presented
     r = p.consume(plots, {a}, &model, 1, Playback::start(true, true, true));
     CHECK(r.lasting.empty() && r.galactic.empty() && r.tactical.size() == 2);
-#endif
 }
 
 void first_reward_test() {
@@ -1018,7 +1014,6 @@ static void story_callback_inventory_1926() {
         CHECK(game::classify_story_reward(name, false) == C::TickGating);
     }
 
-#ifdef ALAMO_SIM_HAVE_STORY
     // Every lua::PresentationOp must appear in the inventory and match classify_lua_presentation_op.
     for (size_t i = 0; i < static_cast<size_t>(lua::PresentationOp::Count); ++i) {
         const auto op = static_cast<lua::PresentationOp>(i);
@@ -1048,7 +1043,6 @@ static void story_callback_inventory_1926() {
     CHECK(game::classify_lua_presentation_op(lua::PresentationOp::EndCinematicMode) == C::TickGating);
     CHECK(game::classify_lua_presentation_op(lua::PresentationOp::PlayBinkMovie, false) == C::PresentationOnly);
     CHECK(game::classify_lua_presentation_op(lua::PresentationOp::PlayBinkMovie, true) == C::TickGating);
-#endif
 
     // Every StoryUiEvent notification + Story_Handle_Esc must classify as GameplayNotification and appear in inventory.
     for (size_t i = 0; i < static_cast<size_t>(sim::StoryUiEvent::Count); ++i) {
@@ -1081,7 +1075,6 @@ static void story_callback_inventory_1926() {
 // into owned data with zero borrowed pointers; destroying the source text table and StoryFired/PresentationEvent
 // containers leaves the copied batch intact, including non-ASCII UTF-8/UTF-32 and missing-ID fallback.
 static void story_presentation_batch_copy_1926() {
-#ifdef ALAMO_SIM_HAVE_STORY
     alamo::test::section("#1926 (13a): owned presentation batch copy with pinned StoryTextLookup");
     auto live_ui_text = std::make_unique<std::map<std::string, std::string>>();
     (*live_ui_text)["TEXT_INTRO_DE"] = "Angriff \xC3\xBC""ber Kuat \xE2\x80\x94 \xE5\xB8\x9D\xE5\x9B\xBD";
@@ -1251,7 +1244,6 @@ static void story_presentation_batch_copy_1926() {
           copied_batch.lua_events[0].resolved_text.utf32 == U"Flotte d'\u00C9lite");
     CHECK(copied_batch.lua_events[1].callback_class == game::StoryCallbackClass::TickGating);
     CHECK(copied_batch.lua_events[2].callback_class == game::StoryCallbackClass::TickGating);
-#endif
 }
 
 // #1926 (Simulation 13a): Gameplay feedback routing via StoryFeedbackRouter + CommandAdmissionQueue + GameSession:
@@ -1493,12 +1485,10 @@ static void story_feedback_router_timing_and_session_1926() {
         for (int i = 0; i < 6; ++i) CHECK(s.tick());
         routed_crc = s.host().crc_log().records;
         routed_port = s.port_stats();
-#ifdef ALAMO_SIM_HAVE_STORY
         if (const sim::StorySession* story = s.host().story(); story && story->plot_set_count() > 0) {
             CHECK(story->model(0).flag("MovieDoneFlag") == 1);
             CHECK(story->model(0).flag("SpeechDoneFlag") == 1);
         }
-#endif
     }
 
     // Exact byte-for-byte command stream parity and identical CRC log.
@@ -1656,7 +1646,6 @@ static void story_feedback_router_timing_and_session_1926() {
 // multiple periods while controls still service, refuses ack without STORY_MOVIE_DONE, and advances the next tick
 // immediately only after supply_feedback_and_ack delivers STORY_MOVIE_DONE.
 static void story_presentation_batch_and_media_gate_1927() {
-#ifdef ALAMO_SIM_HAVE_STORY
     alamo::test::section("#1927 (13b): StoryPresentationBatch -> MediaGateFence + SimGatePoller");
     constexpr uint64_t kGen = 4;
     constexpr uint64_t kMode = 2;
@@ -1841,7 +1830,6 @@ static void story_presentation_batch_and_media_gate_1927() {
           timeline[3] == "feedback:Empire_Pause_Intro" && timeline[4] == "tick:4");
     CHECK(fence.stats().gates_opened == 1 && fence.stats().gates_acknowledged == 1 &&
           fence.stats().feedback_reserved_delivered == 1);
-#endif
 }
 
 int main() {

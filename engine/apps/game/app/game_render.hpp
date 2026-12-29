@@ -53,9 +53,7 @@
 #include "alamo/ui/picking.hpp"
 #include "alamo/ui/hud_markers.hpp"  // #319 HudWaypointLine
 #include "alamo/ui/selection_blob.hpp"
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
 #include "alamo/render/anim/anim_pose_cache.hpp"
-#endif
 #ifdef ALAMO_PARTICLES_HAVE_SIM
 #include "alamo/render/particles/particle_attach.hpp"
 #include "alamo/render/particles/particle_data.hpp"

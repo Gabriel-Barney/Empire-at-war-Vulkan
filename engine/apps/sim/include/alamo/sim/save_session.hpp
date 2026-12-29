@@ -23,7 +23,7 @@
 //   players          per-player selections + control groups
 //   rng              GameRandom (synced + free)
 //   commands         CommandPipeline::write (scheduled queue, sequence counters)
-//   globals          the session GlobalValue table + the process table (built with engine/lua only)
+//   globals          the session GlobalValue table + the process table
 //   story            StorySession: session state, fired / trigger logs, every plot set's StoryModel, and while a
 //                    battle runs its tactical plot set (identity, clock base, model, queued notifications)    } with a
 //   story.lua        every plot script's LuaVm + its service gate (galactic sets, then the tactical set)      } story

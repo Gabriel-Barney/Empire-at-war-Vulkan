@@ -6,7 +6,6 @@ namespace alamo::sim {
 void TacticalBattle::schedule_death_clone(TacticalMode& mode, objects::ObjectHandle clone, objects::ObjectId dying, int32_t clone_type, uint8_t kind, SimRng& rng,
                                           const float* persistence_override, const DeathMotion& motion) {
     const auto t = static_cast<objects::TypeIndex>(clone_type);
-#ifdef ALAMO_SIM_HAVE_ANIM
     SimAnimation* src = anim_ ? anim_ : visuals_.clone_models;
     if (!src && catalog_->files()) {
         if (!own_clone_models_) own_clone_models_ = std::make_unique<SimAnimation>(catalog_->types(), *catalog_->files());
@@ -27,23 +26,6 @@ void TacticalBattle::schedule_death_clone(TacticalMode& mode, objects::ObjectHan
         const uint64_t fade = anim::seconds_to_frames(death_params().fade_seconds);
         lifetime = lifetime > fade ? lifetime - fade : 0;
     }
-#else
-    // [port] a build without engine/anim has no clip data and no spin-away: Remove_Upon_Death -> at once, else
-    // Death_Persistence_Duration (< 0 forever, default) + Death_Fade_Time (default 0.25 s), int(30 x s) each.
-    (void)rng, (void)kind, (void)motion;
-    const objects::GameObjectTypes& types = catalog_->types();
-    const auto seconds = [&types, t](const objects::FloatTag& field, float def) {
-        return types.get_string(t, field).empty() ? def : types.get(t, field);
-    };
-    const auto frames = [](float s) { return s > 0.0f ? uint64_t{static_cast<uint32_t>(frames_trunc(s * 30.0f))} : uint64_t{0}; };
-    const bool remove_now = types.get(t, objects::tags::Remove_Upon_Death);
-    const float persist = persistence_override ? *persistence_override : seconds(objects::tags::Death_Persistence_Duration, -1.0f);
-    const bool forever = !remove_now && persist < 0.0f;
-    // #221: no Death_Fade_Time for a clone with a Death_Explosions_End list (as the anim build above).
-    const bool end_list = !types.get(t, objects::tags::Death_Explosions_End).empty();
-    const uint64_t lifetime = frames(persist) + (end_list ? uint64_t{0} : frames(seconds(objects::tags::Death_Fade_Time, 0.25f)));
-    const bool spin = false;
-#endif
     // #358 (0x58cdb0 [H]): the clone's DeathBehavior Initialise plays its death clip and makes the spin draw (the plan
     // above), then runs 0x58cf90 phase 0 (phase 1 when spinning), then deletes a clone without a clip (phase 2 below).
     {
@@ -74,9 +56,7 @@ void TacticalBattle::schedule_death_clone(TacticalMode& mode, objects::ObjectHan
         if (w.yaw < 0.0f) w.yaw += 360.0f;
         visuals_.spin_wrecks.push_back(std::move(w));
     }
-#ifdef ALAMO_SIM_HAVE_ANIM
     hooks_->anim_clone(clone, dying, kind, &plan);
-#endif
 }
 
 // s78n t20 batch 1 (MOVEMENT §5.4.5 item 2, §5.2 item 4): the clone is in the land layer as an object without a locomotor

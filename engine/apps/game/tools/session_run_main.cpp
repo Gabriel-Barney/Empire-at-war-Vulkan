@@ -98,13 +98,11 @@ struct CampaignTrace {
         const auto* g = session.galaxy();
         if (!g || g->frame() == last_frame) return;
         last_frame = g->frame();
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
         const auto log = session.galactic_decisions();
         for (; decisions < log.size(); ++decisions) {
             const auto& d = log[decisions];
             std::printf("decision %" PRId64 " p%d %s\n", d.frame, d.player, d.text.c_str());
         }
-#endif
         const auto& names = g->map().planets.name;
         for (const auto& fleet : g->fleets()) {
             if (!fleet.alive || !g->store().alive(fleet.object)) continue;

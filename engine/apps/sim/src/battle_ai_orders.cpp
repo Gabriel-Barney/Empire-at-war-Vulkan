@@ -1,6 +1,5 @@
 #include "battle_ai_impl.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 
 #include "alamo/commands/port_subtypes.hpp"
@@ -298,4 +297,3 @@ cmd::RejectReason BattleAi::execute_order(uint8_t player, const cmd::EventData& 
 }
 
 }  // namespace alamo::sim
-#endif

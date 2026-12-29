@@ -56,9 +56,7 @@ struct TacticalBattleTestAccess {
     static tactical::fog::FogOfWar* fog(TacticalBattle& b) { return b.fog_rw(); }
     // #90: the Redirect_Blaster facing order the battle installs as AbilityHost::face_direction.
     static void face_direction(TacticalBattle& b, objects::ObjectId id, tactical::Vec3 dir) { b.ab_face_direction(id, dir); }
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     static ai::tactical::DamageTrackingStore& damage_tracking(TacticalBattle& b) { return b.damage_tracking_; }
-#endif
     // CombatHooks::attack_idle on `id` and a clip play on the battle's animation world (TacticalBattle::test_*).
     static bool attack_idle(TacticalBattle& b, objects::ObjectId id, bool arg, SimRng& rng) { return b.test_attack_idle(id, arg, rng); }
     static bool play_clip(TacticalBattle& b, objects::ObjectId id, int32_t clip_type) { return b.test_play_clip(id, clip_type); }

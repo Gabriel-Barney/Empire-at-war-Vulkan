@@ -11,9 +11,7 @@
 #include "alamo/game/story_playback.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_ui.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/presentation.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -65,7 +63,6 @@ public:
         std::function<Scene()> scene;
         std::function<void()> movies, notifications;
     };
-#ifdef ALAMO_SIM_HAVE_STORY
     struct Events {
         using Handler = std::function<void(const lua::PresentationEvent&)>;
         Handler cinematic, movie, message;
@@ -74,7 +71,6 @@ public:
     };
 
     void dispatch(StoryPlayback& playback, const lua::PresentationEvent& event, const Scene& scene, const Events& host);
-#endif
     void step(Mode mode, StoryPlayback& playback, StoryPresenter& presenter, BattleTransition& transition, const Frame& host);
     void write(ByteWriter& w, double now) const;
     void load(std::optional<std::vector<uint8_t>> bytes, Screen screen);
@@ -91,9 +87,7 @@ public:
 private:
     void begin(Mode mode, StoryPlayback& playback, StoryPresenter& presenter, BattleTransition& transition);
     void restore(const std::vector<uint8_t>& bytes);
-#ifdef ALAMO_SIM_HAVE_STORY
     void script(const lua::PresentationEvent& e, const Scene& scene, const lua::PresentationLog* log);
-#endif
     void update(const Scene& scene);
 
     double now_ = 0.0;

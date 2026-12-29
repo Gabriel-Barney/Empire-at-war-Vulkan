@@ -17,7 +17,6 @@
 #include <set>
 #include <string_view>
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/ai/ai_definitions.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/ai/perception_equations.hpp"
@@ -45,15 +44,9 @@
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
-#ifdef ALAMO_HEADLESS_HAVE_GALACTIC_AI
 #include "alamo/ai/galactic_ai.hpp"         // make_galactic_ai_type_info
 #include "alamo/ai/galactic_ai_tokens.hpp"  // GalacticSimTokenResolver
-#endif
-#else
-#include "alamo/objects/game_object_types.hpp"  // N1 stage 2 stubs
-#endif
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 namespace {
 
 using namespace alamo;
@@ -759,9 +752,7 @@ std::string ai_state_text(sim::SimHost& host, const ai::tactical::TacticalAiWorl
 // start, with no hooks (an AI player's CreditsUnnormalized reads its credits, not a galactic budget) [port]; the galactic
 // players with `ai` set count as having a galactic AI (CampaignBattleOptions::has_galactic_ai unset). The option keeps the
 // resolver alive (shared_ptr in the callback).
-void add_galactic_context([[maybe_unused]] const Session& s, [[maybe_unused]] const galactic::GalacticSim& gs,
-                          [[maybe_unused]] sim::CampaignBattleOptions& bo) {
-#ifdef ALAMO_HEADLESS_HAVE_GALACTIC_AI
+void add_galactic_context(const Session& s, const galactic::GalacticSim& gs, sim::CampaignBattleOptions& bo) {
     struct Context {
         std::vector<ai::GalacticAiTypeInfo> types;
         std::unique_ptr<ai::GalacticSimTokenResolver> res;
@@ -774,7 +765,6 @@ void add_galactic_context([[maybe_unused]] const Session& s, [[maybe_unused]] co
         c->res->refresh(g->frame());
         return c->res.get();
     };
-#endif
 }
 
 }  // namespace
@@ -1475,19 +1465,11 @@ std::string skirmish_save_map(const SkirmishSaveData& d) { return d.s.map; }
 bool skirmish_save_start(const SkirmishSaveData& d, const sim::SessionParts& parts, jobs::JobSystem& js, const sim::SimConfig& cfg,
                          bool anim, const BattleFlags& flags, SkirmishSaveRun& run, std::string& err) {
     const Session& s = d.s;
-#ifndef ALAMO_SIM_HAVE_ANIM
-    if (anim) {
-        err = "skirmish: this build has no animation (engine/anim)";
-        return false;
-    }
-#endif
     // The session (sim::assemble_session) as skirmish_ai_run's: host, galaxy, animation, battles glue.
     sim::SessionOptions so;
     so.config = cfg;
-#ifdef ALAMO_SIM_HAVE_ANIM
     so.animation = anim;
     so.animation_crc = true;
-#endif
     sim::CampaignBattleOptions& bo = so.battle;  // as skirmish_ai_run
     bo.conflict.human_choice = galactic::BattleChoice::Fight;
     bo.conflict.fight_ai_battles = true;
@@ -1559,24 +1541,3 @@ bool skirmish_save_start(const SkirmishSaveData& d, const sim::SessionParts& par
     return true;
 }
 // --- end N1 stage 2 ---
-#else
-int skirmish_ai_run(const MapRunOptions&, const std::string&, const std::string&, const std::string&) {
-    std::fprintf(stderr, "--skirmish-ai: this build has no tactical AI (engine/ai/tactical + engine/lua)\n");
-    return 2;
-}
-// --- N1 stage 2 (owner: n2-host): no tactical AI in this build ---
-struct SkirmishSaveData {};
-std::shared_ptr<SkirmishSaveData> skirmish_save_load(const std::string&, const std::string&, const std::vector<std::string>&,
-                                                     const std::string&, bool& skipped, std::string& err) {
-    skipped = true;
-    err = "this build has no tactical AI (engine/ai/tactical + engine/lua)";
-    return nullptr;
-}
-uint64_t skirmish_save_fingerprint(const SkirmishSaveData&) { return 0; }
-std::string skirmish_save_map(const SkirmishSaveData&) { return {}; }
-bool skirmish_save_start(const SkirmishSaveData&, const alamo::sim::SessionParts&, alamo::jobs::JobSystem&, const alamo::sim::SimConfig&, bool,
-                         const BattleFlags&, SkirmishSaveRun&, std::string& err) {
-    err = "this build has no tactical AI";
-    return false;
-}
-#endif

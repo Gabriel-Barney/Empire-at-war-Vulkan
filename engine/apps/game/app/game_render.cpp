@@ -702,7 +702,6 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     // #1906 (04a): all appearance callbacks read strictly from active_appearance_ (pinned from the held
     // PublishedSnapshot for this frame) — zero callbacks retain GameSession, TacticalBattle or AnimWorld.
     active_appearance_.reset();
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
     pose_fn_ = [this](objects::ObjectId id, const render::GpuModel& m) {
         if (!m.asset || !active_appearance_ || !active_appearance_->anim_poses) return std::span<const render::Mat3x4>{};
         return static_cast<const render::AnimPoseCache*>(active_appearance_->anim_poses.get())
@@ -714,7 +713,6 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
         return static_cast<const render::AnimPoseCache*>(active_appearance_->anim_poses.get())
             ->visibility(id, m.asset->skeleton.size());
     });
-#endif
     builder_->set_hidden_mesh_source([this](objects::ObjectId id) -> std::span<const std::string> {
         return active_appearance_ ? active_appearance_->hidden_sub_objects(id) : std::span<const std::string>{};
     });
@@ -1352,7 +1350,6 @@ bool BattleView::bone_world(const render::SnapshotObject& o, std::string_view na
     const int32_t bone = m->asset->skeleton.find(name);
     if (bone < 0) return false;
     std::span<const assets::Mat3x4> pose;
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
     auto app = active_appearance_;
     if (!app) {
         const auto latest = exchange_.acquire();
@@ -1360,7 +1357,6 @@ bool BattleView::bone_world(const render::SnapshotObject& o, std::string_view na
     }
     if (app && app->anim_poses)
         pose = static_cast<const render::AnimPoseCache*>(app->anim_poses.get())->pose(o.id, m->asset->skeleton.size());
-#endif
     out = render::attachment_transform(*m->asset, render::object_transform(o, (*table_)[o.type].scale), pose, bone);
     return true;
 }

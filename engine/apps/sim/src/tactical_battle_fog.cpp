@@ -12,9 +12,7 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 
-#ifdef ALAMO_LUA_HAVE_FOG
 #include "alamo/lua/fog_bridge.hpp"  // bind_script_fog
-#endif
 
 namespace alamo::sim {
 
@@ -376,11 +374,7 @@ bool TacticalBattle::fog_point_fogged(int32_t player, float x, float y, bool for
 }
 
 // the story VMs' fog handle and Reward_Enable_FOW (TacticalBattle::fog() is read-only).
-#ifdef ALAMO_LUA_HAVE_FOG
 void TacticalBattle::bind_script_fog(lua::FogScriptHooks& out) { out.fog = fog_rw(); }
-#else
-void TacticalBattle::bind_script_fog(lua::FogScriptHooks&) {}
-#endif
 
 bool TacticalBattle::fog_reward_enable(bool has_param, int32_t value) {
     fw::FogOfWar* f = fog_rw();

@@ -9,12 +9,8 @@
 #include "alamo/sim/session_assembly.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/galactic/economy.hpp"
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 #include "alamo/ai/galactic_ai.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/sim/battle_ai.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -242,24 +238,18 @@ void GameSession::describe_session() {
                                                                   (o.prebuilt_base ? 8 : 0)));
         }
     }
-    // What this build attached (a save from a build without the AI / story / animation is not this session).
+    // What this session attached (a save of a session without the AI / story / animation is not this session).
     d.set_option("run.galactic_ai", flag(galactic_ai_running()));
     d.set_option("run.story", flag(story_running()));
-#ifdef ALAMO_SIM_HAVE_ANIM
     d.set_option("run.animation", flag(anim_ != nullptr));
-#else
-    d.set_option("run.animation", "0");
-#endif
     // Data fingerprint: object types, galactic rules + this galaxy, and the AI inputs (alamo_headless save_run).
     StateHasher h;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     if (galactic_ai_ && dd.ai) {
         h.u32(static_cast<uint32_t>(dd.ai->plan_files.size()));
         for (const std::string& f : dd.ai->plan_files) h.str(f);
         h.u32(static_cast<uint32_t>(dd.ai->defs.goals.size()));
         h.u32(static_cast<uint32_t>(dd.ai->equations.size()));
     }
-#endif
     h.u32(static_cast<uint32_t>(ai_types_.size()));
     for (const std::string& t : ai_types_) h.str(t);
     d.data_fingerprint = sim::combine_fingerprints({dd.types_fingerprint(), sim::fingerprint_galactic(dd.rules, setup_), h.digest()});
@@ -412,9 +402,7 @@ void GameSession::save_written() {
 }
 
 void GameSession::sync_ai_lane() {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (battles_ && battles_->tactical_ai()) battles_->tactical_ai()->lane_sync();
-#endif
 }
 
 CrcRecord GameSession::snapshot_crc_record() const {

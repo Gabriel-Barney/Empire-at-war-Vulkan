@@ -5,19 +5,14 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/sim_crc.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/players.hpp"
 #include "alamo/sim/battle_script_hooks.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/sim/battle_ai.hpp"
-#endif
 
 namespace {
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // L1/S4 wave 2a story hookup: a galactic plot whose STORY_SPACE_TACTICAL names tactical plots; CampaignBattles
 // attaches them at the push (StorySession::begin_battle with the battle's bridge), feeds deaths, ends with
 // VICTORY. The tactical script activates POWER_TO_WEAPONS through the battle's AbilitySystem (no command 43 is
@@ -38,12 +33,10 @@ struct StoryRun {
     int32_t parent_target = -2;
     bool parent_after = false;
 };
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 struct NoTokens final : ai::TokenResolver {
     bool resolve(const ai::EvalContext&, const ai::TokenRef&, double&) const override { return false; }
     bool implements(ai::Root, std::span<const ai::TokenId>, const ai::TokenTable&) const override { return false; }
 };
-#endif
 StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t workers,
                           std::vector<StoryPlotSet> plot_sets = {{0, "Story_Plots_S10.xml"}},
                           [[maybe_unused]] bool parent_galaxy = false) {
@@ -68,14 +61,12 @@ StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t work
     CampaignBattleOptions opt;
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.battle.max_frames = 6000;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     const NoTokens tokens;
     if (parent_galaxy) {
         opt.tactical_ai = std::make_shared<TacticalAiSetup>();  // no AI definitions: nobody gives orders, the time limit ends it
         opt.galactic_resolver = [&tokens]() -> const ai::TokenResolver* { return &tokens; };
         opt.battle.max_frames = 300;
     }
-#endif
     CampaignBattles battles(host, d.crules, *d.catalog,
                             [](const std::string& name, terrain::MapData& m) {
                                 if (name != "S10_Space_B") return false;
@@ -1263,11 +1254,6 @@ void test_battle_script_hook_table() {
         CHECK(known);
         for (size_t j = 0; j < i; ++j) CHECK(table[j].name != table[i].name);
     }
-#ifdef ALAMO_LUA_HAVE_FOG
-    constexpr size_t kFog = 3;
-#else
-    constexpr size_t kFog = 0;
-#endif
     for (const BattleVm vm : {BattleVm::Story, BattleVm::ObjectScripts, BattleVm::Ai}) {
         lua::ObjectBridge b;
         lua::ScriptHooks k;
@@ -1282,10 +1268,8 @@ void test_battle_script_hook_table() {
         src.evaluate_object = [](std::string_view, int32_t, objects::ObjectHandle, double&) { return false; };
         src.fog_set_globals = [](bool, bool) {};
         BattleScriptHookSlots slots{b, k};
-#ifdef ALAMO_LUA_HAVE_FOG
         lua::FogScriptHooks f;
         slots.fog = &f;
-#endif
         wire_battle_script_hooks(vm, std::move(src), slots);
         lua::BridgeHookSets sets;
         sets.objects = {&b};
@@ -1297,21 +1281,13 @@ void test_battle_script_hook_table() {
             if (!row.name.starts_with("FogScriptHooks.")) {
                 got = lua::bridge_hook_wired(sets, row.name);
             } else {
-#ifdef ALAMO_LUA_HAVE_FOG
                 got = row.name == "FogScriptHooks.object" ? static_cast<bool>(f.object)
                       : row.name == "FogScriptHooks.object_hidden" ? static_cast<bool>(f.object_hidden)
                       : row.name == "FogScriptHooks.set_globals" ? static_cast<bool>(f.set_globals) : true;
-#else
-                got = want;
-#endif
             }
             if (got != want) std::printf("  %.*s: wired %d, table %d\n", static_cast<int>(row.name.size()), row.name.data(), got, want);
             CHECK(got == want);
-            bool counted = want;
-#ifndef ALAMO_LUA_HAVE_FOG
-            counted = counted && !row.name.starts_with("FogScriptHooks.");  // fog rows are wired only with the fog VM
-#endif
-            wired += counted ? 1 : 0;
+            wired += want ? 1 : 0;
         }
         for (const lua::BridgeHookInfo& h : lua::bridge_hook_table()) {  // nothing outside the table
             const std::string q = qualified(h);
@@ -1321,7 +1297,7 @@ void test_battle_script_hook_table() {
             if (!listed) std::printf("  %s: wired, not in the table\n", q.c_str());
             CHECK(listed);
         }
-        const size_t want_count = vm == BattleVm::Story ? 69 + kFog : vm == BattleVm::ObjectScripts ? 75 + kFog : 62 + (kFog ? 2 : 0);
+        const size_t want_count = vm == BattleVm::Story ? 72 : vm == BattleVm::ObjectScripts ? 78 : 64;
         std::printf("  %s VMs: %zu hooks\n", vm == BattleVm::Story ? "story" : vm == BattleVm::ObjectScripts ? "object-script" : "AI", wired);
         CHECK(wired == want_count);
     }
@@ -1427,11 +1403,9 @@ void test_story_battle(const Data& d) {
     CHECK(a.log.find("BattleStarted") != std::string::npos && a.log.find("BattleEnded") != std::string::npos &&
           a.log.find("TacDestroyed") != std::string::npos);
     CHECK(!a.log.empty() && a.log == b.log);
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     const StoryRun parent = run_story_battle(d, files, 0, {{0, "Story_Plots_S10.xml"}}, true);
     CHECK(parent.log.find("BattleEnded") != std::string::npos);
     CHECK(parent.parent_target == 1 && !parent.parent_after);  // S10_B; gone with the battle
-#endif
     // Every player's galactic plots get the battle's start (0x32e5f0, 0x455710 [H]): the neutral player's name plots too, for
     // that player.
     CHECK(a.tactical_player == 0 && a.tactical_plots == std::vector<TacticalPlots>({{0, "Story_Plots_S10_Tac.xml"}}));
@@ -1446,13 +1420,11 @@ void test_story_battle(const Data& d) {
     const StoryRun first = run_story_battle(d, both, 0, {{2, "Story_Plots_S10_Other.xml"}, {0, "Story_Plots_S10.xml"}});
     CHECK(first.log.find(" Other_Space ") != std::string::npos);
     CHECK(first.tactical_player == 0 && first.tactical_plots == std::vector<TacticalPlots>({{0, "Story_Plots_S10_Tac.xml"}}));
-#ifdef ALAMO_LUA_HAVE_FOG
     // fog follow-up: FogOfWar.Reveal from the tactical script -> STORY_FOG_POSITION_REVEAL -> ENABLE_FOW 0.
     std::printf("  fog: Script_Fog %d, Fog_Point %d, Fog_Object %d, FOW active seen %d / off seen %d\n", fired("Script_Fog") ? 1 : 0,
                 fired("Fog_Point") ? 1 : 0, fired("Fog_Object") ? 1 : 0, a.fog_on_seen ? 1 : 0, a.fog_off_seen ? 1 : 0);
     CHECK(fired("Script_Fog") && fired("Fog_Point") && fired("Fog_Object"));
     CHECK(a.fog_on_seen && a.fog_off_seen);
-#endif
 }
 
 // --- S4 (owner: S4 agent): the remaining S4 event sources in story land battles (s4_types data; docs/re/
@@ -1995,7 +1967,6 @@ void test_s4_battle(const Data& d) {
     }
 }
 // --- end S4 ---
-#endif
 
 }  // namespace
 
@@ -2008,7 +1979,6 @@ int main(int argc, char** argv) {
     auto d = make_data();
     std::printf("story block freezes the conflict state machines and the galactic frame (a1j t05)\n");
     test_story_block_host(*d);
-#ifdef ALAMO_SIM_HAVE_STORY
     std::printf("battle script hooks: one wiring, the table's sets per VM (#815)\n");
     test_battle_script_hook_table();
     std::printf("story battle (L1/S4 wave 2a)\n");
@@ -2032,7 +2002,6 @@ int main(int argc, char** argv) {
         auto ds4 = make_data({.s4 = true});  // S4
         test_s4_battle(*ds4);
     }
-#endif
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

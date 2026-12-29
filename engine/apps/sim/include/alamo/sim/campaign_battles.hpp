@@ -37,18 +37,14 @@
 #include "alamo/sim/l1_loaders.hpp"  // the L1 loaders (alamo_sim_battle)
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/terrain/ted.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include <map>
 
 #include "alamo/lua/object_bridge.hpp"  // L1/S4 wave 2a story hookup
 #include "alamo/lua/script_gaps.hpp"    // L1/S4 wave 2b story hookup
 #include "alamo/lua/fog_bridge.hpp"     // fog follow-up: FogOfWar.* for the tactical story VMs
-#endif
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
 #include <span>
 
 #include "alamo/ai/tactical/tactical_credits.hpp"
-#endif
 
 #include "alamo/lua/bindings.hpp"  // lua::BridgeHookSets
 namespace alamo::ai {
@@ -131,14 +127,11 @@ struct CampaignBattleOptions {
     // own per-tick drain runs after the tick, when the battle is already gone. Unset: nothing.
     std::function<void(TacticalBattle& battle)> battle_dropping;
     // --- end battle host ---
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A1 land campaign-battle credit transfer (tactical_credits.hpp): for a LAND battle each non-human
     // participant's credits are swapped for its Tactical_Budget_Allowance share at the push and the
     // leftovers returned (x Credit_Multiplier) at the pop. HOOK [A2]: the AI player's galactic budget
     // categories (A2's AIBudget storage, written through the span). Unset (no A2 budget yet): no transfer.
     std::function<std::span<ai::tactical::TacticalBudgetCategory>(int32_t player)> tactical_budget;
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     // --- A1 stage 2 (owner: A1 agent): opt-in tactical AI (battle_ai.hpp). Set: every battle runs a BattleAi for
     // its AI participants (the S10 stand-in orders / reinforcement cadence are switched off; sides without a
     // tactical AI keep the stand-in), CRC system "battle.ai" registered. Null (default): unchanged S10 behaviour.
@@ -150,7 +143,6 @@ struct CampaignBattleOptions {
     // has_galactic_ai: the player has a galactic AI context (0x4b06d0); unset = the galactic player's `ai` flag [port].
     std::function<const ai::TokenResolver*()> galactic_resolver;
     std::function<bool(int32_t player)> has_galactic_ai;
-#endif
 };
 
 class CampaignBattles {
@@ -342,11 +334,9 @@ public:
     // (a human UnitsLanded routed by the story: the last `value` surface units, as StorySession maps it [port]).
     std::span<const objects::ObjectHandle> last_invade() const { return lk_.last_invade; }
     // --- end story t07 / t08 ---
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     const BattleAi* tactical_ai() const { return ai_.get(); }  // A1: the running battle's AI (null: none)
     BattleAi* tactical_ai() { return ai_.get(); }  // #636: lane_sync() before reading its world
     const std::vector<std::string>& ai_log() const { return ai_log_; }  // A1: one AI summary per battle
-#endif
 
     // --- N1 save / load (owner: n1-host, stage 2 n2-host): attach() registers two SimHost save participants, removed by
     // the destructor:
@@ -465,9 +455,7 @@ private:
     void hash_movement(StateHasher& h) const;
     void hash_combat(StateHasher& h) const;
     void hash_abilities(StateHasher& h) const;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     void hash_ai(StateHasher& h) const;
-#endif
     // --- end story t07 / t08 ---
     CorruptionMission corruption_active_;               // the running battle's mission (player -1: none)
     std::vector<CorruptionSpeechNote> corruption_speech_;  // #62 t05 presentation feed (corruption_speech)
@@ -483,7 +471,6 @@ private:
     // the battle's Lua object bridges the presentation reads (hidden_sub_objects): the script bridge, then the
     // tactical AI's when it is another one. Empty without a battle.
     std::vector<const lua::ObjectBridge*> script_bridges() const;
-#ifdef ALAMO_SIM_HAVE_STORY
     // --- L1/S4 wave 2a story hookup (owner: L1/S4 agent; keep other hooks separate) ---
     // The battle's Lua ObjectBridge for the tactical story VMs (StorySession::begin_battle): abilities = the
     // battle's AbilitySystem, anim = SimAnimation's world of the pushed mode, the lifecycle hooks (spawn,
@@ -532,9 +519,7 @@ private:
     void story_victory(const std::string& faction, bool short_silent);
     // story_sync_switches copies the story's DISABLE_REINFORCEMENTS switches into the battle every hook.
     void story_sync_switches(const StorySession& s);
-#ifdef ALAMO_LUA_HAVE_FOG
     lua::FogScriptHooks story_fog_;
-#endif
     // --- end fog follow-up ---
     // --- L1 systems (owner: tactical-systems agent; campaign_battles.cpp "L1 systems" block) ---
     // The hooks the battle's L1 systems answer come from the one wiring (battle_script_hooks.hpp, #815). l1_clip_frames:
@@ -542,15 +527,11 @@ private:
     std::function<uint32_t(objects::ObjectId, uint8_t)> l1_clip_frames();
     void l1_transport_step(const lua::CinematicStep& st);
     // --- end L1 systems ---
-#endif
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     struct CreditTransfer {
         int32_t player = -1;
         ai::tactical::TacticalCreditTransfer state;
     };
     std::vector<CreditTransfer> credits_;  // active land-battle transfers (participant order)
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     // --- A1 stage 2 tactical AI hookup (campaign_battles_ai.cpp) ---
     std::unique_ptr<BattleAi> ai_;
     // #109: the pushed battle's plan VMs, built on background jobs while its setup runs (TacticalAiWorld::prebuild_plans);
@@ -560,9 +541,7 @@ private:
     std::vector<std::string> ai_log_;
     std::function<void()> lua_close_wait_;  // the last battle's VM-freeing job (TacticalAiWorld::release_scripts)
     void ai_begin(SimHost& host, GameMode& mode);
-#ifdef ALAMO_SIM_HAVE_STORY
     void ai_script_hooks(struct BattleScriptHookSource& src, SimHost& host);
-#endif
     void ai_update();
     void ai_end();
     // --- end A1 ---
@@ -571,7 +550,6 @@ private:
     std::optional<lua::TacticalGalacticContext> parent_galaxy(ModeKind kind);
     void galactic_context_begin(ModeKind kind);
     void galactic_context_end();
-#endif
 };
 
 // --- L1 systems: the faction / GameConstants loaders (load_retreat_increments, load_retreat_flight_increments,

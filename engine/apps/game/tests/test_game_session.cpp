@@ -2713,7 +2713,6 @@ void skirmish_four_slot_real_test() {
         } else {
             CHECK(c.is_enemy(0, 1) && c.is_enemy(0, 2) && c.is_enemy(0, 3) && c.is_enemy(1, 2) && !c.is_enemy(1, 3) && c.is_enemy(2, 3));
         }
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (const sim::BattleAi* ai = s.battles()->tactical_ai()) {
             for (int32_t k = 1; k < 4; ++k) CHECK(ai->world().is_ai_player(k));
             // the perception's IsDifficulty input per slot (Easy / Hard / Normal), none for the human; team mates
@@ -2728,7 +2727,6 @@ void skirmish_four_slot_real_test() {
             std::printf("  tactical AI build-time multipliers: %.3f / %.3f / %.3f\n", static_cast<double>(ai->world().build_time_multiplier(1)),
                         static_cast<double>(ai->world().build_time_multiplier(2)), static_cast<double>(ai->world().build_time_multiplier(3)));
         }
-#endif
         // Team 1 loses slot 1: slot 2 is left, so nothing is declared.
         const uint32_t k1 = kill_players(s, {1});
         for (int i = 0; i < 260 && s.battle(); ++i) s.tick();
@@ -4142,7 +4140,7 @@ void save_files_test() {
     remove_all_long(udir, ec);
 }
 
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_GAME_HAVE_UI)
+#ifdef ALAMO_GAME_HAVE_UI
 static std::vector<uint8_t> build_test_dat(const std::vector<std::pair<std::string, std::u16string>>& rows) {
     std::vector<uint8_t> out;
     auto push32 = [&out](uint32_t v) {
@@ -4421,7 +4419,6 @@ static void story_text_immutable_test(const std::string& base_dir) {
 #endif
 
 // A rejected replacement must leave both sections of the current game's globals intact.
-#ifdef ALAMO_SIM_HAVE_STORY
 void replacement_globals_test(const game::GameData& data, const game::SessionSpec& initial) {
     auto spec = std::make_unique<game::SessionSpec>(initial);
     spec->animation = false;
@@ -4500,7 +4497,6 @@ void replacement_globals_test(const game::GameData& data, const game::SessionSpe
     check_survivor();
     lua::process_global_values().clear();
 }
-#endif
 
 void cheat_test(const game::GameData& data, game::SessionSpec spec, bool win) {
     spec.animation = false;
@@ -5388,7 +5384,6 @@ void radar_feed_test() {
 // mcx3 t05 (D3, docs/MODS.md "Saves, mod versions and the launcher"): a save from an older stack. The save is made on data whose stack says
 // "Stack Sub" 1.0; the current data has one value changed (the type list unchanged) and says 1.1. The load is refused
 // with the mod and both versions named and marked as a data difference; allowed, it loads and the session is marked.
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 // gai1 t06 (legacy docs/re/AI_GALACTIC.md §1.2, GetAdj 0x4b0500): the sim's difficulty row of an AI player (economy and
 // combat read PlayerState::difficulty) is its AIPlayerType's Difficulty_Adjustments entry, here a mod's custom rows, not
 // the fixed Easy / Normal / Hard_Default names; the human has none. Synthetic data plus one AIPlayerType (no plans: the
@@ -5435,7 +5430,6 @@ static void ai_type_difficulty_row_test(const std::string& data_dir, game::Sessi
     CHECK(row(ai_player) == data.rules.find_difficulty("Mod_Hard"));
     CHECK(row(human) == galactic::kNoIndex);
 }
-#endif
 
 static void different_data_save_test(const std::string& data_dir, game::SessionSpec spec) {
     spec.animation = false;
@@ -5976,12 +5970,7 @@ static void runtime_owner_read_guard_1920_test(const game::GameData& data, const
     session.clear_owner_thread();
 }
 int main(int argc, char** argv) {
-    bool globals_only = false;
-#ifdef ALAMO_SIM_HAVE_STORY
-    globals_only = argc == 2 && std::string_view(argv[1]) == "--replacement-globals";
-#else
-    (void)argv;
-#endif
+    const bool globals_only = argc == 2 && std::string_view(argv[1]) == "--replacement-globals";
     if (argc > 1 && !globals_only) return 2;
     if (!globals_only) presentation_tests();
     game::GameData data;
@@ -5991,11 +5980,9 @@ int main(int argc, char** argv) {
     if (!err.empty()) std::printf("data: %s\n", err.c_str());
     const auto map = space_map();
     const game::SessionSpec spec = spec_for(map);
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!g_fail) replacement_globals_test(data, spec);
 #if defined(ALAMO_GAME_HAVE_UI)
     if (!g_fail && !globals_only) story_text_immutable_test(dir);
-#endif
 #endif
     if (!g_fail && !globals_only) {
         presentation_merge_test(data, spec);  // #327 t04
@@ -6073,9 +6060,7 @@ int main(int argc, char** argv) {
         linked_banner_save_real_test();       // #921
         game_options_load_test(data);         // #950
         game_options_load_real_test();        // #914
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
         ai_type_difficulty_row_test(dir, spec);  // gai1 t06
-#endif
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         controls_test();
         hud_feeds_test(data, spec);

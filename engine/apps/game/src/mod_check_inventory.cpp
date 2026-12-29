@@ -19,11 +19,9 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/vfs/vfs.hpp"
 
-#ifdef ALAMO_GAME_HAVE_LUA_VM
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/script_loader.hpp"
-#endif
 
 namespace alamo::game::mod_check_detail {
 
@@ -92,7 +90,6 @@ std::string function_name(std::string_view src) {
     return "(anonymous)";
 }
 
-#ifdef ALAMO_GAME_HAVE_LUA_VM
 // The first line of `text` where `name` is called (`name(`, `name "`, `name {`, after a word boundary), else 0. A plain
 // text search: a call inside a comment can be the one found.
 uint32_t first_call_line(std::string_view text, std::string_view name) {
@@ -149,7 +146,6 @@ void list_scripts(const GameData& d, RunInventory& inv) {
     for (auto& [key, c] : calls) inv.calls.push_back(std::move(c));
     std::stable_sort(inv.calls.begin(), inv.calls.end(), [](const InventoryCall& a, const InventoryCall& b) { return a.sites > b.sites; });
 }
-#endif
 
 // The text of the direct child `tag` of field `rec` ("" if none).
 std::string_view child_text(const objects::ObjectTypeDatabase& db, objects::FieldIndex rec, std::string_view tag) {
@@ -265,9 +261,7 @@ void list_story_events(const GameData& d, RunInventory& inv) {
 void list_run_inventory(const GameData& d, ModCheckReport& r) {
     if (!d.vfs || !d.files || !vfs::has_mod_layer(*d.vfs)) return;
     RunInventory& inv = r.audit.inventory;
-#ifdef ALAMO_GAME_HAVE_LUA_VM
     list_scripts(d, inv);
-#endif
     list_types(d, inv);
     list_story_events(d, inv);
     inv.ran = true;

@@ -61,12 +61,10 @@ bool App::simplified_colors_now() const {
         return game::live_session_host_ptr(session_ui_.live_sim) && local_player() >= 0 && menu_.options.gameplay.simplified_colors;
     if (local_player() < 0) return false;  // 0x33e340 [H]: only with a local player
     if (menu_.options.gameplay.simplified_colors) return true;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const sim::StorySession* story = session_->host().story()) {  // local_player+0x3c0 (SET_TUTORIAL_PLAYER 0x456970) [H]
-            const std::vector<int32_t>& marked = story->tutorial().marked_players;
-            return std::find(marked.begin(), marked.end(), local_player()) != marked.end();
-        }
-#endif
+        const std::vector<int32_t>& marked = story->tutorial().marked_players;
+        return std::find(marked.begin(), marked.end(), local_player()) != marked.end();
+    }
     return false;
 }
 
@@ -548,10 +546,8 @@ void App::build_tactical_hud() {
                                  : planet_label(data_, ui_.text, *g, planet);
         }
     std::vector<ui::HudObjective> objectives;
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_UI_HAVE_LUA)
     if (const sim::StorySession* story = session_ ? session_->host().story() : nullptr)
         if (const lua::StoryModel* m = story->tactical_model()) objectives = ui::hud_objectives(*m);
-#endif
     hf.faction_alt = ui_.faction_alt();
     hf.shells_loaded = ui_.tactical_shells_ok;
     hf.time = now_s_;

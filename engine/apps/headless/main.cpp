@@ -165,7 +165,7 @@
 #include "save_run.hpp"  // N1
 #include "battle_flags.hpp"  // #1515
 #endif
-#if defined(ALAMO_DEV_TOOLS) && defined(ALAMO_SIM_HAVE_STORY)
+#if defined(ALAMO_DEV_TOOLS) && defined(ALAMO_HEADLESS_HAVE_SIM)
 #define ALAMO_HEADLESS_LUA_DEBUG 1
 #include "alamo/lua/debug_server.hpp"
 #endif
@@ -339,7 +339,6 @@ int parse_battle_flag(const std::string& a, Next&& next, Options& opt) {
         return read();
     }
 #endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (a == "--ai-lane") {  // sp3
         f.ai_lane = true;
         return read();
@@ -348,7 +347,6 @@ int parse_battle_flag(const std::string& a, Next&& next, Options& opt) {
         f.k_ai = static_cast<uint32_t>(std::strtoul(value().c_str(), nullptr, 10));
         return read();
     }
-#endif
     return -1;
 }
 #endif
@@ -1468,7 +1466,7 @@ int main(int argc, char** argv) {
     }
     if (profile_on || !profile_out.empty()) alamo::profile::start(65536);
     int rc = headless_main(static_cast<int>(args.size()), args.data());
-#if defined(ALAMO_HEADLESS_HAVE_SIM) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
+#ifdef ALAMO_HEADLESS_HAVE_SIM
     {  // AI lane code must not read the live battle (BattleAi::lane_live_read counts every such host answer)
         const char* first = nullptr;
         if (const uint64_t n = alamo::sim::ai_lane_live_reads(&first); n > 0) {

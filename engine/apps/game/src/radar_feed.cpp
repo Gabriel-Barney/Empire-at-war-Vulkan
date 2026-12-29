@@ -8,9 +8,7 @@
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/battle_records.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -160,7 +158,6 @@ PublishedRadarTickBatch capture_radar_tick(const sim::BattleReadView& rv, const 
             out.capture_owners.push_back(std::move(co));
         }
     }
-#ifdef ALAMO_SIM_HAVE_STORY
     if (story) {
         for (const lua::StoryBlip& b : story->blips()) {
             if (b.name.empty()) continue;
@@ -182,9 +179,6 @@ PublishedRadarTickBatch capture_radar_tick(const sim::BattleReadView& rv, const 
             out.blips.push_back(std::move(n));
         }
     }
-#else
-    (void)story;
-#endif
     return out;
 }
 
@@ -305,7 +299,6 @@ void RadarFeed::battle_tick(const sim::TacticalBattle& battle, const objects::Ob
         }
         capture_points(pts, settings, events);
     }
-#ifdef ALAMO_SIM_HAVE_STORY
     std::vector<RadarBlipNote> notes;
     if (story) {
         for (const lua::StoryBlip& b : story->blips()) {
@@ -329,9 +322,6 @@ void RadarFeed::battle_tick(const sim::TacticalBattle& battle, const objects::Ob
         }
     }
     blips(notes, events);
-#else
-    (void)story;
-#endif
 }
 
 void RadarFeed::battle_tick(const PublishedRadarTickBatch& batch, const ui::RadarSettings& settings, ui::RadarEvents& events) {

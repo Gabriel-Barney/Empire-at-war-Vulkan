@@ -4,7 +4,6 @@
 #include <optional>
 
 namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 namespace {
 CrcLog run_campaign_defender(const Data& d, int32_t workers, bool lane) {
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
@@ -359,11 +358,6 @@ void test_battle_ai_orders(const Data& d) {
     }
     CHECK(issued && closer);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // no two space units on one exact point (foc-station seeds 1 / 4 stacked the rebel fleet on the station's centre):
 //   * a SPACE_OBSTACLE star base is a static entry of the space occupancy from the battle start (MOVEMENT §2.2) and leaves it
@@ -507,11 +501,6 @@ void test_space_obstacle_orders() {
     CHECK(issued && stacks == 0);
     CHECK(station_died && hp_hit);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // S7 t29 / t30 (TACTICAL_COMBAT §2.10): the relation table makes the Is_Neutral player relation 2 (not enemy) both ways.
 // The station goes to the Neutral player: a task-force Attack_Move on it is NOT refused - space keeps the object as the
@@ -640,11 +629,6 @@ void test_neutral_attack_move() {
     }
     CHECK(done);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // t41: BattleAi::fill hands the perception the station's DUMMY_STAR_BASE and Base_Level (the inputs of Variable_Self.BaseLevel).
 void test_battle_ai_station_level(bool skirmish) {
@@ -717,11 +701,6 @@ void test_battle_ai_station_level(bool skirmish) {
     }
     CHECK(checked);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // #96 t06: Variable_Target.AdditionalPopulationCapacity is the object's type value (Additional_Population_Capacity, the tag
 // the population cap sums). Squad data whose trooper carries 4: every trooper of the AI view reads 4, every other object 0.
@@ -866,11 +845,6 @@ void test_battle_ai_land_mode(bool skirmish, bool control_points) {
         }
     });
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // Find_All_Objects_Of_Type matches the representative type (legacy docs/re/LUA_API.md "Find_All_Objects_Of_Type and the
 // sibling finders"): in a land battle (team_types) a script's 'S10_Squad' finds the squads' TEAM containers (store type
@@ -1084,11 +1058,6 @@ void test_battle_ai_lifecycle() {
     }
     CHECK(checked);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // q6 t28 (TERRAIN_WATER_POST 1.6): a map placement's .ted hint name (chunk 0x482) goes on the object the map load creates
 // for it, and the battle's Lua finders see it through ObjectBridge::map_hint: Find_Hint(type, hint) (case-insensitive),
@@ -1192,11 +1161,6 @@ void test_battle_map_hints() {
     }
     CHECK(checked);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // q6: an attack ordered on a TEAM container (A1_READINGS §33.2.1 row 1: a TEAM container is a valid target on its own;
 // TACTICAL_COMBAT §2.8 B step 5, LOB_SOLVER §5.1: each shot takes the container's member nearest the shooter). Land battle
@@ -1357,11 +1321,6 @@ void test_battle_attack_team() {
                 retargets, wrong);
     CHECK(ordered && ended && retargets > 0 && wrong == 0);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78f t07 (TACTICAL_COMBAT §3.1.1 "Team targeting copies"): land team members join combat with their team (the TEAM
 // container's object id), so the TeamTargeting copy runs in a real battle: a member keeps no target of its own and reads
@@ -1441,11 +1400,6 @@ void test_land_team_targeting() {
     CHECK(registered);
     CHECK(copies >= 5);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // a land team's SPEED and Change_Owner in a battle (sprint_types: TEAM containers whose troopers carry
 // SPRINT, SPEED x 1.5).
@@ -1570,7 +1524,6 @@ void test_team_speed_and_owner() {
         CHECK(battles.change_owner(st.find(team_id), old_owner));
         CHECK(st.owner(st.find(team_id)) == old_owner);
         for (const auto id : members) CHECK(st.owner(st.find(id)) == old_owner && cs.owner(id) == old_owner);
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         // The AI VMs' Change_Owner (BattleAi object bridge) on another team's lowest-id member.
         if (!others.empty()) {
             ai::AiDefinitions defs;
@@ -1596,16 +1549,10 @@ void test_team_speed_and_owner() {
                 for (const auto id : members) CHECK(st.owner(st.find(id)) == old_owner);
             }
         }
-#endif
         done = true;
     }
     CHECK(done);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78n t03 / t09 (TACTICAL_COMBAT §5.4.4 items 1 - 2, MOVEMENT §3.7, FIGHTER_FLYING §7): squad_types - the Team type on
 // LAND_TEAM_CONTAINER_LOCOMOTOR, troopers sized as Squad_Stormtrooper (half-extent 2.0 x 1.5 = 3.0), the container's
@@ -1938,11 +1885,6 @@ void test_land_squad_container() {
     CHECK(along_ref.size() == members.size() && late_along < 4.0f);  // and the members hold the formation
     CHECK(settle_target || settle_err <= 4.0f);  // they recover to their slots only while the team has no target
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78n review (TACTICAL_COMBAT §5.4.4 item 2, L1_S4_REMAINING §3.5): a land squad garrisons in a garrison vehicle and
 // leaves it again (squad_types(true): S10_Walker, GARRISON_UNIT troopers). The garrison entry parks each member's team
@@ -2223,11 +2165,6 @@ void test_land_squad_garrison() {
     CHECK(settle_target || settle_err <= 4.0f);  // no recovery while the team has a target
     CHECK(teleported);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78k t04 (TACTICAL_COMBAT §3.5 "Convert and its team rule" steps 3-5): a converting blaster (convert_types) turns
 // enemy team members in a land battle. CombatSystem converts the victim's whole team (combat owner, one
@@ -2313,11 +2250,6 @@ void test_team_convert() {
     CHECK(team_converts > 0);
     CHECK(mismatches == 0);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78l t04 (TACTICAL_COMBAT §3.5 "Convert and its team rule" step 4, 0x38e5a0; ABILITIES_HARDPOINTS Hack / Tactical_Bribe):
 // Hack and Tactical_Bribe change the target's owner through Change_Owner, which propagates through the team by itself (a
@@ -2464,11 +2396,6 @@ void test_team_hack_bribe(bool bribe) {
     if (bribe) CHECK(credits_at_order > 0.0f && credits_at_change < credits_at_order);
     else CHECK(credits_at_change == credits_at_order);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78n t05 (HERO_CLASH §8.1 / §8.2): the Underworld's vehicle thief steals the Empire's speeder. The capture variant is
 // spawned with the speeder's owner, then the boarding changes its owner to the thief's (store, combat, abilities), sets
@@ -2492,11 +2419,6 @@ void test_drop_extents_no_model() {
         CHECK(hx == 10.0f && hy == 10.0f);
     }
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78n t12 (HERO_CLASH §8.4.3): `variant` 0 = the speeder has a Vehicle_Thief_Inside_Clone (the clone is spawned, the
 // speeder killed in the host pass, the clone boarded); 1 = no clone type (S10_Speeder_Plain: the ORIGINAL is boarded - the
@@ -2635,11 +2557,6 @@ void test_vehicle_thief(int variant) {
                 speeder_name, static_cast<int>(thief), static_cast<int>(speeder), static_cast<int>(stolen), watched, acquired);
     CHECK(stage == 3 && stolen != objects::kNoObjectId && watched > 0 && acquired == 0);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 uint64_t clash_digest(const TacticalBattle& b) {
     StateHasher hs;
@@ -2648,11 +2565,6 @@ uint64_t clash_digest(const TacticalBattle& b) {
     b.movement().hash_units(hs);
     return hs.digest();
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 bool goal_at(const mv::UnitView& v, const std::vector<Vec3>& points) {
     for (const Vec3& q : points)
@@ -2726,11 +2638,6 @@ void test_battle_ai_credit_notify(const Data& d, bool skirmish) {
         }
     }
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 HeroClashRun run_hero_clash_battle(const Data& d, uint32_t workers, bool save_load, bool queue) {
     HeroClashRun out;
@@ -2880,11 +2787,6 @@ HeroClashRun run_hero_clash_battle(const Data& d, uint32_t workers, bool save_lo
     }
     return out;
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 namespace {
 TacticalAiSetup hook_test_setup(const Data& d, ai::AiDefinitions& defs, ai::EquationSet& eqs) {
     TacticalAiSetup ts;
@@ -3146,5 +3048,4 @@ void test_ai_station_hooks() {
     CHECK(saw_special);
     CHECK(checked);
 }
-#endif
 }  // namespace bo3split

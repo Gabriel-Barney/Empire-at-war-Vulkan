@@ -34,17 +34,11 @@
 #include "alamo/ui/gui_menus.hpp"  // kAutoResolveNever
 #include "alamo/ui/orders.hpp"  // pause_event / read_pause_event
 #endif
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 #include "alamo/ai/galactic_ai.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/presentation.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/story_session.hpp"
-#if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"  // q6: the story player world's perception source
-#endif
-#endif
 
 namespace alamo::game {
 
@@ -85,33 +79,21 @@ GameSession::~GameSession() {
     { std::lock_guard<std::mutex> lock(owner_guard_mutex()); auto& tbl = owner_guard_table(); if (const auto it = tbl.find(this); it != tbl.end()) { if (it->second.bound) owner_guard_active_count().fetch_sub(1, std::memory_order_release); tbl.erase(it); } }
     // The galactic AI lets go of the story's player world first; then CampaignBattles (it clears its host hooks), the
     // host (its controllers and CRC hashers reference the AI and the animation), then the AI and the animation.
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     if (galactic_ai_) {
         galactic_ai_->attach_story_world(nullptr);
         galactic_ai_->attach_story(nullptr, nullptr);
     }
-#endif
     battles_.reset();
     host_.reset();
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     galactic_ai_.reset();
-#endif
 }
 
 bool GameSession::galactic_ai_running() const {
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     return galactic_ai_.world() != nullptr;
-#else
-    return false;
-#endif
 }
 
 uint64_t GameSession::galactic_ai_orders() const {
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     return galactic_ai_ ? galactic_ai_->orders_issued() : 0;
-#else
-    return 0;
-#endif
 }
 
 
@@ -339,7 +321,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         }
     // A2: every non-human playable faction with an AIPlayerType becomes an AI player (difficulty from the menu).
     bool use_ai = false;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     bool human_has_ai = false;  // an AI object that gives no orders: battle scripts evaluate the galaxy's perceptions with it
     ai::GalacticAiConfig gcfg;
     if (spec_.galactic_ai && d.ai && !spec_.attract) {  // OI host: the attract demo's galaxy only stages the battle
@@ -391,7 +372,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         }
         use_ai = !gcfg.players.empty();
     }
-#endif
     // 2.-6. The session (sim::assemble_session, the order alamo_headless's runners share): the host, the galaxy, the
     // battles glue, the story, the galactic AI. A replay rebuilds the pipeline and takes the recorded seed before the
     // session starts.
@@ -413,15 +393,11 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     // alamo_headless does. start_story ends with the load-time STORY_TECH_LEVEL pass, whose hero spawns (HotM: the Accuser,
     // Home_One, ...) must be starting units for the AI: GalacticAiWorld::start takes the players' units present then as
     // known (no On_Unit_Added at its first service).
-#ifdef ALAMO_SIM_HAVE_STORY
-    so.story = spec_.kind == SessionKind::Campaign && spec_.story && sim::SimHost::story_supported();
-#endif
+    so.story = spec_.kind == SessionKind::Campaign && spec_.story;
     so.story_before_battles = false;
     so.story_required = false;  // a campaign without plots (or whose story does not start) runs without one
-#ifdef ALAMO_SIM_HAVE_ANIM
     so.animation = spec_.animation;
     so.animation_crc = false;
-#endif
     // 3. Battles: human conflicts fought as tactical battles, AI-vs-AI auto-resolved.
     sim::CampaignBattleOptions& bo = so.battle;
     bo.conflict.human_choice = galactic::BattleChoice::Fight;  // without ask_battle_choice: every human conflict is fought
@@ -463,7 +439,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
             return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
         });
     }
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (spec_.tactical_ai && d.ai && d.ai->tactical) {
         auto ts = std::make_shared<sim::TacticalAiSetup>(*d.ai->tactical);
         if (spec_.kind == SessionKind::Campaign) ts->campaign_ai_types = ai_types_;
@@ -473,7 +448,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         tactical_setup_ = ts;  // a live difficulty change updates it for later battles
         so.tactical_ai = std::move(ts);
     }
-#endif
     // #50 t09: the battle's last tick's presentation events, before CampaignBattles drops it (collect_presentation).
     bo.battle_dropping = [this](sim::TacticalBattle& b) {
         if (presentation_on_) b.records().drain_presentation(dropped_presentation_);
@@ -487,7 +461,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     } else {
         so.map_loader = sim::CampaignBattles::file_map_loader(*d.files);
     }
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     // the galactic AI's battle hooks (land-battle budget, survival learning, the galactic resolver); without a galactic AI
     // (CampaignAggressor / AI data missing) they do nothing. 6. AI players: A2's galactic AI (T7, player index order),
     // started last; without it the S10 stand-in (campaign only).
@@ -513,7 +486,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         ga.story_perception = true;    // as in alamo_headless (Thrawn's Revenge's VictoryHandler / StoryUtil)
         ga.save_participant = true;    // N1 / t09: the "ai" chunk, as alamo_headless save_run registers it
     }
-#endif
     sim::SessionHooks hooks;
     hooks.after_host = [&](sim::SimHost& host) {
         // #1908: bind the pinned, immutable story text source before assemble_session starts story plots or restores a save.
@@ -572,12 +544,8 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     sim::SessionParts parts;
     parts.host = &host_;
     parts.battles = &battles_;
-#ifdef ALAMO_SIM_HAVE_ANIM
     parts.animation = &anim_;
-#endif
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     parts.galactic_ai = &galactic_ai_;
-#endif
     sim::SessionInputs in;
     in.types = &d.types;
     in.js = js_;
@@ -590,7 +558,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     if (sr.failed == sim::SessionResult::Failed::Galactic) return fail("galactic session did not start");
     if (sr.failed == sim::SessionResult::Failed::Battles) return fail("battles: attach failed");
     galactic::GalacticSim* gs = sr.gs;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     if (sr.failed == sim::SessionResult::Failed::GalacticAi) {
         if (diag)
             for (size_t k = sr.failed_diag_first; k < diag->size(); ++k) (*diag)[k] = "galactic AI: " + (*diag)[k];
@@ -607,7 +574,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
             galactic_ai_->set_ai_type(sw.player, sw.ai_type, std::clamp(spec_.difficulty, 0, 2));
         });
     }
-#endif
     if (!use_ai && spec_.kind == SessionKind::Campaign && spec_.aggressor_period > 0)
         for (size_t p = 0; p < gs->players().size() && p < host_->players(); ++p) {
             const galactic::PlayerState& ps = gs->players()[p];
@@ -684,7 +650,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     game_part.read = [this](ByteReader& r) { return read_game_state(r); };
     host_->add_save_participant(std::move(game_part));
     if (!spec_.attract) describe_session();
-#ifdef ALAMO_SIM_HAVE_ANIM
     // Preload galactic animation models in parallel at campaign start so spawning new units/structures/heroes mid-campaign
     // never stalls T5.anim with cold loose-file .ALO/.ALA reads. Preserves exact first-use stats and CRCs (#109).
     if (anim_ && js_ && spec_.kind == SessionKind::Campaign) {
@@ -692,7 +657,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         for (size_t i = 0; i < d.types.size(); ++i) gal_types[i] = static_cast<objects::TypeIndex>(i);
         anim_->preload(gal_types, objects::ModeKind::Galactic, jobs::make_parallel_for(*js_));
     }
-#endif
     started_ = true;
     if (!loading_) publish_diagnostics();
     return true;
@@ -884,11 +848,7 @@ bool GameSession::autoresolve_locked(PlanetIndex planet, bool land) const {
     if (const galactic::ConflictInfo* c = conflict_head();
         c && c->planet == planet && (c->kind == galactic::ConflictKind::Land) == land)
         return battles_->conflicts().autoresolve_locked(*c);
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const sim::StorySession* s = host_ ? host_->story() : nullptr) return s->autoresolve_locked(planet);
-#else
-    (void)planet;
-#endif
     return false;
 }
 
@@ -939,18 +899,14 @@ void GameSession::apply_ai_difficulty(int32_t difficulty) {
     // gai1 t06: each player's row from the AIPlayerType start() took its row from (difficulty_row), else the fixed name.
     const auto row_of = [&](size_t p) {
         const std::array<std::string, 3>* type_rows = nullptr;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
         if (data_->ai && p < difficulty_types_.size() && !difficulty_types_[p].empty())
             if (const ai::AiPlayerTypeDef* def = data_->ai->defs.find_player(difficulty_types_[p])) type_rows = &def->difficulty;
-#endif
         return difficulty_row(data_->rules, type_rows, d);
     };
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (tactical_setup_) {
         tactical_setup_->difficulty = d;
         for (int32_t& v : tactical_setup_->player_difficulty) v = d;
     }
-#endif
     if (gs)
         for (size_t p = 0; p < gs->players().size(); ++p) {
             const galactic::PlayerState& ps = gs->players()[p];
@@ -966,9 +922,7 @@ void GameSession::apply_ai_difficulty(int32_t difficulty) {
             // kNoIndex): a rebuild from the new spec sets the same.
             const bool typed = p < difficulty_types_.size() && !difficulty_types_[p].empty();
             if (p < setup_.players.size() && (typed || setup_.players[p].difficulty != galactic::kNoIndex)) setup_.players[p].difficulty = row;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
             if (galactic_ai_) (void)galactic_ai_->set_difficulty(pi, d);
-#endif
             if (battles_) battles_->apply_ai_difficulty(pi, d);
         }
     describe_session();
@@ -1239,7 +1193,6 @@ void GameSession::sync_rate_lock(sim::SimHost& h) {
     if (rate_lock_source_) {
         lock = rate_lock_source_();
     } else {
-#ifdef ALAMO_SIM_HAVE_STORY
         if (sim::StorySession* st = h.story())
             if (const lua::PresentationLog* log = st->presentation()) {
                 lock = log->state().cinematic_rate_lock();
@@ -1247,7 +1200,6 @@ void GameSession::sync_rate_lock(sim::SimHost& h) {
                 // fast-forward button reset; legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §5). The HUD reads the effective speed each frame.
                 if (!log->state().fast_forward && h.pacing().fast()) h.pacing().set_fast(false);  // Lua Cancel_Fast_Forward
             }
-#endif
     }
     if (lock != rate_lock_) {
         rate_lock_ = lock;
@@ -1267,10 +1219,8 @@ void GameSession::set_fast_forward(bool on) {
     if (!host_) return;
     save_checked_ = false;  // N1 / t09: the story's presentation state changes
     host_->pacing().set_fast(on);
-#ifdef ALAMO_SIM_HAVE_STORY
     if (sim::StorySession* st = host_->story())
         if (lua::PresentationLog* log = st->presentation()) log->set_fast_forward(on);
-#endif
 }
 // --- end OI host ---
 

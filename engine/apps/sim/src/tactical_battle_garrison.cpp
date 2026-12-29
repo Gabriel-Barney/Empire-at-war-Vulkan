@@ -32,10 +32,8 @@
 #include "alamo/tactical/movement/unit_params.hpp"
 #include "alamo/core/ascii.hpp"
 #include <charconv>
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/anim/anim_types.hpp"
 #include "alamo/sim/sim_anim.hpp"
-#endif
 
 namespace alamo::sim {
 
@@ -697,7 +695,6 @@ void TacticalBattle::bt_capture_anims(SimRng& rng, uint64_t gframe) {
     // r3h t05 (ABILITIES_HARDPOINTS §4.15, 0x501980): Idle / Transition_Ownership, looped, blend 0, speed 1, index = the
     // faction's Faction_Anim_Subindex pair (0x371070; an unlisted faction or player draws, 0xFFFF). The transition picks
     // the controller's faction, the owner's when the controller's faction is neutral.
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (!capture_.points || capture_.points->anims().empty()) return;
     anim::AnimWorld* w = anim_world_now();
     const GameMode* gm = anim_mode_now();
@@ -741,9 +738,6 @@ void TacticalBattle::bt_capture_anims(SimRng& rng, uint64_t gframe) {
                                static_cast<uint64_t>(static_cast<uint32_t>(a.point)), rng, own);
         if (w->play(a.point, r, &prng, gframe) == anim::PlayResult::Played) ++stats_.anim_plays;
     }
-#else
-    (void)rng, (void)gframe;
-#endif
 }
 
 cmd::RejectReason TacticalBattle::s4_command(TacticalMode& mode, uint8_t player, const cmd::EventData& ev, SimRng& rng) {

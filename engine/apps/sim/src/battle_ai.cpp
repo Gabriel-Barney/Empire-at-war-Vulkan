@@ -1,7 +1,6 @@
 // A1 stage 2 hookup: BattleAi (battle_ai.hpp) - the tactical AI host of one S10 TacticalBattle.
 #include "battle_ai_impl.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -341,9 +340,7 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
         // #816: Get_Bribe_Cost's battle planet (ref5 t04, §2.8), the story VMs' rule; read from the capture with the lane on.
         src.battle_planet_corruption = [this] { return battle_planet_corruption_live(); };
         BattleScriptHookSlots slots{br, script_hooks_};
-#ifdef ALAMO_LUA_HAVE_FOG
         slots.fog = &fog_hooks_;
-#endif
         wire_battle_script_hooks(BattleVm::Ai, std::move(src), slots);
     }
     // #816: Get_Name of the AI VMs (the host's ship names; before, CampaignBattles::ai_begin set it after construction).
@@ -416,14 +413,12 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
         return world_->ai_lane() ? world_->point_danger_from(lane_danger_, owner, p.x, p.y) : world_->point_danger(owner, p.x, p.y);
     });
     world_->set_global_values(host.global_values());  // the session-wide GlobalValue table (L1_S4_REMAINING §1.5)
-#ifdef ALAMO_LUA_HAVE_FOG
     // the AI VMs' FogOfWar.* (Reveal_All in BurnUnits' fire sale, Reveal, Temporary_Reveal) run on the battle's fog, as the
     // story VMs' (CampaignBattles::story_begin); before, `fog` stayed null and every call was a "Command only valid in a
     // tactical game" SCRIPT ERROR. Null when the battle runs without fog (BattleConfig::fog).
     // [port] the AI VMs' FOWCells handles are not in the save (none of the shipped AI scripts keeps one).
     bt->bind_script_fog(fog_hooks_);  // ref3 t06
     script_hooks_.fog = &fog_hooks_;
-#endif
     br.script_hooks = &script_hooks_;
     // --- fog of war (owner: fog agent): FOW refog (a cell of a player's grid regrew to 0) -> threat-grid refog at
     // the FOW cell centre (FOG_OF_WAR §4.3, AI_TACTICAL_PERCEPTION §4.7). Cleared in the destructor. ---
@@ -777,4 +772,3 @@ void BattleAi::standin_orders() {
 }
 
 }  // namespace alamo::sim
-#endif

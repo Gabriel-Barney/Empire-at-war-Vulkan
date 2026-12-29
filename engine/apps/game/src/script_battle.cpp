@@ -628,7 +628,6 @@ ScriptStep step_combat(bool land) {
                 // Sim-only end condition (frame counts, no render state): the run's ticks stay machine independent.
                 if (bs.shots == 0 || bs.deaths == 0 || st->n < st->first_death + 60) return false;
                 if (land && a.battle_draw_stats().corpses == 0) a.control().notes.push_back("land combat: no corpse drawn yet");
-#ifdef ALAMO_SIM_HAVE_ANIM
                 // Animation feed: land infantry / vehicles walk, idle and attack (anim plays); every battle's shots flash
                 // muzzles. FoC's space capital ships ship no idle / move / attack clips (only _D_DIE_00), so space
                 // skirmishes legitimately log 0 anim plays.
@@ -636,7 +635,6 @@ ScriptStep step_combat(bool land) {
                     if (land && bs.anim_plays == 0) a.control().notes.push_back("land combat: no animation played");
                     if (an->stats().muzzle_flashes == 0) a.control().notes.push_back("combat: no muzzle flash");
                 }
-#endif
                 // a mod may draw its bolts as projectile models (Thrawn's Revenge: Proj_Space_Laser_*.alo) instead of
                 // procedural lasers; only a battle with neither is noted. Vanilla lines unchanged.
                 if (!land && a.battle_draw_stats().lasers_peak == 0)

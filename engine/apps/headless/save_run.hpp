@@ -21,8 +21,8 @@
 //       chunk prints its first tick and byte; it fails the check unless save_run.cpp kKnownSaveCheck lists it (filed under #909).
 //
 // Sessions:
-//   synthetic  no game data: a 5-planet galaxy (Empire / Underworld / Neutral), a story plot set with a Lua script
-//              (when built with engine/lua), the Empire buying units through the scheduled command pipeline and the
+//   synthetic  no game data: a 5-planet galaxy (Empire / Underworld / Neutral), a story plot set with a Lua script,
+//              the Empire buying units through the scheduled command pipeline and the
 //              Underworld moving / invading through execute_direct (state-driven stand-ins, nothing outside the sim).
 //              synthetic-nostory: the same without the story (no Lua).
 //   hotm       FoC Sandbox_Heart_Of_The_Maw_Underworld as alamo_headless --economy --galactic-ai runs it: every

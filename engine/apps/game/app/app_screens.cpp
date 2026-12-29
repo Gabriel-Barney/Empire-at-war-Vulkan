@@ -1055,13 +1055,11 @@ void App::open_story_summary() {
     session_ui_.summary_rows = std::move(v.row_ids);
     if (v.info.selected >= 0 && static_cast<size_t>(v.info.selected) < session_ui_.summary_rows.size())
         session_ui_.summary_entry = session_ui_.summary_rows[static_cast<size_t>(v.info.selected)];
-#ifdef ALAMO_SIM_HAVE_STORY
     if (v.selected_index != SIZE_MAX) {
         if (session_)
             if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);
         if (!session_) (void)live->mark_holocron_read(v.selected_index);
     }
-#endif
     if (!info_ui_.dialogs.show_story_summary(v.info)) {
         control().notes.push_back("story summary dialog missing");
         return;
@@ -1071,7 +1069,6 @@ void App::open_story_summary() {
 }
 
 bool App::story_controls_locked() const {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (session_ui_.presenter.controls_locked()) return true;  // the LOCK_CONTROLS reward (distinct from the Lua call, §5.1)
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     if (screen() == Screen::Battle && bview_.active()) {
@@ -1084,7 +1081,6 @@ bool App::story_controls_locked() const {
         if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;
     if (!session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr)
         return session_ui_.live_story.state.controls_locked;
-#endif
     return false;
 }
 
@@ -1095,12 +1091,10 @@ bool App::story_controls_locked() const {
 bool App::story_keys_swallowed() const {
     if (ui_.gui.has_focus()) return false;
     if (story_.linked().input_held()) return true;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)
         if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;
     if (!session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr)
         return session_ui_.live_story.state.controls_locked;
-#endif
     return false;
 }
 

@@ -163,7 +163,6 @@ bool App::bench_start() {
     }
     if (bench_live_battle()) {
         bool ready = false;
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
         const auto* ai = session_->battles() ? session_->battles()->tactical_ai() : nullptr;
         const auto* mode = session_->host().modes().top_tactical();
         if (bench_live_land()) {
@@ -177,7 +176,6 @@ bool App::bench_start() {
                     data_.ai && data_.ai->tactical && data_.ai->tactical->amortize_ai &&
                     ai->world().ai_lane() == opt_.ai_lane;
         }
-#endif
         if (!ready) {
             bench_fail(std::string(bench_live_label()) +
                        (bench_live_land() ? " requires tactical AI on land with live settings and the AI lane "

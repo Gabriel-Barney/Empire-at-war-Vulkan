@@ -8,9 +8,7 @@
 #include "alamo/game/galactic_ability_fx.hpp"  // #331
 #include "alamo/game/galactic_pick.hpp"  // #926
 #include "alamo/sim/reinforcement.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"  // aud1 t03
-#endif
 #include "alamo/ui/ground_tint.hpp"  // #731
 
 namespace alamo_game_app {
@@ -105,9 +103,7 @@ void App::post_tick() {
             pump_battle_post_tick(*b);
             {  // radar pings (deaths, capture-point transitions) and the story's blips: read-only presentation
                 const lua::StoryModel* tac_story = nullptr;
-#ifdef ALAMO_SIM_HAVE_STORY
                 if (const sim::StorySession* sst = session_->host().story()) tac_story = sst->tactical_model();
-#endif
                 session_ui_.battle.radar.feed.battle_tick(*b, st, data_.types, ui_.hud_types, local_player(), tac_story, radar_.settings, observers.radar_events);
             }
         }

@@ -35,18 +35,10 @@
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "skirmish_run.hpp"  // N1 stage 2: the skirmish session
-#ifdef ALAMO_SIM_HAVE_BATTLES
-#include "alamo/sim/campaign_battles.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/story_session.hpp"
-#endif
 
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_BATTLES)
-#define ALAMO_SAVE_RUN_GALACTIC 1
+#ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/ai/ai_definitions.hpp"
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/galactic_ai.hpp"
@@ -61,9 +53,7 @@
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/sim/battle_ai.hpp"  // N1 stage 2: TacticalAiSetup (--battles fight-all)
-#endif
 #endif
 
 namespace {
@@ -113,13 +103,11 @@ private:
 // registry and controllers capture it), the battles glue detaches from the host before the host dies.
 struct Session {
     std::unique_ptr<jobs::JobSystem> js;
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
     sim::GalacticAiWiring world;  // the galactic AI (and its battle hooks' land-battle budget rows)
 #endif
     std::unique_ptr<sim::SimHost> host;
-#ifdef ALAMO_SIM_HAVE_ANIM
     std::unique_ptr<sim::SimAnimation> anim;  // N1 stage 2: --battles ...+anim (before the battles glue that points at it)
-#endif
 #ifdef ALAMO_SIM_HAVE_BATTLES
     std::unique_ptr<sim::CampaignBattles> battles;
 #endif
@@ -131,10 +119,8 @@ struct Session {
     // AI lane job counts as one, and the battle AI's world is not read while it runs).
     size_t ai_jobs_in_flight() const {
         size_t n = 0;
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
         if (world) n += world->background_jobs_in_flight();
-#endif
-#if defined(ALAMO_SIM_HAVE_BATTLES) && defined(ALAMO_SIM_HAVE_AI_TACTICAL)
         const sim::CampaignBattles* b = battles.get();
         if (const sim::BattleAi* a = b ? b->tactical_ai() : nullptr)
             n += a->world().background_jobs_in_flight();  // after sync_ai_lane: no lane job runs
@@ -143,7 +129,7 @@ struct Session {
     }
     // #636: a scheduled save's in-flight check joins the AI lane's job first (else one is in flight at almost every tick).
     void sync_ai_lane() {
-#if defined(ALAMO_SIM_HAVE_BATTLES) && defined(ALAMO_SIM_HAVE_AI_TACTICAL)
+#ifdef ALAMO_SIM_HAVE_BATTLES
         sim::CampaignBattles* b = battles.get();
         if (sim::BattleAi* a = b ? b->tactical_ai() : nullptr) a->lane_sync();
 #endif
@@ -162,14 +148,12 @@ struct Session {
 };
 
 // an AI-lane session (--ai-lane) records it (options "ai_lane", "k_ai"; absent = off, so other descriptors are unchanged).
-void record_ai_lane([[maybe_unused]] sim::SessionDescriptor& d, [[maybe_unused]] const BattleFlags& flags) {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+void record_ai_lane(sim::SessionDescriptor& d, const BattleFlags& flags) {
     if (!flags.ai_lane) return;
     sim::TacticalAiSetup s;
     flags.apply_ai(s);
     d.set_option("ai_lane", "1");
     d.set_option("k_ai", std::to_string(s.k_ai));
-#endif
 }
 
 // N1 stage 2: what a harness builds beyond its kind (recorded in the descriptor's options; --load reads them back).
@@ -443,7 +427,7 @@ void underworld_orders(sim::SimHost& h, uint8_t player, uint64_t frame) {
 
 class SyntheticHarness final : public Harness {
 public:
-    explicit SyntheticHarness(bool story) : story_(story && sim::SimHost::story_supported()) {}
+    explicit SyntheticHarness(bool story) : story_(story) {}
     bool init(std::string& err) {
         files_.add("Data\\XML\\GameObjectFiles.xml", "<GameObjectFiles><File>SaveTest.xml</File></GameObjectFiles>\n");
         files_.add("Data\\XML\\SaveTest.xml", syn::kTypesXml);
@@ -516,7 +500,7 @@ private:
 };
 
 // ------------------------------------------------------------------------------------------- galactic (FoC data)
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
 class GalacticHarness final : public Harness {
 public:
     // 1 = loaded, 0 = no data (skip), -1 = error.
@@ -525,16 +509,6 @@ public:
         ho_ = ho;
         if (ho_.battles != "auto" && ho_.battles != "fight" && ho_.battles != "fight-all") {
             err = "galactic: --battles " + ho_.battles + " (auto | fight | fight-all[+anim])";
-            return -1;
-        }
-#ifndef ALAMO_SIM_HAVE_ANIM
-        if (ho_.anim) {
-            err = "galactic: this build has no animation (engine/anim)";
-            return -1;
-        }
-#endif
-        if (ho_.story && !sim::SimHost::story_supported()) {
-            err = "galactic: --story needs engine/lua";
             return -1;
         }
         args_ = game_args;
@@ -597,7 +571,6 @@ public:
             gcfg_.players.push_back({static_cast<int32_t>(p), type, kNormal});
             ai_types_[p] = type;
         }
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (ho_.battles != "auto") {  // N1 stage 2: the tactical AI of fought battles (as skirmish_run.cpp foc_session)
             tai_ = std::make_shared<sim::TacticalAiSetup>();
             sim::load_tactical_ai_data(*tai_, *files_, &db_.constants(), lister);  // plans, difficulties, GameConstants
@@ -607,7 +580,6 @@ public:
             tai_->files = files_.get();
             ho_.flags.apply_ai(*tai_);  // #1515
         }
-#endif
         if (ho_.story && !cdef) {
             err = "galactic: --story: campaign '" + campaign_ + "' has no definition";
             return -1;
@@ -639,18 +611,14 @@ public:
         so.story = ho_.story;  // N1 stage 2: the campaign's story plot sets (as map_run.cpp story_run), before the battles
         so.story_before_battles = true;
         so.story_required = true;
-#ifdef ALAMO_SIM_HAVE_ANIM
         so.animation = ho_.anim;
         so.animation_crc = true;
-#endif
         sim::CampaignBattleOptions& bo = so.battle;
         bo.conflict.human_choice = ho_.battles == "auto" ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
         bo.conflict.fight_ai_battles = ho_.battles == "fight-all";
         bo.tactical = ho_.battles != "auto";
         bo.battle.settings = ho_.flags.battle;  // #1515
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         so.tactical_ai = tai_;
-#endif
         so.map_loader = sim::CampaignBattles::file_map_loader(*files_);
         so.galactic_resolver = false;
         so.galactic_ai = true;
@@ -681,9 +649,7 @@ public:
         sim::SessionParts parts;
         parts.host = &s->host;
         parts.battles = &s->battles;
-#ifdef ALAMO_SIM_HAVE_ANIM
         parts.animation = &s->anim;
-#endif
         parts.galactic_ai = &s->world;
         sim::SessionInputs in;
         in.types = &types_;
@@ -733,9 +699,7 @@ public:
 
 private:
     HarnessOptions ho_;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     std::shared_ptr<sim::TacticalAiSetup> tai_;
-#endif
     std::string root_, campaign_;
     std::vector<std::string> args_;
     std::unique_ptr<vfs::ModEnvironment> files_;
@@ -778,9 +742,7 @@ public:
         sim::SessionParts parts;  // skirmish_save_start builds the session into the session's slots
         parts.host = &s->host;
         parts.battles = &s->battles;
-#ifdef ALAMO_SIM_HAVE_ANIM
         parts.animation = &s->anim;
-#endif
         if (!skirmish_save_start(*data_, parts, *s->js, cfg, ho_.anim, ho_.flags, s->skirmish, err)) return nullptr;
         s->after_tick = s->skirmish.after_tick;
         if (sim::GalacticMode* g = s->host->galactic_mode()) s->gs = g->sim();
@@ -826,7 +788,7 @@ std::unique_ptr<Harness> make_harness(std::string_view kind, const HarnessOption
         return h;
     }
     if (kind == "hotm" || kind == "galactic") {
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
         auto h = std::make_unique<GalacticHarness>();
         const int r = h->init(ho.game_dir, ho.game_args, kind == "hotm" ? std::string() : ho.campaign, ho, err);
         if (r == 0) {
@@ -838,7 +800,7 @@ std::unique_ptr<Harness> make_harness(std::string_view kind, const HarnessOption
         return h;
 #else
         skip = true;
-        err = "this build has no galactic AI (engine/ai + engine/lua) or no S10 battles";
+        err = "this build has no S10 battles";
         return nullptr;
 #endif
     }
@@ -1010,12 +972,10 @@ std::unique_ptr<Harness> harness_for_save(const sim::SessionDescriptor& d, const
     }
     ho.anim = d.option("anim") == "1";
     if (d.kind == "skirmish") ho.map = d.option("map");
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (d.option("ai_lane") == "1") {  // a save of an AI-lane session loads into one (its worlds keep the saved k_ai)
         ho.flags.ai_lane = true;
         if (const std::string k = d.option("k_ai"); !k.empty()) ho.flags.k_ai = static_cast<uint32_t>(std::stoul(k));
     }
-#endif
     return make_harness(kind, ho, skip, err);
 }
 
