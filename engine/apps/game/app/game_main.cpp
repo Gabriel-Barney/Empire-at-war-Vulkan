@@ -35,6 +35,7 @@
 #include "alamo/assets/texture.hpp"
 #include "alamo/audio/audio_system.hpp"  // ALAMO_AUDIO_LOG
 #include "alamo/core/bytes.hpp"  // write_text_file
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/crash/crash_handler.hpp"
 #include "alamo/core/log_file.hpp"
 #include "alamo/data/values.hpp"  // parse_floats
@@ -822,6 +823,7 @@ bool App::init() {
 
 // ------------------------------------------------------------------------------------------------ run
 int App::run() {
+    diagnostics::WatchThread watch(diagnostics::ThreadRole::Render);
     if (!init()) {
         if (ctx_.device_lost()) end_on_device_loss();
         return 1;
@@ -832,6 +834,9 @@ int App::run() {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
+        crash::set_screen(screen_name(screen()));
+        const bool loading = screen() == Screen::SessionLoad || screen() == Screen::BattleLoad || ui_.load.is_open();
+        diagnostics::Work busy(!loading && !menu_.paused && !win_.minimized());
         // #2040: the id of the frame about to run. frame() posts the campaign Begin (and its poll trace) with it and
         // increments frames_ at its end, so the AfterPresent of the same frame must use this id, not frames_.
         const uint64_t presented_frame = frames_;

@@ -125,6 +125,18 @@ build identifier (PE timestamp and image size), seed, mode, map, last tick, mods
 2,304 bytes per line, 4 KiB for session details and 32 KiB for mods. Longer entries end in an ellipsis.
 Command Center’s **Copy bug report** includes the newest dump filename for that process and launch window.
 
+The watchdog writes an `<app>-hang-<time>_<pid>.dmp` and matching note when a busy engine thread
+makes no progress for 10 seconds. The note identifies the screen, the stalled thread and each watched
+thread’s last observed heartbeat. One dump covers simultaneous stalls. A thread must make progress
+before it can trigger another. Intentional idle time and loading between frames do not count.
+
+- Set `ALAMO_HANG_SECONDS` to a whole number of seconds or `0` to disable the watchdog.
+- The game keeps running by default. Set `ALAMO_HANG_ACTION=terminate` for exit code 3 after the dump.
+- A debugger suppresses reports unless `ALAMO_HANG_DEBUGGER=1`. Disabling crash dumps also disables the watchdog.
+- To test in an isolated process, set `ALAMO_CRASH_TEST=hang` with `ALAMO_HANG_ACTION=terminate`
+  and `ALAMO_HANG_SECONDS=1`. Start the game or headless executable. Open the dump in WinDbg and
+  use `~* k` to inspect the named threads. Clear the variables before starting another session.
+
 ## Capture a Vulkan frame
 
 GFXReconstruct records the Vulkan calls of chosen frames and replays them (`docs/DECISIONS.md` "Vulkan frame captures").

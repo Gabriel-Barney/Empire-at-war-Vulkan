@@ -1,4 +1,5 @@
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/crc_dump.hpp"
 
 #include <algorithm>
@@ -654,6 +655,7 @@ bool SimHost::end_game_mode() {
 
 // ------------------------------------------------------------------------------------------- loop
 bool SimHost::tick_once() {
+    diagnostics::Work tick;
     if (modes_.empty()) return false;
     if (recorder_->log().records.empty()) recorder_->capture(frame_);  // initial state (after load)
     // T1 Begin_Tick.
@@ -734,6 +736,7 @@ bool SimHost::tick_once() {
     if (crc_every_ <= 1 || frame_ % crc_every_ == 0) record_crc();  // checkpoint ticks only when the cadence is > 1
     step("T13.end_tick");
     profile::end_tick();
+    diagnostics::publish_headless_tick(frame_);
     return true;
 }
 

@@ -95,6 +95,7 @@
 // in the CRC log. Each AI recomputes its all-pairs matrix every 90 frames (Q11 cadence: first at creation, staggered by
 // slot) and issues fleet A* requests every frame. The run prints a checksum over everything the AIs read; it must be
 // identical for any worker count. --audit-out FILE (--skirmish-ai, --galactic-ai): the run coverage (audit_out.hpp).
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/crash/crash_handler.hpp"
 
 #include <algorithm>
@@ -751,7 +752,9 @@ RunResult run_campaign(const alamo::GalaxyMap& map, const Options& opt, int32_t 
 
     t0 = Clock::now();
     for (uint32_t f = 0; f < opt.frames; ++f) {
+        alamo::diagnostics::Work tick;
         sched.step();
+        alamo::log::publish_tick(f + 1);
         if (crc_log) crc_log->records.push_back(reg.capture(f));
     }
     res.run_ms = ms_since(t0);
@@ -1424,13 +1427,11 @@ static int headless_main(int argc, char** argv) {
 // and prints p50 / p99 / max tick time, per-zone shares and the 20 worst ticks after it. Wall-clock data only: the run's
 // results and CRCs are unchanged. Runs that tick several hosts in turn (--selfcheck, --check-workers) report them together.
 int main(int argc, char** argv) {
-    {  // [port] crash minidumps (%LOCALAPPDATA%\alamo\crashes; ALAMO_CRASHDUMP=0 turns them off). Before the Q5 terminate handler,
-       // which then still prints the exception and aborts into the dump.
-        alamo::crash::Options crash_opt;
-        crash_opt.app_name = "alamo_headless";
-        alamo::crash::install(crash_opt);
-        alamo::crash::crash_if_requested();
-    }
+    // Install before the Q5 terminate handler so it can print the exception and abort into the dump.
+    alamo::crash::install({"alamo_headless", {}});
+    alamo::crash::crash_if_requested();
+    alamo::crash::set_screen("headless");
+    alamo::diagnostics::WatchThread watch(alamo::diagnostics::ThreadRole::Headless);
     alamo::vfs::install_steam_workshop_lookup();  // STEAMMOD= from the Steam library folders
     (void)alamo::jobs::disable_power_throttling();  // SIMP sp1: wall clock only (the sim thread's priority: bench_run)
     // Q5: an uncaught exception (e.g. mod data past a fixed limit) names itself instead of a silent 0xC0000409 exit.

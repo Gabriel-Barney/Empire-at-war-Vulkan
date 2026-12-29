@@ -1,5 +1,8 @@
 // alamo_core unit tests (no framework; returns non-zero on failure).
+#include <atomic>
+#include <barrier>
 #include <cctype>
+#include <thread>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +26,7 @@
 #include "alamo/core/log.hpp"
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/hash.hpp"
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/parallel.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/core/x86_int.hpp"
@@ -391,7 +395,63 @@ static void test_visual_log(const std::filesystem::path& dir) {
 }
 #endif
 
+static void test_heartbeat_slots() {
+    using namespace alamo::diagnostics;
+    constexpr unsigned count = 4;
+    std::barrier sync(count + 1);
+    std::atomic<unsigned> done{};
+    DWORD ids[count]{};
+    std::vector<std::thread> writers;
+    for (unsigned i = 0; i < count; ++i) {
+        writers.emplace_back([&, i] {
+            std::mt19937 rng(1966 + i);
+            ids[i] = GetCurrentThreadId();
+            {
+                WatchThread watch(ThreadRole::Worker);
+                Work busy;
+                {
+                    Work idle(false);
+                    sync.arrive_and_wait();
+                    sync.arrive_and_wait();
+                }
+                sync.arrive_and_wait();
+                sync.arrive_and_wait();
+            }
+            for (int n = 0; n < 200; ++n) {
+                WatchThread watch(ThreadRole::Worker);
+                Work busy;
+                if (rng() % 3 == 0) std::this_thread::yield();
+            }
+            ++done;
+        });
+    }
+    for (bool busy : {false, true}) {
+        sync.arrive_and_wait();
+        std::set<DWORD> seen;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto sample = heartbeat(i);
+            CHECK(sample.busy == busy);
+            CHECK(sample.counter == (busy ? 3 : 2));
+            seen.insert(sample.id);
+        }
+        for (const auto id : ids) CHECK(seen.contains(id));
+        sync.arrive_and_wait();
+    }
+    while (done.load() < count) {
+        for (unsigned i = 0; i < count; ++i) {
+            const auto sample = heartbeat(i);
+            if (sample.id) {
+                CHECK(sample.role == ThreadRole::Worker);
+                CHECK(sample.busy == (sample.counter % 2 == 1));
+            }
+        }
+    }
+    for (auto& thread : writers) thread.join();
+    for (size_t i = 0; i < kThreadSlots; ++i) CHECK(heartbeat(i).id == 0);
+}
+
 int main() {
+    test_heartbeat_slots();
     test_recent_log_lines();
     test_type_remap();  // #144
     test_x86_int();

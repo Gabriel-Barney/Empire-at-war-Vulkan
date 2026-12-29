@@ -724,8 +724,9 @@ void test_sim_owner_minimized_and_saturated_admission_cancel(const Fixture& f) {
     }
     (void)owner.pop_publication();
     {
+        // A callback for the full queue before that pop may still be in flight.
         std::unique_lock<std::mutex> lk(mu);
-        CHECK(cv.wait_for(lk, std::chrono::seconds(5), [&] { return blocked_on_publish; }));
+        CHECK(cv.wait_for(lk, std::chrono::seconds(5), [&] { return blocked_on_publish && owner.queued_count() == 2; }));
     }
     CHECK(owner.queued_count() == 2);
 

@@ -9,6 +9,7 @@
 #include <mutex>
 #include <thread>
 
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/ai/ai_types.hpp"
 #include "alamo/ai/ai_goals.hpp"  // goal_quota_players
 #include "alamo/core/ascii.hpp"
@@ -127,6 +128,7 @@ public:
 
 private:
     void loop() {
+        diagnostics::WatchThread watch(diagnostics::ThreadRole::BattleAI);
         const jobs::ScopedPriority priority(js_, jobs::Priority::Ai);
         for (;;) {
             std::function<void()> job;
@@ -137,6 +139,7 @@ private:
                 job = std::move(job_);
                 job_ = nullptr;
             }
+            diagnostics::Work busy;
             std::exception_ptr err;
             try {
                 job();

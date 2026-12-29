@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/profile.hpp"
 #include "alamo/sim/pacing.hpp"
 #include "alamo/sim/sim_host.hpp"
@@ -231,6 +232,7 @@ void SimOwner::drain_pending_ops(GameSession& session) {
             item = std::move(pending_ops_.front());
             pending_ops_.pop_front();
         }
+        diagnostics::Work busy;
         if (item.op) item.op(session);
     }
 }
@@ -449,6 +451,7 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, 
                 hooks_.on_publish_blocked(pub->timing.tick);
             }
             std::unique_lock<std::mutex> lk(mu_);
+            diagnostics::Work idle(false);
             cv_.wait(lk, [this] {
                 return stop_requested_.load(std::memory_order_acquire) || queue_.size() < cfg_.queue_capacity;
             });
@@ -467,6 +470,7 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, 
 }
 
 void SimOwner::thread_main() {
+    diagnostics::WatchThread watch(diagnostics::ThreadRole::Simulation);
     const profile::WorkloadScope sim_workload(profile::Workload::Simulation);
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -912,6 +916,7 @@ void SimOwner::thread_main() {
             }
         }
 
+        diagnostics::Work busy;
         const int64_t t_start = profile::now_ns();
         const bool ticked = (use_campaign_poll || cfg_.realtime_pacing) ? session->loop_iteration(now_ms) : session->tick();
         if (use_campaign_poll && cfg_.campaign_poll) {
@@ -926,6 +931,7 @@ void SimOwner::thread_main() {
                 idle_passes_.fetch_add(1, std::memory_order_relaxed);
                 const auto wait = std::chrono::milliseconds(session->stopped() ? 250 : 1);
                 std::unique_lock<std::mutex> lk(mu_);
+                diagnostics::Work idle(false);
                 cv_.wait_for(lk, wait, [this] {
                     return stop_requested_.load(std::memory_order_acquire) || !pending_ops_.empty() ||
                            park_requested_ || held_locked();

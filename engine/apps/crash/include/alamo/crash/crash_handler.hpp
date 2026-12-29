@@ -39,8 +39,11 @@ std::string write_report(std::string_view suffix, std::string_view bytes);
 // lost its device and replace the code). Flushes the C streams first.
 [[noreturn]] void end_process(uint32_t code);
 
+// The screen name must have static lifetime. Read without locks by the hang reporter.
+void set_screen(const char* name) noexcept;
+
 // Test hook: crash now in the named way. Kinds: access (null write), thread (null write on another thread), abort, terminate,
-// throw (an uncaught exception), stack (stack overflow), purecall. Unknown kinds return false.
+// throw (an uncaught exception), stack (stack overflow), purecall, hang (wait forever). Unknown kinds return false.
 bool crash_now(std::string_view kind);
 
 // Calls crash_now(ALAMO_CRASH_TEST) when that variable is set (for checking a build's dumps by hand).
