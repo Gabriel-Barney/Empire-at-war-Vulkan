@@ -81,35 +81,6 @@ void App::on_activation_changed() {
     }
 }
 
-// [port: Gabriel] render interpolation between the last two sim snapshots (InterpMode::Smooth), so motion stays smooth
-// at any refresh rate / frame rate above the tick rate: alpha = time since the last tick over the last tick interval
-// (clamped to 1..2 pacing periods). Smoke and hidden runs draw the current snapshot (alpha 1, the original behaviour).
-float App::render_alpha() {
-    if (bench_fixed()) return bench_alpha();  // BM2a: (counted frame within the tick + 1) / frames per tick
-    // #1910 (11a): dedicated replay interpolates strictly from PublishedSnapshot::timing on the monotonic clock,
-    // clamping late ticks to 1.0 and resetting on discontinuities (Rule 4).
-    if (bench_dedicated()) {
-        const auto pub = bview_.latest_publication();
-        return pub ? render::snapshot_alpha(pub->timing, motion_.now_ns()) : 1.0f;
-    }
-    // BM2a: a real-time benchmark interpolates like live play.
-    const bool dedicated = !session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
-    if ((!live_input() && !bench_active()) || (!session_ && !bview_.active() && !dedicated)) return 1.0f;
-    const auto interpolate = [this](uint32_t p) {
-        return demo_session() && !bench_active() ? driver_.demo.interpolation(now_s_, p) : motion_.alpha(p);
-    };
-    if (bview_.active()) {
-        const auto pub = bview_.latest_publication();  // #2065: dedicated: the owner's tick times, as the threaded bench
-        if (dedicated) return pub ? render::snapshot_alpha(pub->timing, motion_.now_ns()) : 1.0f;
-        if (pub && pub->timing.period_ms > 0) return interpolate(pub->timing.period_ms);
-    }
-    // #2065: the dedicated galaxy's drain stamps (one owner tick per Begin: the gap is the effective period)
-    if (dedicated) return motion_.alpha(std::clamp(motion_.tick_interval_ms(), 8.0, 200.0));
-    if (!session_) return 1.0f;
-    const uint32_t pace = session_->host().pacing().period_ms();
-    return interpolate(pace);
-}
-
 bool App::skirmish_map_is_land(const std::string& map) const {
     if (skirmish_catalog_)
         if (const game::SkirmishMapEntry* e = game::find_skirmish_map(*skirmish_catalog_, map); e && (e->kind == 1 || e->kind == 2)) return e->kind == 1;
@@ -314,10 +285,6 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
     }
 }
 
-void App::show_battle_end(bool dialog) {
-    show_battle_end(session_ ? game::capture_battle_end_facts(*session_, local_player()) : game::BattleEndFacts{}, dialog);
-}
-
 void App::show_battle_end(const game::BattleEndFacts& end, bool dialog) {
     ui::BattleEndInfo info;
     // ui3 t05 (GALACTIC_DIALOGS §3.1, the same IDD_BATTLE_END_DIALOG as after an auto-resolve): the winner is the ended
@@ -516,39 +483,6 @@ void App::save_game_as(const std::string& typed) {
 // Load from the main menu or the in-game menu: the save is rebuilt and loaded into a new session first; only when that
 // worked does it replace the running session (a failed load leaves the current game / menu as it was).
 bool App::load_saved_game(const std::string& name) { return load_save_file(save_path(menu_.saves.directory, name)); }
-
-bool App::load_save_file(const std::string& path, const commands::CommandRecording* replay, bool allow_different_data) {
-    if (!replay)
-        if (const auto dedicated = load_save_dedicated(path, allow_different_data)) return *dedicated;  // #2041
-    std::string err;
-    bool different_data = false;
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    SimOwnerPark park(live ? live->owner() : nullptr);  // a dedicated game shares js_ with the load
-    if (!park.ok()) {
-        // [port-text: the detail lines go through port_text inside save_message]
-        save_message(port_text(U"The saved game could not be loaded"), "timed out waiting to park the running simulation");
-        return false;
-    }
-    std::unique_ptr<GameSession> s =
-        path.empty() ? nullptr
-                     : load_game(data_, *js_, path, &err, replay, nullptr, nullptr, allow_different_data, &different_data,
-                                 ui_.story_text_lookup());
-    if (!s && different_data && !replay) {
-        show_different_data_load(path, err);
-        return false;
-    }
-    if (!s) {
-        // [port-text: the detail lines go through port_text inside save_message]
-        save_message(port_text(U"The saved game could not be loaded"), path.empty() ? std::string("no save name") : err);
-        return false;
-    }
-    if (s->loaded_with_different_data()) {  // D3: the session is marked; bugs in it are not port bugs
-        std::printf("saves: %s loaded with different data (not supported)\n", path.c_str());
-        control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
-    }
-    park.release();
-    return enter_session(std::move(s), path, replay);
-}
 
 // mcx3 t05 (D3): the save is this game's but its data (a mod's version) differs: offer Load anyway, and say that
 // continuing an outdated save on a newer mod version is not supported.
@@ -1089,131 +1023,6 @@ bool App::story_keys_swallowed() const {
     if (!session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr)
         return session_ui_.live_story.state.controls_locked;
     return false;
-}
-
-// ui1 t01 (legacy docs/re/UI.md §3.1 gives the pointer set, not the rules; [port] legacy docs/PHASE4.md "UI1 cursor"): the object under the
-// cursor (the order translator's world pick) sets the hover kind - own (SELECT), enemy of the local player (ATTACK),
-// other owned objects friendly, unowned neutral - and, with a selection: can_attack = a selected unit can hit the
-// target at all (combat can_hit is not NoTarget), in_range = one of those can hit it from where it stands or can move
-// (a mobile unit walks into range), garrisonable = a selected unit may enter it (Can_Garrison), passable = the ground
-// point under the cursor is passable for a selected land unit (any; space: always).
-void App::fill_cursor_hover(ui::CursorContext& c) {
-    using H = ui::CursorContext::Hover;
-    const uint32_t w = targets_.width, h = targets_.height;
-    const ui::View v = ui::make_view(bview_.camera_params(w, h), w, h);
-    const tactical::Ray ray = ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y());
-    const std::vector<uint32_t>& sel = session_ui_.orders.selection();
-    auto fill_published = [&]() {
-        // #1934: dedicated/published cursor hover using immutable PublishedPickView + StartInfo passability.
-        const auto pub = bview_.latest_publication();
-        const auto pv = pub ? published_pick_view(*pub) : nullptr;
-        if (!pv) return;
-        const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-        const auto hit = game::pick_displayed_world(*pv, poses, v, ray);
-        if (!hit) {
-            c.hover = H::Ground;
-            if (!c.selection || bview_.space()) return;
-            const terrain::MapData* m = bview_.scene() ? &bview_.scene()->map() : nullptr;
-            if (!m) return;
-            tactical::Vec3 p{};
-            if (!ui::ray_ground(ray, [m](float x, float y) { return m->terrain.sample_height(x, y); }, p)) return;
-            const auto& lp = bview_.start_info().land_passability;
-            bool any_land = false;
-            for (const uint32_t u : sel) {
-                const game::PublishedPickObject* po = pv->find(u);
-                if (!po || !po->has_movement) continue;
-                any_land = true;
-                if (lp.passable_world(p.x, p.y, po->movement_mask)) return;
-            }
-            c.passable = !any_land;
-            return;
-        }
-        bview_.set_hover(static_cast<uint32_t>(hit->id));
-        const game::PublishedPickObject* target = pv->find(static_cast<uint32_t>(hit->id));
-        if (!target) return;
-        const int32_t me = local_player();
-        if (target->owner == me) c.hover = H::Own;
-        else if (target->owner >= 0 && pv->is_enemy(target->owner)) c.hover = H::Enemy;
-        else if (target->owner >= 0) c.hover = H::Friendly;
-        else c.hover = H::Neutral;
-        if (c.hover == H::Own && me >= 0) c.sellable = target->sellable;
-        if (!c.selection) return;
-        if (c.hover == H::Enemy) {
-            bool attack = false, range = false;
-            for (const uint32_t u : sel) {
-                const game::PublishedPickObject* po = pv->find(u);
-                if (!po || po->owner != me || !po->can_attack) continue;
-                attack = true;
-                if (po->has_movement) range = true;
-            }
-            c.can_attack = attack;
-            c.in_range = range || attack;
-        } else {
-            for (const uint32_t u : sel) {
-                if (u != hit->id && pv->can_garrison(u, static_cast<uint32_t>(hit->id))) {
-                    c.garrisonable = true;
-                    break;
-                }
-            }
-        }
-    };
-    if (bench_live_battle() || !session_) { fill_published(); return; }
-    const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-    const sim::TacticalBattle* tb = battle();
-    if (!tm || !tb) { fill_published(); return; }
-    tactical::QueryContext qc;
-    const auto hit = ui::pick_world(tm->trees().all(), v, ray, tactical::kSkipDead, qc, world_pick_tests());
-    const sim::LiveBattleReadView rv(*tb);  // #811
-    if (!hit) {
-        c.hover = H::Ground;
-        if (!c.selection || bview_.space()) return;
-        const terrain::MapData* m = bview_.scene() ? &bview_.scene()->map() : nullptr;
-        if (!m) return;
-        tactical::Vec3 p{};
-        if (!ui::ray_ground(ray, [m](float x, float y) { return m->terrain.sample_height(x, y); }, p)) return;
-        bool any_land = false;
-        for (const uint32_t u : sel) {
-            const auto id = static_cast<objects::ObjectId>(u);
-            if (!rv.has_movement(id)) continue;
-            any_land = true;
-            if (rv.passability().passable_world({p.x, p.y}, rv.movement_mask(id))) return;  // passable stays true
-        }
-        c.passable = !any_land;
-        return;
-    }
-    const auto target = static_cast<tactical::combat::ObjectId>(hit->id);
-    bview_.set_hover(static_cast<uint32_t>(hit->id));  // Mouse_Over_Highlight_Scale
-    const int32_t owner = rv.combat_owner(target);
-    const int32_t me = local_player();
-    if (owner == me) c.hover = H::Own;
-    else if (owner >= 0 && rv.is_enemy(me, owner)) c.hover = H::Enemy;
-    else if (owner >= 0) c.hover = H::Friendly;
-    else c.hover = H::Neutral;
-    // #477 (0x2ad280 hover action 10): an own object with a sell offer gives POINTER_TACTICAL_SELL, selection or not.
-    if (c.hover == H::Own && me >= 0)
-        c.sellable = rv.sell_refund(tm->primary(), static_cast<uint8_t>(me), static_cast<objects::ObjectId>(hit->id)).has_value();
-    if (!c.selection) return;
-    if (c.hover == H::Enemy) {
-        bool attack = false, range = false;
-        for (const uint32_t u : sel) {
-            const auto uid = static_cast<tactical::combat::ObjectId>(u);
-            if (rv.combat_owner(uid) != me) continue;
-            const tactical::combat::CanHit r = rv.can_hit(uid, target);
-            if (r == tactical::combat::CanHit::NoTarget) continue;
-            attack = true;
-            if (r == tactical::combat::CanHit::Yes || r == tactical::combat::CanHit::LineBlocked ||
-                rv.has_movement(static_cast<objects::ObjectId>(u)))
-                range = true;
-        }
-        c.can_attack = attack;
-        c.in_range = range;
-    } else {
-        for (const uint32_t u : sel)
-            if (u != hit->id && rv.can_garrison(static_cast<objects::ObjectId>(u), static_cast<objects::ObjectId>(hit->id))) {
-                c.garrisonable = true;
-                break;
-            }
-    }
 }
 
 void App::update_cursor(ui::HudDrawList& dl) {

@@ -15,20 +15,6 @@ ui::AdvisorMovieFrame App::advisor_movie_frame() const {
             {static_cast<float>(cb[0]), static_cast<float>(cb[1])}};
 }
 
-void App::capture_galactic_view() {
-    if (auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim)) {  // #2068 the owner captures
-        (void)game::set_dedicated_campaign_preview(*live, session_ui_.panels.preview, session_ui_.panels.preview_planet);
-        return;
-    }
-    if (!session_ || !gview_.attached()) return;
-    game::GalacticSessionCaptureInputs in;
-    in.data = &data_;
-    in.hud_types = ui_.hud_types;
-    in.preview_kind = session_ui_.panels.preview;
-    in.preview_planet_id = session_ui_.panels.preview_planet;
-    gview_.capture_session(*session_, in);
-}
-
 ui::Rgba8 App::panel_faction_rgba(const render::GalacticPanelSnapshot& panels, int32_t player, bool text, ui::Rgba8 fallback) const {
     const render::GalacticRgba8 fb{fallback.r, fallback.g, fallback.b, fallback.a};
     const render::GalacticRgba8 c = text ? panels.diplomacy.text_color_of(player, fb)
@@ -54,18 +40,6 @@ ui::Rgba8 App::faction_rgba(const galactic::GalacticSim& g, int32_t player, bool
     }
     auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
     return {to8(c.x), to8(c.y), to8(c.z), 255};
-}
-
-bool App::simplified_colors_now() const {
-    if (!session_)  // #2045: dedicated play has the option only (the tutorial's marked player is the owner's story state)
-        return game::live_session_host_ptr(session_ui_.live_sim) && local_player() >= 0 && menu_.options.gameplay.simplified_colors;
-    if (local_player() < 0) return false;  // 0x33e340 [H]: only with a local player
-    if (menu_.options.gameplay.simplified_colors) return true;
-    if (const sim::StorySession* story = session_->host().story()) {  // local_player+0x3c0 (SET_TUTORIAL_PLAYER 0x456970) [H]
-        const std::vector<int32_t>& marked = story->tutorial().marked_players;
-        return std::find(marked.begin(), marked.end(), local_player()) != marked.end();
-    }
-    return false;
 }
 
 // #468: the galactic palette / routes, and a campaign battle's owner colours (radar blips, unit icons, silhouettes; a
@@ -626,34 +600,6 @@ std::optional<game::ReticleHit> App::battle_reticle(const ui::OrderContext& ctx)
     const ui::HudHardPoint& hp = hud.hardpoints()[static_cast<size_t>(r)];
     const HardPointRef ref = hud.hardpoint_ref(static_cast<size_t>(r));
     return game::ReticleHit{ref.ship, ref.index, ref.kind, hp.enemy, !hp.enemy && hp.health < 1.0f && !hp.repairing && selection_can_repair()};
-}
-
-// HUD_GAPS §1.4: OR of CombatSystem::can_repair_hardpoints over the local player's selected units.
-bool App::selection_can_repair() const {
-    const sim::TacticalBattle* b = bench_live_battle() ? nullptr : battle();
-    if (!b) {
-        const auto pub = bview_.latest_publication();
-        const auto pv = pub ? published_pick_view(*pub) : nullptr;
-        if (!pv) return false;
-        for (const uint32_t u : session_ui_.orders.selection()) {
-            const game::PublishedPickObject* po = pv->find(u);
-            if (po && po->owner == local_player() && po->can_repair_hardpoints) return true;
-        }
-        return false;
-    }
-    const sim::LiveBattleReadView rv(*b);  // #811
-    for (const uint32_t u : session_ui_.orders.selection()) {
-        const auto uid = static_cast<tactical::combat::ObjectId>(u);
-        if (rv.combat_owner(uid) == local_player() && rv.can_repair_hardpoints(uid)) return true;
-    }
-    return false;
-}
-
-// #2068: the victory outcome reaches the panels on the tick it happens; the owner's GameScoring stats for the end
-// screen (LiveSessionHost::campaign_end) are recorded after it, so a dedicated end screen waits for them.
-bool App::end_stats_ready() const {
-    const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
-    return !live || live->campaign_end().has_value();
 }
 
 }  // namespace alamo_game_app
