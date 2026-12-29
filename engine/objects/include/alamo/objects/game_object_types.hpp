@@ -181,6 +181,8 @@ public:
         const float s = get(t, tags::Scale_Factor);
         return s > 0.0f ? s : 1.0f;
     }
+    // A major or a minor hero (Is_Named_Hero, Is_Generic_Hero).
+    bool is_hero(TypeIndex t) const { return get(t, tags::Is_Named_Hero) || get(t, tags::Is_Generic_Hero); }
     // Lazy references (Â§4.5): "None" / unknown -> kNone, else the first definition.
     TypeIndex get_type_ref(TypeIndex t, std::string_view tag) const;
     std::vector<TypeIndex> get_type_refs(TypeIndex t, std::string_view tag) const;

@@ -961,7 +961,7 @@ ta::AbilityObjectDesc BattleCatalog::ability_desc(uint32_t t, BuildState& s) con
     d.category_mask = ty.get(t, objects::tags::CategoryMask);
     d.countdown = kAbilityCountdown != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kAbilityCountdown);
     d.team_container = ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Team);
-    d.hero = ty.get(t, objects::tags::Is_Named_Hero) || ty.get(t, objects::tags::Is_Generic_Hero);
+    d.hero = ty.is_hero(t);
     d.passive_missile_shield_radius = ty.get(t, objects::tags::Passive_Missile_Shield_Radius);
     // s78l t05 (TACTICAL_COMBAT §5.4.1): Tactical_Bribe acceptance / cost. [port] every desc (a TEAM container too) reads
     // its own type: the FoC containers carry their own Tactical_Bribe_Cost (Stormtrooper_Team 25, its member 10), and

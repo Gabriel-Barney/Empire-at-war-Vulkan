@@ -31,6 +31,10 @@ constexpr const char* kTypes = R"(<R>
  <Squadron Name="Squadron"><Squadron_Units>Fighter, Fighter, Both, Unknown</Squadron_Units></Squadron>
  <GroundCompany Name="Company"><Company_Units>Trooper, Both, None</Company_Units></GroundCompany>
  <GroundCompany Name="Company_Variant"><Variant_Of_Existing_Type>Company</Variant_Of_Existing_Type></GroundCompany>
+ <SpaceUnit Name="Named_Hero"><Is_Named_Hero>Yes</Is_Named_Hero></SpaceUnit>
+ <SpaceUnit Name="Generic_Hero"><Is_Generic_Hero>Yes</Is_Generic_Hero></SpaceUnit>
+ <SpaceUnit Name="Hero_Variant"><Variant_Of_Existing_Type>Named_Hero</Variant_Of_Existing_Type></SpaceUnit>
+ <SpaceUnit Name="Former_Hero"><Variant_Of_Existing_Type>Named_Hero</Variant_Of_Existing_Type><Is_Named_Hero>No</Is_Named_Hero></SpaceUnit>
 </R>)";
 
 void test_members(const World& w) {
@@ -43,6 +47,14 @@ void test_members(const World& w) {
         CHECK(w.types.company_member(w[r.type]) == r.company);
         CHECK(w.types.squadron_member(w[r.type]) == r.squadron);
     }
+}
+
+void test_heroes(const World& w) {
+    static constexpr struct {
+        const char* type;
+        bool hero;
+    } kRows[] = {{"Plain", false}, {"Named_Hero", true}, {"Generic_Hero", true}, {"Hero_Variant", true}, {"Former_Hero", false}};
+    for (const auto& r : kRows) CHECK(w.types.is_hero(w[r.type]) == r.hero);
 }
 
 }  // namespace
@@ -58,6 +70,7 @@ int main() {
     CHECK(w.raw.load(files));
     CHECK(w.types.build(w.raw, &files));
     test_members(w);
+    test_heroes(w);
     fs::remove_all(root, ec);
     std::printf(g_fail ? "FAILED\n" : "ok\n");
     return g_fail ? 1 : 0;
