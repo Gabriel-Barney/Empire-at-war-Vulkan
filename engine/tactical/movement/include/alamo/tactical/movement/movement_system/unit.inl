@@ -130,8 +130,11 @@
             flight = waypoint != 0 ? Flight::Steered : Flight::Planned;
         }
         bool turning = false;
-        float turn_from = 0.0f, turn_to = 0.0f;
-        uint32_t turn_start = 0, turn_frames = 0;
+        float turn_to = 0.0f;
+        struct {
+            float from = 0.0f;
+            uint32_t start = 0, frames = 0;
+        } space_turn;  // the turn in place in space (start_space_turn)
         float speed_factor = 1.0f;  // S10-int (set_speed_factor)
         float speed_override = -1.0f;  // OI abilities: locomotor +0x2a0 when >= 0 (flag +0x29c)
         // s78k t03 / s78l t01; s78n review: saved (version 14) - the host sets the first three every tick (set_team), but

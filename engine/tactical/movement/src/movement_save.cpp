@@ -574,10 +574,10 @@ void io_unit(IO& io, U& u) {  // MovementSystem::Unit (deduced: the type is priv
     io.u32(u.path_start);
     io.b(u.following);
     io.b(u.turning);
-    io.f32(u.turn_from);
+    io.f32(u.space_turn.from);
     io.f32(u.turn_to);
-    io.u32(u.turn_start);
-    io.u32(u.turn_frames);
+    io.u32(u.space_turn.start);
+    io.u32(u.space_turn.frames);
     io.f32(u.speed_factor);
     io.f32(u.speed_override);
     io.f32(u.path_lag);

@@ -199,6 +199,21 @@ uint32_t MovementSystem::space_avoid_mask(const Unit& u, V2 goal) const {
     return (mask | kSpaceMoving | kSpaceStatic | kSpaceImpassableAsteroid) & kSpaceDefaultMask;
 }
 
+// The turn in place to heading `to` (wrapped), from the next frame on, at the turn rate slowed down for the ship's layer.
+void MovementSystem::start_space_turn(Unit& u, float to, uint32_t frame) const {
+    u.turning = true;
+    u.turn_to = to;
+    const float frames = std::fabs(wrap_deg(to - u.m.yaw)) / u.lp.turn_rate * slowdown_for_layer(cfg_.constants, u.d.space_layer);
+    u.space_turn = {u.m.yaw, frame + 1, static_cast<uint32_t>(std::ceil(frames))};
+}
+
+// Where the turn in place stands at the end of `frame`.
+SpacePose MovementSystem::space_turn_pose(const Unit& u, uint32_t frame) {
+    const auto& turn = u.space_turn;
+    const float t = turn.frames > 0 ? std::min(1.0f, static_cast<float>(frame - turn.start + 1) / static_cast<float>(turn.frames)) : 1.0f;
+    return {u.m.pos, wrap_deg(turn.from + wrap_deg(u.turn_to - turn.from) * t), 0.0f, t >= 1.0f};
+}
+
 void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
     const MovementConstants& k = cfg_.constants;
     // #1653: SimpleSpace banks against the signed change in heading (0x624c10).
@@ -222,13 +237,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         u.m.speed = 0.0f;
         if (u.need_path) return park_space(u, frame);  // a new order waits for its path: the old one's end is no arrival
         if (u.facing != kNoFacing && std::fabs(wrap_deg(u.facing - u.m.yaw)) > 0.01f && u.lp.turn_rate > 0.0f) {
-            u.turning = true;
-            u.turn_from = u.m.yaw;
-            u.turn_to = wrap_deg(u.facing);
-            u.turn_start = frame + 1;
-            const float frames = std::fabs(wrap_deg(u.turn_to - u.turn_from)) / u.lp.turn_rate *
-                                 slowdown_for_layer(k, u.d.space_layer);
-            u.turn_frames = static_cast<uint32_t>(std::ceil(frames));
+            start_space_turn(u, wrap_deg(u.facing), frame);
         } else {
             u.has_goal = false;
             u.arrived = true;
@@ -532,10 +541,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     }
                     pose[i] = SpacePose{new_pos, new_yaw, new_spd, false};
                 } else if (u.turning) {
-                    const float t = u.turn_frames > 0
-                                        ? std::min(1.0f, static_cast<float>(frame - u.turn_start + 1) / static_cast<float>(u.turn_frames))
-                                        : 1.0f;
-                    pose[i] = SpacePose{u.m.pos, wrap_deg(u.turn_from + wrap_deg(u.turn_to - u.turn_from) * t), 0.0f, t >= 1.0f};
+                    pose[i] = space_turn_pose(u, frame);
                 }
             }
         });
@@ -758,11 +764,8 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                 heading = wrap_deg(pose[i].heading);
                 u.m.speed = pose[i].speed * rate;
             } else if (u.turning) {
-                const float t = u.turn_frames > 0
-                                    ? std::min(1.0f, static_cast<float>(frame - u.turn_start + 1) / static_cast<float>(u.turn_frames))
-                                    : 1.0f;
-                heading = wrap_deg(u.turn_from + wrap_deg(u.turn_to - u.turn_from) * t);
-                pose[i].done = t >= 1.0f;
+                pose[i] = space_turn_pose(u, frame);
+                heading = pose[i].heading;
             }
             if (!u.d.no_locomotor) bank(u, heading);
             u.m.yaw = heading;

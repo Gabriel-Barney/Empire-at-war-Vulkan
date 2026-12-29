@@ -1246,12 +1246,7 @@ bool MovementSystem::turn_in_place(ObjectId id, float yaw_deg, uint32_t frame) {
     u->facing = to;
     u->has_goal = true;
     u->arrived = false;
-    u->turning = true;
-    u->turn_from = u->m.yaw;
-    u->turn_to = to;
-    u->turn_start = frame + 1;
-    const float frames = std::fabs(wrap_deg(to - u->turn_from)) / u->lp.turn_rate * bo3split::slowdown_for_layer(cfg_.constants, u->d.space_layer);
-    u->turn_frames = static_cast<uint32_t>(std::ceil(frames));
+    start_space_turn(*u, to, frame);
     return true;
 }
 
