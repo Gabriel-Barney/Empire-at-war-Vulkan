@@ -46,6 +46,7 @@ add_library(alamo_ui_hud STATIC
   src/hotkeys.cpp
   src/object_tooltip.cpp
   src/tactical_hud.cpp
+  src/tactical_sell.cpp
   src/selection_cards.cpp
   src/tactical_production.cpp
   src/tactical_reinforcements.cpp
