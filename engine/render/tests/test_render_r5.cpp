@@ -35,6 +35,7 @@
 #include "alamo/render/snapshot_exchange.hpp"
 #include "alamo/render/lod.hpp"
 #include "alamo/render/map_scene.hpp"
+#include "alamo/render/object_appearance.hpp"
 #include "alamo/render/pipelines.hpp"
 #include "alamo/render/png.hpp"
 #include "alamo/render/renderer.hpp"
@@ -2794,8 +2795,8 @@ static void test_blob_shadows() {
     }
     {  // mcx4 t14 (legacy docs/re/MCX4_T14_RE_ANSWERS.md): Mouse_Over_Highlight_Scale 1.5 -> a hovered object up to 1.5x brighter
         // ledger: verifies GameConstants.Mouse_Over_Highlight_Scale
-        CHECK(render::SimInstanceBuilder::hover_brighten(1.5f, 1.0f) == 1.5f && render::SimInstanceBuilder::hover_brighten(1.5f, 0.0f) == 1.0f);
-        CHECK(render::SimInstanceBuilder::hover_brighten(1.5f, 0.5f) == 1.25f);
+        CHECK(render::ObjectLighting::hover_brighten(1.5f, 1.0f) == 1.5f && render::ObjectLighting::hover_brighten(1.5f, 0.0f) == 1.0f);
+        CHECK(render::ObjectLighting::hover_brighten(1.5f, 0.5f) == 1.25f);
     }
     uint32_t with_blob = 0, blob_at_on = 0;
     for (objects::TypeIndex t = 0; t < real.size(); ++t) {
