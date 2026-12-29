@@ -11,6 +11,8 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml.hpp"
+#include "alamo/data/xml_values.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"
 
@@ -161,29 +163,10 @@ bool load_conflict_rules(const FileProvider& provider, const data::GameDatabase&
         // Unit_Strength_Category mask and a non-zero Unit_Strength_Factor gives one (bit, factor) pair per set low bit.
         // Shipped data sets no factor, so every pair list is empty in base FoC.
         for (const objects::FieldIndex f : types.sub_objects(t, objects::tags::Abilities)) {
-            const objects::ObjectTypeDatabase& raw = types.raw();
-            const objects::FieldColumns& fc = raw.fields();
-            uint64_t m = 0;
-            float factor = 0.0f;
-            for (objects::FieldIndex c = f + 1; c < fc.size() && fc.depth[c] > fc.depth[f]; ++c) {
-                if (fc.parent[c] != f) continue;
-                const std::string_view tag = raw.tag_name(c);
-                if (ascii_iequals(tag, "Unit_Strength_Category")) {
-                    m = 0;  // "Capital | Corvette | ...": names split at '|', ',' and blanks (mask code 0x56)
-                    const std::string_view v = fc.text[c];
-                    size_t at = 0;
-                    while (at < v.size()) {
-                        size_t end = at;
-                        while (end < v.size() && v[end] != '|' && v[end] != ',' && v[end] != ' ' && v[end] != '\t' &&
-                               v[end] != '\r' && v[end] != '\n')
-                            ++end;
-                        if (end > at) m |= category_mask(v.substr(at, end - at));
-                        at = end + 1;
-                    }
-                } else if (ascii_iequals(tag, "Unit_Strength_Factor")) {
-                    factor = static_cast<float>(objects::c_atof(trimmed(fc.text[c])));
-                }
-            }
+            const objects::AbilityElement e(types.raw(), f, objects::AbilityValues::Every);
+            uint64_t m = 0;  // "Capital | Corvette | ...": names split at '|', ',' and blanks (mask code 0x56)
+            for (std::string_view name : data::xml_values::to_mask(e.text("Unit_Strength_Category"))) m |= category_mask(name);
+            const float factor = e.float_or("Unit_Strength_Factor", 0.0f);
             if (m == 0 || factor == 0.0f) continue;
             for (uint8_t k = 0; k < 32; ++k)
                 if ((m >> k) & 1u) i.strength_bonus.emplace_back(k, factor);
