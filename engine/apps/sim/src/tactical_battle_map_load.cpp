@@ -608,7 +608,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             // player's objects are skipped by the target scan, TACTICAL_COMBAT §2.2). [port] a third party: never decides
             // victory nor counts in a side's power (the shipped ones are Victory_Relevant No).
             if (selectable && placed && rules_->type(static_cast<uint32_t>(t)).members.empty()) {
-                const uint32_t pi = bt_adopt_built(mode, placed, owner, pl.health_fraction, &rng, true);
+                const uint32_t pi = adopt_unit(mode, placed, &rng, {ArrivalCause::Map, owner, pl.health_fraction});
                 if (pi < parts_.size()) parts_[pi].third = true;
             }
             note_pose(pl, t, placed);
@@ -621,7 +621,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             if (!picked) note_hint(pl, h);
             note_stale(pl, h);
             note_decoration(t, h);
-            bt_adopt_built(mode, h, owner, pl.health_fraction, &rng, true);  // #334 t01: any owner
+            adopt_unit(mode, h, &rng, {ArrivalCause::Map, owner, pl.health_fraction});  // #334 t01: any owner
             note_pose(pl, t, h);
             continue;
         }

@@ -51,6 +51,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
     const uint8_t side = P.side;
     const bool flies = flies_as_transport(P), team = !flies && !rules_->type(P.type).members.empty();
     if (P.unplaced) return;  // §3.2 step 4: no free marker -> not spawned (the galactic structure is untouched)
+    const auto cause = P.reserve ? ArrivalCause::Reserve : ArrivalCause::Start;
     // 1. member objects (each consumes an id), movement.
     const size_t first = units_.size();
     std::vector<uint32_t> members_types = spawn_types(P);
@@ -66,8 +67,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
     const size_t mk_end = std::min(members_types.size(), static_cast<size_t>(member_first) + member_count);
     for (size_t mk = member_first; mk < mk_end; ++mk) {
         const uint32_t t = members_types[mk];
-        mv::UnitDesc md = mv::unit_desc_from_type(types, t);
-        md.locomotor = mv::locomotor_kind_from_type(types, t, space_ ? mv::MoveMode::Space : mv::MoveMode::Land);  // REMAINING_GAPS §4.3-4.7
+        mv::UnitDesc md = arrival_mover(t);
         Vec3 pos;
         Vec3 face = deployment_.facing[side];
         // s78i t02 (TACTICAL_COMBAT §3.1.1 "other spawns"): a reserve drop (0x2b5fe0 land / 0x2bf2d0 space) gives every
@@ -111,34 +111,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
         if (lead_sw) {  // battle host: lead object +0x28 = the spawned super-weapon's id
             bt_.register_lead(mode.primary().id(h), pi);
         }
-        Unit u;
-        u.id = mode.primary().id(h);
-        u.h = h;
-        u.participant = pi;
-        u.type = t;
-        u.side = side;
-        u.movable = mode.movable(h) && !P.starbase && !P.structure;
-        const auto& ti = galaxy_->rules().types;
-        u.power = t < ti.size() ? ti[t].ai_combat_power : 0.0f;
-        if (u.movable) {
-            md.id = u.id;
-            md.pos = {pos.x, pos.y};
-            md.z = pos.z;
-            md.yaw_deg = yaw_of(face);
-            md.owner = P.owner;  // OI tactical: crush hostility
-            mv_type_extents(md, t);  // s78n t20
-            arrival_note(md.id, ArrivalStep::Movement, md.owner);
-            movement_->add_unit(md);
-        }
-        if (side < kMaxSides && u.movable && !P.reserve && !P.built && !stats_.start_placed[side]) {  // s78n t20 (stats only)
-            stats_.start_placed[side] = true;
-            stats_.first_start[side] = pos;
-        }
-        units_.push_back(u);
-        ++P.spawned;
-        ++P.alive;
-        ++stats_.spawned;
-        if (P.reserve) records_.story_reinforced_.push_back(u.id);  // L1/S4 wave 2b story hook (STORY_REINFORCE)
+        place_member(mode, cause, pi, sp, h, md);
     }
     // 2. REMAINING_GAPS §3.4 team helper 0x2a5a60 (start placement 0x2a00b0): it runs when the first spawned member's type
     //    has Create_Team, or always in space. Members in list order in chunks of min(k, remaining), k = the company's
@@ -196,44 +169,8 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
             mv_register_land_team(mode, teams_.containers.size() - 1, team_obj, groups.back());
         }
     }
-    // 3. combat / ability units (hardpoint draws, HardPoints order), then the containers.
-    for (size_t i = first; i < units_.size(); ++i) {
-        Unit& u = units_[i];
-        tc::UnitSpawn cs;
-        cs.id = u.id;
-        cs.desc = desc_of(u.type);
-        cs.owner = P.owner;
-        cs.position = tv(mode.primary().position(u.h));
-        cs.facing = tv(mode.primary().facing(u.h));
-        // s78f t07 (TACTICAL_COMBAT §3.1.1 "Team targeting copies"): a land team member joins combat with its team (the
-        // container's object id); the chunk's first member (list order, the lowest id, as slot 31's 0x4ec820) is the
-        // team_leader standing in for the container, which is no combat unit here. This runs the TeamTargeting copy,
-        // team scoring and the Take_Damage redirect / share and convert team rules. [port] Space squadrons keep their
-        // FIGHTER_FLYING §4.10 B shared target and are not registered (no space team targeting service).
-        if (!space_ && u.container != kNoContainer) {
-            cs.team = static_cast<uint32_t>(teams_.containers[u.container].id);
-            cs.team_leader = i == first || units_[i - 1].container != u.container;
-        }
-        // s78g t06 (TACTICAL_COMBAT §3.6 step 2, no mode gate): a space squadron member still counts in its squadron for
-        // the Take_Damage redirect / share rules (vanilla Luke_XWing in Red Squadron, TIE_Prototype in Vader's squadron).
-        if (space_ && u.container != kNoContainer) cs.damage_team = static_cast<uint32_t>(teams_.containers[u.container].id);
-        arrival_note(cs.id, ArrivalStep::Abilities, cs.owner);
-        abilities_->add_unit(cs, cs.desc, frame_, rng, u.container != kNoContainer ? teams_.containers[u.container].id : tc::kNoObject);
-        arrival_note(u.id, ArrivalStep::Hangar);
-        hg_adopt(u, rng);  // hangars: engine mode enter, SPAWN_SQUADRON add_carrier (attach order)
-        arrival_note(u.id, ArrivalStep::Range);
-        u.range = combat_->attack_range(u.id);
-        arrival_note(u.id, ArrivalStep::Garrison);
-        s4_register(mode, u);  // S4: garrison holder / occupant
-        arrival_note(u.id, ArrivalStep::SpecialWeapons);
-        l1_register(mode, u.h, static_cast<int32_t>(u.type));  // L1 systems: special-weapon / TSW pack
-        if (mode.primary().has_behavior(u.h, kDamageTrackingBehavior)) {
-            arrival_note(u.id, ArrivalStep::DamageTracking);
-            damage_tracking_.enable(u.id, combat_->max_health(u.id), combat_->max_shield_of(u.id));
-            u.tracked = true;
-            u.dt_next = frame_;  // a new behaviour instance is due at once
-        }
-    }
+    // 3. Combat and ability units (hardpoint draws, HardPoints order), then the containers.
+    register_members(mode, cause, first, rng);
     // cu8j t02 (MOVEMENT §4.7.3): the team helper 0x2a5a60 adopts each chunk's container (0x39bcb0, one FormationClass
     // ctor draw when it qualifies) right after creating it, before the next chunk: the adopt follows each container's
     // creation draws. The skirmish company placer runs the helper only for a Create_Team first member (the port's space

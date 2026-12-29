@@ -548,6 +548,7 @@ private:
     // SPACE_AVOIDANCE: the avoidance tree members (space battles), rebuilt from the committed store before the movement
     // tick, ascending object id; FighterAvoidFn = tactical::movement::space_avoid over them.
     void avoid_snapshot(const objects::ObjectStore& store);
+#include "alamo/sim/battle/arrival.inl"
 #include "alamo/sim/battle/removal.inl"
     BattleStoryState story_state_;
     void refresh_script_control();
@@ -831,11 +832,6 @@ private:
     // --- battle host (BT pass) ---
     void bt_add_pad_types(const terrain::MapData& map);       // setup(): UC / constructed types of the map's pads -> tables
     void bt_force_split();                                     // constructor: land split, space super-weapon rule
-    // `map`: a map-placed object (§3.1): movable when it has a locomotor; `third` when owned by neither side.
-    // OI host: `container` (index into teams_.containers) = a REPLENISH_WINGMEN member joining that team (movable, member of
-    // the container in the ability system, the container's live count raised).
-    uint32_t bt_adopt_built(TacticalMode& mode, objects::ObjectHandle h, int32_t owner, float health_fraction, SimRng* rng, bool map = false,
-                            uint32_t container = 0xFFFFFFFFu);
     void bt_pad_health();                                      // UC health ramp (pads_tick)
     void bt_retreat_attrition(uint8_t side, SimRng& rng);      // countdown end, before remove_retreating
     void bt_apply_attrition(uint32_t frame);                   // BattleHooks::before_units (deaths reported this tick)

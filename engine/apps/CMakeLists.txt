@@ -61,6 +61,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/tactical_battle.cpp
       sim/src/tactical_battle_movement_setup.cpp
       sim/src/tactical_battle_deployment.cpp
+      sim/src/tactical_battle_arrival.cpp
       sim/src/tactical_battle_execute_orders.cpp
       sim/src/tactical_battle_attack_blocks.cpp
       sim/src/tactical_battle_orders.cpp

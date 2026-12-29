@@ -301,22 +301,7 @@ void TacticalBattle::s4_leave(TacticalMode& mode, objects::ObjectId unit, Vec3 a
         combat_->set_position(unit, to_tv(at));
         if (tc::ModifierSet* ms = combat_->unit_modifiers(unit)) ms->remove_source_in_list(tc::ModList::FireRange, kS4RangeSource, kS4RangeCrc);
     }
-    if (u->movable && !movement_->has_unit(unit)) {
-        mv::UnitDesc md = mv::unit_desc_from_type(catalog_->types(), u->type);
-        md.locomotor = mv::locomotor_kind_from_type(catalog_->types(), u->type, space_ ? mv::MoveMode::Space : mv::MoveMode::Land);
-        md.id = unit;
-        md.pos = {at.x, at.y};
-        md.z = at.z;
-        md.yaw_deg = 0.0f;
-        mv_type_extents(md, u->type);  // s78n t20
-        arrival_note(md.id, ArrivalStep::Movement, md.owner);
-        movement_->add_unit(md);
-        (void)movement_->restore_deploy(unit, frame_);  // s78n t26.1 review: deployed on entry -> deployed on exit
-        s4_rejoin_squad(mode, *u, at);
-        // s78n t18 (MOVEMENT §5.3 "Garrison host id"): the host id lasts until the unit's next order - standing beside its
-        // former host it forms no collision object with it (a squad: its container, s4_apply)
-        if (holder != objects::kNoObjectId) (void)movement_->set_garrison_exit(unit, holder);
-    }
+    if (u->movable && !movement_->has_unit(unit)) restore_garrison_mover(mode, *u, at, holder);
     // cu8j t02 (MOVEMENT §4.7.2): the garrison leave 0x37a060 adopts the unit (0x39bcb0, return 0x37a369): one ctor draw
     // when it qualifies (never a team member). [M: its place among the leave's other draws] cu8l t02 (CU8K_T02_T06_RE §3
     // rows 0x3abdf8 / 0x37a369, rule 7): the exit's reposition 0x3abb80 and the leave both adopt; [L] one draw is kept (the

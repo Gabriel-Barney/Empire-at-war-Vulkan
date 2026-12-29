@@ -121,86 +121,6 @@ void TacticalBattle::bt_add_pad_types(const terrain::MapData& map) {
     if (tables_state_.types_used.size() != before) tables_extend();
 }
 
-// ---- pad objects as battle units -----------------------------------------------------------------------------------
-
-uint32_t TacticalBattle::bt_adopt_built(TacticalMode& mode, objects::ObjectHandle h, int32_t owner, float health_fraction, SimRng* rng,
-                                        bool map, uint32_t container) {
-    objects::ObjectStore& st = mode.primary();
-    if (!st.alive(h) || !abilities_ || !rng) return 0xFFFFFFFFu;
-    const uint32_t t = static_cast<uint32_t>(st.type(h));
-    if (std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), t) == tables_state_.types_used.end()) return 0xFFFFFFFFu;  // not in the tables
-    Participant p;
-    p.galactic_id = objects::kNoObjectId;
-    p.owner = owner;
-    p.type = t;
-    p.side = owner_side(owner);
-    p.deployed = true;
-    p.built = true;
-    p.map = map;
-    p.third = map && owner != req_.info.defender && owner != req_.info.attacker && owner_side(owner) < 2;  // slots 2.. count
-    p.pop = 0.0f;
-    const auto& gt = galaxy_->rules().types;
-    p.power = t < gt.size() ? gt[t].ai_combat_power : 0.0f;
-    p.spawned = p.alive = 1;
-    const auto pi = static_cast<uint32_t>(parts_.size());
-    parts_.push_back(p);
-    Unit u;
-    u.id = st.id(h);
-    u.h = h;
-    u.participant = pi;
-    u.type = t;
-    u.side = p.side;
-    const bool member = container < teams_.containers.size();  // OI host: a wingman joining a team
-    u.movable = (map || member) && mode.movable(h);  // pad objects are structures [port: never given to MovementSystem]
-    bool leader = false;  // the first member of an empty team leads it (bt_spawn_company's rule)
-    if (member) {
-        u.container = container;
-        leader = teams_.containers[container].alive == 0;
-        ++teams_.containers[container].alive;
-    }
-    u.power = p.power;
-    if (u.movable) {  // §3.1: a map-placed unit with a locomotor
-        mv::UnitDesc md = mv::unit_desc_from_type(catalog_->types(), t);
-        md.locomotor = mv::locomotor_kind_from_type(catalog_->types(), t, space_ ? mv::MoveMode::Space : mv::MoveMode::Land);
-        const Vec3 pos = st.position(h), f = st.facing(h);
-        md.id = u.id;
-        md.pos = {pos.x, pos.y};
-        md.z = pos.z;
-        md.yaw_deg = dmath::atan2(f.y, f.x) * (180.0f / dmath::kPiF);
-        md.owner = owner;
-        mv_type_extents(md, t);  // s78n t20
-        arrival_note(md.id, ArrivalStep::Movement, md.owner);
-        movement_->add_unit(md);
-    }
-    tc::UnitSpawn cs;
-    cs.id = u.id;
-    cs.desc = desc_of(t);
-    cs.owner = owner;
-    cs.position = tactical::Vec3{st.position(h).x, st.position(h).y, st.position(h).z};
-    cs.facing = tactical::Vec3{st.facing(h).x, st.facing(h).y, st.facing(h).z};
-    cs.health_fraction = std::clamp(health_fraction, 0.0f, 1.0f);
-    if (member && !space_) {  // land team members join combat with their team (see bt_spawn_company)
-        cs.team = static_cast<uint32_t>(teams_.containers[container].id);
-        cs.team_leader = leader;
-    }
-    if (member && space_) cs.damage_team = static_cast<uint32_t>(teams_.containers[container].id);  // s78g t06 (see deploy)
-    arrival_note(cs.id, ArrivalStep::Abilities, cs.owner);
-    abilities_->add_unit(cs, cs.desc, frame_, *rng, member ? teams_.containers[container].id : tc::kNoObject);
-    arrival_note(u.id, ArrivalStep::Range);
-    u.range = combat_->attack_range(u.id);
-    const auto it = std::lower_bound(units_.begin(), units_.end(), u.id, [](const Unit& a, objects::ObjectId v) { return a.id < v; });
-    const Unit& placed = *units_.insert(it, u);
-    arrival_note(u.id, ArrivalStep::Hangar);
-    hg_adopt(placed, *rng);  // hangars: engine mode enter, SPAWN_SQUADRON add_carrier (attach order)
-    ++stats_.spawned;
-    arrival_note(u.id, ArrivalStep::Garrison);
-    s4_register(mode, placed);
-    arrival_note(u.id, ArrivalStep::SpecialWeapons);
-    l1_register(mode, placed.h, static_cast<int32_t>(placed.type));
-    bt_.used = true;
-    return pi;
-}
-
 void TacticalBattle::bt_pad_health() {
     size_t w = 0;
     for (size_t i = 0; i < bt_.ramps.size(); ++i) {
@@ -512,7 +432,7 @@ void TacticalBattle::bt_pad_restore(TacticalMode& mode) {
         const objects::ObjectHandle bh = mode.spawn(sp);
         if (!st.alive(bh)) continue;
         hangar_runtime_.hg_spawn_off = skirmish_land() || skirmish_map();  // bkg3 b0028: a pre-built structure copies the pad's byte
-        bt_adopt_built(mode, bh, rec->owner, 1.0f, bt_.rng);
+        adopt_unit(mode, bh, bt_.rng, {ArrivalCause::Pad, rec->owner});
         hangar_runtime_.hg_spawn_off = false;
         PadState* s = pad_state(st.id(ph), true);
         pads_.bind_mode(mode);
@@ -546,7 +466,7 @@ objects::TypeIndex TacticalBattle::bt_pad_prebuild(TacticalMode& mode, objects::
     const objects::ObjectHandle bh = mode.spawn(sp);
     if (!st.alive(bh)) return objects::kNone;
     hangar_runtime_.hg_spawn_off = skirmish_land() || skirmish_map();  // bkg3 b0028: copied from the pad
-    bt_adopt_built(mode, bh, owner, 1.0f, bt_.rng);
+    adopt_unit(mode, bh, bt_.rng, {ArrivalCause::Pad, owner});
     hangar_runtime_.hg_spawn_off = false;
     PadState* s = pad_state(st.id(ph), true);
     pads_.bind_mode(mode);
