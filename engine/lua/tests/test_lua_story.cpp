@@ -1169,10 +1169,17 @@ static void test_exact_params() {
     CHECK(m.add_plot("Exact.xml",
                      "<Story><Event Name=\"Back\"><Event_Type>STORY_RETREAT</Event_Type><Event_Param1>5</Event_Param1></Event>"
                      "<Event Name=\"Sel\"><Event_Type>STORY_SELECT_PLANET</Event_Type><Event_Param1>Kuat</Event_Param1></Event>"
+                     "<Event Name=\"Movie\"><Event_Type>STORY_MOVIE_DONE</Event_Type><Event_Param1>x</Event_Param1></Event>"
                      "</Story>",
                      true, {}, &err) == 0);
     CHECK(m.dispatch({story_type::kRetreat, {"6"}}) == 0 && m.dispatch({story_type::kRetreat, {"5"}}) == 1);
     CHECK(m.dispatch({story_type::kSelectPlanet, {"Fondor"}}) == 0 && m.dispatch({story_type::kSelectPlanet, {"KUAT"}}) == 1);
+    // A UI event without a name hands over no parameter: a blank one set from Lua fails, none at all matches.
+    auto& movie = m.plot(0).events[2].event_params;
+    movie[0] = StoryParam::of_text(" ");
+    CHECK(m.dispatch({story_type::kMovieDone, {""}}) == 0);
+    movie.clear();
+    CHECK(m.dispatch({story_type::kMovieDone, {""}}) == 1);
 }
 
 // RESET_BRANCH (exact branch compare, re-check, Param2, depth 3), DISABLE_BRANCH (Param2 required, kept by

@@ -171,6 +171,10 @@ bool StoryMatch::filter_accepts(size_t i, int32_t absent, int32_t owner, bool ne
 bool name_listed(const StoryMatch& m, const StoryName& e) { return empty_or_lists(m.param(0), e.name); }
 
 bool name_is_first_param(const StoryMatch& m, const StoryName& e) { return is_first_param(m, e.name); }
+bool ui_name_is_first_param(const StoryMatch& m, const StoryName& e) {
+    if (e.name.empty()) return std::ranges::all_of(m.params, [](const auto& p) { return p.empty(); });
+    return is_first_param(m, e.name);
+}
 
 bool winner_matches(const StoryMatch& m, const StoryName& e) { return !m.param(0).empty() && ascii_iequals(m.param(0), e.name); }
 

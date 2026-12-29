@@ -135,8 +135,8 @@ void StorySession::sync_gates() { sim_->set_story_gates(gates_); }
 void StorySession::notify_ui(const StoryUiNotification& n) {
     if (story_ui_event_type(n.kind).empty()) return;
     // --- P4 lua (L1P4_LUA_GAPS 2 / 2.5): BUY_BLACK_MARKET is raised by the host's black-market buy handler at click
-    // time (name = item Name, every plot set, route()); GALACTIC_SABOTAGE comes from the galactic stream
-    // (GalacticSabotage, notifications()), so its UI kind is ignored (no double fire).
+    // time (name = item Name, every plot set); GALACTIC_SABOTAGE comes from the galactic stream
+    // (GalacticSabotage, trigger_events()), so its UI kind is ignored (no double fire).
     if (n.kind == StoryUiEvent::GalacticSabotage) return;
     // --- end P4 lua ---
     // L1/S4 wave 1 (tactical, header): battle-screen SELECT_UNIT / CLICK_GUI / SPEECH_DONE -> the tactical plot set
