@@ -1,4 +1,4 @@
-    enum class ArrivalCause : uint8_t { Start, Reserve, Map, Pad, Squadron, Wingman, Spawn, GarrisonExit };
+    enum class ArrivalCause : uint8_t { Deployment, Map, Pad, Squadron, Wingman, Spawn, GarrisonExit };
     struct ArrivalPolicy;
     static ArrivalPolicy arrival_policy(ArrivalCause cause, bool member = false);
     // A map placement, building or launch creates a new, battle-only participant. A single script or ability
@@ -14,9 +14,9 @@
     // Returns the participant index or 0xFFFFFFFFu if the object did not become a battle unit.
     uint32_t adopt_unit(TacticalMode& mode, objects::ObjectHandle h, SimRng* rng, const NewArrival& a);
     // deploy has an id-order barrier: create all members and movers, then the teams, then register the members.
-    void place_member(TacticalMode& mode, ArrivalCause cause, uint32_t participant, const objects::SpawnParams& sp,
+    void place_member(TacticalMode& mode, uint32_t participant, const objects::SpawnParams& sp,
                       objects::ObjectHandle h, tactical::movement::UnitDesc& md);
-    void register_members(TacticalMode& mode, ArrivalCause cause, size_t first, SimRng& rng);
+    void register_members(TacticalMode& mode, size_t first, SimRng& rng);
     Unit& register_arrival(TacticalMode& mode, Unit& u, const ArrivalPolicy& p, SimRng& rng, bool leader, float health);
 
     // #2307: deployment needs the movement class and layer before spawning. Other paths know the pose already.
