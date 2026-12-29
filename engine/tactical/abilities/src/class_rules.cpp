@@ -9,10 +9,8 @@ namespace {
 constexpr const ClassRules* kRules[] = {
     nullptr,  // Unsupported
 #define ALAMO_SPECIAL_CLASS(name, tag) &k##name##Rules,
-#define ALAMO_SPECIAL_CLASS_OLD(name, tag) nullptr,
 #include "alamo/tactical/abilities/special_classes.inc"
 #undef ALAMO_SPECIAL_CLASS
-#undef ALAMO_SPECIAL_CLASS_OLD
 };
 
 }  // namespace

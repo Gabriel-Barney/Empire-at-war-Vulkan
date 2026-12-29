@@ -83,15 +83,15 @@ void test_cmb3_redirect_moving_next_listener() {
         r.applicable_categories = ~uint64_t{0};
         r.name = "Deflect";
         r.cls = SpecialClass::RedirectBlaster;
-        r.redirect_chance = 1.0f;
-        r.reaction_arc_deg = 180.0f;
+        edit_fields<RedirectBlasterFields>(r).redirect_chance = 1.0f;
+        edit_fields<RedirectBlasterFields>(r).reaction_arc_deg = 180.0f;
         const uint32_t rd = add_special(w.ad, r);
         SpecialAbilityDesc ab;
         ab.style = ActivationStyle::TakeDamage;
         ab.applicable_categories = ~uint64_t{0};
         ab.name = "Absorb";
         ab.cls = SpecialClass::AbsorbBlaster;
-        ab.absorb_chance = 1.0f;
+        edit_fields<AbsorbBlasterFields>(ab).chance = 1.0f;
         const uint32_t sd = add_special(w.ad, ab);
         UnitDesc jedi;
         jedi.name = "Jedi";

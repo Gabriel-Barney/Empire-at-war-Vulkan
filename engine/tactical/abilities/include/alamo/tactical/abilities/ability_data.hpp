@@ -152,30 +152,11 @@ struct SpecialAbilityDesc {
     uint64_t excluded_categories = 0;  // Excluded_Unit_Categories (+0x88): a type of these is no target (0x39f300)
     std::vector<int32_t> applicable_types, excluded_types;
     float min_range = 0.0f, max_range = 0.0f;    // Activation_Min_Range / Activation_Max_Range
-    float target_speed_decrease = 0.0f;          // Target_Speed_Decrease_Percent
-    float target_damage_increase = 0.0f;         // Target_Damage_Increase_Percent (no reader, 3.5)
     int32_t stacking_category = 0;
-    float damage_per_frame = 0.0f;               // energy weapon
-    float duration_secs = 0.0f;                  // Duration_In_Secs (jamming fallback)
-    float stealth_transition_time = 0.0f;  // parsed, not read by the sim: render-only fade (ABILITY_VISUALS §1.1)
     LightEffectDesc owner_light, target_light;  // Owner_ / Target_Light_Effect_* (presentation only)
     bool must_be_bought_on_black_market = false;
-    // laser defense
-    float defense_duration = 0.0f, protection_radius = 0.0f, zap_recharge = 0.0f, dist_travelled = 0.0f;
-    uint32_t targeted_categories = 0;  // bit (1 << ProjectileCategory)
-    // redirect / absorb blaster
-    float redirect_chance = 0.0f, block_chance = 0.0f, reaction_arc_deg = 360.0f, absorb_chance = 0.0f;
-    // mcx4 t23 (Redirect_Blaster +0x184 / +0x188, MCX4_T10_RE_ANSWERS §12): the spread (degrees) of a blocked shot sent
-    // back, and whether an idle victim turns toward a shot from outside the reaction arc. Ctor defaults not read [M: 0].
-    float max_redirect_angle_deg = 0.0f;
-    bool turn_to_face_unblockable = false;
     // mcx4 (Ability_Base +0x42, MCX4_T10_RE_ANSWERS §13): a move order of the owner ends this ability's effects at once.
     bool terminate_on_move = false;
-    // mcx4 t06 (Absorb_Blaster_Ability +0x17c / +0x180, MCX4_RE_ANSWERS_TACTICAL §7): the heal of an absorbed shot =
-    // Projectile_Damage x percentage + amount. Load checks: a percentage outside [0, 1] and a negative amount read as 0.
-    float damage_absorb_percentage = 0.0f, damage_absorb_amount = 0.0f;
-    // force sight (fog follow-up)
-    float force_sight_duration = 0.0f;  // Force_Sight_Duration_In_Secs
     // Service interval of the class's per-frame update (vfunc +0x18). OI abilities: -1 (the default, and what the parser
     // leaves) = per class (special_service_interval with the battle's FPS, TACTICAL_GAPS §1.4: 0 / 1 / FPS / 10); >= 0
     // overrides it.

@@ -290,12 +290,7 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
     s.excluded_types = p.object_types("Excluded_Unit_Types");
     s.min_range = e.float_or("Activation_Min_Range", 0.0f);
     s.max_range = e.float_or("Activation_Max_Range", 0.0f);
-    s.target_speed_decrease = e.float_or("Target_Speed_Decrease_Percent", 0.0f);
-    s.target_damage_increase = e.float_or("Target_Damage_Increase_Percent", 0.0f);
     s.stacking_category = e.int_or("Stacking_Category", 0);
-    s.damage_per_frame = e.float_or("Damage_Per_Frame", 0.0f);
-    s.force_sight_duration = e.float_or("Force_Sight_Duration_In_Secs", 0.0f);  // fog follow-up
-    s.stealth_transition_time = e.float_or("Stealth_Transition_Time", 0.0f);
     {  // the owner's and the target's light effect (0x48e4d0 / 0x48e880), every special ability
         const auto light = [&e](LightEffectDesc& l, std::string_view type_tag, std::string_view color_tag, std::string_view color2_tag,
                                 std::string_view duration_tag, std::string_view pulses_tag) {
@@ -318,33 +313,8 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
               "Target_Light_Effect_Pulse_Count");
     }
     s.must_be_bought_on_black_market = e.bool_or("Must_Be_Bought_On_Black_Market", false);
-    s.defense_duration = e.float_or("Defense_Duration_In_Secs", 0.0f);
-    s.protection_radius = e.float_or("Protection_Radius", 0.0f);
-    s.zap_recharge = e.float_or("Recharge_Time_In_Secs", 0.0f);
-    s.dist_travelled = e.float_or("Projectile_Dist_Travelled", 0.0f);
-    s.targeted_categories = parse_projectile_categories(e.text("Projectile_Types_Targeted"));
-    s.redirect_chance = e.float_or("Redirect_Chance", 0.0f);
-    s.block_chance = e.float_or("Block_Chance", 0.0f);
-    s.reaction_arc_deg = e.float_or("Reaction_Arc_In_Degrees", 360.0f);
-    s.max_redirect_angle_deg = e.float_or("Max_Projectile_Redirection_Angle_In_Degrees", 0.0f);  // mcx4 t23
-    s.turn_to_face_unblockable = e.bool_or("Turn_To_Face_Unblockable_Shots", false);
     s.terminate_on_move = e.bool_or("Terminate_Effect_On_Move_Command", false);  // mcx4 (§13)
-    s.absorb_chance = e.float_or("Absorb_Chance", 0.0f);
-    s.damage_absorb_percentage = e.float_or("Damage_Absorb_Percentage", 0.0f);  // mcx4 t06
-    if (s.damage_absorb_percentage < 0.0f || s.damage_absorb_percentage > 1.0f) s.damage_absorb_percentage = 0.0f;
-    s.damage_absorb_amount = e.float_or("Damage_Absorb_Amount", 0.0f);
-    if (s.damage_absorb_amount < 0.0f) s.damage_absorb_amount = 0.0f;
-    s.duration_secs = p.duration();
     if (const ClassRules* rules = class_rules(s.cls); rules && rules->parse) rules->parse(p, s);
-    // R5 jamming visual (presentation only): Blob_* / Owner_Particle_* of Sensor_Jamming_Ability.
-    if (s.cls == SpecialClass::SensorJamming) {
-        s.look.blob_material = e.text("Blob_Material_Name");
-        p.blob_color(s.look);
-        s.look.show_blob_to_enemies = e.bool_or("Show_Blob_To_Enemies", false);
-        s.look.owner_particle_effect = e.text("Owner_Particle_Effect");
-        const std::vector<std::string_view> bones = p.names("Owner_Particle_Bone_Name");
-        if (!bones.empty()) s.look.owner_particle_bone = std::string(bones.front());
-    }
     // vis1 t06 (presentation only): the target / status particle names.
     s.look.target_particle_effect = e.text("Target_Particle_Effect");
     for (std::string_view b : p.names("Target_Particle_Bone_Name")) s.look.target_particle_bones.emplace_back(b);

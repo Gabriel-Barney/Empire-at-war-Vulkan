@@ -36,6 +36,7 @@
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 #include "alamo/test/support.hpp"
+#include "classes/absorb_blaster.hpp"
 #include "classes/arc_sweep.hpp"
 #include "classes/battlefield_modifier.hpp"
 #include "classes/berserker.hpp"
@@ -49,23 +50,29 @@
 #include "classes/drain_life.hpp"
 #include "classes/eat_attack.hpp"
 #include "classes/enable_ability.hpp"
+#include "classes/energy_weapon.hpp"
 #include "classes/enhance_defense.hpp"
 #include "classes/find_weakness.hpp"
 #include "classes/flame_thrower.hpp"
 #include "classes/force_confuse.hpp"
 #include "classes/force_healing.hpp"
 #include "classes/force_lightning.hpp"
+#include "classes/force_sight.hpp"
 #include "classes/force_whirlwind.hpp"
 #include "classes/garrison_upgrade.hpp"
 #include "classes/generic_attack.hpp"
 #include "classes/grenade_attack.hpp"
 #include "classes/grip.hpp"
 #include "classes/infection.hpp"
+#include "classes/laser_defense.hpp"
 #include "classes/leech_shields.hpp"
 #include "classes/proximity_mines.hpp"
+#include "classes/redirect_blaster.hpp"
 #include "classes/remote_bomb.hpp"
 #include "classes/saber_throw.hpp"
+#include "classes/sensor_jamming.hpp"
 #include "classes/shield_flare.hpp"
+#include "classes/slowing_beam.hpp"
 #include "classes/spawn.hpp"
 #include "classes/stun_wave.hpp"
 #include "classes/super_laser.hpp"
@@ -158,6 +165,14 @@ uint32_t push_container(CombatData& cd, AbilityData& ad, AbilityObjectDesc a);
 uint32_t push(CombatData& cd, AbilityData& ad, const UnitDesc& u, AbilityObjectDesc a);
 UnitAbilityRecord rec(uint8_t type, float exp, float rech);
 uint32_t add_special(AbilityData& ad, SpecialAbilityDesc s);
+
+// `s`'s class fields to write, made on the first call.
+template <class Fields>
+Fields& edit_fields(SpecialAbilityDesc& s) {
+    if (!s.fields.has_value()) s.fields = Fields{};
+    return std::any_cast<Fields&>(s.fields);
+}
+
 void test_info_table();
 void test_countdown();
 void test_x86_timers();
@@ -416,7 +431,7 @@ struct SpecialWorld : World {
         s.cls = SpecialClass::TractorBeam;
         s.applicable_categories = kCatCorvette | kCatFrigate;
         s.max_range = 1000.0f;
-        s.target_speed_decrease = 0.75f;
+        edit_fields<SlowingFields>(s).speed_decrease = 0.75f;
         tractor_sp = add_special(ad, s);
         s = SpecialAbilityDesc{};
         s.style = ActivationStyle::UserInput;
@@ -429,7 +444,7 @@ struct SpecialWorld : World {
         lucky_sp = add_special(ad, s);
         s.name = "Concentrate";
         s.cls = SpecialClass::ConcentrateFire;
-        s.target_speed_decrease = 0.1f;
+        edit_fields<SlowingFields>(s).speed_decrease = 0.1f;
         cf_sp = add_special(ad, s);
         s = SpecialAbilityDesc{};
         s.style = ActivationStyle::UserInput;
@@ -437,7 +452,7 @@ struct SpecialWorld : World {
         s.name = "EnergyWeapon";
         s.cls = SpecialClass::EnergyWeapon;
         s.max_range = 800.0f;
-        s.damage_per_frame = 50.0f;
+        edit_fields<EnergyWeaponFields>(s).damage_per_frame = 50.0f;
         ew_sp = add_special(ad, s);
         s = SpecialAbilityDesc{};
         s.style = ActivationStyle::UserInput;
@@ -453,20 +468,20 @@ struct SpecialWorld : World {
         s.style = ActivationStyle::UserInput;
         s.name = "LaserDef";
         s.cls = SpecialClass::LaserDefense;
-        s.defense_duration = ld_secs;
-        s.protection_radius = 400.0f;
-        s.zap_recharge = 0.25f;
-        s.dist_travelled = 40.0f;
-        s.targeted_categories = 1u << 1;
+        edit_fields<LaserDefenseFields>(s).defense_secs = ld_secs;
+        edit_fields<LaserDefenseFields>(s).protection_radius = 400.0f;
+        edit_fields<LaserDefenseFields>(s).zap_recharge_secs = 0.25f;
+        edit_fields<LaserDefenseFields>(s).min_travelled = 40.0f;
+        edit_fields<LaserDefenseFields>(s).targeted_categories = 1u << 1;
         ld_sp = add_special(ad, s);
         s = SpecialAbilityDesc{};
         s.style = ActivationStyle::TakeDamage;
         s.name = "Redirect";
         s.cls = SpecialClass::RedirectBlaster;
         s.applicable_categories = ~uint64_t{0};
-        s.redirect_chance = 0.0f;
-        s.block_chance = 1.0f;
-        s.reaction_arc_deg = 360.0f;
+        edit_fields<RedirectBlasterFields>(s).redirect_chance = 0.0f;
+        edit_fields<RedirectBlasterFields>(s).block_chance = 1.0f;
+        edit_fields<RedirectBlasterFields>(s).reaction_arc_deg = 360.0f;
         rb_sp = add_special(ad, s);
 
         auto gui = [](uint8_t t, float exp, float rch, const char* name) {
@@ -660,12 +675,6 @@ inline void make_allies(OiWorld& w, int32_t p, int32_t q) {
 }
 UnitDesc oi_unit(const char* name, float health, float radius = 5.0f, uint64_t cats = kCatFighter);
 SpecialAbilityDesc oi_special(const char* name, SpecialClass c, ActivationStyle st);
-// `s`'s class fields to write, made on the first call.
-template <class Fields>
-Fields& edit_fields(SpecialAbilityDesc& s) {
-    if (!s.fields.has_value()) s.fields = Fields{};
-    return std::any_cast<Fields&>(s.fields);
-}
 UnitAbilityRecord oi_gui(uint8_t t, float exp, float rch, const char* name);
 void test_oi_tables();
 void test_oi_sap_init_and_defaults();
@@ -784,7 +793,7 @@ struct Battle {
         w.cd.projectiles[0].damage = 5.0f;
         w.cd.units[w.ywing].max_attack_distance = 900.0f;
         w.cd.units[w.xwing].max_attack_distance = 900.0f;
-        w.ad.specials[w.rb_sp].block_chance = 0.3f;
+        edit_fields<RedirectBlasterFields>(w.ad.specials[w.rb_sp]).block_chance = 0.3f;
         w.ad.specials[w.ew_sp].max_range = 1200.0f;
         // player 0: SD, Y-wing squadron (3), stealth corvette, missile boat
         spawn(1, w.sd, 0, {-600, 0, 0}, {1, 0, 0}, 0.3f, 300);
