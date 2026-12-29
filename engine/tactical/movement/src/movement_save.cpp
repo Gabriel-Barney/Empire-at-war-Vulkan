@@ -1247,6 +1247,7 @@ bool MovementSystem::read(ByteReader& r) {
     std::vector<Unit> units(n);
     for (uint32_t k = 0; k < n; ++k) {
         if (!read_unit(r, units[k]) || (k > 0 && units[k].d.id <= units[k - 1].d.id)) return false;
+        if (cfg_.mode == MoveMode::Space) units[k].make_for(units[k].m.next);
         if (const uint32_t done = units[k].space_plan.tries.done; done > std::max(1u, cfg_.constants.space_pathing_tries)) return false;
     }
     CollisionLayer coll;

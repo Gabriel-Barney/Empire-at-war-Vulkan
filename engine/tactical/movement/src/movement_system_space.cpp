@@ -236,18 +236,17 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         park_space(u, frame);
     };
     profile::Steps steps;
-    // The two modes can follow each other: with the number of ships, or in a battle save loaded under other settings. A
-    // steered ship has a waypoint to go for (m.next), a planned one has none.
+    // The two modes can follow each other: with the number of ships, or in a battle save loaded under other settings.
     uint32_t ships_here = 0;
     bool steered = false;
     for (const Unit& u : units_) {
         ships_here += !is_fighter(u) && !u.d.no_locomotor;
-        steered |= u.following && !is_fighter(u) && u.m.next != 0;
+        steered |= u.following && !is_fighter(u) && u.flight == Flight::Steered;
     }
     const uint32_t from = cfg_.space_steering_ships;
     const bool steering = cfg_.space_steering && ships_here >= (steered ? from - from / 4 : from);
     for (Unit& u : units_) {
-        if (!u.following || is_fighter(u) || steering == (u.m.next != 0)) continue;
+        if (!u.following || is_fighter(u) || steering == (u.flight == Flight::Steered)) continue;
         if (!u.need_path) u.space_plan.since = frame;
         u.need_path = true;
         u.start_frame = std::min(u.start_frame, frame);
@@ -258,7 +257,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         u.wps = {{u.m.pos, u.m.yaw, u.m.speed, 0.0f}, {ahead, u.m.yaw, u.m.speed, kCoast}};
         u.path_start = frame;
         u.path_lag = 0.0f;
-        u.m.next = 0;
+        u.make_for(0);
     }
     if (steering) {
         // [port] Space steering mode (--space-steering): 2D static/threat navgrid + parallel turn-clamped ORCA/RVO.
@@ -315,7 +314,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     u.has_goal = true;
                     u.arrived = false;
                 }
-                u.m.next = u.wps.size() > 1 ? 1u : 0u;
+                u.make_for(u.wps.size() > 1 ? 1u : 0u);
                 u.fs.idx = 0;
                 u.path_start = frame;
                 u.path_lag = 0.0f;
@@ -570,7 +569,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             if (is_fighter(u) || u.d.no_locomotor) continue;
             bank(u, pose[i].heading);
             if (u.following) {
-                u.m.next = next_wp[i];
+                u.make_for(next_wp[i]);
                 u.m.pos = pose[i].pos;
                 u.m.yaw = wrap_deg(pose[i].heading);
                 u.m.speed = pose[i].speed;
@@ -720,7 +719,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                 continue;
             }
             u.wps = std::move(out[r].wps);
-            u.m.next = 0;
+            u.make_for(0);
             u.fs.idx = 0;  // fighters: path +0x60
             u.path_start = frame;
             u.path_lag = 0.0f;  // S10-int

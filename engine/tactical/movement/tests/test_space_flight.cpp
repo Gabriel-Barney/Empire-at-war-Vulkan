@@ -242,6 +242,38 @@ void test_save_in_flight(const Model& m) {
     }
 }
 
+// Steering takes over from planned flight while a ship is held at speed 0 and so gets no route. It gives up its order but
+// flies its old path on. Within reach of the path's first waypoint it steers on along it at once; further on it asks for a
+// route on every tick until it is free again.
+void test_takeover_of_a_held_ship() {
+    for (const uint32_t held_from : {1u, 101u}) {
+        MovementConfig cfg = config(kSteered);
+        cfg.space_steering_ships = 2;
+        MovementSystem sys(cfg);
+        sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+        SimRng rng(3);
+        uint32_t frame = 0;
+        const auto run = [&](uint32_t ticks) {
+            while (ticks-- > 0) sys.tick(frame++, rng);
+        };
+        CHECK(sys.add_unit(Battle::ship(1)));
+        sys.move(Battle::move({1}, {0.0f, 3000.0f}), rng, 0);
+        run(held_from);
+        CHECK(sys.set_speed_factor(1, 0.0f));
+        run(1);
+        CHECK(sys.add_unit(Battle::ship(2, {5000.0f, 0.0f})));
+        run(5);
+        const uint32_t tried = held_from == 1 ? 1 : 5;
+        CHECK(sys.stats().path_failures == tried && sys.stats().paths_planned == 1 + tried);
+        CHECK(sys.view(1).failed && !sys.view(1).has_goal && !sys.view(1).arrived);
+        CHECK(sys.set_speed_factor(1, 1.0f));
+        run(1);
+        CHECK(sys.stats().path_failures == tried && sys.stats().paths_planned == (held_from == 1 ? 2 : 7));
+        run(1200);
+        CHECK(sys.view(1).arrived && sys.view(1).pos == (V2{0.0f, 3000.0f}) && sys.view(1).failed);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -252,6 +284,7 @@ int main() {
         test_short_threat_route(m);
         test_save_in_flight(m);
     }
+    test_takeover_of_a_held_ship();
     if (g_fail) {
         std::printf("FAILED: %d\n", g_fail);
         return 1;
