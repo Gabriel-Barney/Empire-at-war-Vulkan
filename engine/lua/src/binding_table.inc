@@ -3,7 +3,7 @@
 // value, its code traced, retail {min, max}, has a retail count (255 = any), retail's return count (127 = unknown),
 // class, name, RE call sites, effect, consumer, hooks read.
 {BindingKind::Global, {0, 255}, 255, true, false, {0, 255}, false, 127, "", "AITarget", 0, BindingEffect::Full, "", ""},
-{BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "ActivateRetryDialog", "Activate_Retry_Dialog", 0, BindingEffect::Recorded, "engine/apps/game/app/bench_threaded.cpp", ""},
+{BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "ActivateRetryDialog", "Activate_Retry_Dialog", 0, BindingEffect::Recorded, "engine/apps/game/app/dedicated_replay.cpp", ""},
 {BindingKind::Global, {2, 2}, 2, false, true, {2, 2}, true, 0, "LuaAddObjectiveClass", "Add_Objective", 1, BindingEffect::Full, "", ""},
 {BindingKind::Global, {2, 2}, 2, false, true, {2, 2}, true, 0, "AddPlanetHighlightClass", "Add_Planet_Highlight", 1, BindingEffect::Full, "", ""},
 {BindingKind::Global, {1, 2}, 255, false, true, {1, 2}, true, 0, "AddRadarBlipClass", "Add_Radar_Blip", 161, BindingEffect::Full, "", ""},
@@ -92,7 +92,7 @@
 {BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "LuaMasterVolumeRestore", "Master_Volume_Restore", 4, BindingEffect::Recorded, "engine/apps/game/src/lua_audio.cpp", ""},
 {BindingKind::Global, {0, 255}, 255, true, false, {0, 255}, false, 127, "", "Object", 0, BindingEffect::Full, "", ""},
 {BindingKind::Global, {0, 255}, 255, true, false, {0, 255}, false, 127, "LuaValue<_N$04>", "PlanDefinitionLoad", 0, BindingEffect::Full, "", ""},
-{BindingKind::Global, {0, 255}, 255, true, true, {0, 255}, false, 1, "LuaPlayBinkMovie", "Play_Bink_Movie", 9, BindingEffect::Recorded, "engine/apps/game/app/bench_threaded.cpp", ""},
+{BindingKind::Global, {0, 255}, 255, true, true, {0, 255}, false, 1, "LuaPlayBinkMovie", "Play_Bink_Movie", 9, BindingEffect::Recorded, "engine/apps/game/app/dedicated_replay.cpp", ""},
 {BindingKind::Global, {3, 3}, 255, true, true, {3, 3}, true, 1, "PlayLightningEffectClass", "Play_Lightning_Effect", 3, BindingEffect::Recorded, "engine/apps/game/src/story_overlay.cpp", ""},
 {BindingKind::Global, {1, 1}, 255, false, true, {1, 1}, true, 0, "LuaPlayMusicClass", "Play_Music", 6, BindingEffect::Recorded, "engine/apps/game/src/lua_audio.cpp", ""},
 {BindingKind::Global, {0, 255}, 255, true, false, {0, 255}, false, 127, "", "PlayerObject", 0, BindingEffect::Full, "", ""},
