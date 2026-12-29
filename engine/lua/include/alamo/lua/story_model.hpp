@@ -318,6 +318,7 @@ struct StoryNotification {
     std::string faction;
 };
 
+struct StoryEvent;  // story_events.hpp
 class StoryTable;
 
 // Calls fn(entry) for each entry of a plot table order. fn may fire an event that adds a plot (RANDOM_STORY), which rebuilds
@@ -380,6 +381,9 @@ public:
     // Dispatches a game notification of `type` (e.g. "STORY_CONQUER") to every armed, unfired, enabled
     // event of that type in the active plots. Returns the number of events fired (cascades included).
     uint32_t dispatch(std::string_view type, const StoryNotification& n);
+    // Delivers `e` to every armed, unfired, enabled event of its type in the active plots that hear it. Returns the number of
+    // events fired (cascades included).
+    uint32_t dispatch(const StoryEvent& e);
     // Lua Story_Event(name [, object]): STORY_AI_NOTIFICATION (`object_type` = the object's type name). This model's
     // plots only; with a StoryTable, Lua goes through StoryTable::story_event (every player's plots).
     uint32_t story_event(std::string_view name, std::string_view object_type = {}, bool has_object = false);
@@ -416,10 +420,10 @@ public:
     // LINK_TACTICAL, ...), before the dependants of the firing event are checked.
     std::function<void(uint32_t plot, uint32_t event, const std::string& type, const std::vector<StoryParam>& params)>
         on_reward;
-    // mcx6 STATISTIC_CHANGE (STORY_REWARDS_GALACTIC §1.17): the notification whose dispatch is firing events right now
-    // (the dispatcher's second argument, e.g. the planet of an Enter-family event); nullptr outside a dispatch (explicit
-    // fires, TRIGGER_EVENT, Lua). Cascaded fires see the same notification [M]. Transient: not saved, not hashed.
-    const StoryNotification* firing_notification() const { return firing_; }
+    // mcx6 STATISTIC_CHANGE (STORY_REWARDS_GALACTIC §1.17): the planet (type name) of the event whose dispatch is firing plot
+    // events right now (the dispatcher's second argument); "" for one without a planet and outside a dispatch (explicit
+    // fires, TRIGGER_EVENT, Lua). Cascaded fires see the same planet [M]. Transient: not saved, not hashed.
+    std::string_view firing_planet() const { return firing_planet_; }
     // mcx6 PICK_PLANET (§1.16, 0x32ae50 -> event vf+0x30): in every plot of this model (active or not, in_table or not),
     // every event whose own reward is not PICK_PLANET gets each of Reward_Param1..3 whose upper-cased text equals
     // `placeholder_upper` replaced by `planet`; first, every entry of its event parameters' name lists (the list parser's
@@ -542,6 +546,9 @@ private:
     // plots_[p]'s walk restricted to events of `type` (walk order); empty when it has none.
     const std::vector<uint32_t>& walk_of(uint32_t p, std::string_view type) const;
     void dispatch_in(uint32_t p, const std::string& type, const StoryNotification& n);  // type already normalised
+    void dispatch_in(uint32_t p, const StoryEvent& e);
+    template <class Matches>
+    void fire_matching(uint32_t p, std::string_view type, const std::vector<uint32_t>& events, std::string_view planet, Matches matches);
     void set_table_replaced(uint32_t plot, bool replaced);  // StoryTable: a later set's plot of the same name
     bool gated(uint32_t p, uint32_t e) const;  // armed, unfired, enabled, plot active
     bool prereqs_hold(uint32_t p, uint32_t e) const;
@@ -600,7 +607,7 @@ private:
     double time_ = 0.0;
     bool paused_ = false;
     uint32_t fire_depth_ = 0;   // recursion guard (cascades, TRIGGER_EVENT)
-    const StoryNotification* firing_ = nullptr;  // firing_notification()
+    std::string_view firing_planet_;  // firing_planet()
     uint32_t reset_depth_ = 0;  // RESET_BRANCH depth limit 3 (§4.5)
 };
 

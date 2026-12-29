@@ -38,5 +38,5 @@
     SAVED(time_, hashed) \
     SAVED(paused_, hashed) \
     DERIVED(fire_depth_, "recursion guard inside one fire") \
-    DERIVED(firing_, "mcx6: the notification being fired, inside one fire") \
+    DERIVED(firing_planet_, "mcx6: the planet of the event being fired, inside one fire") \
     DERIVED(reset_depth_, "RESET_BRANCH depth inside one reset")

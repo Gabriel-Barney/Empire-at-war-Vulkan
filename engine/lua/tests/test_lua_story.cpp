@@ -22,6 +22,7 @@
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/presentation.hpp"
+#include "alamo/lua/story_events.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
@@ -125,8 +126,7 @@ static void run_synthetic(StoryModel& m, std::string* trace) {
     CHECK(m.push_trigger("STORY_ENTER", right) == 0);  // not perpetual: already fired
     *trace += "enter:" + fired_names(m, mark) + "\n";
     mark = m.fired().size();
-    const StoryParam retry[] = {StoryParam::of_text("retry")};
-    m.push_trigger("STORY_GENERIC", retry);  // RESET_BRANCH B1: Obj_Add re-fires, Notify re-arms
+    m.dispatch({story_type::kGeneric, {"retry"}});  // RESET_BRANCH B1: Obj_Add re-fires, Notify re-arms
     *trace += "retry:" + fired_names(m, mark) + "\n";
     mark = m.fired().size();
     m.story_event("FORCE");
@@ -1180,7 +1180,7 @@ static void test_prereqs_elapsed_perpetual() {
     CHECK(fired_count(g, "Gap_Wait") == 1);
 }
 
-// no count / threshold on the generic rule - a pushed value equal to the parameter matches, a larger one
+// no count / threshold on the types that compare one value - a value equal to the parameter matches, a larger one
 // does not; the modelled types keep their own counters (CONQUER per-name counts, CONQUER_COUNT, thresholds).
 static void test_exact_params() {
     StoryModel m;
@@ -1190,10 +1190,8 @@ static void test_exact_params() {
                      "<Event Name=\"Sel\"><Event_Type>STORY_SELECT_PLANET</Event_Type><Event_Param1>Kuat</Event_Param1></Event>"
                      "</Story>",
                      true, {}, &err) == 0);
-    const StoryParam six[] = {StoryParam::of_text("6")}, five[] = {StoryParam::of_text("5")};
-    CHECK(m.push_trigger("STORY_RETREAT", six) == 0 && m.push_trigger("STORY_RETREAT", five) == 1);
-    const StoryParam fondor[] = {StoryParam::of_text("Fondor")}, kuat[] = {StoryParam::of_text("KUAT")};
-    CHECK(m.push_trigger("STORY_SELECT_PLANET", fondor) == 0 && m.push_trigger("STORY_SELECT_PLANET", kuat) == 1);
+    CHECK(m.dispatch({story_type::kRetreat, {"6"}}) == 0 && m.dispatch({story_type::kRetreat, {"5"}}) == 1);
+    CHECK(m.dispatch({story_type::kSelectPlanet, {"Fondor"}}) == 0 && m.dispatch({story_type::kSelectPlanet, {"KUAT"}}) == 1);
 }
 
 // RESET_BRANCH (exact branch compare, re-check, Param2, depth 3), DISABLE_BRANCH (Param2 required, kept by
@@ -1495,17 +1493,14 @@ static void test_unknown_prereq() {
     CHECK(m.plot(0).events[jump].unresolved_prereq && m.plot(0).events[jump].prereqs.size() == 1 &&
           m.plot(0).events[jump].prereqs[0].empty());
     m.update(0, 0.0);
-    const StoryParam other[] = {StoryParam::of_text("other")};
-    CHECK(m.push_trigger("STORY_GENERIC", other) == 1 && fired_count(m, "Unlock_Wayland") == 1);  // plot 1 only
-    const StoryParam raid[] = {StoryParam::of_text("raid")};
-    CHECK(m.push_trigger("STORY_GENERIC", raid) == 3);  // Obroa_Skai_Raid, then Trigger_Unlock_Wayland and Mixed_Case
+    CHECK(m.dispatch({story_type::kGeneric, {"other"}}) == 1 && fired_count(m, "Unlock_Wayland") == 1);  // plot 1 only
+    CHECK(m.dispatch({story_type::kGeneric, {"raid"}}) == 3);  // Obroa_Skai_Raid, then Trigger_Unlock_Wayland and Mixed_Case
     CHECK(fired_count(m, "Trigger_Unlock_Wayland") == 1 && fired_count(m, "Mixed_Case") == 1);
     for (uint32_t f = 1; f <= 3; ++f) m.update(f, static_cast<double>(f));
     CHECK(fired_count(m, "Jump_Camera_Wayland") == 0 && fired_count(m, "Flash_Wayland") == 0);
     CHECK(!m.plot(0).state[jump].armed && !m.plot(0).state[flash].armed);
     // RESET_BRANCH Wayland: the re-check finds the empty group satisfied, arms Jump_Camera_Wayland and (TRIGGER) fires it.
-    const StoryParam reset[] = {StoryParam::of_text("reset")};
-    CHECK(m.push_trigger("STORY_GENERIC", reset) == 2);
+    CHECK(m.dispatch({story_type::kGeneric, {"reset"}}) == 2);
     CHECK(fired_count(m, "Jump_Camera_Wayland") == 1 && fired_count(m, "Flash_Wayland") == 0);
 }
 
@@ -1765,26 +1760,23 @@ static void test_story_callback_timing_and_dedup_1926() {
     CHECK(m.fired()[0].reward_type == "START_MOVIE" && m.fired()[0].reward_params[0].text == "Intro_1926");
 
     // Delayed STORY_MOVIE_DONE arriving at frame 10 stamps fired frame == 10; duplicate trigger does not refire.
-    const StoryParam mov[] = {StoryParam::of_text("Intro_1926")};
     m.set_clock(10, StoryModel::t9_seconds(10, 1.0f / 30.0f));
-    CHECK(m.push_trigger("STORY_MOVIE_DONE", mov) == 1);
+    CHECK(m.dispatch({story_type::kMovieDone, {"Intro_1926"}}) == 1);
     CHECK(m.fired().size() == 2 && m.fired()[1].event_name == "AfterMovie" && m.fired()[1].frame == 10);
     CHECK(m.fired()[1].sequence == 1 && m.fired()[1].reward_type == "MULTIMEDIA");
-    CHECK(m.push_trigger("STORY_MOVIE_DONE", mov) == 0);
+    CHECK(m.dispatch({story_type::kMovieDone, {"Intro_1926"}}) == 0);
     CHECK(m.fired().size() == 2);
 
     // Delayed STORY_SPEECH_DONE arriving at frame 25 stamps fired frame == 25.
-    const StoryParam sp[] = {StoryParam::of_text("Speech_1926")};
     m.set_clock(25, StoryModel::t9_seconds(25, 1.0f / 30.0f));
-    CHECK(m.push_trigger("STORY_SPEECH_DONE", sp) == 1);
+    CHECK(m.dispatch({story_type::kSpeechDone, {"Speech_1926"}}) == 1);
     CHECK(m.fired().size() == 3 && m.fired()[2].event_name == "AfterSpeech" && m.fired()[2].frame == 25);
-    CHECK(m.push_trigger("STORY_SPEECH_DONE", sp) == 0);
+    CHECK(m.dispatch({story_type::kSpeechDone, {"Speech_1926"}}) == 0);
 
     // Perpetual STORY_GENERIC fires on every trigger (upstream StoryFeedbackRouter guards duplicate op_keys).
     m.set_flag("GenCount", 0);
-    const StoryParam gen[] = {StoryParam::of_text("Continue_Tutorial")};
-    CHECK(m.push_trigger("STORY_GENERIC", gen) == 1 && m.flag("GenCount") == 1);
-    CHECK(m.push_trigger("STORY_GENERIC", gen) == 1 && m.flag("GenCount") == 2);
+    CHECK(m.dispatch({story_type::kGeneric, {"Continue_Tutorial"}}) == 1 && m.flag("GenCount") == 1);
+    CHECK(m.dispatch({story_type::kGeneric, {"Continue_Tutorial"}}) == 1 && m.flag("GenCount") == 2);
 
     // PresentationLog cinematic_rate_lock and isolated Story_Handle_Esc per VM/generation.
     PresentationLog plog;

@@ -6,6 +6,7 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/lua/gc_schedule.hpp"  // OPT2 t04
 #include "alamo/lua/script_remaining.hpp"  // Int-final: attach_global_values
+#include "alamo/lua/story_events.hpp"
 
 #include <lua.h>
 
@@ -102,13 +103,30 @@ std::string_view story_ui_event_name(StoryUiEvent e) {
     const auto i = static_cast<size_t>(e);
     return i < std::size(kNames) ? kNames[i] : std::string_view("?");
 }
+// The story event of a UI notification that carries a name; nullptr for SelectUnit, which carries an object.
+static const lua::StoryEventType<lua::StoryName>* ui_name_event(StoryUiEvent e) {
+    using namespace lua::story_type;
+    switch (e) {
+        case StoryUiEvent::SelectPlanet: return &kSelectPlanet;
+        case StoryUiEvent::ZoomIntoPlanet: return &kZoomIntoPlanet;
+        case StoryUiEvent::ZoomOutPlanet: return &kZoomOutPlanet;
+        case StoryUiEvent::ClickGui: return &kClickGui;
+        case StoryUiEvent::SpeechDone: return &kSpeechDone;
+        case StoryUiEvent::MovieDone: return &kMovieDone;
+        case StoryUiEvent::Generic: return &kGeneric;
+        case StoryUiEvent::MissionLost: return &kMissionLost;
+        case StoryUiEvent::BuyBlackMarket: return &kBuyBlackMarket;
+        case StoryUiEvent::GalacticSabotage: return &kGalacticSabotage;
+        case StoryUiEvent::OpenCorruption: return &kOpenCorruption;
+        case StoryUiEvent::SelectUnit:
+        case StoryUiEvent::Count: break;
+    }
+    return nullptr;
+}
 std::string_view story_ui_event_type(StoryUiEvent e) {
-    static constexpr std::string_view kTypes[] = {
-        "STORY_SELECT_UNIT", "STORY_SELECT_PLANET", "STORY_ZOOM_INTO_PLANET", "STORY_ZOOM_OUT_PLANET",
-        "STORY_CLICK_GUI",   "STORY_SPEECH_DONE",   "STORY_MOVIE_DONE",       "STORY_GENERIC",
-        "STORY_MISSION_LOST", "STORY_BUY_BLACK_MARKET", "STORY_GALACTIC_SABOTAGE", "STORY_OPEN_CORRUPTION"};
-    const auto i = static_cast<size_t>(e);
-    return i < std::size(kTypes) ? kTypes[i] : std::string_view();
+    if (e == StoryUiEvent::SelectUnit) return "STORY_SELECT_UNIT";
+    const lua::StoryEventType<lua::StoryName>* type = ui_name_event(e);
+    return type ? type->name : std::string_view();
 }
 
 void StorySession::sync_gates() { sim_->set_story_gates(gates_); }
@@ -535,22 +553,13 @@ std::vector<std::pair<std::string, lua::StoryNotification>> StorySession::notifi
         return out;
     }
     if (t.kind.rfind("Ui", 0) == 0) {  // wave 1 UI notification (notify_ui)
-        const auto kind = static_cast<StoryUiEvent>(e.value);
+        if (static_cast<StoryUiEvent>(e.value) != StoryUiEvent::SelectUnit) return out;
         n.name = t.type;
         n.planet = t.planet;
         n.owner = e.other_player;
         n.owner_neutral = e.other_player >= 0 && e.other_player == sim_->neutral_player();
-        switch (kind) {
-            case StoryUiEvent::SelectUnit: n.has_object = e.object != 0; break;
-            case StoryUiEvent::SelectPlanet:
-            case StoryUiEvent::ZoomIntoPlanet:
-            case StoryUiEvent::ZoomOutPlanet:
-            case StoryUiEvent::MovieDone:
-                if (!n.name.empty()) n.params.push_back(lua::StoryParam::of_text(n.name));  // generic rule, Param1
-                break;
-            default: break;  // String family: Param1 empty or names n.name
-        }
-        out.emplace_back(std::string(story_ui_event_type(kind)), n);
+        n.has_object = e.object != 0;
+        out.emplace_back("STORY_SELECT_UNIT", n);
         return out;
     }
     // Unit lists for the evaluators: each unit's type, then its Company_Units members [inferred].
@@ -665,15 +674,8 @@ std::vector<std::pair<std::string, lua::StoryNotification>> StorySession::notifi
             n.value = e.value;  // wave 2b: the corruption type (§4.7 vf3 compares it with the Param2 keyword)
             out.emplace_back("STORY_CORRUPTION_CHANGED", n);
             break;
-        // the timed corruption transition began -> STORY_GENERIC "increase_corruption" / "decrease_corruption"
-        // (retail wrappers 0x3f6810 / 0x3f6770, GRC 4.3); routed like StoryUiEvent::Generic (String family, every plot set).
-        case K::CorruptionStarted:
-            n.name = e.value != 0 ? "increase_corruption" : "decrease_corruption";
-            out.emplace_back("STORY_GENERIC", n);
-            break;
-        // S10 battle results (BattleWon / BattleLost / BattleRetreat, posted by the conflict manager); routed
-        // player-scoped (route()): the winner's / loser's / retreating player's plot sets only [inferred].
-        // RETREAT: Retreat class, generic rule with Param1 = the planet's type name [inferred].
+        // S10 battle results (BattleWon / BattleLost, posted by the conflict manager); routed player-scoped (route()): the
+        // winner's / loser's plot sets only [inferred].
         // WIN/LOSE_BATTLES (legacy docs/re/STORY.md §5): the location = the event's value (1 land / 2 space) and the orbit
         // record's two Ship_Class lists with the local player (record_battle_composition; the dispatch itself passes
         // no composition), for fought and auto-resolved battles alike.
@@ -708,51 +710,63 @@ std::vector<std::pair<std::string, lua::StoryNotification>> StorySession::notifi
             }
             break;
         }
-        case K::BattleRetreat:
-            out.emplace_back("STORY_GENERIC", [&] { lua::StoryNotification g = n; g.name = "retreat_complete"; return g; }());  // STY1 t03
-            n.name = n.planet;
-            n.params.push_back(lua::StoryParam::of_text(n.planet));
-            out.emplace_back("STORY_RETREAT", n);
-            break;
-        // --- P4 lua (P4_SIM_SYSTEMS 1.4 / 2.4, legacy docs/re/STORY.md String class: Param1 empty or names `name`) ---
-        // BUY_BLACK_MARKET 0x38 is not derived from the executed BlackMarketPurchase: the dialog raises it at click time
-        // (L1P4_LUA_GAPS 2.1), so the host sends StoryUiEvent::BuyBlackMarket from its buy handler.
-        // GALACTIC_SABOTAGE 0x39: the command executor and the SABOTAGE_STRUCTURE reward, structure type name; every plot
-        // set (L1P4_LUA_GAPS 2.5, route()).
-        case K::GalacticSabotage:
-            n.name = t.type;
-            out.emplace_back("STORY_GALACTIC_SABOTAGE", n);
-            break;
-        // --- end P4 lua ---
-        // #65 t02: Neutralize_Hero's executor 0x616740 raises STORY_GENERIC "hero_neutralized" for any player's neutralize
-        // and the siphon entry alike (legacy docs/re/STY1_GENERIC_AUTOSAVE.md §2, legacy docs/re/GALAB_ABILITIES_RE.md
-        // §7.6 step 6 [H]). Its LAND_ON / DEPLOY story call comes first (the SpecialApplied the sim emits before this
-        // event, #252). Every plot set (route()), like increase / decrease_corruption and retreat_complete.
-        case K::HeroNeutralized:
-            n.name = "hero_neutralized";
-            out.emplace_back("STORY_GENERIC", n);
-            break;
         default: break;
     }
     return out;
 }
 
+std::vector<lua::StoryEvent> StorySession::trigger_events(const StoryTrigger& t) const {
+    using K = galactic::GalacticEventKind;
+    using namespace lua::story_type;
+    const galactic::GalacticEvent& e = t.event;
+    if (t.kind.rfind("Ui", 0) == 0) {  // notify_ui
+        // The UI notifications pass no player in retail (0x32e5f0 (mgr, type, 0, ...) for SELECT_PLANET 0x1a, ZOOM_INTO / OUT
+        // 0x1b / 0x1c, CLICK_GUI 0x1d (0x32e9b0), SPEECH_DONE 0x1e, GENERIC 0x21, SELECT_UNIT 0x24, MISSION_LOST 0x32,
+        // BUY_BLACK_MARKET 0x38, GALACTIC_SABOTAGE 0x39, OPEN_CORRUPTION 0x3c [H]) -> every plot set. Thrawn's Revenge hangs
+        // its build filter clicks (GCUtilityHandleClicks.xml) on the Independent_Forces plot set, not the human's.
+        if (const auto* type = ui_name_event(static_cast<StoryUiEvent>(e.value))) return {{*type, {t.type, t.planet}}};
+        return {};
+    }
+    const std::string planet = planet_type_name(e.planet);
+    switch (e.kind) {
+        // the timed corruption transition began (retail wrappers 0x3f6810 / 0x3f6770, GRC 4.3)
+        case K::CorruptionStarted: return {{kGeneric, {e.value != 0 ? "increase_corruption" : "decrease_corruption", planet}}};
+        // #65 t02: Neutralize_Hero's executor 0x616740 raises "hero_neutralized" for any player's neutralize and the siphon
+        // entry alike (legacy docs/re/STY1_GENERIC_AUTOSAVE.md §2, legacy docs/re/GALAB_ABILITIES_RE.md §7.6 step 6 [H]). Its
+        // LAND_ON / DEPLOY story call comes first (the SpecialApplied the sim emits before this event, #252).
+        case K::HeroNeutralized: return {{kGeneric, {"hero_neutralized", planet}}};
+        // the structure type's name: the command executor and the SABOTAGE_STRUCTURE reward (L1P4_LUA_GAPS 2.5). BUY_BLACK_MARKET
+        // 0x38 is not derived from the executed BlackMarketPurchase: the dialog raises it at click time (L1P4_LUA_GAPS 2.1), so
+        // the host sends StoryUiEvent::BuyBlackMarket from its buy handler.
+        case K::GalacticSabotage: return {{kGalacticSabotage, {t.type, planet}}};
+        case K::BattleRetreat:  // STY1 t03
+            return {{kGenericRetreatComplete, {"retreat_complete", planet}, e.player}, {kRetreat, {planet}, e.player}};
+        default: return {};
+    }
+}
+
+void StorySession::raise(const std::vector<lua::StoryEvent>& events, std::string_view via) {
+    for (size_t si = 0; si < sets_.size(); ++si)
+        for (const lua::StoryEvent& e : events) {
+            if (!e.heard_by(sets_[si]->player)) continue;
+            sets_[si]->model.dispatch(e);
+            collect(si, via);
+        }
+}
+
 void StorySession::route(const StoryTrigger& t) {
+    const std::string via = "trigger:" + t.kind + "#" + std::to_string(t.index);
+    raise(trigger_events(t), via);
     const auto list = notifications(t);
     // Player-scoped dispatches (legacy docs/re/STORY.md 1.3: the optional player argument): the S10 battle results go to
-    // the winning / losing / retreating player's plot sets only. The UI notifications pass no player in retail
-    // (0x32e5f0 (mgr, type, 0, ...) for SELECT_PLANET 0x1a, ZOOM_INTO / OUT 0x1b / 0x1c, CLICK_GUI 0x1d (0x32e9b0),
-    // SPEECH_DONE 0x1e, GENERIC 0x21, SELECT_UNIT 0x24, MISSION_LOST 0x32, BUY_BLACK_MARKET 0x38, GALACTIC_SABOTAGE 0x39,
-    // OPEN_CORRUPTION 0x3c [H]) -> every plot set. Thrawn's Revenge hangs its build filter clicks
-    // (GCUtilityHandleClicks.xml) on the Independent_Forces plot set, not the human's.
+    // the winning / losing player's plot sets only.
     using K = galactic::GalacticEventKind;
-    const bool battle = t.event.kind == K::BattleWon || t.event.kind == K::BattleLost || t.event.kind == K::BattleRetreat;
-    const bool scoped = battle && t.event.player >= 0;
+    const bool scoped = (t.event.kind == K::BattleWon || t.event.kind == K::BattleLost) && t.event.player >= 0;
     for (size_t si = 0; si < sets_.size(); ++si) {
         if (scoped && sets_[si]->player != t.event.player) continue;
         for (const auto& [type, n] : list) {
             sets_[si]->model.dispatch(type, n);
-            collect(si, "trigger:" + t.kind + "#" + std::to_string(t.index));
+            collect(si, via);
         }
     }
 }

@@ -177,6 +177,7 @@ class LuaPlayerWorld;
 class GlobalValueStore;  // Int-final
 class ObjectBridge;
 class PresentationLog;
+struct StoryEvent;
 struct StoryNotification;
 }  // namespace alamo::lua
 namespace alamo::commands {
@@ -704,6 +705,8 @@ private:
     struct Set;
     void route(const StoryTrigger& t);
     std::vector<std::pair<std::string, lua::StoryNotification>> notifications(const StoryTrigger& t) const;
+    std::vector<lua::StoryEvent> trigger_events(const StoryTrigger& t) const;  // the story events a trigger raises, in order
+    void raise(const std::vector<lua::StoryEvent>& events, std::string_view via);  // to the galactic sets that hear them, set by set
     std::string planet_type_name(uint32_t planet) const;
     void poll(size_t set);
     // one created object for the load-time CONSTRUCT notifications (starting forces, captured when start() begins;

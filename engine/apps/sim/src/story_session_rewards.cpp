@@ -172,9 +172,8 @@ std::vector<std::string_view> StorySession::reward_names() {
 }
 
 void StorySession::apply_reward(Set& s, uint32_t plot, const std::string& type, const std::vector<std::string>& params) {
-    const lua::StoryNotification* fired_by = s.model.firing_notification();  // the dispatcher's second argument
     // A reward can fire further events, whose rewards nest here.
-    RewardSource outer = std::exchange(reward_, {s.model.player_of(plot), fired_by ? fired_by->planet : std::string()});
+    RewardSource outer = std::exchange(reward_, {s.model.player_of(plot), std::string(s.model.firing_planet())});
     dispatch_reward(s, type, params);
     reward_ = std::move(outer);
 }

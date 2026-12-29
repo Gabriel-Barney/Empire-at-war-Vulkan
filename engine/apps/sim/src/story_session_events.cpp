@@ -7,6 +7,7 @@
 #include "alamo/core/dmath.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/lua/script_remaining.hpp"  // Int-final: attach_global_values
+#include "alamo/lua/story_events.hpp"
 
 namespace alamo::sim {
 
@@ -25,6 +26,18 @@ std::vector<std::string> hero_names(const objects::GameObjectTypes& types, objec
         if (m != objects::kNone && m < types.raw().type_count() && types.get(m, objects::tags::Is_Named_Hero))
             out.push_back(type_name_of(types, m));
     return out;
+}
+
+// The story event of a tactical notification that carries only a name.
+const lua::StoryEventType<lua::StoryName>* tactical_name_event(TacticalStoryEvent e) {
+    using namespace lua::story_type;
+    switch (e) {
+        case TacticalStoryEvent::BaseDestroyed: return &kDestroyBase;
+        case TacticalStoryEvent::ClickGui: return &kClickGui;
+        case TacticalStoryEvent::SpeechDone: return &kSpeechDone;
+        case TacticalStoryEvent::Generic: return &kGeneric;
+        default: return nullptr;
+    }
 }
 
 double dist3(Vec3 a, Vec3 b) {
@@ -423,9 +436,7 @@ void StorySession::end_battle(int32_t winner, uint64_t frame) {
         route_tactical(frame);
         const double secs = lua::StoryModel::t9_seconds(frame - tactical_->start_frame, static_cast<float>(tactical_->spf));
         s.model.set_clock(static_cast<uint32_t>(frame), secs, false);
-        lua::StoryNotification n;
-        n.name = t.faction;
-        s.model.dispatch("STORY_VICTORY", n);
+        s.model.dispatch({lua::story_type::kVictory, {t.faction}});
         collect_set(s, s.number, "trigger:BattleEnded#" + std::to_string(t.index));
         for (const Script& sc : s.scripts) {
             const auto& errors = sc.vm->errors();
@@ -565,6 +576,12 @@ void StorySession::route_tactical(uint64_t frame) {
         p.trigger.index = static_cast<uint32_t>(triggers_.size());
         lines_.push_back(p.trigger.text());
         triggers_.push_back(p.trigger);
+        const std::string via = "trigger:" + p.trigger.kind + "#" + std::to_string(p.trigger.index);
+        if (const auto* type = tactical_name_event(p.kind)) {
+            s.model.dispatch({*type, {p.trigger.type}});
+            collect_set(s, s.number, via);
+            continue;
+        }
         lua::StoryNotification n;
         n.name = p.trigger.type;
         n.owner = p.owner;
@@ -576,11 +593,8 @@ void StorySession::route_tactical(uint64_t frame) {
         n.x = p.x;
         n.y = p.y;
         n.z = p.z;
-        const std::string via = "trigger:" + p.trigger.kind + "#" + std::to_string(p.trigger.index);
         // S4 (legacy docs/re/L1_S4_REMAINING.md §4.2): CAPTURE_STRUCTURE data1 = the structure, data2 = the new owner's faction.
         if (p.kind == TacticalStoryEvent::StructureCaptured) n.faction = faction_name(p.owner);
-        if (p.kind == TacticalStoryEvent::BaseDestroyed || p.kind == TacticalStoryEvent::LoadTacticalMap)
-            n.params.push_back(lua::StoryParam::of_text(n.name));  // generic rule, Param1 = the name
         s.model.dispatch(tactical_story_event_type(p.kind), n);
         collect_set(s, s.number, via);
         for (const std::string& hero : p.heroes) {  // a named hero died: DEFEAT_HERO (wave 1 rule)

@@ -32,6 +32,7 @@
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/presentation.hpp"
+#include "alamo/lua/story_events.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_LUA_HAVE_VFS
@@ -368,9 +369,8 @@ inline RetailRunOutput run_foc_underworld_track(const FileProvider& files, bool 
         CHECK(drv.check_and_record(drv.active_gen, 3, 2001, 15, "STORY_MOVIE_DONE", "UW_M01_Intro", out.commands) ==
               EpochReject::Duplicate);
     }
-    const StoryParam mv_p[] = {StoryParam::of_text("UW_M01_Intro")};
     tac->set_clock(15, StoryModel::t9_seconds(15, 1.0f / 30.0f));
-    (void)tac->push_trigger("STORY_MOVIE_DONE", mv_p);
+    (void)tac->dispatch({story_type::kMovieDone, {"UW_M01_Intro"}});
     CHECK(tac_vm->run("End_Cinematic_Mode()", "foc_cin_end", &derr));
     CHECK(!plog.state().cinematic_rate_lock());
     collect_model_notices(*tac, tac_seen, 3, out.notices);
@@ -407,18 +407,17 @@ inline RetailRunOutput run_foc_underworld_track(const FileProvider& files, bool 
     // Valid mode-4 return notification (battle_end_closed + real FoC M01 completion flag transition).
     CHECK(drv.check_and_record(drv.active_gen, 4, 3001, 25, "STORY_GENERIC", "battle_end_closed", out.commands) ==
           EpochReject::Accepted);
-    const StoryParam closed_p[] = {StoryParam::of_text("battle_end_closed")};
     gal->set_clock(25, StoryModel::t9_seconds(25, 1.0f / 30.0f));
-    (void)gal->push_trigger("STORY_GENERIC", closed_p);
+    (void)gal->dispatch({story_type::kGeneric, {"battle_end_closed"}});
     const size_t before_m01_win = gal->fired().size();
     CHECK(drv.check_and_record(drv.active_gen, 4, 3002, 26, "STORY_FLAG", "Underworld_Mission_01_Win=1", out.commands) ==
           EpochReject::Accepted);
     gal->set_flag("Underworld_Mission_01_Win", 1);
     gal->update(26, StoryModel::t9_seconds(26, 1.0f / 30.0f));
     if (!probe1.param.empty()) {
-        const StoryParam p[] = {StoryParam::of_text(probe1.param)};
         if (probe1.type == "STORY_AI_NOTIFICATION") (void)gal->story_event(probe1.param);
-        else (void)gal->push_trigger(probe1.type, p);
+        for (const auto* type : {&story_type::kGeneric, &story_type::kSpeechDone, &story_type::kMovieDone, &story_type::kClickGui})
+            if (probe1.type == type->name) (void)gal->dispatch({*type, {probe1.param}});
     }
     CHECK(gal->fired().size() > before_m01_win);
     collect_model_notices(*gal, gal_seen, 4, out.notices);
