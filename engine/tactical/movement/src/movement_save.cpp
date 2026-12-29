@@ -574,10 +574,10 @@ void io_unit(IO& io, U& u) {  // MovementSystem::Unit (deduced: the type is priv
     io.u32(u.path_start);
     io.b(u.following);
     io.b(u.turning);
-    io.f32(u.turn_from);
+    io.f32(u.space_turn.from);
     io.f32(u.turn_to);
-    io.u32(u.turn_start);
-    io.u32(u.turn_frames);
+    io.u32(u.space_turn.start);
+    io.u32(u.space_turn.frames);
     io.f32(u.speed_factor);
     io.f32(u.speed_override);
     io.f32(u.path_lag);
@@ -1247,6 +1247,7 @@ bool MovementSystem::read(ByteReader& r) {
     std::vector<Unit> units(n);
     for (uint32_t k = 0; k < n; ++k) {
         if (!read_unit(r, units[k]) || (k > 0 && units[k].d.id <= units[k - 1].d.id)) return false;
+        if (cfg_.mode == MoveMode::Space) units[k].make_for(units[k].m.next);
         if (const uint32_t done = units[k].space_plan.tries.done; done > std::max(1u, cfg_.constants.space_pathing_tries)) return false;
     }
     CollisionLayer coll;

@@ -1,0 +1,294 @@
+// alamo_tactical_movement_space_flight_tests (no framework; non-zero exit on failure).
+// The two ways a ship flies in space, planned (retail's timed path) and steered ([port] --space-steering), through the same
+// orders. A check that names no model holds for both; where the two answer differently, the field of Model says how.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+#include "alamo/core/bytes.hpp"
+#include "alamo/core/sim_crc.hpp"
+#include "alamo/core/sim_rng.hpp"
+#include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/support.hpp"
+
+using namespace alamo;
+using namespace alamo::tactical::movement;
+
+using ::alamo::test::g_fail;
+
+namespace {
+
+constexpr float kSpeed = 4.0f;
+constexpr float kTurn = 0.5f;
+
+struct Model {
+    const char* name;
+    bool steering;
+    // The most a ship moves in its last tick: a planned path ends on the goal at the speed it is flown with, a steered ship
+    // is set onto its goal from up to 15 units away.
+    float last_step;
+    // An ordered facing is part of the planned path, which can turn faster than the ship does. A steered ship reaches its
+    // goal first and then turns where it stands.
+    bool turns_on_the_way;
+    // A speed bonus of a ship that a loose order slows down (its cohesion_speed, below the ship's own speed) speeds up a
+    // planned ship and leaves a steered one at the cap.
+    bool bonus_beats_loose_cap;
+    // Speed factor 0: a planned ship stands from the next tick on, a steered one brakes first.
+    bool brakes_when_held;
+    // An object without a locomotor is turned in place by the planned tick only.
+    bool turns_without_locomotor;
+    // A threat route between two points of one navgrid cell has one waypoint, and a steered ship plans it anew on every tick
+    // until its goal is less than 40 units away.
+    uint32_t short_threat_plans;
+};
+constexpr Model kPlanned{"planned", false, kSpeed * 1.01f, true, true, false, true, 1};
+constexpr Model kSteered{"steered", true, 15.0f, false, false, true, false, 8};
+
+MovementConfig config(const Model& m) {
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    cfg.space_steering = m.steering;
+    cfg.constants.space_speed_multiplier = 1.0f;
+    return cfg;
+}
+
+struct Battle {
+    MovementSystem sys;
+    SimRng rng{3};
+    uint32_t frame = 0;
+
+    explicit Battle(const Model& m) : sys(config(m)) { sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f}); }
+
+    static UnitDesc ship(ObjectId id, V2 pos = {}, float speed = kSpeed) {
+        UnitDesc d;
+        d.id = id;
+        d.pos = pos;
+        d.max_speed = speed;
+        d.turn_rate = kTurn;
+        d.accel = d.decel = 0.2f;
+        d.radius = 50.0f;
+        d.space_layer = kLayerFrigate;
+        d.space_layer_type = 2;
+        return d;
+    }
+    static MoveOrder move(std::vector<ObjectId> ids, V2 to) {
+        MoveOrder o;
+        o.units = std::move(ids);
+        o.destination = to;
+        o.flags = kMoveFlagPlayerOrder;
+        return o;
+    }
+    void order(const MoveOrder& o) { sys.move(o, rng, frame); }
+    void tick() { sys.tick(frame++, rng); }
+    // The way a ship covers in 100 ticks.
+    float travel(ObjectId id) {
+        const V2 from = sys.view(id).pos;
+        for (int i = 0; i < 100; ++i) tick();
+        return distance(from, sys.view(id).pos);
+    }
+};
+
+bool near(float a, float b, float by) { return std::fabs(a - b) < by; }
+
+// Every order ends on its goal, standing, with the ordered facing and the ship back in the occupancy as a parked one. On the
+// way no ship flies or turns faster than it can.
+void test_arrival_and_turn(const Model& m) {
+    struct Case {
+        V2 goal;
+        float facing;
+        uint32_t planned, steered;  // the ticks it takes
+    };
+    for (const Case& c : {
+             Case{{1500.0f, 0.0f}, kNoFacing, 395, 383},
+             Case{{0.0f, 1500.0f}, kNoFacing, 501, 474},
+             Case{{-1500.0f, 0.0f}, kNoFacing, 842, 676},
+             Case{{0.0f, 200.0f}, kNoFacing, 376, 267},  // inside its turning circle
+             Case{{30.0f, 0.0f}, kNoFacing, 8, 13},
+             Case{{1500.0f, 0.0f}, 90.0f, 558, 923},
+             Case{{-1500.0f, 0.0f}, 0.0f, 1126, 1678},
+         }) {
+        Battle b(m);
+        CHECK(b.sys.add_unit(Battle::ship(1)));
+        MoveOrder o = Battle::move({1}, c.goal);
+        o.facing_deg = c.facing;
+        b.order(o);
+        CHECK(!b.sys.space_path_end(1));  // not planned yet
+        uint32_t stopped = 0;
+        while (b.frame < 4000 && !b.sys.view(1).arrived) {
+            const UnitView before = b.sys.view(1);
+            b.tick();
+            const UnitView now = b.sys.view(1);
+            const float moved = distance(now.pos, before.pos), turned = std::fabs(wrap_deg(now.yaw - before.yaw));
+            const bool last = now.pos == c.goal;
+            CHECK(now.speed <= kSpeed * 1.01f && moved <= (last ? m.last_step : kSpeed * 1.01f));
+            if (c.facing == kNoFacing || !m.turns_on_the_way) CHECK(turned <= kTurn * 1.01f);
+            if (moved > 0.0f) stopped = b.frame;
+            CHECK(b.sys.space_path_end(1) == c.goal);
+        }
+        const UnitView u = b.sys.view(1);
+        CHECK(u.arrived && !u.has_goal && !u.failed && u.speed == 0.0f && distance(u.pos, c.goal) < 0.01f);
+        CHECK(b.frame == (m.steering ? c.steered : c.planned));
+        CHECK((stopped == b.frame) == (c.facing == kNoFacing || m.turns_on_the_way));
+        if (c.facing != kNoFacing) CHECK(near(wrap_deg(u.yaw - c.facing), 0.0f, 0.01f));
+        CHECK(b.sys.space_path_end(1) == u.pos && b.sys.space_position_ahead(1, b.frame, 50) == u.pos);
+        CHECK(b.sys.space().query_point(u.pos, static_cast<float>(b.frame), 10.0f, kLayerFrigate, 99, b.frame) != 0);
+        CHECK(b.sys.stats().paths_planned == 1 && b.sys.stats().path_failures == 0);
+        std::printf("%s to (%.0f, %.0f): %u ticks\n", m.name, static_cast<double>(c.goal.x), static_cast<double>(c.goal.y), b.frame);
+    }
+}
+
+// The slowest of its own speed and the fleet's cap, and a speed factor that starts and ends in flight (#1778, #1797).
+void test_speed_cap(const Model& m) {
+    for (const bool tight : {false, true}) {
+        Battle b(m);
+        CHECK(b.sys.add_unit(Battle::ship(1)) && b.sys.add_unit(Battle::ship(2, {0.0f, 600.0f}, 3.0f)));
+        MoveOrder o = Battle::move({1, 2}, {8000.0f, 0.0f});
+        o.cohesion_tight = tight;
+        b.order(o);
+        b.travel(1);  // gets up to speed
+        const float cap = b.sys.view(1).cohesion_speed;
+        CHECK(tight ? cap == 3.0f : cap < 3.0f && cap > 2.9f);
+        CHECK(near(b.travel(1), 100.0f * cap, 0.1f) && near(b.sys.view(2).speed, 3.0f, 0.01f));
+        CHECK(b.sys.set_speed_factor(1, 1.5f));
+        b.travel(1);
+        const float raised = !tight && m.bonus_beats_loose_cap ? 1.5f * cap : cap;
+        CHECK(near(b.travel(1), 100.0f * raised, 0.1f) && near(b.sys.view(1).speed, raised, 0.01f));
+        CHECK(b.sys.set_speed_factor(1, 1.0f));
+        b.travel(1);
+        CHECK(near(b.travel(1), 100.0f * cap, 0.1f));
+        CHECK(b.sys.set_speed_factor(1, 0.0f));
+        const V2 held = b.sys.view(1).pos;
+        b.tick();
+        CHECK((b.sys.view(1).pos == held) == !m.brakes_when_held);
+        b.travel(1);
+        CHECK(b.travel(1) == 0.0f && b.sys.view(1).speed == 0.0f && b.sys.view(1).has_goal);
+    }
+    for (const float factor : {1.18f, 0.5f}) {  // a ship by itself: its own speed times the factor, given before the order or after
+        for (const bool before : {false, true}) {
+            Battle b(m);
+            CHECK(b.sys.add_unit(Battle::ship(1)));
+            if (before) CHECK(b.sys.set_speed_factor(1, factor));
+            b.order(Battle::move({1}, {8000.0f, 0.0f}));
+            b.travel(1);
+            if (!before) CHECK(near(b.travel(1), 100.0f * kSpeed, 0.1f) && b.sys.set_speed_factor(1, factor));
+            b.travel(1);
+            CHECK(near(b.travel(1), 100.0f * kSpeed * factor, 0.1f));
+            CHECK(near(b.sys.view(1).speed, kSpeed * factor, 0.01f) && b.sys.stats().paths_planned == 1);
+        }
+    }
+}
+
+void test_turn_in_place(const Model& m) {
+    Battle b(m);
+    UnitDesc fixed = Battle::ship(1);
+    fixed.no_locomotor = true;
+    CHECK(b.sys.add_unit(fixed) && b.sys.add_unit(Battle::ship(2, {0.0f, 600.0f})));
+    CHECK(b.sys.turn_in_place(1, 90.0f, 0) && b.sys.turn_in_place(2, 90.0f, 0));
+    for (int i = 0; i < 540; ++i) b.tick();
+    CHECK(b.sys.view(2).yaw < 90.0f && !b.sys.view(2).arrived);
+    b.tick();  // a frigate turns in place at a third of its rate
+    CHECK(b.sys.view(2).yaw == 90.0f && b.sys.view(2).arrived && !b.sys.view(2).has_goal);
+    CHECK(b.sys.view(1).yaw == (m.turns_without_locomotor ? 90.0f : 0.0f));
+}
+
+void test_short_threat_route(const Model& m) {
+    Battle b(m);
+    b.sys.set_threat_fn([](int32_t, V2) { return 0.0f; });
+    UnitDesc d = Battle::ship(1);
+    d.space_layer_type = 0;
+    CHECK(b.sys.add_unit(d));
+    MoveOrder o = Battle::move({1}, {45.0f, 0.0f});
+    o.threat_threshold = 1.0f;
+    b.order(o);
+    while (b.frame < 400 && !b.sys.view(1).arrived) b.tick();
+    CHECK(b.sys.view(1).arrived && b.sys.view(1).pos == o.destination);
+    std::printf("%s short threat route: %u plans\n", m.name, b.sys.stats().paths_planned);
+    CHECK(b.sys.stats().paths_planned == m.short_threat_plans);
+}
+
+// A save made in flight, on a turn, after a speed bonus and in the turn in place goes on as the battle does, plans nothing
+// again and writes the same bytes.
+void test_save_in_flight(const Model& m) {
+    Battle b(m);
+    CHECK(b.sys.add_unit(Battle::ship(1)) && b.sys.add_unit(Battle::ship(2, {0.0f, 600.0f}, 3.0f)));
+    MoveOrder o = Battle::move({1, 2}, {-1500.0f, 1500.0f});
+    o.facing_deg = 0.0f;
+    b.order(o);
+    for (int save = 0; save < 12; ++save) {
+        for (int i = 0; i < 101; ++i) b.tick();
+        if (save == 2) CHECK(b.sys.set_speed_factor(1, 1.25f));
+        ByteWriter w;
+        b.sys.write(w);
+        Battle again(m);
+        ByteReader r(w.bytes());
+        CHECK(again.sys.read(r) && r.done());
+        ByteWriter copy;
+        again.sys.write(copy);
+        CHECK(copy.bytes() == w.bytes());
+        CHECK(again.sys.space_path_end(1) == b.sys.space_path_end(1));
+        CHECK(again.sys.space_position_ahead(1, b.frame, 50) == b.sys.space_position_ahead(1, b.frame, 50));
+        again.rng = b.rng;
+        again.frame = b.frame;
+        for (int i = 0; i < 40; ++i) {
+            again.tick();
+            b.tick();
+            StateHasher x, y;
+            b.sys.hash_units(x);
+            again.sys.hash_units(y);
+            CHECK(x.digest() == y.digest());
+        }
+        CHECK(again.sys.stats().paths_planned == 2);
+    }
+}
+
+// Steering takes over from planned flight while a ship is held at speed 0 and so gets no route. It gives up its order but
+// flies its old path on. Within reach of the path's first waypoint it steers on along it at once; further on it asks for a
+// route on every tick until it is free again.
+void test_takeover_of_a_held_ship() {
+    for (const uint32_t held_from : {1u, 101u}) {
+        MovementConfig cfg = config(kSteered);
+        cfg.space_steering_ships = 2;
+        MovementSystem sys(cfg);
+        sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+        SimRng rng(3);
+        uint32_t frame = 0;
+        const auto run = [&](uint32_t ticks) {
+            while (ticks-- > 0) sys.tick(frame++, rng);
+        };
+        CHECK(sys.add_unit(Battle::ship(1)));
+        sys.move(Battle::move({1}, {0.0f, 3000.0f}), rng, 0);
+        run(held_from);
+        CHECK(sys.set_speed_factor(1, 0.0f));
+        run(1);
+        CHECK(sys.add_unit(Battle::ship(2, {5000.0f, 0.0f})));
+        run(5);
+        const uint32_t tried = held_from == 1 ? 1 : 5;
+        CHECK(sys.stats().path_failures == tried && sys.stats().paths_planned == 1 + tried);
+        CHECK(sys.view(1).failed && !sys.view(1).has_goal && !sys.view(1).arrived);
+        CHECK(sys.set_speed_factor(1, 1.0f));
+        run(1);
+        CHECK(sys.stats().path_failures == tried && sys.stats().paths_planned == (held_from == 1 ? 2 : 7));
+        run(1200);
+        CHECK(sys.view(1).arrived && sys.view(1).pos == (V2{0.0f, 3000.0f}) && sys.view(1).failed);
+    }
+}
+
+}  // namespace
+
+int main() {
+    for (const Model& m : {kPlanned, kSteered}) {
+        test_arrival_and_turn(m);
+        test_speed_cap(m);
+        test_turn_in_place(m);
+        test_short_threat_route(m);
+        test_save_in_flight(m);
+    }
+    test_takeover_of_a_held_ship();
+    if (g_fail) {
+        std::printf("FAILED: %d\n", g_fail);
+        return 1;
+    }
+    std::printf("all space flight tests passed\n");
+    return 0;
+}
