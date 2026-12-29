@@ -32,6 +32,15 @@ Float3 ssao_view_position(const SsaoProjection& k, float u, float v, float d);
 // View-space point -> screen uv + depth (the inverse of ssao_view_position; tests).
 void ssao_project(const SsaoProjection& k, const Float3& p, float& u, float& v, float& d);
 
+// CPU mirror of PSGtao's visibility (ssao.hlsl) for one slice: a plane through the view direction V and a direction T
+// perpendicular to it, in which the surface normal projects to nv V + nt T (nv > 0). The horizons are the cosines between V
+// and the highest occluder on the +T and -T side (-1: none). `seen` is the cosine-weighted visibility between them, `open`
+// that of the same slice without an occluder; a point's visibility is sum(seen) / sum(open) over its slices.
+struct GtaoSlice {
+    float seen = 0, open = 0;
+};
+GtaoSlice gtao_slice(float nv, float nt, float horizon_plus, float horizon_minus);
+
 class SsaoPass {
 public:
     SsaoPass() = default;
@@ -52,11 +61,12 @@ public:
     // strength 0..1 (0 = off), radius in world units. False (nothing applied) on a failed pipeline / allocation.
     bool record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
                 const rhi::RenderingOps& ops, VkFormat color_format, VkSampleCountFlagBits samples,
-                const ViewMatrices& view, float strength, float radius, float depth_empty, const rhi::PassMarks& marks);
+                const ViewMatrices& view, float strength, float radius, float depth_empty, const rhi::PassMarks& marks,
+                bool gtao = false, uint32_t noise_index = 0);
 
 private:
     struct Push;
-    VkPipeline pipeline(int which, VkFormat color_format, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);  // 0 AO, 1 blur, 2 apply
+    VkPipeline pipeline(int which, VkFormat color_format, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);  // 0 AO, 1 blur, 2 apply, 3 GTAO, 4 GTAO blur
     VkPipeline apply_pipeline(VkFormat color_format, VkSampleCountFlagBits samples);  // cached per format / sample count
     rhi::Context* ctx_ = nullptr;
     rhi::Allocator* alloc_ = nullptr;
@@ -64,7 +74,7 @@ private:
     rhi::SamplerCache samplers_;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkPipeline ao_ = VK_NULL_HANDLE, blur_ = VK_NULL_HANDLE;
+    VkPipeline ao_ = VK_NULL_HANDLE, blur_ = VK_NULL_HANDLE, gtao_ = VK_NULL_HANDLE, gtao_blur_ = VK_NULL_HANDLE;
     struct Apply {
         VkFormat format;
         VkSampleCountFlagBits samples;

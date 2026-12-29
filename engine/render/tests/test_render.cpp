@@ -446,6 +446,59 @@ void test_ssao_math() {
     CHECK(tl.x < 0.0f && tl.y > 0.0f);
 }
 
+// #1997 the GTAO slice integral (ssao.hpp gtao_slice) on known shapes, seen from several sides: the visibility of a point on
+// the ground (normal +z) next to long walls has a closed form, so horizon angles of the exact shapes must give it.
+void test_gtao_visibility() {
+    constexpr float kPi = 3.14159265f;
+    const auto dot = [](const Float3& a, const Float3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    const auto along = [](const Float3& a, float x, const Float3& b, float y) {
+        return Float3{a.x * x + b.x * y, a.y * x + b.y * y, a.z * x + b.z * y};
+    };
+    // Walls along y at x = +distance and x = -distance, `h1` and `h2` high (0: none). A ray leaves the point unblocked?
+    struct Walls {
+        float distance = 1, h1 = 0, h2 = 0;
+        bool blocks(const Float3& r) const {
+            if (r.z < 0.0f) return true;
+            const float h = r.x > 0.0f ? h1 : h2;
+            return h > 0.0f && r.z * distance < h * std::fabs(r.x);
+        }
+    };
+    const auto visibility = [&](const Walls& shape, const Float3& v, int slices, float turn) {
+        const Float3 up{0, 0, 1};
+        const Float3 side = std::fabs(v.x) < 0.9f ? Float3{1, 0, 0} : Float3{0, 1, 0};
+        const Float3 flat = along(side, 1.0f, v, -dot(side, v));
+        const Float3 a = along(flat, 1.0f / std::sqrt(dot(flat, flat)), flat, 0.0f);
+        const Float3 b{v.y * a.z - v.z * a.y, v.z * a.x - v.x * a.z, v.x * a.y - v.y * a.x};
+        float seen = 0, open = 0;
+        for (int i = 0; i < slices; ++i) {
+            const float phi = (static_cast<float>(i) + turn) * kPi / static_cast<float>(slices);
+            const Float3 t = along(a, std::cos(phi), b, std::sin(phi));
+            const auto horizon = [&](float sign) {  // the first blocked angle from the view direction, as its cosine
+                for (int k = 0; k <= 2000; ++k) {
+                    const float angle = kPi * static_cast<float>(k) / 2000.0f;
+                    if (shape.blocks(along(v, std::cos(angle), t, sign * std::sin(angle)))) return std::cos(angle);
+                }
+                return -1.0f;
+            };
+            const render::GtaoSlice s = render::gtao_slice(dot(up, v), dot(up, t), horizon(1.0f), horizon(-1.0f));
+            seen += s.seen;
+            open += s.open;
+        }
+        CHECK(near_eq(open / static_cast<float>(slices), 1.0f, slices > 8 ? 2e-3f : 0.25f));
+        return seen / open;
+    };
+    // The share of the sky a long wall takes from the ground at `distance` from it: (1 - cos(its elevation angle)) / 2.
+    const auto wall = [](float height, float distance) { return 0.5f * (1.0f - distance / std::sqrt(distance * distance + height * height)); };
+    const Float3 views[3] = {{0, 0, 1}, {-0.48f, 0.36f, 0.8f}, {0.0f, -0.8f, 0.6f}};
+    for (const Float3& v : views) {
+        for (const int slices : {2, 64})  // an open plane is exactly open however few slices look at it
+            for (const float turn : {0.0f, 0.37f, 0.8f}) CHECK(near_eq(visibility({}, v, slices, turn), 1.0f, 2e-3f));
+        CHECK(near_eq(visibility({1.0f, 1e6f, 0.0f}, v, 64, 0.5f), 0.5f, 5e-3f));  // the foot of an endless wall
+        CHECK(near_eq(visibility({1.0f, 0.5f, 0.0f}, v, 64, 0.5f), 1.0f - wall(0.5f, 1.0f), 5e-3f));  // beside a low slab
+        CHECK(near_eq(visibility({1.0f, 0.5f, 0.75f}, v, 64, 0.5f), 1.0f - wall(0.5f, 1.0f) - wall(0.75f, 1.0f), 5e-3f));  // between two
+    }
+}
+
 // #314 the bombardment flash (0x52aa50): the envelope rises to 1 at 0.85 of the life and falls to 0 at its end, the
 // direction leans from the camera's look-at toward the shot; a light leaves at age >= life.
 void test_bombard_flash() {
@@ -1647,6 +1700,7 @@ int main() {
     test_camera();
     test_render_scale_extent();
     test_ssao_math();
+    test_gtao_visibility();
     test_idle_spin();
     test_frame_fade();
     test_bombard_flash();

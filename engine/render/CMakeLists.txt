@@ -50,7 +50,8 @@ add_custom_target(alamo_render_shaders DEPENDS ${_render_shader_headers})
 # ---------------------------------------------------------------- [port] SSAO shaders (shaders/ssao.hlsl, src/ssao.cpp)
 set(_render_ssao_headers)
 # name : entry : profile
-foreach(spec "ssao_vs:VSFull:vs_6_0" "ssao_ps_ao:PSAo:ps_6_0" "ssao_ps_blur:PSBlur:ps_6_0" "ssao_ps_apply:PSApply:ps_6_0")
+foreach(spec "ssao_vs:VSFull:vs_6_0" "ssao_ps_ao:PSAo:ps_6_0" "ssao_ps_blur:PSBlur:ps_6_0"
+        "ssao_ps_gtao:PSGtao:ps_6_0" "ssao_ps_gtao_blur:PSGtaoBlur:ps_6_0" "ssao_ps_apply:PSApply:ps_6_0")
   string(REPLACE ":" ";" parts "${spec}")
   list(GET parts 0 _name)
   list(GET parts 1 _entry)

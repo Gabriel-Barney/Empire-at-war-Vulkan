@@ -324,6 +324,7 @@ struct RecordOptions {
     bool ambient_occlusion = false;
     float ao_strength = 0.6f;
     float ao_radius = 24.0f;
+    bool ao_gtao = false;  // #1997 developer switch while the two estimators are compared: GTAO instead of the spiral
     // [port] Temporal anti-aliasing (taa.hpp; the original has none): every scene draw uses a sub-pixel jittered
     // projection (Halton 2,3), and after the post chain a resolve blends the frame into a reprojected, neighbourhood-
     // clipped history, then sharpens (taa_sharpen 0..1, 0 = off) back into the frame. Off: no jitter, nothing runs,
