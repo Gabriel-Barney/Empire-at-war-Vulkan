@@ -340,8 +340,8 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
         const auto& marked = story->tutorial().marked_players;
         extra.tutorial_player = std::find(marked.begin(), marked.end(), local_player_) != marked.end();
         if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation()) {
-            const lua::PresentationState& ps = log->state();
-            extra.presentation_cinematic = ps.cinematic_mode || ps.camera == lua::CameraMode::Cinematic;
+            // The Lua camera alone, as App::presentation_cinematic: Start_Cinematic_Mode keeps the tactical camera's audio.
+            extra.presentation_cinematic = log->state().camera == lua::CameraMode::Cinematic;
         }
         if (const lua::StoryModel* m = story->tactical_model()) objectives = ui::hud_objectives(*m);
     }

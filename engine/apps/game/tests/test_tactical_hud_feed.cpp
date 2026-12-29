@@ -1,6 +1,6 @@
-// alamo_game_tactical_hud_feed_tests (#810, data-free): the tactical HUD feed (tactical_hud_feed.hpp) on a hand-built
+// alamo_game_tactical_hud_feed_tests (#810, data-free): the tactical HUD copy and its reader (tactical_hud_feed.hpp) on a hand-built
 // battle read view (alamo/test/stub_battle_view.hpp): no campaign, session or TacticalBattle. Each check sets one piece of
-// battle state in the view and reads the frame field the feed derives from it.
+// battle state in the view and reads the frame field the reader derives from it.
 //   * diplomacy: the hostile test follows the view's enemies; no battle keeps WorldHud's default;
 //   * order buttons: the local player's own selected units only; the story lock disables all;
 //   * command buttons: the reinforcement pad count / gate, the population cap and the retreat dial;

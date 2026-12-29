@@ -76,6 +76,7 @@ void TacticalHudState::assemble(const TacticalHudCopy& copy, const ui::HudConsta
     frame.objectives_hidden = objectives_hidden_;
     if (info.bribe_target) frame.bribe_cost = static_cast<int32_t>(copy.bribe_cost(info.bribe_target));
     heroes.assign(copy.heroes().begin(), copy.heroes().end());
+    // #1069 (0x35b4d0 [H]): a neutral owner's radar icons take the Neutral faction's <Color> (FoC 100, 100, 100).
     frame.radar_neutral = [factions = info.owner_factions, neutral = info.neutral_faction](int32_t owner) {
         return owner < 0 || static_cast<size_t>(owner) >= factions.size() || factions[static_cast<size_t>(owner)] == neutral;
     };

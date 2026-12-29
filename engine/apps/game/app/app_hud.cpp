@@ -417,13 +417,15 @@ void App::build_tactical_hud() {
     ui::TacticalHudFrame hf = game::begin_hud_frame(bview_.camera(), bview_.camera_params(w, h), w, h);
     hf.world.land = !bview_.space();
     hf.world.local_player = local_player();
-    if (si.bounds.max.x - si.bounds.min.x < 1.0e5f) {
+    if (si.bounds.max.x - si.bounds.min.x < 1.0e5f) {  // #320: the radar rect (radar_world_box)
         const ui::RadarFieldPaint box = radar_world_box();
         hf.map_min_x = box.min_x;
         hf.map_min_y = box.min_y;
         hf.map_max_x = box.max_x;
         hf.map_max_y = box.max_y;
     }
+    // A skirmish has no planet object in retail: the map's MN_ name (skirmish_map_label, 0x316260 [H]), not the port's
+    // skirmish-galaxy planet.
     if (si.standalone) {
         const game::SkirmishMapLabel l = game::skirmish_map_label(si.skirmish_map);
         const std::u16string* str = l.key.empty() ? nullptr : ui_.text.find(l.key);
@@ -437,22 +439,29 @@ void App::build_tactical_hud() {
     hf.shells_loaded = ui_.tactical_shells_ok;
     hf.time = now_s_;
     hf.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
-    hf.drag_select = controls_.world.button(ui::Button::Left).dragging && !hud.input.dragged();
+    // Drag-select box: the world-owned left drag that OrderTranslator box-selects on release (same rect and threshold).
+    hf.drag_select = controls_.world.button(ui::Button::Left).dragging && !hud.input.dragged();  // #1291 a setup drag is no box
     hf.drag_rect = controls_.world.button(ui::Button::Left).drag;
-    if (hf.drag_select) {
-        const ui::Rgba8 box = hud_consts_.use_neutral_ui_color ? hud_consts_.neutral_ui_color : si.local_drag_color;
+    if (hf.drag_select) {  // #734 0x02ee40: the box colour; the fill's alpha flickers by 0..0.12 per update [port: per frame]
+        ui::Rgba8 box = hud_consts_.use_neutral_ui_color ? hud_consts_.neutral_ui_color : si.local_drag_color;
+        if (!hud_consts_.use_neutral_ui_color)  // #468: the own faction's <Color> goes through the 0x33e340 lookup
+            if (const auto simple = render::simplified_faction_color(true, true, false, simplified_colors())) {
+                const auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+                box = {to8(simple->x), to8(simple->y), to8(simple->z), 255};
+            }
         hf.drag_colors = hud.drag_colors(box);
     }
     auto& units = hud.units;
     const auto& sel = session_ui_.orders.selection();
     ui::hud_units_from_frame(bview_.frame(), owner_color, sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
-    {
+    {  // #1121 (0x2e7fd0 [H]): each record's anchor from the drawn model's box (both lists ascending id)
         const std::vector<render::SnapshotObject>& fo = bview_.frame().objects;
         size_t k = 0;
         for (ui::HudUnit& u : units) {
             while (k < fo.size() && static_cast<uint32_t>(fo[k].id) < u.id) ++k;
             if (k < fo.size() && static_cast<uint32_t>(fo[k].id) == u.id)
                 u.has_box = bview_.world_box(fo[k], u.box_center, u.box_axes);
+            // #1069: a fog-hidden object the renderer draws as a fog ghost keeps its radar blip (ui::radar_blip_shown).
             u.fog_ghost = u.fog_hidden && bview_.has_fog_ghost(static_cast<objects::ObjectId>(u.id));
         }
     }
@@ -462,6 +471,8 @@ void App::build_tactical_hud() {
         game::HudFocus focus{sel, hover_ship(), menu_.options.camera.show_path_lines};
         std::sort(focus.selection.begin(), focus.selection.end());
         focus.reward_locked = session_ui_.presenter.controls_locked();
+        // #296 bribe_display (0x2ad280 -> 0x3e3f20 [H]): during a Tactical_Bribe pick, the cost of the object under the
+        // cursor when the users' bribe accepts it.
         if (bribing()) {
             const auto poses = displayed_poses_from_objects(bview_.frame().objects);
             if (const auto hit = game::pick_displayed_world(*pv, poses, hf.world.view,
@@ -519,6 +530,7 @@ void App::build_tactical_hud() {
                    [this](objects::TypeIndex type) { return type_label(data_, ui_.text, type); }, hf);
     hf.reticles = &ui_.tactical_config.reticles;
     hf.images = &hud_images_;
+    // FIXPASS_GALACTIC §4.2: the advisor *_LOOP Bink in Movie_tactical (the HUD's own component), only while it plays.
     hf.advisor = advisor_movie_frame();
     hardpoint_tooltip(hf);
     ft_.hud_feed += static_cast<float>(ms_since(hf0));
@@ -562,17 +574,17 @@ bool App::over_tactical_ui() {
     return controls_.routed.hover_component >= 0 || ui_.gui.hit(mx, my) || over_shell;
 }
 
-// HUD_GAPS §1.1 / §2.2: the hovered unit = the world pick 0x36600 (pick_world with world_pick_tests(), the
-// precise model test then the Mouse_Collide_Override_Sphere_Radius sphere, the same [port] rules as the order picks;
-// neutral objects skipped), replaced by the owner of the reticle under the cursor (the last build's reticles: what the
-// player sees) so the set does not flicker; nothing over the HUD or a dialog. Then the hovered ship's hard-point
-// reticles (§1.2: live targetable ones; destroyed ones get none) with their tint / texture inputs (§1.4 / §1.5) and
-// flash start (§1.3).
 bool App::bribing() const {
     const auto& picks = session_ui_.battle.targeting.picks();
     return picks.is(game::WorldPick::Ability) && picks.ability().ability_type() == tactical::abilities::kTacticalBribe;
 }
 
+// HUD_GAPS §1.1 / §2.2: the hovered unit = the world pick 0x36600 (pick_displayed_world on the objects on screen: the
+// precise model test then the Mouse_Collide_Override_Sphere_Radius sphere, the same [port] rules as the order picks;
+// neutral objects skipped), replaced by the owner of the reticle under the cursor (the last build's reticles: what the
+// player sees) so the set does not flicker; nothing over the HUD or a dialog. Then the hovered ship's hard-point
+// reticles (§1.2: live targetable ones; destroyed ones get none) with their tint / texture inputs (§1.4 / §1.5) and
+// flash start (§1.3).
 void App::tactical_hover(ui::TacticalHudFrame& hf, const game::PublishedPickView& published) {
     auto& hud = session_ui_.battle.hud;
     const auto& units = hud.units;

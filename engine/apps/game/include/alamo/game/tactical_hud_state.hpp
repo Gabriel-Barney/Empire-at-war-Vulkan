@@ -41,7 +41,7 @@ struct HardPointRef {
     uint8_t kind = 0;
 };
 
-// The part of a HUD frame that needs only the camera, the same whether the battle is live or published by its own thread.
+// The part of a HUD frame that needs only the camera.
 ui::TacticalHudFrame begin_hud_frame(const ui::TacticalCameraController& camera, const ui::CameraParams& params, uint32_t width,
                                      uint32_t height);
 
@@ -59,11 +59,11 @@ public:
     void toggle_objectives() { objectives_hidden_ = !objectives_hidden_; }
     void show_objectives(bool show) { objectives_hidden_ = !show; }
     bool objectives_hidden() const { return objectives_hidden_; }
-    // The frame borrows the copy, faction table and reader until the HUD is drawn.
+    // The frame borrows this reader, the unit list and the tables `info` points at until the HUD is drawn.
     void assemble(const TacticalHudCopy& copy, const ui::HudConstants& constants, const TacticalHudStaticInfo& info,
                   ui::TacticalHudFrame& frame);
     const TacticalHudReader& reader() const { return reader_; }
-    // Both action planning and drawing consume the same ascending-id snapshot format.
+    // The objects of a snapshot in ascending id, for the order picks.
     template<class Snapshot>
     std::span<const HudObject> objects(const Snapshot& drawn) {
         objects_.clear();

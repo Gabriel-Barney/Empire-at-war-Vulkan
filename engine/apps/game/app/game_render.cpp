@@ -1042,8 +1042,8 @@ void BattleView::record_capture_stats(const BattleCaptureOutput& res) {
     stats_.last_copy_ms = res.copy_ms;
 }
 
-void BattleView::capture(const GameSession& session, bool capture_full_hud) {
-    (void)capture_tick(session, false, capture_full_hud);
+void BattleView::capture(const GameSession& session) {
+    (void)capture_tick(session);
 }
 
 BattleCaptureOutput BattleView::capture_tick(const GameSession& session, bool show_path_lines, bool capture_full_hud) {

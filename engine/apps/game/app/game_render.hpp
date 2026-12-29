@@ -353,7 +353,7 @@ public:
     void block_first_frame() {
         if (blocking_models_ == Blocking::Off) blocking_models_ = Blocking::FirstFrame;
     }
-    void capture(const GameSession& session, bool capture_full_hud = false);  // after every battle tick (const reads)
+    void capture(const GameSession& session);  // after every battle tick (const reads)
     BattleCaptureOutput capture_tick(const GameSession& session, bool show_path_lines = false,
                                      bool capture_full_hud = false);
 #ifdef ALAMO_GAME_HAVE_CONTROLS

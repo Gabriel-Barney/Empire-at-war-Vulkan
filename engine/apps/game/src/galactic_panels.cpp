@@ -78,12 +78,6 @@ std::optional<std::string_view> GalacticPanels::pending_name(uint32_t object_id)
     return std::nullopt;
 }
 
-std::string_view GalacticPanels::displayed_object_name(const galactic::GalacticSim& g, objects::ObjectHandle object) const {
-    if (g.store().alive(object))
-        if (const auto name = pending_name(static_cast<uint32_t>(g.store().id(object)))) return *name;
-    return g.object_name(object);
-}
-
 std::string_view GalacticPanels::displayed_object_name(uint32_t object_id, std::string_view fallback_name) const {
     return pending_name(object_id).value_or(fallback_name);
 }

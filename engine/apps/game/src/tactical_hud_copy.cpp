@@ -601,7 +601,7 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         }
         x.group = group_for(view, x);
         const bool status_shown = x.selected || x.hovered;
-        // Another thread draws the full copy, and only that one knows the hovered object: its shield bar needs every value.
+        // The full copy may be drawn with a newer selection or hover than it was captured with: keep every unit's values.
         if (!status_shown && !extra) continue;
         // #1121 (the record's shield slot, 0x2ddac0 / 0x3976f0 [H]): shield / max shield over the health bar; an object
         // without shields keeps no shield bar. [port] Shielded_Only_When_Deployed not read.
