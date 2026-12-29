@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
-#include <initializer_list>
 #include <string>
 #include <utility>
 
@@ -673,17 +672,11 @@ void StoryModel::ensure_ai_notif_index(uint32_t p) const {
     if (!plot.ai_notif_dirty) return;
     plot.ai_notif_by_name.clear();
     for (const uint32_t e : walk_of(p, story_type::kAiNotification.name)) {
-        std::string_view s = text_at(plot.events[e].event_params, 1);
-        while (!s.empty()) {
-            while (!s.empty() && is_sep(s.front())) s.remove_prefix(1);
-            size_t len = 0;
-            while (len < s.size() && !is_sep(s[len])) ++len;
-            if (len) {
-                auto& list = plot.ai_notif_by_name[ascii_upper(s.substr(0, len))];
-                if (list.empty() || list.back() != e) list.push_back(e);
-            }
-            s.remove_prefix(len);
-        }
+        any_entry(text_at(plot.events[e].event_params, 1), [&](std::string_view name) {
+            auto& list = plot.ai_notif_by_name[ascii_upper(name)];
+            if (list.empty() || list.back() != e) list.push_back(e);
+            return false;
+        });
     }
     plot.ai_notif_dirty = false;
 }
