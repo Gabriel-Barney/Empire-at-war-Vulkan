@@ -22,8 +22,8 @@ public:
     bool init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache);
     void shutdown();  // GPU idle
     // #1887 Builds the pipelines record() would build first (RendererCore's warm-up job, before the render thread adopts the
-    // pass): for a caller's image of `format` and for a swapchain image. False when one could not be created (logged).
-    bool warm(VkFormat format);
+    // pass): for rhi::kSwapchainFormats, a PNG's RGBA8 among them. False when one could not be created (logged).
+    bool warm();
     // Draws `src` (sampled through `src_view`) over the whole of `dst`, stretched when the sizes differ. Both images are
     // taken from their `before` and left in their `after` state. False (nothing recorded) when a descriptor or the
     // pipeline is missing.

@@ -472,6 +472,22 @@ void test_surface_platforms() {
     CHECK(std::strcmp(platform_surface_extension(), "VK_KHR_win32_surface") == 0);
 }
 
+void test_surface_format() {
+    constexpr VkColorSpaceKHR kSrgb = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, kHdr = VK_COLOR_SPACE_HDR10_ST2084_EXT;
+    constexpr VkSurfaceFormatKHR rgba{VK_FORMAT_R8G8B8A8_UNORM, kSrgb}, bgra{VK_FORMAT_B8G8R8A8_UNORM, kSrgb},
+        srgb{VK_FORMAT_B8G8R8A8_SRGB, kSrgb}, ten{VK_FORMAT_A2B10G10R10_UNORM_PACK32, kSrgb}, hdr{VK_FORMAT_A2B10G10R10_UNORM_PACK32, kHdr};
+    const auto picks = [](std::initializer_list<VkSurfaceFormatKHR> offered, uint32_t bits, const VkSurfaceFormatKHR& want) {
+        const VkSurfaceFormatKHR got = pick_surface_format({offered.begin(), offered.size()}, bits);
+        CHECK(got.format == want.format && got.colorSpace == want.colorSpace);
+    };
+    for (const uint32_t bits : {0u, 10u, 12u}) picks({srgb, rgba, bgra, hdr, ten}, bits, ten);
+    for (const uint32_t bits : {6u, 8u}) picks({srgb, rgba, ten, bgra}, bits, bgra);
+    picks({srgb, hdr, bgra}, 10, bgra);  // 10 bits in another colour space is not the original's picture
+    picks({srgb, rgba}, 10, rgba);
+    picks({srgb, hdr}, 10, srgb);        // none of ours: the surface's first
+    picks({ten}, 8, ten);
+}
+
 // Mouse state through the window procedure entry (hidden window; message ids from WinUser.h).
 void test_window_mouse() {
     Window w;
@@ -584,6 +600,7 @@ int run_cpu() {
     test_bindless_slots();
     test_bindless_slots_long_run();
     test_surface_platforms();
+    test_surface_format();
     test_loss_report();
     if (g_fail) {
         std::printf("alamo_rhi_tests cpu: %d failure(s)\n", g_fail);

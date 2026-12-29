@@ -343,7 +343,7 @@ std::unique_ptr<WarmPasses> start_pass_warmup(jobs::JobSystem* js, rhi::Context&
                                               VkDescriptorSetLayout hot_set0) {
     if (!js || js->serial()) return nullptr;  // as PipelineManager: no job system, no background creation
     auto warm = std::make_unique<WarmPasses>();
-    warm_pass(*js, warm->output, [&ctx, &alloc, &cache, output](OutputPass& p) { return p.init(ctx, alloc, cache) && p.warm(output); });
+    warm_pass(*js, warm->output, [&ctx, &alloc, &cache](OutputPass& p) { return p.init(ctx, alloc, cache) && p.warm(); });
     warm_pass(*js, warm->frame_fade,
               [&ctx, &alloc, &cache, output](FrameFadePass& p) { return p.init(ctx, alloc, cache) && p.warm(output); });
     warm_pass(*js, warm->taa, [&ctx, &alloc, &cache, color, depth, hot_set0](TaaPass& p) {
