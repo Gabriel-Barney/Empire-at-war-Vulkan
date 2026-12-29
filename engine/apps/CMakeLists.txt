@@ -335,6 +335,10 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
   target_include_directories(alamo_sim_story_rewards_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sim/src)  # #151: story_session_records.hpp
   add_test(NAME alamo_sim_story_rewards_tests COMMAND alamo_sim_story_rewards_tests)
   set_tests_properties(alamo_sim_story_rewards_tests PROPERTIES TIMEOUT 600)
+  # Which plots hear each story event type (no game data).
+  add_executable(alamo_sim_story_audience_tests sim/tests/test_story_audience.cpp)
+  target_link_libraries(alamo_sim_story_audience_tests PRIVATE alamo_sim alamo_test_support)
+  add_test(NAME alamo_sim_story_audience_tests COMMAND alamo_sim_story_audience_tests)
   # ship names (sim/include/alamo/sim/ship_names.hpp), no game data.
   add_executable(alamo_sim_ship_names_tests sim/tests/test_ship_names.cpp)
   target_link_libraries(alamo_sim_ship_names_tests PRIVATE alamo_sim alamo_test_support)

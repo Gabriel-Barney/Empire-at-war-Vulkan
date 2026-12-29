@@ -255,6 +255,7 @@ alamo_sim_save_continue_reference
 alamo_sim_save_continue_w1
 alamo_sim_save_continue_w4
 alamo_sim_ship_names_tests
+alamo_sim_story_audience_tests
 alamo_sim_story_rewards_tests
 alamo_sim_tests
 alamo_sim_trl2_tests
