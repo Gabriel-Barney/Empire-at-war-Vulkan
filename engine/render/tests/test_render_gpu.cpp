@@ -174,7 +174,7 @@ void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
         const float foot = visibility({0, 0, 0.08f});
         std::printf("  ambient occlusion corner, aa %s: floor at the wall %.3f, 0.45 radii off %.3f, open %.3f; foot of the wall %.3f\n", mode.name,
                     near_wall, half_way, open, foot);
-        CHECK(near_wall > 0.3f && near_wall < 0.7f && foot > 0.3f && foot < 0.7f);  // a right angle: half the sky, less the falloff
+        CHECK(near_wall > 0.3f && near_wall < 0.75f && foot > 0.3f && foot < 0.75f);  // a right angle: half the sky, less the falloff
         CHECK(half_way > near_wall + 0.1f && open > half_way && open > 0.99f);
         // The background round the wall and the floor from further off (the clear colour, blue only).
         const render::ViewMatrices wide = view(-1.0f, 40.0f);

@@ -135,6 +135,7 @@ static const uint kSlices = 2;
 static const uint kSteps = 4;             // per side of a slice
 static const float kPower = 1.5;          // makes up for the occluders that few samples miss (16 x 12 as the reference)
 static const float kFalloffRange = 0.615;  // the last share of the radius over which an occluder fades out
+static const int kBlurRadius = 6;
 static const float kGtaoEdge = 100.0;      // blur: weight 0 at 1/100 of the view distance off the surface
 static const float kMinPixels = 1.3;       // nearest sample: past the centre's own depth pixel
 
@@ -229,29 +230,30 @@ float4 PSGtao(VSOut i) : SV_Target0 {
     return float4(pow(saturate(seen / open), kPower), dist, 0.0, 0.0);
 }
 
-// Separable 9-tap blur along Blur.xy that follows the surface: a texel counts by how close its distance is to the
-// centre's, continued along the local slope. The slope is the flatter of the two sides, so it does not cross an edge.
+// Separable blur along Blur.xy that follows the surface: a texel counts by how close its distance is to the centre's,
+// continued along the local slope. The slope is the flatter of the two sides, so it does not cross an edge.
 float4 PSGtaoBlur(VSOut i) : SV_Target0 {
     const float2 inv = 1.0 / PC.Size.zw;
     const float2 uv = i.pos.xy * inv;
     const float2 c = AoTex.SampleLevel(AoSmp, uv, 0.0).xy;
     if (c.y <= 0.0) return float4(1.0, 0.0, 0.0, 0.0);
-    static const float kW[5] = {0.16, 0.15, 0.12, 0.09, 0.06};
-    float2 t[8];
-    [unroll] for (int k = 0; k < 4; ++k) {
-        t[k] = AoTex.SampleLevel(AoSmp, uv + PC.Blur.xy * inv * float(k + 1), 0.0).xy;
-        t[k + 4] = AoTex.SampleLevel(AoSmp, uv - PC.Blur.xy * inv * float(k + 1), 0.0).xy;
+    float2 t[2][kBlurRadius];  // the texels ahead and behind
+    [unroll] for (int k = 0; k < kBlurRadius; ++k) {
+        const float2 step = PC.Blur.xy * inv * float(k + 1);
+        t[0][k] = AoTex.SampleLevel(AoSmp, uv + step, 0.0).xy;
+        t[1][k] = AoTex.SampleLevel(AoSmp, uv - step, 0.0).xy;
     }
-    const float ahead = t[0].y - c.y, behind = c.y - t[4].y;
+    const float ahead = t[0][0].y - c.y, behind = c.y - t[1][0].y;
     const float slope = abs(ahead) < abs(behind) ? ahead : behind;
     const float sharp = kGtaoEdge / c.y;
-    float s = c.x * kW[0], wsum = kW[0];
-    [unroll] for (int j = 0; j < 8; ++j) {
-        const float step = j < 4 ? float(j + 1) : -float(j - 3);
-        const float off = abs(t[j].y - (c.y + slope * step)) * sharp;
-        const float w = t[j].y > 0.0 ? kW[abs(int(step))] * saturate(1.0 - off) : 0.0;
-        s += t[j].x * w;
-        wsum += w;
+    float s = c.x, wsum = 1.0;
+    [unroll] for (int n = 0; n < kBlurRadius; ++n) {
+        const float x = float(n + 1), r = x / float(kBlurRadius + 1);
+        const float2 z = float2(t[0][n].y, t[1][n].y);
+        const float2 off = abs(z - (c.y + slope * float2(x, -x))) * sharp;
+        const float2 w = select(z > 0.0, (1.0 - r * r) * saturate(1.0 - off), 0.0);
+        s += t[0][n].x * w.x + t[1][n].x * w.y;
+        wsum += w.x + w.y;
     }
     return float4(s / wsum, c.y, 0.0, 0.0);
 }
