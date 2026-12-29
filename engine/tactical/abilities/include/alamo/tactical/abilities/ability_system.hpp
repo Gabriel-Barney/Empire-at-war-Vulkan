@@ -26,19 +26,19 @@
 #pragma once
 
 #include "alamo/tactical/abilities/ability_host.hpp"
+#include "alamo/tactical/abilities/class_host.hpp"
 
 namespace alamo::tactical::abilities {
 
-class AbilitySystem final : public combat::CombatHooks {
+class AbilitySystem final : public combat::CombatHooks, private ClassHost {
 public:
     AbilitySystem(combat::CombatSystem& combat, const AbilityData& data, AbilityConfig config);
     ~AbilitySystem() override;
     AbilitySystem(const AbilitySystem&) = delete;
     AbilitySystem& operator=(const AbilitySystem&) = delete;
 
-    const AbilityConfig& config() const { return cfg_; }
-    combat::CombatSystem& combat() { return *combat_; }
-    const combat::CombatSystem& combat() const { return *combat_; }
+    const AbilityConfig& config() const override { return cfg_; }
+    combat::CombatSystem& combat() const override { return *combat_; }
     void reserve(uint32_t objects, uint32_t events = 512);
 
     // ---- objects (host) ----
@@ -241,7 +241,7 @@ public:
     void set_host(AbilityHost h);
     // The battle's answers; not saved (the host sets them at setup).
     void set_world(const WorldQueries* q) { world_ = q ? q : &no_world(); }
-    const WorldQueries& world() const { return *world_; }
+    const WorldQueries& world() const override { return *world_; }
     // Objects to create after this tick (cleared by clear_events()); bind_spawn tells which object a request became.
     std::span<const SpawnRequest> spawn_requests() const { return spawns_; }
     bool bind_spawn(uint32_t serial, ObjectId id);
@@ -387,127 +387,7 @@ public:
     void unit_effect(ObjectId id, combat::UnitEffect effect, int32_t player, Vec3 point, uint32_t frame) override;  // OI abilities
 
 private:
-    static constexpr uint32_t kNever = 0xFFFFFFFFu;
-    struct SpecialState {
-        uint32_t desc = 0;
-        uint32_t due = 0;
-        uint8_t applied = 0;
-        uint8_t fired = 0;
-        uint8_t trigger = 0;  // unit-ability type that forwarded to it
-        ObjectId target = kNoObject;
-        int32_t hp = -1;
-        int32_t frames = 0;
-        int32_t cooldown = 0;
-        int32_t player = -1;  // Force Sight: the player Reveal_All was applied for (not hashed: fog is not in the CRC)
-        // ---- OI abilities: class state (TACTICAL_GAPS §2.3) ----
-        uint32_t next = 0;    // class timer frame (fire / damage / creation / spawn frame)
-        int32_t counter = 0;  // class counter (Berserker / Drain / Leech duration, Blast charge)
-        uint8_t phase = 0;    // class state machine
-        uint8_t direct = 0;   // ordered directly (pending context / no target): the auto-use pre-check is skipped
-        uint8_t aura = 0;     // event-driven class applied (Combat_Bonus / Battlefield_Modifier / Base_Power ...)
-        float radius = 0.0f;  // wave radius / sweep angle
-        float value = 0.0f;   // stored damage D
-        Vec3 point;           // target point
-        std::vector<ObjectId> victims;  // per-cast id list (waves, lightning, drain; Cancel_Special: the disabled targets)
-        // the target an abilities-disabled cancel removed this effect from (Restore re-applies it there on
-        // enable); kNoObject = nothing to restore. Hashed and saved only when set.
-        ObjectId restore = kNoObject;
-    };
-    struct Obj {
-        ObjectId id = kNoObject;
-        uint32_t desc = 0;
-        int32_t owner = -1;
-        ObjectId container = kNoObject;
-        uint8_t is_container = 0, combat_unit = 0, dead = 0;
-        std::vector<ObjectId> members;
-        std::array<int16_t, kAbilitySlots> record{};  // index into unit_abilities, -1 = empty slot
-        std::array<uint8_t, kAbilitySlots> active{}, autofire{}, behavior{};
-        Countdown cd;
-        // pending targeted ability (CD +0x148 / +0x150 / +0x154)
-        ObjectId pending_target = kNoObject;
-        int32_t pending_hp = -1;
-        uint32_t pending_crc = 0;
-        int32_t pending_type = -1;
-        // host-fed
-        uint32_t nebula_frame = kNever, force_frame = kNever, ion_storm_frame = kNever;
-        uint8_t locomotor_busy = 0, sap_disabled = 0, corrupted = 0, weapons_disabled = 0;
-        int32_t garrison_count = 0;
-        // state
-        uint8_t gravity_well_destroyed = 0, tractored = 0, interdicting = 0;
-        int32_t immobilize = 0;
-        uint8_t stealthed = 0;
-        int32_t stealth_frames = 0;
-        uint32_t last_detected = 0;
-        uint8_t bribed = 0;  // #475: obj +0x3cc, set by the Tactical_Bribe convert (0x5b07c0) [H]; the overhead bribed_icon
-        // ion cannon shot [0] / lucky shot [1] per shooter (members get copies)
-        std::array<ObjectId, 2> shot_target{kNoObject, kNoObject};
-        std::array<int32_t, 2> shot_hp{-1, -1};
-        std::array<int32_t, 2> shot_proj{-1, -1};
-        uint8_t lucky_fired = 0;
-        std::vector<SpecialState> specials;
-        // ---- OI abilities ----
-        uint32_t heal_due = 0;  // Force_Healing due frame, shared by every healing ability of the object (+0x25c)
-        std::vector<std::pair<uint32_t, uint8_t>> autofire_map;  // SAP pack +0x100 map: ability name CRC -> on
-        uint32_t hunt_due = 0;  // HUNT behaviour next service
-        uint8_t deployed = 0, spread = 0, self_destruct = 0, confused = 0, barrage = 0, stunned = 0;
-        uint32_t confuse_end = 0;
-        ObjectId barrage_dummy = kNoObject;
-        uint8_t pending_direct = 0;  // the pending ability came from a command (context flag +0x2e -> +0x11)
-        // ---- REMAINING_GAPS §5 ----
-        int32_t troopers_deployed = 0;  // §5.2 DEPLOY_TROOPERS behaviour data +0x40
-        std::vector<ObjectId> troopers; // §5.2 trooper list +0x10 (bound ids)
-        // ---- cu8f t06 ----
-        std::vector<int32_t> trooper_squads;  // squad number of each trooper (parallel to `troopers`, CU8F §3.2)
-        int32_t squads_formed = 0;            // squad numbers handed out (one per DEPLOY_TROOPERS spawn)
-        uint8_t lure_on = 0;                  // LURE behaviour running (suspend counter 0; CU8F §3.1)
-        int32_t lure_pulses = 0;              // LureDataPack +8: pulses made
-        uint32_t lure_next = 0;               // LureDataPack +0xc: next pulse frame
-        ObjectId lure_effect = kNoObject;     // LureDataPack +0x18: the Particle_Effect object
-        // ---- OI follow-up t01 (§4.14 [port]): the clip the ability system last started in the owner's primary slot, on
-        // sim frames (no playing clock is read). anim_type -1 = none (no play yet, or none with clip data).
-        int32_t anim_type = -1;
-        uint32_t anim_start = 0;  // frame of the play (the clip does not move in that frame)
-        float anim_rate = 1.0f;   // clip frames per sim frame: fps / 30 x speed
-        float anim_end = 0.0f;    // max(count - 2, 0): where a one-shot finishes
-        uint8_t anim_loop = 0;
-        uint8_t anim_then = 0;    // after a one-shot finishes: kAnimStay / kAnimIdle / kAnimHoldLoop
-        uint8_t lock_flags = 0;   // OI follow-up t04: which 0x3a8e50 pairs hold a lock (kLock*)
-        // ---- GRAVITY_CONTROL_FIELD (legacy docs/re/TRU1_GRAVITY_FIELD.md) ----
-        uint32_t gravity_due = 0;            // generator: next service frame (interval 60)
-        uint8_t gravity_on = 0;              // generator: powered state of the last service (pack +0x48)
-        uint8_t in_gravity_field = 0;        // victim: obj +0x3a1 bit 0x40 (slowed by some generator)
-        std::vector<ObjectId> gravity_list;  // generator: the units it slows, in the order they were added (pack +0x30)
-        // ---- the timed DEPLOY_TROOPERS machine (owner) and the trooper's rope landing ----
-        uint8_t troop_state = 0;   // owner: 0 idle, 1 wait stopped, 2 wait deployed, 3 Drop Rope, 4 spawn, 5 Deploy
-                                   // Troopers, 8 Lift Rope (0x591a90 states; 6 / 7 folded into 5 -> 8 [port])
-        uint8_t troop_deploy = 0;  // owner: this deploy asked the locomotor to deploy (undeployed at the end)
-        uint32_t troop_end = 0;    // owner: the frame the playing clip reports finished
-        uint8_t rope_state = 0;    // trooper: 0 none, 1 hanging on the bone, 2 sliding down, 3 hanging, lock not taken yet
-                                   // (spawned this tick), 4 Rope Land playing
-        uint32_t rope_end = 0;     // trooper: the frame its slide ends (2), or its Rope Land (4: unlocked, joins the
-                                   // coordinator)
-        float rope_z = 0.0f;       // trooper: the bone height it was created at
-        ObjectId rope_owner = kNoObject;
-        uint8_t cable_holds = 0;   // cables holding this walker paralyzed (kLockCable while > 0; 0x3a8e50 counts)
-    };
-    static constexpr uint8_t kAnimStay = 0;      // parks at its end (Super_Laser)
-    static constexpr uint8_t kAnimIdle = 1;      // the owner returns to idle: the record ends
-    static constexpr uint8_t kAnimHoldLoop = 2;  // begin -> hold: animation type + 1 loops (FB / FTK / Force_Revel)
-    // what the host plays when the one-shot finishes (anim_view treats them as kAnimIdle: the record ends).
-    static constexpr uint8_t kAnimIdleLoop0 = 3;     // Idle (type 0) loop, 0xFFFF, blend 0.2 (FB / FTK release end)
-    static constexpr uint8_t kAnimIdleService = 4;   // nothing: the IDLE behaviour replaces it (Force_Revel_End, Hack)
-    static constexpr uint8_t kAnimWeaponShot = 5;    // a weapon shot's Attack (the host played it): never mirrored
-    static constexpr uint32_t kDrawVariant = 0xFFFF;  // play_anim: index 0xFFFF (one synced draw when >= 2 variants)
-    static constexpr uint8_t kLockGrenade = 1, kLockDeploy = 2, kLockSelfDestruct = 4, kLockConfuse = 8;
-    static constexpr uint8_t kLockRemoteBomb = 16;  // the Remote_Bomb toss (LOB_SOLVER §3.5)
-    static constexpr uint8_t kLockCable = 32;       // a cable-paralyzed walker (0x6f3800 -> 0x3a8e50(target, 1))
-    static constexpr uint8_t kLockTroops = 64;      // DEPLOY_TROOPERS activate 0x58f6a0 .. release 0x58f600
-    static constexpr uint8_t kLockRope = 128;       // a trooper on its rope until its LANDING ends
-    // The owner's primary slot as of the advance of `frame` (type -1 = none: every gate passes).
-    struct AnimView {
-        int32_t type = -1;
-        bool finished = false;
-    };
+    using Obj = AbilityObject;
     struct RemoteBomb {  // Remote_Bomb_Ability bombs waiting for DETONATE_REMOTE_BOMB (0x280ec0)
         int32_t player;
         uint32_t serial;  // combat projectile serial
@@ -556,12 +436,15 @@ private:
     };
 
     int32_t find(ObjectId id) const;
-    Obj* obj(ObjectId id);
-    const Obj* obj(ObjectId id) const;
-    const AbilityObjectDesc& desc(const Obj& o) const { return data_->objects[o.desc]; }
+    // ---- ClassHost ----
+    const AbilityData& data() const override { return *data_; }
+    const AbilityHost& host() const override { return host_; }
+    SimRng* rng() const override { return rng_; }
+    Obj* obj(ObjectId id) override;
+    const Obj* obj(ObjectId id) const override;
+    std::vector<AbilityEvent>& event_log() override { return events_; }
+    std::vector<AbilityAnimPlay>& clip_plays() override { return anim_plays_; }
     const AbilityTypeInfo& info(uint32_t t) const { return ability_type_info(t); }
-    const UnitAbilityRecord* own_record(const Obj& o, uint32_t t) const;
-    const UnitAbilityRecord* record_of(const Obj& o, uint32_t t) const;
     bool has(const Obj& o, uint32_t t) const;
     bool active_state(const Obj& o, uint32_t t) const;
     bool can(const Obj& o, uint32_t t, bool check_recharge, bool check_nebula, uint32_t frame) const;
@@ -571,10 +454,8 @@ private:
     void sync_combat(Obj& o);
     void update_emitter(Obj& o);
     void immobilize(Obj& o, int32_t delta, uint32_t frame);
-    void event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectId target, uint32_t frame);
-    float own_recharge_bonus(const Obj& o) const;  // list 9 of the object's own set only
+    void event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectId target, uint32_t frame) override;
     void start_active(Obj& o, uint32_t t);
-    void start_recharge(Obj& o, uint32_t t);
     void deactivate_early(Obj& o, uint32_t t, uint32_t frame);
     void update_countdown(Obj& o, uint32_t frame);
     // TRU1 t03 (gravity_field.cpp): GRAVITY_CONTROL_FIELD service (vf6 0x61c700), apply (0x61bec0), release.
@@ -584,8 +465,6 @@ private:
     void gravity_release_all(Obj& g, uint32_t frame);
     void gravity_unit_dying(Obj& o, uint32_t frame);
     void expire(Obj& o, uint32_t t, uint32_t frame);
-    Vec3 position(const Obj& o) const;
-    bool alive_unit(ObjectId id) const;
 
     // special abilities
     SpecialState* special_by_crc(Obj& o, uint32_t crc);
@@ -597,16 +476,12 @@ private:
     bool bm_ok(const Obj& o, uint32_t t) const;                                     // P4 tactical (unit slot)
     bool activate_by_name(Obj& o, uint32_t crc, ObjectId target, int32_t hp, uint32_t frame, uint8_t trigger);
     bool accepts(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame) const;
-    bool target_filter(const SpecialAbilityDesc& s, ObjectId target) const;
     // Tactical_Bribe accept (0x5b0f70) and cost (0x5b0ec0; -1 = no cost data, [port] free).
     bool bribe_accepts(const Obj& o, ObjectId target) const;
     float bribe_cost(const Obj& o, ObjectId target) const;
-    // s78m t08 (TACTICAL_COMBAT §5.4.2): Target_In_Range and not Must_Close_Range; `container` = the target's team
-    // container for Tactical_Bribe's container-or-member rule (kNoObject: the target alone).
-    bool in_range(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, ObjectId container = kNoObject) const;
     bool apply(Obj& o, SpecialState& sp, ObjectId target, int32_t hp, uint32_t frame);
     void update_special(Obj& o, SpecialState& sp, uint32_t frame);
-    void remove_special(Obj& o, SpecialState& sp, uint32_t frame);
+    void remove_special(Obj& o, SpecialState& sp, uint32_t frame) override;
     void sap_update(Obj& o, uint32_t frame);
     void try_pending(Obj& o, uint32_t frame);
     void apply_automatic(Obj& o, uint32_t frame);
@@ -624,21 +499,10 @@ private:
     void sap_init(Obj& o, uint32_t frame, SimRng* rng);         // §4.3 first-due stagger draws
     void active_by_default(Obj& o, uint32_t frame);             // §1.2
     void autofire_driver(Obj& o, ObjectId target, uint32_t frame);  // §1.3
-    float draw_unit();                                          // inline synced [0, 1] draw (0x5324d0)
-    float draw_float(float lo, float hi);
-    int32_t draw_int(int32_t lo, int32_t hi);
-    bool not_enemy(int32_t a, int32_t b) const { return a == b || (a >= 0 && b >= 0 && !combat_->is_enemy(a, b)); }
-    bool enemy(int32_t a, int32_t b) const { return combat_->is_enemy(a, b); }
-    // the retail ally test (0x39a230 / 0x39a2c0 / 0x6f1130: relation == 0, own player included, a neutral
-    // relation-2 player is not allied).
-    bool friendly(int32_t a, int32_t b) const { return world_->allied(a, b); }
-    bool moving(const Obj& o) const;
-    void move_order(ObjectId id, Vec3 p, uint32_t frame, uint8_t type = 0);  // type: the ability issuing it (event)
     void stop_order(ObjectId id, uint32_t frame, int32_t hold = kStopPlain);
     void stop_hold(ObjectId id, uint32_t frame);  // 0x3a9880 in this call (stop_hold_now); the event without a host
     void change_owner(Obj& o, int32_t owner, uint32_t frame);
     uint32_t request_spawn(SpawnRequest r);
-    float max_health_and_shield(ObjectId id) const;
     bool map_rect(Vec3& lo, Vec3& hi) const;
     // event-driven classes (auras)
     void auras_unit_added(Obj& n, uint32_t frame);
@@ -703,37 +567,11 @@ private:
     ObjectId remote_bomb_range_target(ObjectId target) const;
     bool remote_bomb_toss(Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame);
     Vec3 remote_bomb_launch(Obj& o, const SpecialAbilityDesc& s, ObjectId target);
-    bool range_ok(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, bool with_container = false) const;
     void heal_pass(Obj& o, const SpecialAbilityDesc& s, uint32_t frame);
     void find_weakness_pass(Obj& o, SpecialState& sp, const SpecialAbilityDesc& s, uint32_t frame);  // #1343
     uint32_t wave_victims(Obj& o, SpecialState& sp, float radius, std::vector<ObjectId>& out);
-    // an animation's timing on sim frames (§4.13). rate = clip frames per sim frame at speed 1 (clip fps / 30,
-    // the sim animation's clock); count = clip frames, end = max(count - 2, 0) (where a one-shot finishes); count = 0:
-    // no clip (rate 1, the fixed fallbacks).
-    struct ClipTiming {
-        float rate = 1.0f;
-        float count = 0.0f;
-        float end = 0.0f;
-    };
-    ClipTiming clip_timing(ObjectId id, int32_t anim_type, std::string_view anim_name, uint32_t variant = 0) const;
-    // OI follow-up t01 (§4.14 [port]): start a clip in the owner's record (type < 0: resolve `anim_name`). Without clip
-    // data nothing changes (as the original play returns 0 for a missing clip). Variant kDrawVariant = one synced
-    // draw when the clip has >= 2 variants; the play is also queued for the host (AbilityAnimPlay) unless `then`
-    // is kAnimWeaponShot. `direct`: ModelClass play called directly (no lock, no Berserker redirect).
-    uint32_t play_anim(Obj& o, int32_t type, std::string_view anim_name, uint32_t variant, bool loop, float speed, uint8_t then,
-                   uint32_t frame, float blend = 0.0f, bool direct = false);
-    // a play without a record (victims: FW_Attack, Eat's grab; Contaminate / Heal / Hack users ...): queued for the
-    // host when `id`'s model has the clip, variant kDrawVariant drawn as play_anim does. True when queued.
-    bool queue_play(ObjectId id, int32_t type, uint32_t variant, bool loop, float blend, float speed, uint32_t frame,
-                    bool only_from_idle = false);
-    uint32_t resolve_variant(ObjectId id, int32_t type, uint32_t variant);  // kDrawVariant -> the draw; else as given
-    uint32_t variant_count(ObjectId id, int32_t type) const;
     void anim_follow_ups(uint32_t frame, SimRng& rng);  // plays that follow a one-shot finishing at `frame`
     std::vector<AbilityAnimPlay> anim_plays_;          // plays waiting for the host (saved, not hashed)
-    AnimView anim_view(const Obj& o, uint32_t frame) const;
-    // Apply gates read the previous frame's advance (Object Service advances the model before the SAP update).
-    AnimView anim_before(const Obj& o, uint32_t frame) const { return anim_view(o, frame > 0 ? frame - 1 : 0); }
-    int32_t anim_type_of(std::string_view anim_name) const;
     bool anim_busy(const Obj& o, uint32_t frame) const;  // 0x39a350
     bool class_state(const Obj& o, SpecialClass cls) const;  // a special of that class is applied on the owner
     // trl2 t03 (TACTICAL_GAPS §2.3.4): `target`'s EARTHQUAKE_TARGET / TELEKINESIS_TARGET state is 1 or 2 - an applied

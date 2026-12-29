@@ -1,0 +1,92 @@
+// What the rules of one special-ability class (src/classes/) may ask and do. Internal to alamo_tactical_abilities: public only
+// because AbilitySystem, which implements it, derives from it. The unit tests of the classes implement it over a plain
+// CombatSystem and a list of objects (tests/fake_class_host.hpp).
+#pragma once
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_host.hpp"
+#include "alamo/tactical/abilities/ability_state.hpp"
+
+namespace alamo {
+class SimRng;
+}
+
+namespace alamo::tactical::abilities {
+
+class ClassHost {
+public:
+    // ---- the battle ----
+    virtual combat::CombatSystem& combat() const = 0;
+    virtual const AbilityData& data() const = 0;
+    virtual const AbilityConfig& config() const = 0;
+    virtual const WorldQueries& world() const = 0;
+    virtual const AbilityHost& host() const = 0;
+    virtual SimRng* rng() const = 0;  // the bound synced stream; null: every draw answers its low end
+    virtual AbilityObject* obj(ObjectId id) = 0;
+    virtual const AbilityObject* obj(ObjectId id) const = 0;
+    virtual std::vector<AbilityEvent>& event_log() = 0;
+    virtual std::vector<AbilityAnimPlay>& clip_plays() = 0;  // clips waiting for the host's animation world
+
+    // ---- what the ability system does for a class ----
+    virtual void event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectId target, uint32_t frame) = 0;
+    // Ends the applied effect: the class's remove, then the Ended event.
+    virtual void remove_special(AbilityObject& o, SpecialState& sp, uint32_t frame) = 0;
+
+    // ---- objects ----
+    const AbilityObjectDesc& desc(const AbilityObject& o) const { return data().objects[o.desc]; }
+    const SpecialAbilityDesc& desc(const SpecialState& sp) const { return data().specials[sp.desc]; }
+    const UnitAbilityRecord* own_record(const AbilityObject& o, uint32_t t) const;
+    const UnitAbilityRecord* record_of(const AbilityObject& o, uint32_t t) const;
+    bool alive_unit(ObjectId id) const { return combat().alive(id); }
+    Vec3 position(const AbilityObject& o) const;
+    bool moving(const AbilityObject& o) const;
+    float max_health_and_shield(ObjectId id) const;
+    float own_recharge_bonus(const AbilityObject& o) const;  // list 9 of the object's own set only
+    void start_recharge(AbilityObject& o, uint32_t t);
+    bool enemy(int32_t a, int32_t b) const { return combat().is_enemy(a, b); }
+    bool not_enemy(int32_t a, int32_t b) const { return a == b || (a >= 0 && b >= 0 && !combat().is_enemy(a, b)); }
+    // the retail ally test (0x39a230 / 0x39a2c0 / 0x6f1130: relation == 0, own player included, a neutral
+    // relation-2 player is not allied).
+    bool friendly(int32_t a, int32_t b) const { return world().allied(a, b); }
+    void move_order(ObjectId id, Vec3 p, uint32_t frame, uint8_t type = 0);  // type: the ability issuing it (event)
+
+    // ---- targets ----
+    bool target_filter(const SpecialAbilityDesc& s, ObjectId target) const;
+    // s78m t08 (TACTICAL_COMBAT §5.4.2): Target_In_Range and not Must_Close_Range; `container` = the target's team
+    // container for Tactical_Bribe's container-or-member rule (kNoObject: the target alone).
+    bool in_range(const AbilityObject& o, const SpecialAbilityDesc& s, ObjectId target, ObjectId container = kNoObject) const;
+    // in_range, true without a target unit and for the user itself.
+    bool range_ok(const AbilityObject& o, const SpecialAbilityDesc& s, ObjectId target, bool with_container = false) const;
+
+    // ---- synced draws ----
+    float draw_unit();  // inline synced [0, 1] draw (0x5324d0)
+    float draw_float(float lo, float hi);
+    int32_t draw_int(int32_t lo, int32_t hi);
+
+    // ---- clips (ABILITIES_HARDPOINTS §4.13 / §4.14) ----
+    ClipTiming clip_timing(ObjectId id, int32_t anim_type, std::string_view anim_name, uint32_t variant = 0) const;
+    int32_t anim_type_of(std::string_view anim_name) const;
+    uint32_t variant_count(ObjectId id, int32_t type) const;
+    uint32_t resolve_variant(ObjectId id, int32_t type, uint32_t variant);  // kDrawVariant -> the draw; else as given
+    // OI follow-up t01 (§4.14 [port]): start a clip in the owner's record (type < 0: resolve `anim_name`). Without clip
+    // data nothing changes (as the original play returns 0 for a missing clip). Variant kDrawVariant = one synced
+    // draw when the clip has >= 2 variants; the play is also queued for the host (AbilityAnimPlay) unless `then`
+    // is kAnimWeaponShot. `direct`: ModelClass play called directly (no lock, no Berserker redirect).
+    uint32_t play_anim(AbilityObject& o, int32_t type, std::string_view anim_name, uint32_t variant, bool loop, float speed,
+                       uint8_t then, uint32_t frame, float blend = 0.0f, bool direct = false);
+    // a play without a record (victims: FW_Attack, Eat's grab; Contaminate / Heal / Hack users ...): queued for the
+    // host when `id`'s model has the clip, variant kDrawVariant drawn as play_anim does. True when queued.
+    bool queue_play(ObjectId id, int32_t type, uint32_t variant, bool loop, float blend, float speed, uint32_t frame,
+                    bool only_from_idle = false);
+    AnimView anim_view(const AbilityObject& o, uint32_t frame) const;
+    // Apply gates read the previous frame's advance (Object Service advances the model before the SAP update).
+    AnimView anim_before(const AbilityObject& o, uint32_t frame) const { return anim_view(o, frame > 0 ? frame - 1 : 0); }
+
+protected:
+    ~ClassHost() = default;
+};
+
+}  // namespace alamo::tactical::abilities

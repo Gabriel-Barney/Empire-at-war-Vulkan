@@ -115,7 +115,7 @@ bool AbilitySystem::class_has(const Obj& o, SpecialClass cls) const {
     return false;
 }
 
-AbilitySystem::SpecialState* AbilitySystem::blast_state(Obj& o) {
+SpecialState* AbilitySystem::blast_state(Obj& o) {
     for (SpecialState& sp : o.specials)
         if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::Blast) return &sp;
     return nullptr;

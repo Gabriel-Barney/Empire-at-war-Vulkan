@@ -36,6 +36,7 @@
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 #include "alamo/test/support.hpp"
+#include "classes/berserker.hpp"
 #ifdef ALAMO_ABILITIES_TESTS_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
 #endif

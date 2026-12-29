@@ -1,0 +1,58 @@
+// The rules of one special-ability class: what the ability system calls, defined by the class's module under src/classes/ and
+// listed in special_classes.inc. The ability system keeps the order of the calls, the activation gates, saves and hashes.
+#pragma once
+#include "alamo/tactical/abilities/class_host.hpp"
+
+namespace alamo::tactical::abilities {
+
+// One special ability of one object while the system serves it.
+struct ClassCall {
+    ClassHost& h;
+    AbilityObject& o;
+    SpecialState& sp;
+    const SpecialAbilityDesc& s;
+    uint32_t frame;
+};
+
+struct ClassParse {
+    const objects::AbilityElement& e;
+    const AbilityResolvers& r;
+};
+
+struct ClassRules {
+    // vfunc +0x28: may `user` aim the ability at `target`. Null: any target.
+    bool (*accepts)(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target,
+                    uint32_t frame) = nullptr;
+    // vf30: starts the effect; false: refused. Null: always refused.
+    bool (*apply)(ClassCall& c, ObjectId target, int32_t hp) = nullptr;
+    // vf4, at the class's service interval while applied.
+    void (*update)(ClassCall& c) = nullptr;
+    // The class's part of the end of the effect, called with `applied` already 0. Null: clear_effect.
+    void (*remove)(ClassCall& c) = nullptr;
+    // The class's own XML fields (SpecialAbilityDesc::fields).
+    void (*parse)(const ClassParse& p, SpecialAbilityDesc& s) = nullptr;
+    // vfunc +0x18 (TACTICAL_GAPS §1.4): frames between updates, 0 = never served.
+    int32_t service_frames = 1;
+    // Another clip played over this animation type ends the effect first. -1: none.
+    int32_t ends_with_clip = -1;
+    // The user's speed while the effect is applied (AbilitySystem::speed_override). Null: its own.
+    float (*speed)(const SpecialAbilityDesc& s) = nullptr;
+};
+
+inline void clear_effect(SpecialState& sp) {
+    sp.applied = 0;
+    sp.phase = 0;
+    sp.counter = 0;
+    sp.victims.clear();
+}
+
+#define ALAMO_SPECIAL_CLASS(name, tag) extern const ClassRules k##name##Rules;
+#define ALAMO_SPECIAL_CLASS_OLD(name, tag)
+#include "alamo/tactical/abilities/special_classes.inc"
+#undef ALAMO_SPECIAL_CLASS
+#undef ALAMO_SPECIAL_CLASS_OLD
+
+// Null: a class whose rules are still in the system's switches, or Unsupported.
+const ClassRules* class_rules(SpecialClass cls);
+
+}  // namespace alamo::tactical::abilities

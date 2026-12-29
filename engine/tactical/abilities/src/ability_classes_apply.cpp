@@ -12,8 +12,11 @@ using namespace class_detail;
 // ================================================================================================
 
 bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32_t hp, uint32_t frame) {
-    (void)hp;
     const SpecialAbilityDesc& s = data_->specials[sp.desc];
+    if (const ClassRules* rules = class_rules(s.cls)) {
+        ClassCall c{*this, o, sp, s, frame};
+        return rules->apply && rules->apply(c, target, hp);
+    }
     const uint32_t fps = cfg_.fps;
     const Vec3 me = position(o);
     auto chance_roll_le = [&](float chance) {  // proceed when draw <= chance (Arc / Generic / Eat)
@@ -44,18 +47,6 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
             sp.applied = 1;
             sp.phase = 0;
             return true;
-
-        case C::Berserker: {  // 2.3.2; the speed override (locomotor +0x2a0) is read through speed_override() while applied
-            if (!alive_unit(target) || !range_ok(o, s, target)) return false;
-            sp.applied = 1;
-            sp.target = target;
-            sp.counter = frames_of(s.berserker_duration, fps);
-            start_recharge(o, kBerserker);
-            // r3h t03 (§4.15, apply 0x712dc0): SpinMove (0x68) loops from here, 0xFFFF (one synced draw), blend 0.5, speed 1.
-            play_anim(o, kAnimBerserk, {}, kDrawVariant, true, 1.0f, kAnimStay, frame, 0.5f);
-            event(AbilityEventKind::EffectOn, kBerserker, o.id, target, frame);
-            return true;
-        }
 
         case C::ProximityMines: {  // 2.3.3 apply 0x71a4d0 + spawn 0x71a650
             if (target != kNoObject && combat_->has_unit(target) && !range_ok(o, s, target)) return false;

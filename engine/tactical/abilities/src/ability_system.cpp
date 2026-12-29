@@ -209,22 +209,6 @@ void AbilitySystem::remove(ObjectId id) {
 // state helpers
 // ================================================================================================
 
-const UnitAbilityRecord* AbilitySystem::own_record(const Obj& o, uint32_t t) const {
-    if (t >= kAbilitySlots) return nullptr;
-    const int16_t r = o.record[t];
-    return r < 0 ? nullptr : &desc(o).unit_abilities[static_cast<size_t>(r)];
-}
-
-const UnitAbilityRecord* AbilitySystem::record_of(const Obj& o, uint32_t t) const {
-    // 0x397d90: own slot when U = 1 or not a team container; otherwise the member's record.
-    if (info(t).per_unit || !o.is_container) return own_record(o, t);
-    for (ObjectId m : o.members)
-        if (const Obj* mo = obj(m))
-            if (!mo->dead)
-                if (const UnitAbilityRecord* r = own_record(*mo, t)) return r;
-    return own_record(o, t);
-}
-
 bool AbilitySystem::has(const Obj& o, uint32_t t) const {
     if (t < 1 || t > kMaxAbilityType) return false;
     if (o.is_container && !info(t).per_unit) {  // 0x3986b0: any member has it
@@ -260,15 +244,6 @@ bool AbilitySystem::active_state(const Obj& o, uint32_t t) const {
 bool AbilitySystem::in_nebula_lockout(const Obj& o, uint32_t frame) const {
     if (o.nebula_frame == kNever) return false;
     return static_cast<float>(frame - o.nebula_frame) / static_cast<float>(cfg_.fps) < cfg_.nebula_ability_disable_time;
-}
-
-bool AbilitySystem::alive_unit(ObjectId id) const { return combat_->alive(id); }
-
-Vec3 AbilitySystem::position(const Obj& o) const {
-    if (o.combat_unit) return combat_->position(o.id);
-    for (ObjectId m : o.members)  // container: its first live member [port]
-        if (alive_unit(m)) return combat_->position(m);
-    return Vec3{};
 }
 
 bool AbilitySystem::can(const Obj& o, uint32_t t, bool check_recharge, bool check_nebula, uint32_t frame) const {
@@ -373,21 +348,9 @@ bool AbilitySystem::can(const Obj& o, uint32_t t, bool check_recharge, bool chec
     return true;
 }
 
-float AbilitySystem::own_recharge_bonus(const Obj& o) const {
-    // list 9 of the object's own ModifierSet only (owner player's set not merged), with its clamps.
-    if (!o.combat_unit) return 0.0f;
-    const combat::ModifierSet* set = combat_->modifiers_of(o.id);
-    return set ? combat::reduce_list(nullptr, set, ModList::AbilityRecharge) : 0.0f;
-}
-
 void AbilitySystem::start_active(Obj& o, uint32_t t) {
     const UnitAbilityRecord* r = record_of(o, t);
     if (r && desc(o).countdown) o.cd.start_active(t, r->expiration_seconds, cfg_.fps);
-}
-
-void AbilitySystem::start_recharge(Obj& o, uint32_t t) {
-    const UnitAbilityRecord* r = record_of(o, t);
-    if (r && desc(o).countdown) o.cd.start_recharge(t, r->recharge_seconds, own_recharge_bonus(o), cfg_.fps);
 }
 
 void AbilitySystem::deactivate_early(Obj& o, uint32_t t, uint32_t frame) {

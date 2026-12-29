@@ -62,10 +62,7 @@ void test_oi_berserker_speed() {
     OiWorld w;
     SpecialAbilityDesc b = oi_special("Berserk", SpecialClass::Berserker, ActivationStyle::UserInput);
     b.max_range = 500.0f;
-    b.berserker_speed = 7.5f;
-    b.berserker_damage = 1.0f;
-    b.berserker_damage_range = 1000.0f;
-    b.berserker_duration = 1.0f;  // 30 frames
+    b.fields = BerserkerFields{7.5f, 1.0f, 1000.0f, 1.0f};  // 30 frames
     const uint32_t bs = add_special(w.ad, b);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kBerserker, 0.0f, 60.0f, "Berserk")};
@@ -419,10 +416,7 @@ float oi_berserker_damage(uint32_t count) {
     OiWorld w;
     SpecialAbilityDesc b = oi_special("Berserk", SpecialClass::Berserker, ActivationStyle::UserInput);
     b.max_range = 500.0f;
-    b.berserker_speed = 5.0f;
-    b.berserker_damage = 10.0f;
-    b.berserker_damage_range = 1000.0f;
-    b.berserker_duration = 2.0f;  // 60 frames
+    b.fields = BerserkerFields{5.0f, 10.0f, 1000.0f, 2.0f};  // 60 frames
     const uint32_t bs = add_special(w.ad, b);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kBerserker, 0.0f, 60.0f, "Berserk")};

@@ -26,6 +26,11 @@ float bearing_deg(Vec3 f, Vec3 from, Vec3 p) {
 
 void AbilitySystem::class_update(Obj& o, SpecialState& sp, uint32_t frame) {
     const SpecialAbilityDesc& s = data_->specials[sp.desc];
+    if (const ClassRules* rules = class_rules(s.cls)) {
+        ClassCall c{*this, o, sp, s, frame};
+        if (rules->update) rules->update(c);
+        return;
+    }
     const uint32_t fps = cfg_.fps;
     const Vec3 me = position(o);
     switch (s.cls) {
@@ -64,70 +69,6 @@ void AbilitySystem::class_update(Obj& o, SpecialState& sp, uint32_t frame) {
                 sp.target = st;
             }
             event(AbilityEventKind::RemoveSilently, 0, o.id, kNoObject, frame);
-            return;
-        }
-
-        case C::Berserker: {  // 2.3.2 update
-            sp.counter = dec_wrap(sp.counter);
-            if (sp.counter < 1) {
-                remove_special(o, sp, frame);
-                return;
-            }
-            // r3h t03 (§4.15, update 0x712fd0): the current clip is "near its end" when its frame >= count - 2 - speed (or it
-            // has finished; 0x39a180). Near the end the update runs every frame, else only when counter % 5 == 0; a damage
-            // pass needs the clip strictly inside 20 %-80 % of its frame count. Near the end SpinMove restarts (0xFFFF: a
-            // new synced variant draw, loop, blend 0.1). The clip is the record's SpinMove (the drawn variant: frame count
-            // = end + 2, loops wrap at count - 1); no clip data: always open, never near the end (§4.13 fallback).
-            bool window = true, near_end = false;
-            if (o.anim_type == kAnimBerserk && o.anim_loop) {
-                const float count = o.anim_end + 2.0f;
-                const float n = frame > o.anim_start ? static_cast<float>(frame - o.anim_start) : 0.0f;
-                const float pos = std::fmod(n * o.anim_rate, count - 1.0f);
-                near_end = pos >= count - 2.0f - 1.0f;
-                window = pos > 0.2f * count && pos < 0.8f * count;
-            }
-            if ((near_end || sp.counter % 5 == 0) && window) {
-                for (size_t i = 0; i < combat_->unit_count(); ++i) {
-                    const ObjectId u = combat_->unit_id_at(i);
-                    if (!alive_unit(u) || !enemy(o.owner, combat_->owner(u))) continue;
-                    const combat::UnitDesc& ud = combat_->data().units[combat_->desc_index(u)];
-                    if (!ud.has_locomotor || (combat_->flags(u) & combat::kUnitSkipTargeting)) continue;
-                    if (combat::distance3(me, combat_->position(u)) - ud.radius > s.berserker_damage_range) continue;
-                    DamageRequest r;
-                    r.victim = u;
-                    r.amount = s.berserker_damage;
-                    r.kind = kKind16;
-                    r.source = o.id;
-                    combat_->take_damage(r, frame);
-                    if (o.dead) return;
-                }
-            }
-            if (near_end) play_anim(o, kAnimBerserk, {}, kDrawVariant, true, 1.0f, kAnimStay, frame, 0.1f);  // after the pass
-            // target upkeep: drop it when not moving and beyond Damage_Range; pick the nearest acceptable enemy with
-            // (squared distance - radius) < (1.3 x Activation_Max_Range)^2 (mixed units - the quirk is kept) and move to it.
-            bool keep = alive_unit(sp.target);
-            if (keep && !moving(o) && combat::distance3(me, combat_->position(sp.target)) > s.berserker_damage_range) keep = false;
-            if (!keep) {
-                ObjectId best = kNoObject;
-                float best_d = 0.0f;
-                const float lim = 1.3f * s.max_range;
-                for (size_t i = 0; i < combat_->unit_count(); ++i) {
-                    const ObjectId u = combat_->unit_id_at(i);
-                    if (!class_accepts(o, s, u, frame)) continue;
-                    const float d2 = combat::distance2_xy(me, combat_->position(u)) - combat_->data().units[combat_->desc_index(u)].radius;
-                    if (!(d2 < lim * lim)) continue;
-                    if (best == kNoObject || d2 < best_d) {
-                        best = u;
-                        best_d = d2;
-                    }
-                }
-                if (best == kNoObject) {
-                    remove_special(o, sp, frame);
-                    return;
-                }
-                sp.target = best;
-                move_order(o.id, combat_->position(best), frame);
-            }
             return;
         }
 

@@ -1,4 +1,5 @@
 #include "alamo/tactical/abilities/ability_system.hpp"
+#include "class_rules.hpp"
 #include "alamo/tactical/abilities/x86_int.hpp"
 
 #include <algorithm>
@@ -150,7 +151,7 @@ float AbilitySystem::speed_override(ObjectId id) const {
     const Obj* o = obj(id);
     if (!o || o->dead) return -1.0f;
     for (const SpecialState& sp : o->specials)
-        if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::Berserker) return data_->specials[sp.desc].berserker_speed;
+        if (const ClassRules* rules = class_rules(desc(sp).cls); sp.applied && rules && rules->speed) return rules->speed(desc(sp));
     return -1.0f;
 }
 int32_t AbilitySystem::pending_type(ObjectId id) const {
