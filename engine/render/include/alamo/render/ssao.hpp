@@ -62,7 +62,7 @@ public:
     bool record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
                 const rhi::RenderingOps& ops, VkFormat color_format, VkSampleCountFlagBits samples,
                 const ViewMatrices& view, float strength, float radius, float depth_empty, const rhi::PassMarks& marks,
-                bool gtao = false, uint32_t noise_index = 0);
+                bool gtao = false);
 
 private:
     struct Push;

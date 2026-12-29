@@ -192,7 +192,7 @@ VkPipeline SsaoPass::apply_pipeline(VkFormat color_format, VkSampleCountFlagBits
 bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
                       const rhi::RenderingOps& ops, VkFormat color_format, VkSampleCountFlagBits samples,
                       const ViewMatrices& view, float strength, float radius, float depth_empty, const rhi::PassMarks& marks,
-                      bool gtao, uint32_t noise_index) {
+                      bool gtao) {
     if (!ctx_ || !depth_src.has_depth() || !scene.has_color() || strength <= 0.0f || radius <= 0.0f) return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkPipeline apply = apply_pipeline(color_format, samples);
@@ -249,7 +249,6 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     pc.proj2[0] = k.p32;
     pc.proj2[1] = k.p33;
     pc.proj2[2] = depth_empty;
-    pc.proj2[3] = static_cast<float>(noise_index);
     pc.params[0] = radius;
     pc.params[1] = kIntensity;
     pc.params[2] = kBias;

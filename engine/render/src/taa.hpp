@@ -80,8 +80,6 @@ public:
     // `cur` is the instance's transform this frame: true (and `delta` = previous x inverse(cur), the world-space move of
     // everything attached to it) when the instance was seen in the previous TAA frame and has moved since.
     bool motion_delta(uint64_t motion_id, const Mat3x4& cur, Mat3x4& delta) const;
-    // Changes every frame (0..63): the rotation of per-frame noise that the accumulation averages (GTAO).
-    uint32_t noise_index() const { return static_cast<uint32_t>(frame_ % 64); }
     // The last resolved frame's un-jittered view-projection (movers' previous clip).
     const Mat4& previous_view_proj() const { return prev_.view_proj; }
     // Remembers every keyed instance of this frame; forgets the ones that are gone.

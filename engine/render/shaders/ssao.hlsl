@@ -13,7 +13,7 @@
 struct AoPush {
     float4 Proj0;   // p00, p11, p02, p12 of the projection (column-vector rows)
     float4 Proj1;   // p03, p13, p22, p23
-    float4 Proj2;   // p32, p33, depth of empty pixels (the clear value), noise index (GTAO)
+    float4 Proj2;   // p32, p33, depth of empty pixels (the clear value), unused
     float4 Params;  // Radius (world units), Intensity, Bias (cosine), Strength
     float4 Size;    // depth texture width, height; AO target width, height
     float4 Blur;    // blur direction x, y (AO texels); depth sharpness; max radius (depth-texture pixels)
@@ -153,9 +153,9 @@ uint HilbertIndex(uint2 p) {
     return index;
 }
 
-// (slice rotation, step offset) of a pixel: the R2 sequence along the curve, moved on by the frame index under TAA.
-float2 GtaoNoise(uint2 pix, uint frame) {
-    const uint index = HilbertIndex(pix % 64) + 288 * frame;
+// (slice rotation, step offset) of a pixel: the R2 sequence along the curve.
+float2 GtaoNoise(uint2 pix) {
+    const uint index = HilbertIndex(pix % 64);
     return frac(0.5 + float(index) * float2(0.75487766624669276, 0.56984029099805327));
 }
 
@@ -200,7 +200,7 @@ float4 PSGtao(VSOut i) : SV_Target0 {
     }
     const float fall_mul = -1.0 / (kFalloffRange * R);
     const float fall_add = 1.0 / kFalloffRange;
-    const float2 noise = GtaoNoise(uint2(i.pos.xy), uint(PC.Proj2.w));
+    const float2 noise = GtaoNoise(uint2(i.pos.xy));
     float seen = 0.0, open = 0.0;
     [unroll] for (uint slice = 0; slice < kSlices; ++slice) {
         const float phi = (float(slice) + noise.x) * (kPi / float(kSlices));
