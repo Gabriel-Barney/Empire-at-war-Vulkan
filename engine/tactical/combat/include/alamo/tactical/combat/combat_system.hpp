@@ -865,7 +865,7 @@ private:
     std::vector<BaseShieldSetState> bshield_sets_;  // this tick's Set_State calls (base_shield_set_states)
     std::vector<Repairer> repairs_;
     ObstacleCellFn obstacle_cell_;                              // OI tactical / S8 t01: LAND_OBSTACLE aim walk
-    const tactical::EngagementQueries* eng_ = &tactical::no_engagement();  // scan range, shield sides (host)
+    const tactical::EngagementQueries* eng_ = &tactical::no_engagement();  // scan range, shield sides, garrison holders (host)
     PreciseHitFn precise_hit_;                                  // projectile segment entry test
     std::function<float(int32_t)> credits_get_;
     std::function<void(int32_t, float)> credits_add_;

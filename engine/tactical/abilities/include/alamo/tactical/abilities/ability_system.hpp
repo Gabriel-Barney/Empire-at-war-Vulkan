@@ -631,7 +631,7 @@ private:
     float draw_unit();                                          // inline synced [0, 1] draw (0x5324d0)
     float draw_float(float lo, float hi);
     int32_t draw_int(int32_t lo, int32_t hi);
-    bool allied(int32_t a, int32_t b) const { return a == b || (a >= 0 && b >= 0 && !combat_->is_enemy(a, b)); }
+    bool not_enemy(int32_t a, int32_t b) const { return a == b || (a >= 0 && b >= 0 && !combat_->is_enemy(a, b)); }
     bool enemy(int32_t a, int32_t b) const { return combat_->is_enemy(a, b); }
     // the retail ally test (0x39a230 / 0x39a2c0 / 0x6f1130: relation == 0, own player included, a neutral
     // relation-2 player is not allied).

@@ -278,7 +278,6 @@ void r3g_troopers_run(int cut, int turn = 0, bool variants = false) {
         p = Vec3{bone == "B_Trooper_00" ? 10.0f : 30.0f, 5.0f, 20.0f};
         return 1;
     };
-    ::alamo::test::fake_world(*w.ab).ground_height_fn = [](float, float) { return 0.0f; };
     h.moving = [](ObjectId) { return false; };
     const uint32_t order_frame = w.frame;
     h.turning = [&w, order_frame, turn](ObjectId id) { return id == 1 && w.frame < order_frame + static_cast<uint32_t>(turn); };

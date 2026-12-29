@@ -208,9 +208,8 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
     // s78n t06 review: + the hero clash's share (0x39ad40 reads the one counter the clash Begin 0x6abde0 raises), so
     // AbilitySystem::locked (can(HUNT), the behaviour switch-ons, the Lure follower filter) sees a duelling hero locked.
     h.movement_locked = [this](tc::ObjectId id) { return script_movement_locked(id) || landing_locked(id) || hero_clash_locked(id); };
-    // S8 t10 (LOB_SOLVER §5.1): the garrison host's gun
-    // bones of its current ALT entry (Num_Garrison_Guns FP_0<i>_ALT<a>, CombatSystem::garrison_fire_bones; world
-    // position and x-axis yaw of the current pose).
+    // S8 t10 (LOB_SOLVER §5.1): the garrison host's gun bones of its current ALT entry (Num_Garrison_Guns
+    // FP_0<i>_ALT<a>, CombatSystem::garrison_fire_bones; world position and x-axis yaw of the current pose).
     h.garrison_fire_bones = [this](tc::ObjectId holder, tactical::Vec3& holder_pos, std::vector<tc::GarrisonFireBone>& bones) {
         return combat_ && combat_->garrison_fire_bones(holder, holder_pos, bones);
     };

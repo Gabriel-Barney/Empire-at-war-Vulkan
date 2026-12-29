@@ -112,7 +112,7 @@ const HangarSystem::Carrier* HangarSystem::carrier(ObjectId id) const {
     return i >= 0 ? &carriers_[static_cast<size_t>(i)] : nullptr;
 }
 
-bool HangarSystem::allied(int32_t a, int32_t b) const {
+bool HangarSystem::not_enemy(int32_t a, int32_t b) const {
     return a == b || !combat_->is_enemy(a, b);
 }
 
@@ -285,7 +285,7 @@ bool HangarSystem::can_spawn(Carrier& c, uint32_t frame, SimRng& rng) {
     if (cfg_.skirmish && descs_[c.desc].station && host_.pending_delivery) {
         const auto players = static_cast<int32_t>(combat_->player_count());
         for (int32_t i = 0; i < players; ++i)
-            if (allied(c.owner, i) && host_.pending_delivery(i, false) >= 0) {
+            if (not_enemy(c.owner, i) && host_.pending_delivery(i, false) >= 0) {
                 c.spawn_player = i;
                 return true;
             }
@@ -381,7 +381,7 @@ void HangarSystem::launch(Carrier& c, uint32_t frame, SimRng& rng) {
                 const auto players = static_cast<int32_t>(combat_->player_count());
                 for (int32_t k2 = 1; k2 <= players; ++k2) {
                     const int32_t p = (c.spawn_player + k2) % players;
-                    if (allied(c.owner, p)) {
+                    if (not_enemy(c.owner, p)) {
                         c.spawn_player = p;
                         break;
                     }
@@ -505,7 +505,7 @@ bool HangarSystem::pick_spawn(Carrier& c, uint32_t frame, SimRng& rng) {
             const auto players = static_cast<int32_t>(combat_->player_count());
             for (int32_t k2 = 1; k2 <= players; ++k2) {
                 const int32_t p = (c.spawn_player + k2) % players;
-                if (allied(c.owner, p)) {
+                if (not_enemy(c.owner, p)) {
                     c.spawn_player = p;
                     break;
                 }

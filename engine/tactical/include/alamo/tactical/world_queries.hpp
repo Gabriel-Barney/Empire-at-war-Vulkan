@@ -1,10 +1,12 @@
 // The questions the tactical systems ask about the battle they run in: who fights whom, what stands on a build pad, who
 // holds a garrisoned unit, how high the ground is and which clips a model has. The battle host (TacticalBattle) answers
-// each one once. EngagementQueries adds the questions only movement and combat ask; commands and questions of a single
+// each one once for movement, combat, abilities, garrisons and capture points (combat's damage rules ask their build pad
+// question through BattleHooks). EngagementQueries adds the questions only movement and combat ask; commands and questions of a single
 // system stay in that system's own host structure.
 //
-// The defaults are the answers of a system without a host (unit tests, synthetic worlds). Every query is const and
-// read-only: combat and movement ask from their parallel phases.
+// The defaults are the answers of a system without a host (unit tests, synthetic worlds). Combat and movement
+// ask from their parallel phases, so every query is read-only, except the clip queries: serial phases only (the host loads
+// a model on first use).
 #pragma once
 #include <cstdint>
 #include <string_view>
@@ -30,16 +32,17 @@ public:
     virtual bool pad_occupied(int32_t /*id*/) const { return false; }
 
     // ---- garrisons ----
-    // The host a garrisoned unit is inside (obj +0x2b0: the parent, the grandparent for a team member). Default:
-    // kNoObject, not inside.
-    virtual int32_t garrison_holder(int32_t /*unit*/) const { return 0x3FFFFF; }
+    static constexpr int32_t kNoHolder = 0x3FFFFF;  // = objects::kNoObjectId
+    // The host a garrisoned unit is inside (obj +0x2b0: the parent, the grandparent for a team member), kNoHolder when it
+    // is not inside one. Default: kNoHolder.
+    virtual int32_t garrison_holder(int32_t /*unit*/) const { return kNoHolder; }
 
     // ---- terrain ----
     // The z an object lands on: the terrain or the water above it, 0 in space, -3e38 on a land map without terrain.
     // Default: 0.
     virtual float ground_height(float /*x*/, float /*y*/) const { return 0.0f; }
 
-    // ---- clips (static model data, never a playing clock) ----
+    // ---- clips (static model data, never a playing clock; serial phases only) ----
     // Whether a host has clip data at all: without it a rule timed by a clip takes its fixed fallback.
     virtual bool has_clips() const { return false; }
     // Frame count and fps of clip `type` (a ModelAnimType id; < 0: the XML name `name`) of `id`'s model. False when the

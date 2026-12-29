@@ -302,7 +302,7 @@ private:
     void land_close(Carrier& c, uint32_t frame);
     void garrison_on_load(Carrier& c, uint32_t frame, SimRng& rng);
     uint32_t delay_frame(const Carrier& c, uint32_t frame) const;  // int(now + FPS x delay), float sum
-    bool allied(int32_t a, int32_t b) const;
+    bool not_enemy(int32_t a, int32_t b) const;
     bool has_deploy_squad(const Carrier& c) const;
     bool defend_on(const Carrier& c) const;
 

@@ -389,7 +389,7 @@ bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, Obj
                    paired();
         case C::TacticalBribe: return bribe_accepts(o, target);  // 0x5b0f70: never the filter (§5.4.1)
         case C::Repair:  // [inferred]; 0x70ca40 pairing rule
-            return live && !dummy && allied(o.owner, combat_->owner(target)) && target_filter(s, target) && paired();
+            return live && !dummy && not_enemy(o.owner, combat_->owner(target)) && target_filter(s, target) && paired();
         case C::CancelSpecial: {  // cu8f t01, 0x6f4060: the target has a SAP and is not friendly (enemy or neutral; self and
             // allies refused). No range or type filter. [port] "has a SAP" = an object of this system that is not dead.
             // "friendly" is 0x39a2c0 (relation 0, `friendly`), so a neutral target is accepted.

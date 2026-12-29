@@ -195,11 +195,10 @@ MovementSystem::DeployResult MovementSystem::deploy(ObjectId id, bool on, uint32
         return DeployResult::Deploying;
     }
     // Deploy(false): 0x18 / 0x19 / the walking-deployed flag -> 0x1A; first the pad blocker 0x42e3b0 / 0x42e3d0 (an
-    // occupied build pad, e.g. a Mobile Defense Unit with a turret, does not undeploy). The Undeploy clip starts in the per-frame pass (turret wait). s78n t26.1 (MOVEMENT §3.2.1 item 3): only
-    // the state is written - no stop, no speed or path change; a unit walking deployed freezes where it is (the walk does
-    // not run in 0x1A) with its speed kept.
-    // b0173 (B0173_DEPLOYED_BEHAVIOR_RE Q3a, Walk Deploy(false) 0x61d300): a build pad with something on it does not undeploy,
-    // by every route (DEPLOY off, the cap test 0x3ac100, a new path).
+    // occupied build pad, e.g. a Mobile Defense Unit with a turret, does not undeploy, by every route: DEPLOY off, the cap
+    // test 0x3ac100, a new path; B0173_DEPLOYED_BEHAVIOR_RE Q3a, Walk Deploy(false) 0x61d300). The Undeploy clip starts in
+    // the per-frame pass (turret wait). s78n t26.1 (MOVEMENT §3.2.1 item 3): only the state is written - no stop, no speed
+    // or path change; a unit walking deployed freezes where it is (the walk does not run in 0x1A) with its speed kept.
     if (eng_->pad_occupied(id)) return DeployResult::Ignored;
     if (u.deploy != LocoState::WalkDeploying && u.deploy != LocoState::WalkDeployed && !u.walk_deployed) return DeployResult::Ignored;
     deploy_set(u, LocoState::WalkUndeploying, false);
