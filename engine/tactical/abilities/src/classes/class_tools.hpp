@@ -3,13 +3,15 @@
 #include <cstdint>
 
 #include "alamo/core/dmath.hpp"
+#include "alamo/tactical/abilities/class_host.hpp"
 #include "alamo/tactical/abilities/x86_int.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::tactical::abilities {
 
 inline constexpr float kDegToRad = 0.017453292519943295f;
 inline constexpr uint8_t kKind2 = 2, kKind3 = 3, kKind4 = 4, kKind5 = 5, kKind16 = 0x16;  // Take_Damage kinds
+
+inline constexpr int32_t kAnimAttack = 5;  // Attack: weapon shots, Super_Laser, Spawn, the gates of the melee classes
 
 inline int32_t frames_of(float secs, uint32_t fps) { return trunc_i32(static_cast<float>(fps) * secs); }
 
@@ -20,5 +22,18 @@ inline bool facing_within(Vec3 f, Vec3 from, Vec3 p, float deg) {
     if (!(lf > 0.0f) || !(ld > 0.0f)) return true;
     return (f.x * dx + f.y * dy) / (lf * ld) >= dmath::cos(deg * kDegToRad);
 }
+
+Vec3 facing_of(const ClassHost& h, const AbilityObject& o);  // +x for a container
+bool facing_target(const ClassHost& h, const AbilityObject& o, ObjectId target, float deg);  // always, for a container
+
+// ---- accepts-target templates (vfunc +0x28) ----
+bool is_dummy(const ClassHost& h, ObjectId target);  // a combat unit that cannot be shot: a projectile, a MARKER point
+// A live enemy that passes the target filter.
+bool accepts_enemy(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame);
+// 0x6eef00 and the other enemy-target classes that read +0x3b4: also the hero-clash pairing rule 0x39a540 (HERO_CLASH §5.2,
+// TACTICAL_COMBAT §5.4.3 item 3): when the user or the target is in a hero clash, both must be in the same one. [port] The
+// model test is not modelled.
+bool accepts_paired_enemy(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target,
+                          uint32_t frame);
 
 }  // namespace alamo::tactical::abilities

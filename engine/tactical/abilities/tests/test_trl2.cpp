@@ -15,10 +15,8 @@ void quake_world(QuakeWorld& q, SpecialClass cls) {
     OiWorld& w = q.w;
     SpecialAbilityDesc s = oi_special("Quake", cls, ActivationStyle::UserInput);
     s.max_range = 200.0f;
-    s.activation_chance = 1.0f;
-    s.damage_amount = 10.0f;
-    s.damage_percentage = 0.0f;
-    s.damage_interval = 0.5f;  // 15 frames
+    edit_fields<GripFields>(s).damage_amount = 10.0f;
+    edit_fields<GripFields>(s).interval_secs = 0.5f;  // 15 frames
     const uint32_t sd = add_special(w.ad, s);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kForceTelekinesis, 0.0f, 0.0f, "Quake")};

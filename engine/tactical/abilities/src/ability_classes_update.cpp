@@ -6,19 +6,6 @@ using combat::DamageRequest;
 using combat::HardpointKind;
 using namespace class_detail;
 
-namespace {
-
-// Signed XY bearing (degrees, -180..180) of p relative to the unit's facing.
-float bearing_deg(Vec3 f, Vec3 from, Vec3 p) {
-    const float a = dmath::atan2(p.y - from.y, p.x - from.x) - dmath::atan2(f.y, f.x);
-    float d = a / kDegToRad;
-    while (d > 180.0f) d -= 360.0f;
-    while (d < -180.0f) d += 360.0f;
-    return d;
-}
-
-}  // namespace
-
 // ================================================================================================
 // update (vf4, at the class interval)
 // ================================================================================================
@@ -33,40 +20,6 @@ void AbilitySystem::class_update(Obj& o, SpecialState& sp, uint32_t frame) {
     const uint32_t fps = cfg_.fps;
     const Vec3 me = position(o);
     switch (s.cls) {
-        case C::Earthquake:
-        case C::Telekinesis: {  // the target behaviour (0x633330 / 0x63fa30 service)
-            if (!alive_unit(sp.target) || !range_ok(o, s, sp.target)) {
-                remove_special(o, sp, frame);
-                return;
-            }
-            // trl2 t03 (TACTICAL_GAPS §2.3.4): times are float seconds, frame / FPS. State 1 ramps over the GameConstants
-            // transition time; at ramp >= 1 (also a non-number: retail's maxss / comiss take that branch) state 2 starts
-            // with the next damage time := now when D > 0. State 2 deals Take_Damage(kind 3, D) once the next damage time
-            // (non-zero) is <= now and adds Damage_Interval_In_Secs to it. [port] Serviced at this special's update.
-            const float now = static_cast<float>(frame) / static_cast<float>(fps);
-            if (sp.phase == 1) {
-                const float start = static_cast<float>(static_cast<uint32_t>(sp.counter)) / static_cast<float>(fps);
-                const float ramp_time =
-                    s.cls == C::Earthquake ? cfg_.earthquake_transition_time : cfg_.telekinesis_transition_time;
-                const float ramp = (now - start) / ramp_time;
-                if (!(ramp < 1.0f)) {
-                    sp.phase = 2;
-                    if (sp.value > 0.0f) sp.radius = now;
-                }
-                return;
-            }
-            if (sp.radius <= now && sp.radius != 0.0f) {
-                sp.radius = sp.radius + s.damage_interval;
-                DamageRequest r;
-                r.victim = sp.target;
-                r.amount = sp.value;
-                r.kind = kKind3;
-                r.source = o.id;
-                combat_->take_damage(r, frame);
-            }
-            return;
-        }
-
         case C::GrenadeAttack: {  // 2.3.5 update: toss once not moving, throw at Spawn_Frame (one projectile)
             if (sp.phase == 0) {
                 if (moving(o)) return;
@@ -143,148 +96,6 @@ void AbilitySystem::class_update(Obj& o, SpecialState& sp, uint32_t frame) {
             return;
         }
 
-        case C::ForceWhirlwind:
-        case C::StunWave:
-        case C::ForceConfuse: {  // the wave grows by its step per update up to the range
-            const float range = s.cls == C::ForceWhirlwind ? s.damage_range : s.wave_range;
-            wave_victims(o, sp, sp.radius, scratch);
-            for (ObjectId v : scratch) {
-                sp.victims.push_back(v);
-                if (s.cls == C::ForceWhirlwind) {
-                    DamageRequest r;
-                    r.victim = v;
-                    r.amount = s.damage_amount;
-                    r.kind = kKind2;
-                    r.source = o.id;
-                    combat_->take_damage(r, frame);
-                    // r3h t01 (TACTICAL_GAPS §2.3.7): the Whirlwind victim plays FW_Attack (0x1f). [port] 0xFFFF, blend 0,
-                    // one-shot, only when it survived (a killed victim plays its death).
-                    if (alive_unit(v)) queue_play(v, kAnimFwAttack, kDrawVariant, false, 0.0f, 1.0f, frame);
-                } else if (s.cls == C::StunWave) {
-                    // vis1 t06 (ABILITY_PARTICLES §4): each victim the apply stunned gets Stunned_Effect.
-                    if (combat_->stun_unit(v, trunc_i32(s.wave_time * 30.0f), frame) && !s.look.stunned_effect.empty())  // literal 30.0
-                        visual(AbilityVisualKind::StunnedEffect, frame, o.id, v, sp.desc);
-                } else if (Obj* vo = obj(v)) {
-                    confuse(*vo, s.wave_time, frame);  // 2 synced draws per victim
-                }
-                if (o.dead) return;
-            }
-            if (!(sp.radius < range)) {
-                remove_special(o, sp, frame);
-                return;
-            }
-            sp.radius = std::min(range, sp.radius + sp.value);
-            return;
-        }
-
-        case C::ArcSweep:
-        case C::GenericAttack:
-        case C::EatAttack: {  // Attack_Animation on sim frames x rate x Attack_Animation_Speedup (§4.13)
-            // r3h review: Arc its Subindex variant, Generic / Eat the variant the apply played (sp.cooldown)
-            const ClipTiming ct = clip_timing(o.id, -1, s.attack_anim,
-                                              static_cast<uint32_t>(std::max(0, s.cls == C::ArcSweep ? s.anim_sub_index : sp.cooldown)));
-            const float anim = static_cast<float>(frame - sp.next) * ct.rate * s.anim_speedup;
-            // the hold ends at the animation end, or with the last frame-numbered event when there is no clip
-            const bool ended = ct.count <= 0.0f || anim >= ct.end;
-            // r3h t04 (§4.14 "What else ends them"): the attack clip the apply recorded was replaced (a clip started outside
-            // the ability system: external_play) -> abort before any frame event: Generic / Eat play the default idle and
-            // release, Arc only releases. Only with clip data and a resolved type (a record was made at the apply).
-            const int32_t attack_type = anim_type_of(s.attack_anim);
-            if (attack_type >= 0 && ct.count > 0.0f && (o.anim_type != attack_type || o.anim_start != sp.next)) {
-                if (s.cls != C::ArcSweep && !o.dead) {
-                    AbilityAnimPlay p;
-                    p.id = o.id;
-                    p.type = kAbilityPlayDefaultIdle;
-                    p.frame = frame;
-                    anim_plays_.push_back(p);
-                }
-                remove_special(o, sp, frame);
-                return;
-            }
-            if (s.cls == C::GenericAttack) {
-                if (sp.phase == 0 && anim >= static_cast<float>(s.damage_frame)) {
-                    sp.phase = 1;  // hit
-                    if (alive_unit(sp.target)) {
-                        DamageRequest r;
-                        r.victim = sp.target;
-                        r.amount = max_health_and_shield(sp.target) * s.damage_percentage + s.damage_amount;
-                        r.damage_type = s.damage_type;
-                        r.source = o.id;
-                        combat_->take_damage(r, frame);
-                    }
-                }
-                if (sp.phase == 1 && ended && !o.dead) remove_special(o, sp, frame);
-                return;
-            }
-            if (s.cls == C::EatAttack) {
-                if (sp.phase == 0 && anim >= static_cast<float>(s.attachment_frame)) {
-                    sp.phase = 1;  // grab: the victim is held (its targeting off) [port: no bone attachment / re-own]
-                    if (alive_unit(sp.target)) {
-                        stop_order(sp.target, frame);
-                        // r3h t04 (§4.14 Eat): the victim loops Target_Grabbed_Animation (0xFFFF, blend 0), else Idle index 0
-                        if (!queue_play(sp.target, anim_type_of(s.grabbed_anim), kDrawVariant, true, 0.0f, 1.0f, frame))
-                            queue_play(sp.target, 0, 0, true, 0.0f, 1.0f, frame);
-                    }
-                }
-                if (sp.phase == 1 && anim >= static_cast<float>(s.destruction_frame)) {
-                    sp.phase = 2;  // destroyed
-                    if (alive_unit(sp.target)) {
-                        DamageRequest r;
-                        r.victim = sp.target;
-                        r.amount = 1000000.0f;
-                        r.damage_type = s.damage_type;
-                        r.source = o.id;
-                        combat_->take_damage(r, frame);
-                    }
-                    if (o.combat_unit && !o.dead) {
-                        const float mh = combat_->max_health(o.id);
-                        combat_->set_health(o.id, std::min(mh, combat_->health(o.id) + s.health_per_victim));
-                    }
-                }
-                if (sp.phase == 2 && ended && !o.dead) remove_special(o, sp, frame);
-                return;
-            }
-            // Arc_Sweep: from Begin_Applying_Damage_Frame each update damages the accepted objects in this update's
-            // slice of the arc whose (2-D distance - radius) is in [Arc_Min, Arc_Max] (within 1.5 x Arc_Max).
-            if (sp.phase == 1) {  // swept: held until the animation end
-                if (ended) remove_special(o, sp, frame);
-                return;
-            }
-            if (anim < static_cast<float>(s.begin_damage_frame)) return;
-            const float step = s.sweep_time > 0.0f
-                                   ? static_cast<float>(std::max(1, interval_of(s))) * (s.arc_width / s.sweep_time) /
-                                         static_cast<float>(fps) * s.anim_speedup
-                                   : s.arc_width;
-            const float a0 = sp.radius;
-            const float a1 = s.right_to_left ? a0 - step : a0 + step;
-            const float lo = std::min(a0, a1), hi = std::max(a0, a1);
-            const Vec3 f = o.combat_unit ? combat_->facing(o.id) : Vec3{1.0f, 0.0f, 0.0f};
-            for (size_t i = 0; i < combat_->unit_count(); ++i) {
-                const ObjectId u = combat_->unit_id_at(i);
-                if (!class_accepts(o, s, u, frame)) continue;
-                if (std::find(sp.victims.begin(), sp.victims.end(), u) != sp.victims.end()) continue;
-                const Vec3 up = combat_->position(u);
-                const float d = combat::distance_xy(me, up) - combat_->data().units[combat_->desc_index(u)].radius;
-                if (d > 1.5f * s.arc_max || d < s.arc_min || d > s.arc_max) continue;
-                const float b = bearing_deg(f, me, up);
-                if (b < lo || b > hi) continue;
-                sp.victims.push_back(u);
-                DamageRequest r;
-                r.victim = u;
-                r.amount = max_health_and_shield(u) * s.damage_percentage + s.damage_amount;
-                r.damage_type = s.damage_type;
-                r.source = o.id;
-                combat_->take_damage(r, frame);
-                if (o.dead) return;
-            }
-            sp.radius = a1;
-            if (std::abs(a1) >= 0.5f * s.arc_width || step <= 0.0f) {
-                sp.phase = 1;
-                if (ended) remove_special(o, sp, frame);
-            }
-            return;
-        }
-
         case C::SuperLaser: {  // 2.3.9 update 0x715450 (CU8F_T04_T06_RE §3.4)
             const bool running = o.cd.phase[kSuperLaser] == 1 && o.cd.counter[kSuperLaser] < o.cd.maximum[kSuperLaser];
             const bool ended = !running && desc(o).countdown && o.cd.maximum[kSuperLaser] > 0;
@@ -339,33 +150,6 @@ void AbilitySystem::class_update(Obj& o, SpecialState& sp, uint32_t frame) {
                 r.source = o.id;
                 combat_->take_damage(r, frame);
             }
-            return;
-        }
-
-        case C::DrainLife: {  // per frame each victim takes DPS / FPS; Should_Heal heals the owner by the same
-            sp.counter = dec_wrap(sp.counter);
-            const float per = s.damage_per_second / static_cast<float>(fps);
-            bool any = false;
-            for (ObjectId v : sp.victims) {
-                if (!alive_unit(v)) continue;
-                if (s.charging_time > 0.0f && combat::distance_xy(me, combat_->position(v)) > s.targets_radius) {
-                    sp.counter = 0;  // a victim leaving the radius ends it (charging variant)
-                    break;
-                }
-                any = true;
-                DamageRequest r;
-                r.victim = v;
-                r.amount = per;
-                r.kind = s.charging_time > 0.0f ? kKind4 : kKind16;
-                r.source = o.id;
-                combat_->take_damage(r, frame);
-                if (o.dead) return;
-                if (s.should_heal && o.combat_unit) {
-                    const float mh = combat_->max_health(o.id);
-                    if (combat_->health(o.id) < mh) combat_->set_health(o.id, std::min(mh, combat_->health(o.id) + per));
-                }
-            }
-            if (sp.counter <= 0 || !any) remove_special(o, sp, frame);
             return;
         }
 

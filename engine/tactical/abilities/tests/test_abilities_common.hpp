@@ -36,14 +36,23 @@
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 #include "alamo/test/support.hpp"
+#include "classes/arc_sweep.hpp"
 #include "classes/battlefield_modifier.hpp"
 #include "classes/berserker.hpp"
 #include "classes/combat_bonus.hpp"
+#include "classes/drain_life.hpp"
+#include "classes/eat_attack.hpp"
 #include "classes/enable_ability.hpp"
 #include "classes/enhance_defense.hpp"
 #include "classes/find_weakness.hpp"
+#include "classes/force_confuse.hpp"
 #include "classes/force_healing.hpp"
+#include "classes/force_lightning.hpp"
+#include "classes/force_whirlwind.hpp"
 #include "classes/garrison_upgrade.hpp"
+#include "classes/generic_attack.hpp"
+#include "classes/grip.hpp"
+#include "classes/stun_wave.hpp"
 #include "classes/weapon_swap.hpp"
 #include "classes/weatherproof.hpp"
 #ifdef ALAMO_ABILITIES_TESTS_HAVE_VFS
@@ -678,10 +687,10 @@ inline std::array<int, 2> oi_generic_timing(uint32_t count, float fps, float spe
     OiWorld w;
     SpecialAbilityDesc g = oi_special("Pound", SpecialClass::GenericAttack, ActivationStyle::UserInput);
     g.max_range = 100.0f;
-    g.damage_amount = 30.0f;
-    g.damage_frame = 10;
-    g.anim_speedup = speedup;
-    g.attack_anim = "POUND_ATTACK";
+    edit_fields<GenericAttackFields>(g).attack.damage_amount = 30.0f;
+    edit_fields<GenericAttackFields>(g).damage_frame = 10;
+    edit_fields<GenericAttackFields>(g).attack.anim_speedup = speedup;
+    edit_fields<GenericAttackFields>(g).attack.attack_anim = "POUND_ATTACK";
     const uint32_t gs = add_special(w.ad, g);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kTargetedHack, 0.0f, 0.0f, "Pound")};
@@ -1109,8 +1118,8 @@ inline void rb_world(OiWorld& w, Vec3 at, bool clips) {
     r.spawn_bone = "MuzzleB_00";
     SpecialAbilityDesc l = oi_special("Lightning", SpecialClass::ForceLightning, ActivationStyle::UserInput);
     l.max_range = 300.0f;
-    l.max_targets = 1;
-    l.targets_radius = 10.0f;
+    edit_fields<ForceLightningFields>(l).victims.max = 1;
+    edit_fields<ForceLightningFields>(l).victims.radius = 10.0f;
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kPlaceRemoteBomb, 0.0f, 30.0f, "Remote"), rec(kDetonateRemoteBomb, 0.0f, 0.0f),
                         oi_gui(kForceLightning, 0.0f, 30.0f, "Lightning")};

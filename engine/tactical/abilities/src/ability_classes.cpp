@@ -126,54 +126,6 @@ void AbilitySystem::external_play(ObjectId id, uint32_t frame) {
     }
 }
 
-bool AbilitySystem::class_state(const Obj& o, SpecialClass cls) const {
-    for (const SpecialState& sp : o.specials)
-        if (sp.applied && data_->specials[sp.desc].cls == cls) return true;
-    return false;
-}
-
-bool AbilitySystem::target_affected(ObjectId target, SpecialClass cls, ObjectId except) const {
-    // 0x6331b0 / 0x63efa0: the target behaviour's state is neither 0 (idle) nor 3 (ramping out after a removal). [port] The
-    // state lives on the user's SpecialState, so "affected" is an applied effect of that class aimed at the target.
-    for (const Obj& u : objs_) {
-        if (u.id == except || u.dead) continue;
-        for (const SpecialState& sp : u.specials)
-            if (sp.applied && sp.target == target && data_->specials[sp.desc].cls == cls) return true;
-    }
-    return false;
-}
-
-bool AbilitySystem::anim_busy(const Obj& o, uint32_t frame) const {
-    // 0x39a350: OR of the owner's abilities' type-only tests (the mode is ignored). Earthquake / Telekinesis / Lightning /
-    // Generic / Eat count in land only; Arc_Sweep by its applied state in any mode. Eat also counts its
-    // Target_Grabbed_Animation (+0x1d0) [M intent].
-    if (class_state(o, C::ArcSweep)) return true;
-    if (cfg_.mode != GameMode::Land) return false;
-    const int32_t type = anim_before(o, frame).type;
-    if (type < 0) return false;
-    for (const SpecialState& sp : o.specials) {
-        const SpecialAbilityDesc& s = data_->specials[sp.desc];
-        switch (s.cls) {
-            case C::Earthquake:
-                if (type >= kAnimFbAttack && type <= kAnimFbRelease) return true;
-                break;
-            case C::Telekinesis:
-                if (type >= kAnimFtkAttack && type <= kAnimFtkRelease) return true;
-                break;
-            case C::ForceLightning:
-                if (type == kAnimFlAttack) return true;
-                break;
-            case C::GenericAttack:
-            case C::EatAttack:
-                if (type == anim_type_of(s.attack_anim)) return true;
-                if (s.cls == C::EatAttack && type == anim_type_of(s.grabbed_anim)) return true;
-                break;
-            default: break;
-        }
-    }
-    return false;
-}
-
 bool AbilitySystem::locked(const Obj& o) const {
     return o.immobilize > 0 || (host_.movement_locked && host_.movement_locked(o.id));
 }
@@ -251,20 +203,7 @@ bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, Obj
     switch (s.cls) {
         // 0x6eef00 (Arc_Sweep, Concentrate_Fire, Generic_Attack) and the other enemy-target classes: enemy, applicable
         // filter (0x48e290), the pairing rule [port: the model test is not modelled].
-        // trl2 t03 (TACTICAL_GAPS §2.3.4): Earthquake 0x6f7510 also needs EARTHQUAKE_TARGET (obj +0x363) and a target the
-        // behaviour does not already hold (0x6331b0); Telekinesis 0x6fe400 needs TELEKINESIS_TARGET (obj +0x362) - its
-        // not-already-affected test is in the apply (0x6fe1b0).
-        case C::Earthquake:
-            return foe && combat_->data().units[combat_->desc_index(target)].earthquake_target && target_filter(s, target) &&
-                   paired() && !target_affected(target, C::Earthquake, kNoObject);  // the user's own effect counts too
-        case C::Telekinesis:
-            return foe && combat_->data().units[combat_->desc_index(target)].telekinesis_target && target_filter(s, target) &&
-                   paired();
-        case C::ArcSweep:
-        case C::GenericAttack:
-        case C::EatAttack:
         case C::GrenadeAttack:
-        case C::ForceLightning:
         case C::LeechShields:
         case C::SuperLaser:
         // Hack 0x6fd610 (TACTICAL_COMBAT §5.4.1): enemy of the user's owner, the filter, a model, the pairing rule; no
@@ -273,8 +212,7 @@ bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, Obj
         case C::FlameThrower:
         case C::Cable:
         case C::MaximumFirepower: return foe && target_filter(s, target) && paired();
-        // Drain_Life / Vehicle_Thief / Infection / Saber_Throw accepts do not read +0x3b4 (HERO_CLASH §5.2 table).
-        case C::DrainLife:
+        // Vehicle_Thief / Infection / Saber_Throw accepts do not read +0x3b4 (HERO_CLASH §5.2 table).
         case C::VehicleThief:
         case C::Infection:
         case C::SaberThrow: return foe && target_filter(s, target);
@@ -298,10 +236,6 @@ bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, Obj
         case C::Radioactive:
         case C::RemoteBomb:
         case C::CorruptSystems: return target == kNoObject || dummy || live;
-        // 0x592e30: self or no target (Whirlwind / Confuse / Stun waves also take the auto-use target [port]).
-        case C::ForceWhirlwind:
-        case C::ForceConfuse:
-        case C::StunWave: return target == kNoObject || target == o.id || dummy || live;
         case C::ClusterBomb:
         case C::ShieldFlare:
         case C::Blast:

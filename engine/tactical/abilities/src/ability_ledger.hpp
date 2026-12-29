@@ -24,6 +24,7 @@
     SAVED(player_entries_, hashed) \
     SAVED(source_entries_, hashed) \
     SAVED(remote_bombs_, hashed) \
+    DERIVED(scratch_, "the units of one pass") \
     DERIVED(member_scratch_, "per-call host query output") \
     SAVED(direct_ctx_, unhashed) \
     CHECKED(combat_, "the battle's CombatSystem; write() stores its player count, read() refuses another") \

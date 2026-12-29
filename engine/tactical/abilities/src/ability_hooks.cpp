@@ -4,6 +4,8 @@
 #include <algorithm>
 
 #include "alamo/core/dmath.hpp"
+#include "class_rules.hpp"
+#include "classes/class_tools.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -13,7 +15,6 @@ using combat::ProjectileCategory;
 
 namespace {
 
-constexpr float kDegToRad = 0.017453292519943295f;
 
 constexpr int32_t kAnimIdleBlockBlaster = 0x1e;  // Redirect_Blaster's block / redirect (0x709c90)
 
@@ -104,15 +105,11 @@ void AbilitySystem::shot_fired(ObjectId shooter, ObjectId target, int32_t /*targ
     // Attack_Animation_Is_Overlay. Recorded only for owners whose melee gates read it (Arc / Generic / Eat) and only over
     // no running ability clip (the hold suspends the weapon) [port: variant 0, no draw; the idle replaces it at its end].
     if (host_.attack_overlay && !host_.attack_overlay(shooter) && anim_view(*u, frame).type < 0 &&
-        (class_has(*u, SpecialClass::ArcSweep) || class_has(*u, SpecialClass::GenericAttack) ||
-         class_has(*u, SpecialClass::EatAttack)))
-        play_anim(*u, 5, {}, 0, false, 1.0f, kAnimWeaponShot, frame);
-}
-
-bool AbilitySystem::class_has(const Obj& o, SpecialClass cls) const {
-    for (const SpecialState& sp : o.specials)
-        if (data_->specials[sp.desc].cls == cls) return true;
-    return false;
+        std::any_of(u->specials.begin(), u->specials.end(), [this](const SpecialState& sp) {
+            const ClassRules* rules = class_rules(desc(sp).cls);
+            return rules && rules->watches_shot_clips;
+        }))
+        play_anim(*u, kAnimAttack, {}, 0, false, 1.0f, kAnimWeaponShot, frame);
 }
 
 SpecialState* AbilitySystem::blast_state(Obj& o) {

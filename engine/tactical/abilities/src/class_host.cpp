@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "alamo/core/dmath.hpp"
+#include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -209,6 +210,38 @@ void ClassHost::move_order(ObjectId id, Vec3 p, uint32_t frame, uint8_t type) {
     e.point = p;
     e.frame = frame;
     event_log().push_back(e);
+}
+
+void ClassHost::stop_order(ObjectId id, uint32_t frame, int32_t hold) {
+    event(AbilityEventKind::StopOrder, 0, id, kNoObject, frame);
+    event_log().back().value = hold;
+}
+
+int32_t ClassHost::interval_of(const SpecialAbilityDesc& s) const {
+    return s.service_interval >= 0 ? s.service_interval : special_service_interval(s.cls, config().fps);
+}
+
+bool ClassHost::applied(const AbilityObject& o, SpecialClass cls) const {
+    return std::any_of(o.specials.begin(), o.specials.end(),
+                       [&](const SpecialState& sp) { return sp.applied && desc(sp).cls == cls; });
+}
+
+bool ClassHost::target_affected(ObjectId target, SpecialClass cls, ObjectId except) const {
+    for (const AbilityObject& u : objects()) {
+        if (u.id == except || u.dead) continue;
+        for (const SpecialState& sp : u.specials)
+            if (sp.applied && sp.target == target && desc(sp).cls == cls) return true;
+    }
+    return false;
+}
+
+bool ClassHost::anim_busy(const AbilityObject& o, uint32_t frame) const {
+    const int32_t clip = config().mode == GameMode::Land ? anim_before(o, frame).type : -1;
+    return std::any_of(o.specials.begin(), o.specials.end(), [&](const SpecialState& sp) {
+        const SpecialAbilityDesc& s = desc(sp);
+        const ClassRules* rules = class_rules(s.cls);
+        return rules && rules->keeps_busy && rules->keeps_busy(*this, s, sp, clip);
+    });
 }
 
 ClipTiming ClassHost::clip_timing(ObjectId id, int32_t anim_type, std::string_view anim_name,
