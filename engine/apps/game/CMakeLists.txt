@@ -579,6 +579,12 @@ function(alamo_game_add_exe)
   add_test(NAME alamo_game_sim_owner_streaming_tests COMMAND alamo_game_sim_owner_streaming_tests)
   set_tests_properties(alamo_game_sim_owner_streaming_tests PROPERTIES TIMEOUT 120)
 
+  # What each reader of ability XML makes of unnamed, empty, repeated and unknown-style elements (#2319).
+  add_executable(alamo_game_ability_readers_tests ${_dir}/tests/test_ability_readers.cpp)
+  target_link_libraries(alamo_game_ability_readers_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_test_support)
+  add_test(NAME alamo_game_ability_readers_tests COMMAND alamo_game_ability_readers_tests)
+  set_tests_properties(alamo_game_ability_readers_tests PROPERTIES TIMEOUT 120)
+
   # #1909 (10s · exchange): bounded handoff, capture failure, out-of-band cancellation (pacing/full-queue/held-tick), responsive pumping.
   add_executable(alamo_game_sim_owner_exchange_tests ${_dir}/tests/test_sim_owner_exchange.cpp)
   target_link_libraries(alamo_game_sim_owner_exchange_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_test_support)
