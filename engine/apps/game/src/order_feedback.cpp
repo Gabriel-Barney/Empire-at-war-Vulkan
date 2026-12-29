@@ -5,6 +5,7 @@
 #include <set>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
@@ -15,23 +16,14 @@ namespace alamo::game {
 
 namespace {
 
-std::string_view child_text(const objects::ObjectTypeDatabase& db, objects::FieldIndex f, std::string_view tag) {
-    const objects::FieldColumns& fc = db.fields();
-    if (f >= fc.size()) return {};
-    const objects::FieldIndex end = db.types().field_end[fc.type[f]];
-    std::string_view out;
-    for (objects::FieldIndex g = f + 1; g < end && fc.depth[g] > fc.depth[f]; ++g)
-        if (fc.parent[g] == f && ascii_iequals(db.tag_name(g), tag)) out = fc.text[g];
-    return out;
-}
-
 bool non_hero_variant_active_for(const objects::GameObjectTypes& types, objects::TypeIndex member_type,
                                  const sim::BattleReadView& battle, objects::ObjectId member_id) {
     if (member_type >= types.size()) return false;
     const objects::ObjectTypeDatabase& db = types.raw();
     const std::span<const objects::FieldIndex> recs = types.get_sub_objects(member_type, "Unit_Abilities_Data");
     for (size_t i = 0; i < recs.size() && i < 2; ++i) {
-        const uint8_t t = tactical::abilities::ability_type_from_name(ascii_trim(child_text(db, recs[i], "Type")));
+        const uint8_t t = tactical::abilities::ability_type_from_name(
+            objects::ability_text(db, recs[i], "Type", objects::AbilityValues::Every));
         if (t != 0 && battle.ability_active(member_id, t)) return true;
     }
     return false;
