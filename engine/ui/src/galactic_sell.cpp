@@ -8,7 +8,7 @@ namespace alamo::ui {
 
 uint32_t GalacticHud::sell_target(int32_t component) const {
     if (component < 0) return 0;
-    if (const PadSlot* p = pad_of(component)) return p->foreign || p->empty || p->is_queue ? 0 : p->unit;
+    if (const PadSlot* p = organiser_.pad_of(component)) return p->foreign || p->empty || p->is_queue ? 0 : p->unit;
     const auto k = static_cast<size_t>(std::find(structure_pad_.begin(), structure_pad_.end(), component) - structure_pad_.begin());
     return k < sell_.structures.size() ? sell_.structures[k] : 0;
 }
