@@ -109,7 +109,7 @@ bool object_counted(const StoryMatch& m, const StoryObject& e);
 struct StoryPlanet {
     std::string planet = {};
 };
-bool planets_counted(const StoryMatch& m, const StoryPlanet&);        // P1 = how many
+bool planets_counted(const StoryMatch& m, const StoryPlanet&);          // P1 = how many
 bool planet_is_first_param(const StoryMatch& m, const StoryPlanet& e);  // as name_is_first_param
 
 // The Enter family (§5 "Enter family match", 0x454a90 / 0x465380 / 0x451e20 / 0x452170): a fleet at a planet. P1 planets,
@@ -121,10 +121,10 @@ struct StoryFleet {
     bool owner_neutral = false;
     std::vector<std::string> units = {};        // the fleet's unit types and their team members
     std::vector<std::string> orbit_units = {};  // the same of every fleet in orbit, any owner
-    int32_t direct = 0;                    // the fleet's direct content count (P6)
-    bool hidden = false;                   // it has contents and all of them are hidden (0x3a9760)
-    bool raid = false;                     // the Raid_Force_* test (0x432e20)
-    bool no_fleet = false;                 // no fleet came with the event: only P1 and P4 are tested
+    int32_t direct = 0;                         // the fleet's direct content count (P6)
+    bool hidden = false;                        // it has contents and all of them are hidden (0x3a9760)
+    bool raid = false;                          // the Raid_Force_* test (0x432e20)
+    bool no_fleet = false;                      // no fleet came with the event: only P1 and P4 are tested
 };
 bool fleet_matches(const StoryMatch& m, const StoryFleet& e);
 
@@ -361,8 +361,8 @@ inline constexpr StoryEventType<StoryClock> kElapsed{{"STORY_ELAPSED", 0x10, Eve
 inline constexpr StoryEventType<StoryClock> kObjectiveTimeout{{"STORY_OBJECTIVE_TIMEOUT", 0x34, EveryPlot}, time_elapsed};
 inline constexpr StoryEventType<StoryFlags> kFlag{{"STORY_FLAG", 0x2c, EveryPlot}, flag_compares};
 
-// never raised. STORY_TRIGGER fires as its prerequisites arm it (§1.3); no call site of 1.121 raises the next two (legacy
-// docs/re/L1_S4_REMAINING.md §4.3, legacy docs/re/SCRIPT_GAPS.md §4.6).
+// never raised. STORY_TRIGGER fires as its prerequisites arm it (§1.3); no call site of 1.121 raises the next two
+// (legacy docs/re/L1_S4_REMAINING.md §4.3, legacy docs/re/SCRIPT_GAPS.md §4.6).
 inline constexpr StoryEventInfo kTrigger{"STORY_TRIGGER", 0x22, Nobody};
 inline constexpr StoryEventInfo kCaptureHero{"STORY_CAPTURE_HERO", 0x11, Nobody};
 inline constexpr StoryEventInfo kDifficultyLevel{"STORY_DIFFICULTY_LEVEL", 0x2b, Nobody};

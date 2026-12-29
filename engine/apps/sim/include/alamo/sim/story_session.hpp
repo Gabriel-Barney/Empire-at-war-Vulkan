@@ -219,11 +219,11 @@ inline constexpr uint16_t kStoryEscSubtype = commands::port_subtype::kStoryEsc; 
 // UI / player-action notifications (StorySession::notify_ui). Story type and evaluator (legacy docs/re/STORY.md 0.1, 5):
 //   SelectUnit       STORY_SELECT_UNIT (SingleObjectName: name = the object's type, filter on its owner)
 //   SelectPlanet     STORY_SELECT_PLANET   } SelectPlanet class: Param1 planet names, compared with the
-//   ZoomIntoPlanet   STORY_ZOOM_INTO_PLANET} planet's type name (generic parameter rule)
+//   ZoomIntoPlanet   STORY_ZOOM_INTO_PLANET} planet's type name
 //   ZoomOutPlanet    STORY_ZOOM_OUT_PLANET }
 //   ClickGui         STORY_CLICK_GUI        (String class: Param1 empty or names `name`; same below)
 //   SpeechDone       STORY_SPEECH_DONE      (name = the speech / dialog event name)
-//   MovieDone        STORY_MOVIE_DONE       (MovieDone class; generic rule, Param1 = movie name)
+//   MovieDone        STORY_MOVIE_DONE       (MovieDone class; Param1 = movie name)
 //   Generic          STORY_GENERIC
 //   MissionLost      STORY_MISSION_LOST
 //   BuyBlackMarket   STORY_BUY_BLACK_MARKET (name = item Name), raised by the host's black-market buy handler at click
