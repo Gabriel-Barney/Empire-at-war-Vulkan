@@ -198,7 +198,9 @@ MovementSystem::DeployResult MovementSystem::deploy(ObjectId id, bool on, uint32
     // occupied build pad, e.g. a Mobile Defense Unit with a turret, does not undeploy). The Undeploy clip starts in the per-frame pass (turret wait). s78n t26.1 (MOVEMENT §3.2.1 item 3): only
     // the state is written - no stop, no speed or path change; a unit walking deployed freezes where it is (the walk does
     // not run in 0x1A) with its speed kept.
-    if (undeploy_block_ && undeploy_block_(id)) return DeployResult::Ignored;
+    // b0173 (B0173_DEPLOYED_BEHAVIOR_RE Q3a, Walk Deploy(false) 0x61d300): a build pad with something on it does not undeploy,
+    // by every route (DEPLOY off, the cap test 0x3ac100, a new path).
+    if (eng_->pad_occupied(id)) return DeployResult::Ignored;
     if (u.deploy != LocoState::WalkDeploying && u.deploy != LocoState::WalkDeployed && !u.walk_deployed) return DeployResult::Ignored;
     deploy_set(u, LocoState::WalkUndeploying, false);
     return DeployResult::Undeploying;

@@ -496,14 +496,12 @@ static void test_mcx4_hack_team_member() {
         const uint32_t cd = push_container(w.cd, w.ad, team);
         const uint32_t td = push(w.cd, w.ad, oi_unit("T", 100.0f), AbilityObjectDesc{});
         w.make(GameMode::Land);
-        AbilityHost h;
-        h.anim_clip = [](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
             if (id != 1 || type != 0x5a) return false;
             n = 40;
             f = 30.0f;
             return true;
         };
-        w.ab->set_host(std::move(h));
         w.add(1, rd, 0, {0, 0, 0});
         w.add(2, pd, 0, {10, 0, 0});
         w.add(3, td, 1, {300, 0, 0});

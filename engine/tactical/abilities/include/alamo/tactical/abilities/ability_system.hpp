@@ -243,6 +243,9 @@ public:
     // also resolves every Combat_Bonus Specific_Faction through the host's faction_index (the validate
     // 0x6f4ff0: an unknown name logs "Unrecognized faction given for Specific_Faction value." and is treated as unset).
     void set_host(AbilityHost h);
+    // The battle's answers; not saved (the host sets them at setup).
+    void set_world(const WorldQueries* q) { world_ = q ? q : &no_world(); }
+    const WorldQueries& world() const { return *world_; }
     // Objects to create after this tick (cleared by clear_events()); bind_spawn tells which object a request became.
     std::span<const SpawnRequest> spawn_requests() const { return spawns_; }
     bool bind_spawn(uint32_t serial, ObjectId id);
@@ -631,8 +634,8 @@ private:
     bool allied(int32_t a, int32_t b) const { return a == b || (a >= 0 && b >= 0 && !combat_->is_enemy(a, b)); }
     bool enemy(int32_t a, int32_t b) const { return combat_->is_enemy(a, b); }
     // the retail ally test (0x39a230 / 0x39a2c0 / 0x6f1130: relation == 0, own player included, a neutral
-    // relation-2 player is not allied) through the host's `allied_players` hook; unset: [port] `allied` (not enemies).
-    bool friendly(int32_t a, int32_t b) const { return host_.allied_players ? host_.allied_players(a, b) : allied(a, b); }
+    // relation-2 player is not allied).
+    bool friendly(int32_t a, int32_t b) const { return world_->allied(a, b); }
     bool moving(const Obj& o) const;
     void move_order(ObjectId id, Vec3 p, uint32_t frame, uint8_t type = 0);  // type: the ability issuing it (event)
     void stop_order(ObjectId id, uint32_t frame, int32_t hold = kStopPlain);
@@ -753,6 +756,7 @@ private:
     void lightning_targets(Obj& o, const SpecialAbilityDesc& s, ObjectId primary, std::vector<ObjectId>& out);
 
     AbilityHost host_;
+    const WorldQueries* world_ = &no_world();
     // Specific_Faction per special (AbilityData::specials index) resolved by set_host; -1 = unset / unknown.
     std::vector<int32_t> specific_faction_;
     SimRng* rng_ = nullptr;  // synced RNG for draws outside a tick (bind_rng) and inside (the hooks' rng)

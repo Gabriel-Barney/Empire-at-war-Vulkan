@@ -867,7 +867,6 @@ private:
     ObstacleCellFn obstacle_cell_;                              // OI tactical / S8 t01: LAND_OBSTACLE aim walk
     const tactical::EngagementQueries* eng_ = &tactical::no_engagement();  // scan range, shield sides (host)
     PreciseHitFn precise_hit_;                                  // projectile segment entry test
-    std::function<ObjectId(ObjectId)> garrison_host_;           // garrison host query
     std::function<float(int32_t)> credits_get_;
     std::function<void(int32_t, float)> credits_add_;
     void service_repairs(Unit& u, uint32_t frame);

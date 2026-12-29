@@ -107,7 +107,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/tactical_battle_retreat.cpp    # space retreat jump-out flight (TRU1_C_RE §2)
       sim/src/tactical_battle_land_engage.cpp  # land formation records, Auto_Engage, scan range (BKR1 Q2 / Q8)
       sim/src/tactical_battle_chase.cpp  # one chase-input builder (land formations and fighters)
-      sim/src/tactical_battle_engagement.cpp  # the battle's EngagementQueries (movement and combat)
+      sim/src/tactical_battle_engagement.cpp  # the battle's WorldQueries and EngagementQueries (every tactical system)
       sim/src/tactical_battle_spawners.cpp   # indigenous spawners, debris (TRU1_C_RE §1 / §3)
       sim/src/tactical_battle_spin.cpp       # #357 spin-away death wrecks (docs/re/SPIN_AWAY_DEATH.md)
       sim/src/tactical_battle_turrets.cpp    # #1205 TURRET structures (no movement unit)

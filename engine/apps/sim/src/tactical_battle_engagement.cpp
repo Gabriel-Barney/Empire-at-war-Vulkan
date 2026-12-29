@@ -1,13 +1,30 @@
 // tactical_battle: ref6 t02 - the battle's one EngagementQueries (TacticalBattle::Engagement), the answers movement and
-// combat ask about each other. Each answer is the one the battle gave through its per-rule hook before (same values,
-// same call order): space has no fire test, no Targeting_Min_Attack_Distance query and no shield-sides test.
+// combat ask about each other and the WorldQueries every tactical system asks: space has no fire
+// test, no Targeting_Min_Attack_Distance query and no shield-sides test.
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {
 using namespace bo3split;
 
-// OI tactical: crush hostility = the combat relation (player +0x370 table, MOVEMENT.md 5.5).
+// The combat relation (player +0x370 table, MOVEMENT.md 5.5).
 bool TacticalBattle::Engagement::hostile(int32_t a, int32_t b) const { return b_.combat_ && b_.combat_->is_enemy(a, b); }
+bool TacticalBattle::Engagement::allied(int32_t a, int32_t b) const { return b_.bt_allied(a, b); }
+bool TacticalBattle::Engagement::neutral_player(int32_t player) const { return b_.bt_owner_neutral(player); }
+bool TacticalBattle::Engagement::pad_occupied(int32_t id) const { return b_.pad_occupied(id); }
+int32_t TacticalBattle::Engagement::garrison_holder(int32_t unit) const { return b_.garrison_holder_of(unit); }
+float TacticalBattle::Engagement::ground_height(float x, float y) const { return b_.space_ ? 0.0f : b_.ground_height(x, y); }
+
+// The sim model's clips (an XML animation name resolved to its type id).
+bool TacticalBattle::Engagement::clip(int32_t id, int32_t type, std::string_view name, uint32_t variant, uint32_t& frames,
+                                      float& fps) const {
+    return mode && b_.anim_clip_info(*mode, id, type >= 0 ? type : anim::find_anim_type(name), frames, fps, variant);
+}
+uint32_t TacticalBattle::Engagement::clip_variants(int32_t id, int32_t type) const {
+    uint32_t frames = 0, n = 0;
+    float fps = 0.0f;
+    while (n < 256 && clip(id, type, {}, n, frames, fps)) ++n;
+    return n;
+}
 
 // s78n t26 review round 2 (MOVEMENT §4.3 correction [H]): the formation layout's rank key, Get attack range 0x3749d0 (the
 // value land_attack_order reads); a squad container through its first live member. Space ranks by it too.

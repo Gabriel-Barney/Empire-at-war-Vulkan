@@ -509,8 +509,8 @@ bool CombatSystem::garrison_muzzle(const Unit& u, Vec3 target, SimRng& rng, Vec3
     // host's position to `target` (the target object's raw position, a team container not yet replaced, or the ground
     // point). n >= 2 -> one synced Get_Int(0, n - 1); n = 1 -> no draw; n = 0 or a failed gate -> false (the shooter's
     // own muzzle bone).
-    if (!(u.flags & kUnitGarrisoned) || !garrison_host_) return false;
-    const Unit* h = unit(garrison_host_(u.id));
+    if (!(u.flags & kUnitGarrisoned) || cfg_.mode != GameMode::Land) return false;
+    const Unit* h = unit(eng_->garrison_holder(u.id));
     if (!live(h)) return false;
     std::vector<GarrisonFireBone> bones;
     if (!host_fire_bones(*h, bones)) return false;

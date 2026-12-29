@@ -54,8 +54,7 @@ void TacticalBattle::s4_init() {
     if (capture_.points) return;
     capture_.used = true;
     const int32_t neutral = galaxy_->neutral_player();
-    auto allied = [this](int32_t a, int32_t b) { return a == b || (combat_ && !combat_->is_enemy(a, b)); };
-    garrison_.set_allied(allied);
+    garrison_.set_world(&engagement_);
     garrison_.set_neutral_player(neutral);
     // s78n t18 (FIGHTER_FLYING §7.4): a land squad garrisons as one object, its team container
     garrison_.set_group_fn([this](tg::ObjectId id, tg::GarrisonGroup& g) { return s4_group(id, g); });
@@ -64,12 +63,11 @@ void TacticalBattle::s4_init() {
     const float secs = skirmish_map() ? 0.0f : gc_secs >= 0.0f ? gc_secs : space_ ? cfg_.space_capture_countdown : cfg_.land_capture_countdown;
     capture_.points = std::make_unique<tg::CapturePointSystem>(neutral, 4u, secs > 0.0f ? static_cast<uint32_t>(frames_trunc(30.0f * secs + 0.5f)) : 0u);
     capture_.cash = std::make_unique<tg::CashPointSystem>(30u);  // mcx4 t05
-    capture_.cash->set_neutral_faction([this](int32_t o) { return bt_owner_neutral(o); });  // faction +0x108 Is_Neutral: no payout
-    capture_.points->set_allied(allied);
-    capture_.points->set_neutral_owner([this](int32_t o) { return bt_owner_neutral(o); });  // REMAINING_GAPS §3.3
+    capture_.cash->set_world(&engagement_);
+    capture_.points->set_world(&engagement_);
     // q6 t19 rule (a) (AI_GALACTIC_TOKENS §9.11): a pad holding a UC or a child is never captured (keeps its owner).
     capture_.points->set_suspended([this](tg::ObjectId id) { return !story_state_.script_ctls.empty() && script_unit_control(id).capture_disabled; });  // STY1 t01
-    capture_.points->set_pad_occupied([this](tg::ObjectId id) { return pad_contents(id) != objects::kNoObjectId; });
+    capture_.points->set_pad_has_contents([this](tg::ObjectId id) { return pad_contents(id) != objects::kNoObjectId; });
     capture_.points->set_occupant_owner([this](tg::ObjectId id) {  // rule (b): the first occupant's owner
         return capture_.occupant_owner(garrison_.occupants(id));
     });

@@ -399,7 +399,8 @@ void test_tech_community_pending() {
         w.make({st, empty}, {PlayerInfo{}, PlayerInfo{}, PlayerInfo{}});
         std::vector<int32_t> pending2 = {kTypeB};
         HangarHost h;
-        h.allied = [](int32_t a, int32_t b) { return a == b || (a == 0 && b == 2) || (a == 2 && b == 0); };
+        w.sys->set_enemy(0, 2, false);
+        w.sys->set_enemy(2, 0, false);
         h.pending_delivery = [&](int32_t p, bool pop) -> int32_t {
             if (p != 2 || pending2.empty()) return -1;
             const int32_t t = pending2.front();

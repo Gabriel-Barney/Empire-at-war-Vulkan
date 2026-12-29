@@ -644,15 +644,22 @@ private:
     void tables_extend();  // tables_state_.data / tables_state_.descs := the build of tables_state_.types_used (only the appended types are built)
     void collect_preload_types(size_t first_used, size_t first_proj, std::vector<uint32_t>& out,
                                std::vector<uint32_t>* survivor_members = nullptr) const;
-    // the battle's one EngagementQueries (tactical_battle_engagement.cpp): hostility, attack ranges, the movement's
-    // fire test, the turret aim point, the movement lock, combat's scan-range query and the land shield-sides test, handed
-    // to movement (MovementSystem::set_engagement) and combat (CombatSystem::set_engagement) at setup. `mode` = the battle's
-    // mode (the scan-range query reads its store). Declared before movement_ / combat_, so it outlives both.
+    // the battle's one answer to every WorldQueries / EngagementQueries question (tactical_battle_engagement.cpp), handed at
+    // setup to movement and combat (set_engagement), the abilities, garrisons and capture points (set_world). `mode` = the
+    // battle's mode (the scan-range query reads its store). Declared before movement_ / combat_, so it outlives both.
     struct Engagement final : tactical::EngagementQueries {
         explicit Engagement(TacticalBattle& b) : b_(b) {}
         Engagement(const Engagement&) = delete;
         Engagement& operator=(const Engagement&) = delete;
         bool hostile(int32_t a, int32_t b) const override;
+        bool allied(int32_t a, int32_t b) const override;
+        bool neutral_player(int32_t player) const override;
+        bool pad_occupied(int32_t id) const override;
+        int32_t garrison_holder(int32_t unit) const override;
+        float ground_height(float x, float y) const override;
+        bool has_clips() const override { return true; }
+        bool clip(int32_t id, int32_t type, std::string_view name, uint32_t variant, uint32_t& frames, float& fps) const override;
+        uint32_t clip_variants(int32_t id, int32_t type) const override;
         float attack_range(int32_t id) const override;
         float min_attack_distance(int32_t id) const override;
         bool has_fire_test() const override;

@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/tactical/abilities/x86_int.hpp"
 #include "alamo/core/hash.hpp"
@@ -613,6 +614,13 @@ struct OiWorld {
         return nullptr;
     }
 };
+
+// Allies in the combat table and for the abilities' relation test (WorldQueries::allied).
+inline void make_allies(OiWorld& w, int32_t p, int32_t q) {
+    w.sys->set_enemy(p, q, false);
+    w.sys->set_enemy(q, p, false);
+    ::alamo::test::fake_world(*w.ab).allied_fn = [p, q](int32_t a, int32_t b) { return a == b || (a == p && b == q) || (a == q && b == p); };
+}
 UnitDesc oi_unit(const char* name, float health, float radius = 5.0f, uint64_t cats = kCatFighter);
 SpecialAbilityDesc oi_special(const char* name, SpecialClass c, ActivationStyle st);
 UnitAbilityRecord oi_gui(uint8_t t, float exp, float rch, const char* name);
@@ -666,14 +674,12 @@ inline std::array<int, 2> oi_generic_timing(uint32_t count, float fps, float spe
     const uint32_t td = push(w.cd, w.ad, oi_unit("Victim", 100.0f), AbilityObjectDesc{});
     w.make(GameMode::Land);
     if (count > 0) {
-        AbilityHost h;
-        h.anim_clip = [count, fps](ObjectId id, int32_t type, std::string_view name, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [count, fps](ObjectId id, int32_t type, std::string_view name, uint32_t, uint32_t& n, float& f) {
             if (id != 1 || type >= 0 || name != "POUND_ATTACK") return false;
             n = count;
             f = fps;
             return true;
         };
-        w.ab->set_host(std::move(h));
     }
     w.add(1, ud, 0, {0, 0, 0});
     w.add(2, td, 1, {50, 0, 0});
@@ -1103,7 +1109,7 @@ inline void rb_world(OiWorld& w, Vec3 at, bool clips) {
     if (clips) {
         AbilityHost h;
         h.anim_type = [](std::string_view n) { return n == "BOMBTOSS" ? 77 : -1; };
-        h.anim_clip = [](ObjectId, int32_t type, std::string_view name, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId, int32_t type, std::string_view name, uint32_t, uint32_t& n, float& f) {
             if (type == 0x28) n = 32;
             else if (type == 77 || name == "BOMBTOSS") n = 30;
             else return false;
@@ -1646,7 +1652,7 @@ inline BribeRun oi_bribe(const AbilityObjectDesc& target, int32_t target_owner, 
             return true;
         };
         // the host's occupied-build-pad query (pad 1: the target is a pad holding a live object)
-        if (pad >= 0) h.occupied_build_pad = [pad](ObjectId id) { return pad == 1 && id == 2; };
+        if (pad >= 0) ::alamo::test::fake_world(*w.ab).pad_occupied_fn = [pad](ObjectId id) { return pad == 1 && id == 2; };
         w.ab->set_host(std::move(h));
     }
     w.add(1, ad, 0, {0, 0, 0});
@@ -2179,8 +2185,8 @@ inline void test_hack_repair_range() {
 
 // the per-player writers Base_Power (TACTICAL_GAPS §7.3, 0x39a2c0), Weatherproof (§7.4), Enable_Ability (§2
 // table [M]) and Battlefield_Modifier (CU8F_T04_T06_RE §3.3, 0x6f1130) take the owner and the players allied with it by
-// the relation-0 test (the host's allied_players): a neutral player (relation 2: not an enemy, not allied) gets nothing.
-// Cancel_Special (0x6f4060) accepts a neutral target. Without the hook the fallback "not an enemy" counts the neutral.
+// the relation-0 test (WorldQueries::allied): a neutral player (relation 2: not an enemy, not allied) gets nothing.
+// Cancel_Special (0x6f4060) accepts a neutral target. Without a host only the owner itself is allied.
 // s78n t02 (TACTICAL_COMBAT §5.4.4 item 1): the too-close half of the ability range is slot 46 in full - E is the X
 // half-extent, or the Y one only when U's unnormalised offset along X's facing is <= 0.7071; a LAND_OBSTACLE target has
 // no E; the weapon-min-range retest picks the member nearest in 3-D; Tactical_Bribe's container T is too close when
@@ -2346,7 +2352,7 @@ inline void test_s78n_combat_bonus_and_enhance_defense() {
                 return -1;
             };
             h.player_faction = [](int32_t p) -> int32_t { return p == 0 ? 0 : 1; };
-            h.allied_players = [](int32_t a, int32_t b) { return a == b; };
+            ::alamo::test::fake_world(*w.ab).allied_fn = [](int32_t a, int32_t b) { return a == b; };
             w.ab->set_host(std::move(h));
             for (int32_t p = 0; p < 3; ++p) w.add(1 + p, sd, p, {100.0f * static_cast<float>(p), 0, 0});
             w.add(10, pd, 0, {0, 500, 0});
@@ -2380,7 +2386,7 @@ inline void test_s78n_combat_bonus_and_enhance_defense() {
         sd = push(w.cd, w.ad, oi_unit("Tank", 100.0f, 5.0f, 2), AbilityObjectDesc{});
         w.make(GameMode::Land, std::vector<PlayerInfo>(4));
         AbilityHost h;
-        h.allied_players = [](int32_t a, int32_t b) { return a == b || (a == 0 && b == 2) || (a == 2 && b == 0); };
+        make_allies(w, 0, 2);
         h.defense_player = [](int32_t owner) { return owner == 3 ? 1 : owner; };  // neutral -> the defender
         w.ab->set_host(std::move(h));
         for (int32_t p : {2, 3}) {
@@ -2453,7 +2459,7 @@ inline void test_s78n_allied_users() {
         std::array<float, 4> stealth{};
         uint32_t cancel_neutral = 0;
     };
-    auto run = [](bool hook) {
+    auto run = [](bool host) {
         OiWorld w;
         SpecialAbilityDesc tgt = oi_special("Target", SpecialClass::LaserDefense, ActivationStyle::UserInput);
         tgt.initially_enabled = false;
@@ -2482,10 +2488,8 @@ inline void test_s78n_allied_users() {
         const uint32_t cd = push(w.cd, w.ad, oi_unit("Canceller", 100.0f), canceller);
         // players: 0 the source, 1 enemy, 2 ally, 3 neutral (not an enemy in the combat table, relation 2)
         w.make(GameMode::Land, std::vector<PlayerInfo>(4));
-        if (hook) {
-            AbilityHost h;
-            h.allied_players = [](int32_t a, int32_t b) { return a == b || (a == 0 && b == 2) || (a == 2 && b == 0); };
-            w.ab->set_host(std::move(h));
+        if (host) {
+            make_allies(w, 0, 2);
         }
         for (int32_t p : {2, 3}) {
             w.sys->set_enemy(0, p, false);
@@ -2516,8 +2520,8 @@ inline void test_s78n_allied_users() {
     CHECK(h.stealth[0] == 0.25f && h.stealth[1] == 0.0f && h.stealth[2] == 0.25f && h.stealth[3] == 0.0f);
     CHECK(h.cancel_neutral == 1);
     const R f = run(false);
-    CHECK(f.power[3] && !f.weather[3] && f.enabled[3] && f.gate[3] == 1 && f.stealth[3] == 0.25f);
-    CHECK(f.cancel_neutral == 0);
+    CHECK(f.power[0] && !f.power[2] && !f.power[3] && f.weather[3] && !f.enabled[3] && f.gate[3] == 0 && f.stealth[3] == 0.0f);
+    CHECK(f.cancel_neutral == 1);
 }
 
 // ================================================================================================
@@ -2596,8 +2600,7 @@ inline void test_cu8f_lure() {
     sq.name = "Bomber_Squad";
     const uint32_t sqd = push_container(w.cd, w.ad, sq);
     w.make();
-    w.sys->set_enemy(0, 2, false);  // player 2 is allied to 0
-    w.sys->set_enemy(2, 0, false);
+    make_allies(w, 0, 2);
     w.add(1, ld, 0, {0, 0, 0});
     w.add(2, d7, 1, {100, 0, 0});    // type 7, enemy, in range
     w.add(3, d9, 1, {0, 200, 100});  // type 9, 3-D 224
@@ -2866,8 +2869,7 @@ inline void test_cu8f_enable_gates() {
     const uint32_t hd = push(w.cd, w.ad, oi_unit("Comm_Array", 100.0f), ha);
     const uint32_t rd = push(w.cd, w.ad, oi_unit("Reverse_Array", 100.0f), ra);
     w.make();
-    w.sys->set_enemy(0, 2, false);  // player 2 is allied to 0
-    w.sys->set_enemy(2, 0, false);
+    make_allies(w, 0, 2);
     auto gate = [&w](int32_t p, PlayerGate g, bool& all) { return w.ab->player_gate(p, g, all); };
     bool all = false;
     CHECK(gate(0, PlayerGate::BombingRuns, all) == 0 && all);

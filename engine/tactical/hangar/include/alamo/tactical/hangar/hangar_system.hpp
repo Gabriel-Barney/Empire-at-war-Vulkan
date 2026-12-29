@@ -155,7 +155,6 @@ struct HangarHost {
                                                                    // owner's faction lacks Benefits_From_Corruption)
     std::function<bool(ObjectId carrier)> in_hyperspace;           // §2.4 item 3; unset false
     std::function<bool(int32_t type)> planet_restricted;           // §2.4 item 7; unset false
-    std::function<bool(int32_t a, int32_t b)> allied;              // unset: a == b || !combat.is_enemy(a, b)
     // §2.4 item 8 / §2.5: the first type of `player`'s pending space-delivery list (-1 empty); `pop` removes it.
     // Unset: always empty.
     std::function<int32_t(int32_t player, bool pop)> pending_delivery;

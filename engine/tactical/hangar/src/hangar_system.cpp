@@ -113,7 +113,6 @@ const HangarSystem::Carrier* HangarSystem::carrier(ObjectId id) const {
 }
 
 bool HangarSystem::allied(int32_t a, int32_t b) const {
-    if (host_.allied) return host_.allied(a, b);
     return a == b || !combat_->is_enemy(a, b);
 }
 

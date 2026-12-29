@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-#include "alamo/test/engagement_fns.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/crc_dump.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -2871,7 +2871,7 @@ static void test_space_fields() {
             MovementSystem sys(cfg);
             sys.space().set_box({-8000.0f, -8000.0f}, {8000.0f, 8000.0f});
             sys.space().add_static(-1, {}, 700.0f, bits);
-            alamo::test::engagement_of(sys).asteroid_damage_fn = [hurt](int32_t) { return hurt; };
+            alamo::test::fake_world(sys).asteroid_damage_fn = [hurt](int32_t) { return hurt; };
             UnitDesc ship;
             ship.id = 1;
             ship.pos = start;
@@ -3775,7 +3775,7 @@ static void test_space_rank_key() {
         d.space_layer_type = 0;
         CHECK(sys.add_unit(d));
     }
-    alamo::test::engagement_of(sys).attack_range_fn = ([](ObjectId id) { return id == 2 ? 80.0f : 200.0f; });
+    alamo::test::fake_world(sys).attack_range_fn = ([](ObjectId id) { return id == 2 ? 80.0f : 200.0f; });
     SimRng rng(31);
     MoveOrder o;
     o.units = {1, 2};
@@ -4103,7 +4103,7 @@ static void test_oi_land() {
         const V2 p11 = sys.view(11).pos;
         CHECK(std::fabs(p11.y - cell_center(30, 20).y) > 5.0f);
         // Hostility comes from the host (combat relations).
-        alamo::test::engagement_of(sys).hostile_fn = ([](int32_t, int32_t) { return true; });
+        alamo::test::fake_world(sys).hostile_fn = ([](int32_t, int32_t) { return true; });
         sys.set_owner(1, 5);
         MoveOrder back = o;
         const V2 from = sys.view(1).pos;

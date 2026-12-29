@@ -1,4 +1,4 @@
-#include "alamo/test/engagement_fns.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "test_combat_common.hpp"
 #include "alamo/core/crc_dump.hpp"
 
@@ -2062,7 +2062,7 @@ void test_garrison_fire_bones() {
             w.add(2, 2, 1, Vec3{0, 100, 0});                // north of the host
             w.add(3, 1, 0, Vec3{0, 0, 0}, Vec3{0, 1, 0});  // host facing +y: local (x, y, z) -> world (-y, x, z)
             if (garrisoned) w.sys->set_flag(1, kUnitGarrisoned, true);
-            w.sys->set_garrison_host_query([](ObjectId id) { return id == 1 ? ObjectId{3} : kNoObject; });
+            ::alamo::test::fake_world(*w.sys).garrison_holder_fn = [](ObjectId id) { return id == 1 ? ObjectId{3} : kNoObject; };
             w.sys->order_attack(1, 2);
             d0 = w.rng.draws();
         }
@@ -2657,7 +2657,7 @@ void test_scan_range_query() {
         t.w.add(2, t.capital, 1, Vec3{1500, 0, 0});  // beyond R, inside R + Rr (1800)
         t.w.add(3, t.capital, 1, Vec3{0, 2500, 0});  // outside the cube
         std::vector<ObjectId> asked;
-        alamo::test::engagement_of(*t.w.sys).scan_range_fn = ([&](ObjectId u, ObjectId c, float range, float& rr) -> uint8_t {
+        alamo::test::fake_world(*t.w.sys).scan_range_fn = ([&](ObjectId u, ObjectId c, float range, float& rr) -> uint8_t {
             CHECK(u == 1 && range == 1000.0f);
             asked.push_back(c);
             rr = 800.0f;
@@ -2675,7 +2675,7 @@ void test_scan_range_query() {
         t.w.add(1, t.attacker, 0, Vec3{0, 0, 0});
         t.w.add(2, t.capital, 1, Vec3{1500, 0, 0});
         std::vector<ObjectId> asked;
-        alamo::test::engagement_of(*t.w.sys).scan_range_fn = ([&](ObjectId, ObjectId c, float, float& rr) -> uint8_t {
+        alamo::test::fake_world(*t.w.sys).scan_range_fn = ([&](ObjectId, ObjectId c, float, float& rr) -> uint8_t {
             asked.push_back(c);
             rr = 800.0f;
             return 0;
@@ -2703,7 +2703,7 @@ void test_current_target_kept() {
         t.w.add(1, t.attacker, 0, Vec3{0, 0, 0});
         t.w.add(2, t.fighter, 1, Vec3{1500, 0, 0});
         bool far_cube = true, accepted = true;
-        alamo::test::engagement_of(*t.w.sys).scan_range_fn = ([&](ObjectId, ObjectId c, float, float& rr) -> uint8_t {
+        alamo::test::fake_world(*t.w.sys).scan_range_fn = ([&](ObjectId, ObjectId c, float, float& rr) -> uint8_t {
             rr = 800.0f;
             return (c == kNoObject ? far_cube : accepted) ? 1 : 0;
         });

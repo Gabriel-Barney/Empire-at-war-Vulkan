@@ -1,5 +1,6 @@
 #include "test_abilities_common.hpp"
 #include "alamo/core/run_coverage.hpp"
+#include "alamo/test/fake_world.hpp"
 
 #include <tuple>
 
@@ -1830,8 +1831,7 @@ void test_oi_auras() {
     h.fow_reveal_add = [&fog](int32_t p, int32_t, uint64_t, float m) { fog.emplace_back(p, m); };
     h.fow_reveal_remove = [&fog_off](int32_t p, uint64_t) { fog_off.push_back(p); };
     w.ab->set_host(std::move(h));
-    w.sys->set_enemy(0, 2, false);  // player 2 is allied to 0
-    w.sys->set_enemy(2, 0, false);
+    make_allies(w, 0, 2);
     w.add(1, ud, 0, {0, 0, 0});
     w.add(2, hd, 0, {100, 0, 0});
     w.add(3, ud, 0, {200, 0, 0});
@@ -1892,8 +1892,7 @@ void test_oi_auras() {
     ua.specials = {add_special(q.ad, up)};
     const uint32_t upd = push(q.cd, q.ad, oi_unit("Upgrade", 100.0f), ua);
     q.make(GameMode::Land);
-    q.sys->set_enemy(0, 2, false);
-    q.sys->set_enemy(2, 0, false);
+    make_allies(q, 0, 2);
     CHECK(!q.sys->base_shield_upgraded(0));
     q.add(1, upd, 0, {0, 0, 0});
     CHECK(q.sys->base_shield_upgraded(0) && q.sys->base_shield_upgraded(2) && !q.sys->base_shield_upgraded(1));
@@ -1934,9 +1933,7 @@ void test_s78m_aura_accept() {
     const uint32_t hd = 0, sd = 1, od = 2, ud = 3;
     OiWorld w;
     build(w);
-    AbilityHost h;
-    h.allied_players = [](int32_t a, int32_t b) { return a == b || (a == 0 && b == 2) || (a == 2 && b == 0); };
-    w.ab->set_host(std::move(h));
+    make_allies(w, 0, 2);
     for (int32_t p : {2, 3}) {
         w.sys->set_enemy(0, p, false);
         w.sys->set_enemy(p, 0, false);
@@ -1958,7 +1955,7 @@ void test_s78m_aura_accept() {
     CHECK_EQ(w.sys->modifier(7, ModList::Damage), 0.0f);
     CHECK_EQ(w.sys->modifier(8, ModList::Damage), 0.25f);
     for (ObjectId id = 1; id <= 8; ++id) CHECK_EQ(w.sys->modifier(id, ModList::MaxSpeed), 0.0f);  // no filter: no unit
-    // Without the host's relation hook the accept falls back to "not an enemy": the neutral player's unit then passes.
+    // Without a battle only the owner itself is allied.
     OiWorld f;
     build(f);
     f.sys->set_enemy(0, 3, false);
@@ -1966,7 +1963,7 @@ void test_s78m_aura_accept() {
     f.add(1, hd, 0, {0, 0, 0});
     f.add(2, sd, 3, {50, 0, 0});
     f.add(3, sd, 1, {100, 0, 0});
-    CHECK_EQ(f.sys->modifier(2, ModList::Damage), 0.25f);
+    CHECK_EQ(f.sys->modifier(2, ModList::Damage), 0.0f);
     CHECK_EQ(f.sys->modifier(3, ModList::Damage), 0.0f);
 }
 }  // namespace bo3split

@@ -518,8 +518,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         if (!c || !c->clip || c->clip->fps <= 0.0f) return 0u;
         return static_cast<uint32_t>(frames_ceil(static_cast<double>(c->clip->frame_count) * 30.0 / static_cast<double>(c->clip->fps)));
     });
-    // a deployed build pad (Mobile Defense Unit) with something on it does not undeploy.
-    movement_->set_undeploy_block_fn([this](objects::ObjectId id) { return pad_occupied(id); });
     // a unit in a gravity control field does not start a deploy (Walk Deploy(true), every route).
     movement_->set_deploy_block_fn([this](objects::ObjectId id) { return abilities_ && abilities_->in_gravity_field(id); });
     // S8 t11 (MOVEMENT §3.2): the Walk deploy clips (anim 0x19 / 0x1A, variant 0 [port]: retail draws a synced variant).
@@ -636,8 +634,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             if (!g.stamped(id)) return tc::ObstacleCell::NoFootprint;
             return g.occupies(id, cx, cy) ? tc::ObstacleCell::Occupied : tc::ObstacleCell::Free;
         });
-        // S8 t10 (LOB_SOLVER §5.1): a garrisoned shooter's host for the garrison gun bones (obj +0x2b0).
-        combat_->set_garrison_host_query([this](tc::ObjectId id) -> tc::ObjectId { return garrison_holder_of(id); });
     }
     abilities_ = std::make_unique<ta::AbilitySystem>(*combat_, tables_state_.data->abilities, catalog_->ability_config(space_, cfg_.skirmish));
     abilities_->reserve(256, 512);

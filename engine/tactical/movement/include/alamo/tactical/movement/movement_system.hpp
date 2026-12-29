@@ -986,7 +986,6 @@ private:
     FlyingHooks fly_hooks_;  // FIGHTER_FLYING §6
     // S8 t11
     DeployClipFn deploy_clip_;
-    UndeployBlockFn undeploy_block_;
     DeployBlockFn deploy_block_;  // TRU1 t03
     TurretRestFn turret_rest_;
     std::vector<DeployEvent> devents_;  // since the last take_deploy_events()

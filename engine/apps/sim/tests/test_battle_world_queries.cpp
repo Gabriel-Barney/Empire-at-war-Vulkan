@@ -33,13 +33,14 @@ Id find(const objects::ObjectStore& st, objects::TypeIndex type) {
 void check_relations(TacticalBattle& b, int32_t players) {
     std::printf("%s\n", "relations: not hostile is not the same question as allied");
     const auto& combat = b.combat();
-    const auto& garrison = b.garrison();
+    const auto& world = b.garrison().world();
     int differ = 0;
     for (int32_t p = -1; p <= players; ++p)
         for (int32_t q = -1; q <= players; ++q) {
-            CHECK(garrison.allied(p, q) == (p == q || !combat.is_enemy(p, q)));
-            CHECK(b.bt_allied(p, q) == (TA::relation(b, p, q) == 0));
-            if (garrison.allied(p, q) != b.bt_allied(p, q)) {
+            CHECK(world.hostile(p, q) == combat.is_enemy(p, q));
+            CHECK(world.allied(p, q) == (TA::relation(b, p, q) == 0));
+            CHECK(world.neutral_player(p) == TA::owner_neutral(b, p));
+            if (world.hostile(p, q) == world.allied(p, q)) {
                 ++differ;
                 CHECK(TA::relation(b, p, q) == 2 || p < 0 || q < 0 || p >= players || q >= players);
             }
@@ -99,12 +100,13 @@ void queries(const Data& d) {
     const Id building = b.pad_contents(pad);
     CHECK(building != objects::kNoObjectId && b.pad_occupied(pad));
     TA::combat(b).kill_unit(building, tactical::combat::kNoObject, tactical::combat::kKindNormal, b.frame());
-    CHECK(b.pad_contents(pad) == building && !b.pad_occupied(pad));
+    CHECK(b.pad_contents(pad) == building && !b.pad_occupied(pad) && !b.garrison().world().pad_occupied(pad));
 
     std::printf("%s\n", "garrisons: the holder of a unit");
     const Id guest = find(st, type_of(d, "Guest")), bunker = find(st, type_of(d, "Bunker"));
     CHECK(guest != objects::kNoObjectId && bunker != objects::kNoObjectId && b.garrison_holder_of(guest) == objects::kNoObjectId);
     CHECK(TA::board(b, mode, bunker, guest) && b.garrison_holder_of(guest) == bunker);
+    CHECK(b.garrison().world().garrison_holder(guest) == bunker);
 }
 
 }  // namespace

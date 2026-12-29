@@ -140,8 +140,7 @@ void AbilitySystem::class_remove(Obj& o, SpecialState& sp, uint32_t frame) {
 ObjectId AbilitySystem::remote_bomb_range_target(ObjectId target) const {
     // 0x39b1a0 / obj +0x2b0: a garrisoned target is range-tested through its host.
     if (target == kNoObject || !combat_->has_unit(target) || !(combat_->flags(target) & combat::kUnitGarrisoned)) return target;
-    if (!host_.garrison_holder) return target;  // [port] no host query: the target itself
-    const ObjectId h = host_.garrison_holder(target);
+    const ObjectId h = world_->garrison_holder(target);
     return h != kNoObject ? h : target;
 }
 
@@ -151,9 +150,9 @@ Vec3 AbilitySystem::remote_bomb_launch(Obj& o, const SpecialAbilityDesc& s, Obje
     // whose x-axis yaw lies within 60 degrees of the yaw from the host position to the target's raw position
     // (combat::garrison_bone_within, as combat's garrison_muzzle); n >= 2 -> one synced Get_Int(0, n - 1), n = 1 -> no
     // draw; the chosen bone's translation is L. None within -> the normal muzzle.
-    if (o.combat_unit && combat_->has_unit(o.id) && (combat_->flags(o.id) & combat::kUnitGarrisoned) && host_.garrison_holder &&
+    if (o.combat_unit && combat_->has_unit(o.id) && (combat_->flags(o.id) & combat::kUnitGarrisoned) &&
         host_.garrison_fire_bones && combat_->has_unit(target)) {
-        const ObjectId holder = host_.garrison_holder(o.id);
+        const ObjectId holder = world_->garrison_holder(o.id);
         Vec3 hp;
         std::vector<combat::GarrisonFireBone> bones;
         if (holder != kNoObject && host_.garrison_fire_bones(holder, hp, bones) && !bones.empty()) {

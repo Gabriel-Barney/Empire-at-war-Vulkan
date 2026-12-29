@@ -7,7 +7,7 @@
 // sim animation's clock, anim_state.hpp) and speed = Attack_Animation_Speedup (1 for the other clips). "At animation
 // frame N" (Damage_Frame_Number, Begin_Applying_Damage_Frame, Attachment_Frame, Target_Destruction_Frame, Spawn_Frame,
 // Fire_Frame) = the first update whose position >= N. "At the animation end" = position >= max(count - 2, 0), where a
-// one-shot finishes. Frame count and fps come from the model's clip data through AbilityHost::anim_clip (clip_timing);
+// one-shot finishes. Frame count and fps come from the model's clip data through WorldQueries::clip (clip_timing);
 // without a clip (no host, no model, no such clip) rate is 1 and each end falls back: melee / grenade end at their last
 // frame-numbered event, Hack (HACKING 0x5a) / Repair (REPAIRING 0x5b) after kHackFrames, the Berserker damage window is always open.
 //
@@ -46,10 +46,10 @@ float wrap_deg(float d) {
 AbilitySystem::ClipTiming AbilitySystem::clip_timing(ObjectId id, int32_t anim_type, std::string_view anim_name,
                                                      uint32_t variant) const {
     ClipTiming t;
-    if (!host_.anim_clip || (anim_type < 0 && anim_name.empty())) return t;
+    if (anim_type < 0 && anim_name.empty()) return t;
     uint32_t count = 0;
     float fps = 0.0f;
-    if (!host_.anim_clip(id, anim_type, anim_name, variant, count, fps) || count == 0 || !(fps > 0.0f)) return t;
+    if (!world_->clip(id, anim_type, anim_name, variant, count, fps) || count == 0 || !(fps > 0.0f)) return t;
     t.rate = fps / 30.0f;
     t.count = static_cast<float>(count);
     t.end = count >= 2 ? static_cast<float>(count - 2) : 0.0f;
@@ -64,9 +64,7 @@ int32_t AbilitySystem::anim_type_of(std::string_view anim_name) const {
 }
 
 uint32_t AbilitySystem::variant_count(ObjectId id, int32_t type) const {
-    if (type < 0) return 0;
-    if (host_.anim_variants) return host_.anim_variants(id, type);
-    return clip_timing(id, type, {}, 0).count > 0.0f ? 1u : 0u;  // [port] unset: one variant when the clip exists
+    return type < 0 ? 0 : world_->clip_variants(id, type);
 }
 
 uint32_t AbilitySystem::resolve_variant(ObjectId id, int32_t type, uint32_t variant) {
@@ -473,7 +471,7 @@ bool AbilitySystem::bribe_accepts(const Obj& o, ObjectId target) const {
     if (td.proximity_mine || xd.proximity_mine) return false;
     if (td.friendly_damage_amount > 0.0f) return false;
     if (td.named_hero || xd.named_hero) return false;
-    if (host_.occupied_build_pad && host_.occupied_build_pad(tid)) return false;
+    if (world_->pad_occupied(tid)) return false;
     return true;
 }
 

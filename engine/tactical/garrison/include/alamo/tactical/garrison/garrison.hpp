@@ -69,6 +69,7 @@
 
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/sim_crc_fwd.hpp"
+#include "alamo/tactical/world_queries.hpp"
 
 namespace alamo {
 class ByteWriter;
@@ -169,16 +170,19 @@ struct GarrisonEvent {
 // A live object's position and facing (2D direction in x / y; need not be normalised). False = gone.
 using PoseFn = std::function<bool(ObjectId id, Vec3& position, Vec3& facing)>;
 
+// Enemies for garrisons and capture points: a player never is its own, even after a script's Make_Enemy on itself.
+inline bool enemies(const WorldQueries& w, int32_t a, int32_t b) { return a != b && w.hostile(a, b); }
+
 class GarrisonSystem {
 public:
     explicit GarrisonSystem(GarrisonConfig cfg = {}) : cfg_(cfg) {}
 
     const GarrisonConfig& config() const { return cfg_; }
-    // Relation test (player +0x370 relation == 0); default: same owner only.
-    void set_allied(std::function<bool(int32_t a, int32_t b)> fn) { allied_ = std::move(fn); }
-    bool allied(int32_t a, int32_t b) const { return a == b || (allied_ && allied_(a, b)); }
+    // The battle's answers (relations); not saved.
+    void set_world(const WorldQueries* q) { world_ = q ? q : &no_world(); }
+    const WorldQueries& world() const { return *world_; }
     void set_neutral_player(int32_t p) { neutral_ = p; }  // hosts of this owner are open to every player (§2.5)
-    void set_group_fn(GroupFn fn) { group_ = std::move(fn); }  // squads (not saved: the host's, like set_allied)
+    void set_group_fn(GroupFn fn) { group_ = std::move(fn); }  // squads (not saved: the host's, like set_world)
     int32_t reserved(ObjectId holder) const;              // units walking in (approach in progress)
 
     // ---- registration (host, at spawn) ----
@@ -304,12 +308,12 @@ private:
     void push(GarrisonEventKind k, const Unit& u, ObjectId holder, Vec3 p, uint32_t frame);
     void leave(Unit& u, Holder& h, GarrisonEventKind kind, Vec3 at, uint32_t frame);
     bool host_open(const Holder& h, int32_t owner) const {
-        return h.owner < 0 || h.owner == neutral_ || allied(owner, h.owner);
+        return h.owner < 0 || h.owner == neutral_ || !enemies(*world_, owner, h.owner);
     }
 
     GarrisonConfig cfg_;
     int32_t neutral_ = -2;
-    std::function<bool(int32_t, int32_t)> allied_;
+    const WorldQueries* world_ = &no_world();
     GroupFn group_;
     std::vector<Holder> holders_;  // ascending id
     std::vector<Unit> units_;      // ascending id
