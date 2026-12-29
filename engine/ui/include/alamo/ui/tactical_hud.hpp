@@ -41,6 +41,7 @@
 #include "alamo/ui/orders.hpp"
 #include "alamo/ui/tactical_sell.hpp"
 #include "alamo/ui/wing_buttons.hpp"
+#include "alamo/ui/ability_palette.hpp"
 #include "alamo/ui/upgrade_sidebar.hpp"
 
 namespace alamo::ui {
@@ -108,20 +109,6 @@ void fold_selection_overflow(std::vector<SelectedGroup>& groups, size_t slots);
 // group; with Shift the selection without the group; with Ctrl the group's first unit - at most 127.
 std::vector<uint32_t> portrait_select_ids(const SelectedGroup& group, std::span<const uint32_t> selection, bool shift, bool ctrl);
 
-// Ability state of a selected group: read-only S9 queries (hud_abilities.hpp group_abilities fills it from
-// tactical::abilities::AbilitySystem) or any host callback.
-struct HudAbility {
-    uint8_t ability_type = 0;   // 1..76 (legacy docs/re/COMMANDS.md §2 TacticalSpecialAbility)
-    std::string icon;           // atlas texture (e.g. "i_sa_*.tga")
-    float recharge = 1.0f;      // 0..1, 1 = ready (the dial shows recharge x 100 while < 1)
-    bool active = false;        // mode on (selected look)
-    bool enabled = true;
-    bool targeted = false;      // needs a target: a click starts the targeting mode (HudAction)
-    uint8_t target_kind = 0;    // targeting.hpp TargetKind (0 = by ability_target_kind); BeginAbilityTargeting `value`
-    bool autofire = false;      // autofire on (overlay shown); right click toggles
-    std::string tooltip_key;    // MasterTextFile key for the tooltip ("" = the component's)
-    std::string name_key;       // the ability's name key (0x43f340: Alternate_Name_Text, else TEXT_TOOLTIP_ABILITY_<n>_NAME)
-};
 struct HudQueueEntry {
     uint16_t type_index = 0;
     std::string icon{};
@@ -163,12 +150,6 @@ struct HudProviders {
     std::function<void(const SelectedGroup& group, std::vector<HudAbility>& out)> abilities;
     std::function<void(std::vector<HudQueueEntry>& out)> build_queue;
     std::function<void(std::vector<HudReinforcement>& out)> reinforcements;
-};
-// [port] One ability button of the selection (#586): the ability and every selected unit of
-// the groups having it (sorted).
-struct HudAbilityButton {
-    HudAbility ability;
-    std::vector<uint32_t> users;
 };
 // The selection's ability buttons: per group (panel order), its abilities (`provider`); distinct ability types take one
 // button each, in first-seen order, at most `max` (merged: ready when any group is, active / enabled when any is; the
@@ -318,17 +299,8 @@ struct HudCommandButtons {
     int32_t pop_used = -1, pop_cap = -1;
 };
 
-// #296 cs_ability_button / cs_ability_text, the tactical special ability palette (docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md
-// "Ability palette"): the unit the palette is open for (0 = closed) and the pixel of the click that opened it.
-struct HudAbilityPalette {
-    uint32_t unit = 0;
-    Vec2f click_px{};  // pixels, +Y down
-};
 // [port: Gabriel 2026-12-04] #157: the hit-box id of the fleet cohesion line (a left click: HudAction FleetCohesionToggle)
 inline constexpr int32_t kCohesionHitId = 0x45000000;
-inline constexpr int32_t kPaletteHitBase = 0x44000000;  // hit ids: + row x 2 (+ 1 for the row's text bar)
-inline constexpr float kPaletteReach = 150.0f;           // 0x2ff5a0: closed once the cursor is farther (GUI units)
-
 // #664 generic_flytext (component 0x37d; 0x2de390 spawns, 0x305890 steps, 0x2ff5a0 places [H]): a short text that
 // floats at a world point, e.g. the local player's kill bounty "%+d". Retail steps each record once per HUD update with
 // age = game frame - start: past 60 frames it is removed; the alpha is (1 - max(age - 30, 0) / 30) x 255 (solid for 30
@@ -533,7 +505,7 @@ public:
     int32_t reinforce_shell_alt() const { return pad_.alt; }
     // #296: the last build found the palette's unit without an ability, or the cursor out of kPaletteReach (0x2ff5a0
     // closes it then): the host closes it.
-    bool palette_closed() const { return palette_closed_; }
+    bool palette_closed() const { return palette_.closed(); }
     // ui2 t02 (FLASH_SPECIAL_ABILITY, REWARDS 3.6): the special_button_NN component bound to an ability type, -1 when none.
     int32_t ability_component(uint8_t ability_type) const {
         for (const AbilitySlot& s : ability_slots_)
@@ -617,7 +589,6 @@ private:
     void apply_tsw_switch(const HudTswSwitch& s);
     void build_bombard_recharge();
     void build_garrison_respawn(const TacticalHudFrame& f);
-    void build_palette(const TacticalHudFrame& f);
     void build_bribe(const TacticalHudFrame& f);
     void build_fly_texts(const TacticalHudFrame& f);
     void build_sidebar(const TacticalHudFrame& f);
@@ -670,12 +641,8 @@ private:
     int32_t sidebar_ = -1;                                // skirmish_upgrade (#478)
     UpgradeSidebar sidebar_list_;                         // its lists, kept across frames (HUD +0x1130 / +0x1148)
     TacticalSell sell_;
-    int32_t palette_button_ = -1, palette_text_ = -1;     // cs_ability_button / cs_ability_text (#296)
+    AbilityPalette palette_;
     int32_t bribe_ = -1;                                  // bribe_display (#296)
-    uint32_t palette_unit_ = 0;                           // the palette's unit of the last build (0 = none drawn)
-    std::vector<HudAbility> palette_rows_;                // its rows (at most two)
-    bool palette_closed_ = false;
-    int32_t palette_hover_ = -1;                          // the palette row under the cursor, -1 none
     int32_t special_weapon_ = -1;                         // b_special_weapon (land: the bombing-run button)
     int32_t pb_switch_ = -1, pb_recharge_ = -1;           // pb_switch / pb_switch_recharge (#717)
     int32_t ds_switch_ = -1;                              // deathstar_switch (#718)

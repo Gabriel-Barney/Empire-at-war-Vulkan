@@ -2421,12 +2421,8 @@ void test_ability_palette() {
     atlas.add({"i_sa_twelve.tga", 160, 200, 24, 25, true});
     auto box = make_box_rasterizer();
     FontCache fonts(*box);
-    TacticalHud hud;
-    hud.init(t, atlas, fonts);
-    hud.resize(1024, 768);
-    TacticalHudFrame fr;
-    fr.world.view = top_view2(1024, 768);
-    fr.providers.abilities = [](const SelectedGroup& g, std::vector<HudAbility>& out) {
+    HudProviders providers;
+    providers.abilities = [](const SelectedGroup& g, std::vector<HudAbility>& out) {
         if (g.ids != std::vector<uint32_t>{5}) return;  // unit 9 has none
         HudAbility a;
         a.ability_type = 7;
@@ -2440,6 +2436,33 @@ void test_ability_palette() {
         a.recharge = 0.5f;
         out.push_back(a);
     };
+    CommandBar bar(CommandBar::Mode::Tactical);
+    bar.bind(t, atlas, fonts, nullptr);
+    bar.resize(1024, 768);
+    AbilityPalette palette;
+    palette.bind(bar);
+    const HudAbilityPalette request{5, {400, 300}};
+    CHECK2(palette.draw(bar, request, providers, request.click_px, 1, 0) == 2);
+    RoutedInput input;
+    input.hud = {{HudPointerEvent::Kind::Click, Button::Left, bar.hit_test(470, 300), 470, 300}};
+    HudAbilityButton selection;
+    selection.ability.ability_type = 7;
+    selection.users = {2, 5};
+    std::vector<commands::EventData> events;
+    palette.update(input, {&selection, 1}, false, events, nullptr);
+    const uint32_t combined[] = {2, 5};
+    CHECK2(events.size() == 1 && events.front() == ability_mode_event(combined, 7, true));
+    bar.clear_frame();
+    CHECK2(palette.draw(bar, request, providers, {591, 300}, 1, 0) == 0 && palette.closed());
+    palette.update(input, {}, false, events, nullptr);
+    CHECK2(events.size() == 1);
+
+    TacticalHud hud;
+    hud.init(t, atlas, fonts);
+    hud.resize(1024, 768);
+    TacticalHudFrame fr;
+    fr.world.view = top_view2(1024, 768);
+    fr.providers = providers;
     auto box_of = [&](int32_t id) -> const HudHitBox* {
         for (const HudHitBox& h : hud.hit_boxes())
             if (h.component == id) return &h;
@@ -2447,7 +2470,7 @@ void test_ability_palette() {
     };
     auto centre = [](const HudHitBox& h) { return Vec2f{0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y)}; };
     hud.build(fr, {}, {});  // closed
-    CHECK2(hud.stats().palette_rows == 0 && !hud.palette_closed() && !box_of(kPaletteHitBase));
+    CHECK2(hud.stats().palette_rows == 0 && !hud.palette_closed() && hud.hit_test(440, 300) < 0);
     fr.palette.unit = 5;
     fr.palette.click_px = {400.0f, 300.0f};
     fr.cursor_px = {400.0f, 300.0f};
@@ -2457,8 +2480,8 @@ void test_ability_palette() {
     HudTextStyle st;
     st.font = fonts.component_font("Arial", 8.0f, FontUse::Button, hud.canvas().font_height());
     const float name_w = measure_text_block(fonts, hud.canvas(), U"TEXT_TWELVE_LONGER", 0.0f, st).width;
-    const HudHitBox *b0 = box_of(kPaletteHitBase), *t0 = box_of(kPaletteHitBase + 1), *b1 = box_of(kPaletteHitBase + 2),
-                    *t1 = box_of(kPaletteHitBase + 3);
+    const auto icon0 = hud.hit_test(440, 300), label0 = hud.hit_test(470, 300), icon1 = hud.hit_test(440, 322);
+    const HudHitBox *b0 = box_of(icon0), *t0 = box_of(label0), *b1 = box_of(icon1), *t1 = box_of(hud.hit_test(470, 322));
     CHECK2(b0 && t0 && b1 && t1);
     if (b0 && t0 && b1 && t1) {
         std::printf("ability palette: row 0 button (%.1f, %.1f), bar x %.1f..%.1f; row 1 button (%.1f, %.1f)\n", centre(*b0).x,
@@ -2479,15 +2502,15 @@ void test_ability_palette() {
     };
     const uint32_t users[1] = {5};
     {
-        auto [cmds, acts] = click_row(kPaletteHitBase + 1, Button::Left);  // row 0's bar: ability 7 on
+        auto [cmds, acts] = click_row(label0, Button::Left);  // row 0's bar: ability 7 on
         CHECK2(cmds.size() == 1 && acts.empty() && cmds[0] == ability_mode_event(users, 7, true));
     }
     {
-        auto [cmds, acts] = click_row(kPaletteHitBase, Button::Right);  // row 0's button, right: autofire
+        auto [cmds, acts] = click_row(icon0, Button::Right);  // row 0's button, right: autofire
         CHECK2(cmds.size() == 1 && cmds[0] == ability_autofire_event(users, 7, true));
     }
     {
-        auto [cmds, acts] = click_row(kPaletteHitBase + 2, Button::Left);  // row 1: ability 12 is targeted
+        auto [cmds, acts] = click_row(icon1, Button::Left);  // row 1: ability 12 is targeted
         CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::BeginAbilityTargeting &&
                acts[0].as<hud_act::BeginAbilityTargeting>()->ability_type == 12 &&
                acts[0].as<hud_act::BeginAbilityTargeting>()->users == (std::vector<uint32_t>{5}));
@@ -2497,9 +2520,9 @@ void test_ability_palette() {
     CHECK2(hud.stats().palette_rows == 2 && !hud.palette_closed());
     fr.cursor_px = {400.0f + 40.0f + 151.0f, 300.0f};
     hud.build(fr, {}, {});
-    CHECK2(hud.stats().palette_rows == 0 && hud.palette_closed() && !box_of(kPaletteHitBase));
+    CHECK2(hud.stats().palette_rows == 0 && hud.palette_closed() && !box_of(icon0));
     {
-        auto [cmds, acts] = click_row(kPaletteHitBase, Button::Left);  // closed: a stale click does nothing
+        auto [cmds, acts] = click_row(icon0, Button::Left);  // closed: a stale click does nothing
         CHECK2(cmds.empty() && acts.empty());
     }
     fr.cursor_px = fr.palette.click_px;

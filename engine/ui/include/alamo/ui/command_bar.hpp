@@ -51,6 +51,7 @@ public:
     int32_t allocate_hit_id() { return next_hit_++; }
     HudDrawList& drawing() { return dl_; }
     FontCache& fonts() { return *fonts_; }
+    const TextureAtlas& atlas() const { return *atlas_; }
     const ComponentTable& components() const { return *table_; }
     void hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, uint32_t slot = 0,
              const ComponentPlacement* from = nullptr);

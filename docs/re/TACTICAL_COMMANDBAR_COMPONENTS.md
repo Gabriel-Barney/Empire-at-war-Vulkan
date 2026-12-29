@@ -149,7 +149,7 @@ Port (#477):
   This is code 4 (the right button up) dispatching action 10 to 0x41f70 case 9 (see "The right click"; #477 had the
   left click, which selects in retail). [port] Any other world click closes it (retail's close path besides death is not
   traced), and so do the sell click, the offer ending (sold, dead, changed owner) and a new battle.
-- **Draw.** `TacticalHud::build_sell` draws tactical_sell at the projected point with the caption `sell_button_text`
+- **Draw.** `TacticalSell::draw` draws tactical_sell at the projected point with the caption `sell_button_text`
   (" TEXT_BUTTON_SELL <Text_ID name> ($ <refund>) ") in the component's font, colour and outline. [port] the button is the
   Icon_Texture_Name (Mouse_Over_Texture_Name while hovered) stretched to the text's width at its atlas height x Scale; the
   drag offset is not ported.
@@ -280,7 +280,7 @@ command bar's ability buttons for those kinds also act on it.
 [0] and the list selector ([3] == 1 -> [4]), so a palette click acts as the command bar's button for that kind. 0x30edf0,
 the autofire toggle, reads the same data. The clones' own click handler is not traced (vtable).
 
-Port (`TacticalHud::build_palette`, `HudAbilityPalette`, test `test_ability_palette`):
+Port (`AbilityPalette::draw`, `AbilityPalette::update`, `HudAbilityPalette`, test `test_ability_palette`):
 - **Rows.** The host passes the unit and the click pixel. The rows are `providers.abilities` over the unit alone, the
   first two, each with its icon, recharge dial, active (selected) look and name (`HudAbility::name_key`). [port] A slot is
   the command-bar button order (ascending ability type), as for st_ability_icon (#476); the 0x2f62f0 gates are not
@@ -290,7 +290,7 @@ Port (`TacticalHud::build_palette`, `HudAbilityPalette`, test `test_ability_pale
   no longer the player's.
 - **Click.** A left or right click on a row's button or bar is `ability_button_click` for that ability, with users = the
   selection's users of it plus the unit. [port] The row under the cursor draws the Mouse_Over textures (the rows are hit
-  ids `kPaletteHitBase`, not components).
+  ids allocated by the command bar, separate from components).
 - **bribe_display 0x339: both.** The galactic use (0x3e1500 fills it with the drag cost, red when above the credits; 0x3dd890
   places it) belongs to the galactic HUD. Tactical [H]:
   - **When.** 0x2ad280 (the hover handler) hides it (0x3d28d0) for every object, except while a Tactical_Bribe targeting
