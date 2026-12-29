@@ -10,6 +10,7 @@
 #include "alamo/data/xml.hpp"
 #include "alamo/test/support.hpp"
 #include "class_rules.hpp"
+#include "classes/absorb_blaster.hpp"
 #include "classes/arc_sweep.hpp"
 #include "classes/battlefield_modifier.hpp"
 #include "classes/berserker.hpp"
@@ -23,23 +24,29 @@
 #include "classes/drain_life.hpp"
 #include "classes/eat_attack.hpp"
 #include "classes/enable_ability.hpp"
+#include "classes/energy_weapon.hpp"
 #include "classes/enhance_defense.hpp"
 #include "classes/find_weakness.hpp"
 #include "classes/flame_thrower.hpp"
 #include "classes/force_confuse.hpp"
 #include "classes/force_healing.hpp"
 #include "classes/force_lightning.hpp"
+#include "classes/force_sight.hpp"
 #include "classes/force_whirlwind.hpp"
 #include "classes/garrison_upgrade.hpp"
 #include "classes/generic_attack.hpp"
 #include "classes/grenade_attack.hpp"
 #include "classes/grip.hpp"
 #include "classes/infection.hpp"
+#include "classes/laser_defense.hpp"
 #include "classes/leech_shields.hpp"
 #include "classes/proximity_mines.hpp"
+#include "classes/redirect_blaster.hpp"
 #include "classes/remote_bomb.hpp"
 #include "classes/saber_throw.hpp"
+#include "classes/sensor_jamming.hpp"
 #include "classes/shield_flare.hpp"
+#include "classes/slowing_beam.hpp"
 #include "classes/spawn.hpp"
 #include "classes/stun_wave.hpp"
 #include "classes/super_laser.hpp"
@@ -89,6 +96,7 @@ std::string wave(const WaveFields& w) { return text(w.range, w.travel_secs); }
 
 const std::map<S, Show>& shows() {
     static const Show grip = FIELDS(GripFields, f.chance, f.damage_amount, f.damage_percentage, f.interval_secs);
+    static const Show slowing = FIELDS(SlowingFields, f.speed_decrease, f.damage_increase);
     static const Show team_action = FIELDS(TeamActionFields, f.member_type, s.look.lightning_effect, s.look.lightning_source_bone,
                                            s.look.lightning_target_bone, s.look.start_lightning_frame);
     static const Show delayed = FIELDS(DelayedCreationFields, s.spawn_type, f.delay_secs);
@@ -133,6 +141,17 @@ const std::map<S, Show>& shows() {
                               f.damage_per_second, f.categories)},
         {S::Spawn, FIELDS(SpawnFields, s.spawn_type, s.projectile, f.creation_delay_secs, f.recharge_secs, f.bone)},
         {S::SaberThrow, FIELDS(SaberThrowFields, s.projectile, f.catch_dist)},
+        {S::TractorBeam, slowing},
+        {S::ConcentrateFire, slowing},
+        {S::EnergyWeapon, FIELDS(EnergyWeaponFields, f.damage_per_frame)},
+        {S::SensorJamming, FIELDS(SensorJammingFields, f.duration_secs, s.look.blob_material, s.look.blob_color[0], s.look.show_blob_to_enemies,
+                                  s.look.owner_particle_effect, s.look.owner_particle_bone)},
+        {S::LaserDefense, FIELDS(LaserDefenseFields, f.defense_secs, f.protection_radius, f.zap_recharge_secs, f.min_travelled,
+                                 f.targeted_categories)},
+        {S::RedirectBlaster, FIELDS(RedirectBlasterFields, f.redirect_chance, f.block_chance, f.reaction_arc_deg, f.max_angle_deg,
+                                    f.turn_to_unblockable)},
+        {S::AbsorbBlaster, FIELDS(AbsorbBlasterFields, f.chance, f.damage_share, f.heal_amount)},
+        {S::ForceSight, FIELDS(ForceSightFields, f.duration_secs)},
         {S::SuperLaser, FIELDS(SuperLaserFields, f.damage_per_frame, f.anim_variant, f.fire_frame, f.fire_delay_secs, f.face_target,
                                f.turn_rate, f.firing_cone, f.continuation_secs)},
         {S::LeechShields, FIELDS(LeechShieldsFields, f.duration_secs, f.drain_per_second, f.damage_multiplier, s.look.leech_effect)},
@@ -350,6 +369,39 @@ const Case kCases[] = {
      "<Drop_Phase_Duration>110</Drop_Phase_Duration><Pull_Phase_Duration>140</Pull_Phase_Duration>"
      "<Paralyze_Phase_Duration>300</Paralyze_Phase_Duration>",
      "110 140 300"},
+    {S::TractorBeam, "", "0 0"},
+    {S::TractorBeam,
+     "<Target_Speed_Decrease_Percent>0.75</Target_Speed_Decrease_Percent>"
+     "<Target_Damage_Increase_Percent>0.5</Target_Damage_Increase_Percent>",
+     "0.75 0.5"},
+    {S::ConcentrateFire, "<Target_Speed_Decrease_Percent>0.1</Target_Speed_Decrease_Percent>", "0.1 0"},
+    {S::EnergyWeapon, "", "0"},
+    {S::EnergyWeapon, "<Damage_Per_Frame>50</Damage_Per_Frame>", "50"},
+    {S::SensorJamming, "", "0  1 0  "},
+    {S::SensorJamming,
+     "<Duration_In_Secs>6</Duration_In_Secs><Blob_Material_Name>Blob</Blob_Material_Name><Blob_Color>51,0,0,255</Blob_Color>"
+     "<Show_Blob_To_Enemies>Yes</Show_Blob_To_Enemies><Owner_Particle_Effect>Sparks</Owner_Particle_Effect>"
+     "<Owner_Particle_Bone_Name>Root, Hand</Owner_Particle_Bone_Name>",
+     "6 Blob 0.2 1 Sparks Root"},
+    {S::LaserDefense, "", "0 0 0 0 0"},
+    {S::LaserDefense,
+     "<Defense_Duration_In_Secs>10</Defense_Duration_In_Secs><Protection_Radius>400</Protection_Radius>"
+     "<Recharge_Time_In_Secs>0.25</Recharge_Time_In_Secs><Projectile_Dist_Travelled>40</Projectile_Dist_Travelled>"
+     "<Projectile_Types_Targeted>MISSILE | GRENADE</Projectile_Types_Targeted>",
+     "10 400 0.25 40 10"},
+    {S::RedirectBlaster, "", "0 0 360 0 0"},
+    {S::RedirectBlaster,
+     "<Redirect_Chance>0.3</Redirect_Chance><Block_Chance>0.6</Block_Chance><Reaction_Arc_In_Degrees>180</Reaction_Arc_In_Degrees>"
+     "<Max_Projectile_Redirection_Angle_In_Degrees>30</Max_Projectile_Redirection_Angle_In_Degrees>"
+     "<Turn_To_Face_Unblockable_Shots>Yes</Turn_To_Face_Unblockable_Shots>",
+     "0.3 0.6 180 30 1"},
+    {S::AbsorbBlaster, "", "0 0 0"},
+    {S::AbsorbBlaster,
+     "<Absorb_Chance>0.4</Absorb_Chance><Damage_Absorb_Percentage>0.2</Damage_Absorb_Percentage><Damage_Absorb_Amount>1</Damage_Absorb_Amount>",
+     "0.4 0.2 1"},
+    {S::AbsorbBlaster, "<Damage_Absorb_Percentage>20</Damage_Absorb_Percentage><Damage_Absorb_Amount>-1</Damage_Absorb_Amount>", "0 0 0"},
+    {S::ForceSight, "", "0"},
+    {S::ForceSight, "<Force_Sight_Duration_In_Secs>10</Force_Sight_Duration_In_Secs>", "10"},
 };
 
 AbilityResolvers resolvers() {

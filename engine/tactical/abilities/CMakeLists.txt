@@ -19,13 +19,15 @@ add_library(alamo_tactical_abilities STATIC
   src/ability_hooks.cpp
   src/ability_crc.cpp
   src/ability_behaviors.cpp
+  src/ability_clips.cpp
   src/ability_handlers.cpp
   src/ability_deploy_and_lure.cpp
   src/ability_service_and_effects.cpp
-  src/ability_classes.cpp
   src/class_host.cpp
   src/class_parse.cpp
   src/class_rules.cpp
+  src/classes/absorb_blaster.cpp
+  src/classes/aimed_shot.cpp
   src/classes/arc_sweep.cpp
   src/classes/base_power.cpp
   src/classes/battlefield_modifier.cpp
@@ -37,6 +39,7 @@ add_library(alamo_tactical_abilities STATIC
   src/classes/class_tools.cpp
   src/classes/cluster_bomb.cpp
   src/classes/combat_bonus.cpp
+  src/classes/concentrate_fire.cpp
   src/classes/corrupt_systems.cpp
   src/classes/creations.cpp
   src/classes/delayed_creation.cpp
@@ -44,12 +47,15 @@ add_library(alamo_tactical_abilities STATIC
   src/classes/earthquake.cpp
   src/classes/eat_attack.cpp
   src/classes/enable_ability.cpp
+  src/classes/energy_weapon.cpp
   src/classes/enhance_defense.cpp
   src/classes/find_weakness.cpp
   src/classes/flame_thrower.cpp
+  src/classes/force_cloak.cpp
   src/classes/force_confuse.cpp
   src/classes/force_healing.cpp
   src/classes/force_lightning.cpp
+  src/classes/force_sight.cpp
   src/classes/force_whirlwind.cpp
   src/classes/garrison_upgrade.cpp
   src/classes/generic_attack.cpp
@@ -57,18 +63,25 @@ add_library(alamo_tactical_abilities STATIC
   src/classes/grip.cpp
   src/classes/hack.cpp
   src/classes/infection.cpp
+  src/classes/ion_cannon_shot.cpp
+  src/classes/laser_defense.cpp
   src/classes/leech_shields.cpp
+  src/classes/lucky_shot.cpp
   src/classes/maximum_firepower.cpp
   src/classes/melee.cpp
   src/classes/proximity_mines.cpp
   src/classes/radioactive.cpp
+  src/classes/redirect_blaster.cpp
   src/classes/remote_bomb.cpp
   src/classes/repair.cpp
   src/classes/retreat_prevention.cpp
   src/classes/saber_throw.cpp
+  src/classes/sensor_jamming.cpp
   src/classes/shield_flare.cpp
+  src/classes/slowing_beam.cpp
   src/classes/spawn.cpp
   src/classes/starbase_upgrade.cpp
+  src/classes/stealth.cpp
   src/classes/stun_wave.cpp
   src/classes/summon.cpp
   src/classes/super_laser.cpp
@@ -76,14 +89,12 @@ add_library(alamo_tactical_abilities STATIC
   src/classes/team_action.cpp
   src/classes/telekinesis.cpp
   src/classes/toss.cpp
+  src/classes/tractor_beam.cpp
   src/classes/vehicle_thief.cpp
   src/classes/victim_group.cpp
   src/classes/waves.cpp
   src/classes/weapon_swap.cpp
   src/classes/weatherproof.cpp
-  src/ability_classes_apply.cpp
-  src/ability_classes_update.cpp
-  src/ability_classes_remove.cpp
   src/special_weapons.cpp  # L1 systems
   src/space_fields.cpp     # L1 systems
   src/gravity_field.cpp    # GRAVITY_CONTROL_FIELD
@@ -122,6 +133,7 @@ add_executable(alamo_tactical_ability_classes_tests
   tests/test_ability_classes.cpp
   tests/test_automatic_classes.cpp
   tests/test_class_parse.cpp
+  tests/test_combat_classes.cpp
   tests/test_created_classes.cpp
   tests/test_weapon_classes.cpp
   tests/test_force_and_melee_classes.cpp)

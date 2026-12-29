@@ -8,6 +8,7 @@
 #include "alamo/core/log.hpp"
 #include "alamo/core/run_coverage.hpp"
 #include "class_rules.hpp"
+#include "classes/sensor_jamming.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -137,7 +138,7 @@ bool AbilitySystem::add_unit(const combat::UnitSpawn& s, uint32_t ability_desc, 
     // GRAVITY_CONTROL_FIELD first service, one synced Get_Int(0, interval - 1) as every behaviour with an interval
     // >= 2 draws at attach (TACTICAL_GAPS §6.4) [port: drawn here, after the SAP draws].
     if (d.gravity_field) n.gravity_due = frame + static_cast<uint32_t>(rng.range_int(0, 59));
-    update_emitter(n);
+    refresh_emitter(*this, n);
     const ObjectId nid = n.id;
     if (Obj* p = obj(nid)) unit_added(*p, frame);
     if (Obj* p = obj(nid)) apply_automatic(*p, frame);
@@ -212,11 +213,6 @@ void AbilitySystem::remove(ObjectId id) {
 // ================================================================================================
 // state helpers
 // ================================================================================================
-
-bool AbilitySystem::in_nebula_lockout(const Obj& o, uint32_t frame) const {
-    if (o.nebula_frame == kNever) return false;
-    return static_cast<float>(frame - o.nebula_frame) / static_cast<float>(cfg_.fps) < cfg_.nebula_ability_disable_time;
-}
 
 bool AbilitySystem::can(const Obj& o, uint32_t t, bool check_recharge, bool check_nebula, uint32_t frame) const {
     // Can_Activate_Unit_Ability (0x39b480), gates in order [H].
@@ -320,13 +316,6 @@ bool AbilitySystem::can(const Obj& o, uint32_t t, bool check_recharge, bool chec
     return true;
 }
 
-void AbilitySystem::deactivate_early(Obj& o, uint32_t t, uint32_t frame) {
-    const UnitAbilityRecord* r = record_of(o, t);
-    if (!r || !desc(o).countdown) return;
-    if (o.cd.deactivate_early(t, r->recharge_seconds, own_recharge_bonus(o), cfg_.fps))
-        event(AbilityEventKind::Ready, static_cast<uint8_t>(t), o.id, kNoObject, frame);
-}
-
 const char* ability_event_kind_name(AbilityEventKind k) {
     static constexpr const char* kNames[] = {
         "Activated",
@@ -406,24 +395,6 @@ void AbilitySystem::restore_combat_states() {
                                          combat_->ability_active(o.id, 1) ? uint8_t{1} : uint8_t{0}};
         combat_->restore_ability_state(o.id, combat_ability_state(desc(o), act));
     }
-}
-
-void AbilitySystem::update_emitter(Obj& o) {
-    // 4.3: radius = passive, overridden by unit ability 32's Effective_Radius, overridden by 63's
-    // while jamming; an emitter while 32 is active, the passive radius is > 0 or jamming runs.
-    if (!o.combat_unit || o.dead) return;
-    const float passive = combat_->data().units[combat_->desc_index(o.id)].passive_missile_shield_radius;
-    float r = passive;
-    if (const UnitAbilityRecord* r32 = own_record(o, kMissileShield))
-        if (r32->effective_radius > 0.0f) r = r32->effective_radius;
-    bool jamming = false;
-    for (const SpecialState& sp : o.specials)
-        if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::SensorJamming) jamming = true;
-    if (jamming)
-        if (const UnitAbilityRecord* r63 = own_record(o, kSensorJamming))
-            if (r63->effective_radius > 0.0f) r = r63->effective_radius;
-    const bool emitter = active_state(o, kMissileShield) || passive > 0.0f || jamming;
-    combat_->set_emitter_radius(o.id, emitter ? r : 0.0f);
 }
 
 }  // namespace alamo::tactical::abilities

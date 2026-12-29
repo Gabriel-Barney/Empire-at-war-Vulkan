@@ -131,10 +131,8 @@ bool style_automatic(ActivationStyle style);
 enum class SpecialClass : uint8_t {
     Unsupported = 0,  // parsed but no behaviour: apply fails, reported in events
 #define ALAMO_SPECIAL_CLASS(name, tag) name,
-#define ALAMO_SPECIAL_CLASS_OLD(name, tag) name,
 #include "alamo/tactical/abilities/special_classes.inc"
 #undef ALAMO_SPECIAL_CLASS
-#undef ALAMO_SPECIAL_CLASS_OLD
 };
 SpecialClass special_class_from_tag(std::string_view element_name);
 const char* special_class_name(SpecialClass c);

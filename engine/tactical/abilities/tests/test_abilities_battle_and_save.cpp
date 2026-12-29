@@ -460,7 +460,7 @@ void test_oi_anim_timings() {
     CHECK(fast[0] == base[0] - 5 && fast[1] == base[0] - 1);  // speedup 2: hit at 5 sim frames, end at 9
     const std::array<int, 2> short_clip = oi_generic_timing(5, 30.0f, 1.0f);
     CHECK(short_clip[0] == base[0] && short_clip[1] == base[0]);  // clip ends before the hit: removed with it
-    // Hack: animation 0x5a end = ceil(max(count - 2, 0) / rate) sim frames, else kHackFrames (60).
+    // Hack: animation 0x5a end = ceil(max(count - 2, 0) / rate) sim frames, else kActionFrames (60).
     const int hack60 = oi_hack_timing(0, 0.0f);
     CHECK(hack60 > 60);
     CHECK(oi_hack_timing(32, 30.0f) == hack60 - 30);

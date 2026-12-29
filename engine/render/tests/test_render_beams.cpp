@@ -833,8 +833,12 @@ static ta::UnitAbilityRecord gui_record(uint8_t type, float exp, float rech, con
     r.gui_name_crc = name_crc(name);
     return r;
 }
-static uint32_t add_special(ta::AbilityData& ad, ta::SpecialAbilityDesc s) {
-    s.name_crc = name_crc(s.name);
+// An ability the user gives an order for, on any target.
+static uint32_t add_special(ta::AbilityData& ad, const std::string& tag, const std::string& name, const std::string& fields) {
+    const auto doc = alamo::data::XmlDocument::parse("<" + tag + " Name=\"" + name + "\">" + fields + "</" + tag + ">", "special.xml");
+    ta::SpecialAbilityDesc s = ta::parse_special_ability(doc.root(), {});
+    s.style = ta::ActivationStyle::UserInput;
+    s.applicable_categories = ~uint64_t{0};
     ad.specials.push_back(std::move(s));
     return static_cast<uint32_t>(ad.specials.size() - 1);
 }
@@ -871,32 +875,16 @@ struct Sandbox {
         gen.kind = tc::HardpointKind::ShieldGenerator;
         gen.attach_offset = {40, 0, 0};
         cd.hardpoints = {tb, gen};
-        ta::SpecialAbilityDesc s;
-        s.style = ta::ActivationStyle::UserInput;
-        s.applicable_categories = ~uint64_t{0};
-        s.name = "Tractor";
-        s.cls = ta::SpecialClass::TractorBeam;
-        s.max_range = 1000.0f;
-        s.target_speed_decrease = 0.75f;
-        const uint32_t tractor_sp = add_special(ad, s);
-        s = ta::SpecialAbilityDesc{};
-        s.style = ta::ActivationStyle::UserInput;
-        s.applicable_categories = ~uint64_t{0};
-        s.name = "EnergyWeapon";
-        s.cls = ta::SpecialClass::EnergyWeapon;
-        s.max_range = 800.0f;
-        s.damage_per_frame = 50.0f;
-        const uint32_t ew_sp = add_special(ad, s);
-        s = ta::SpecialAbilityDesc{};
-        s.style = ta::ActivationStyle::UserInput;
-        s.name = "LaserDef";
-        s.cls = ta::SpecialClass::LaserDefense;
-        s.defense_duration = 10.0f;
-        s.protection_radius = 400.0f;
-        s.zap_recharge = 0.25f;
-        s.dist_travelled = 40.0f;
-        s.targeted_categories = 1u << 1;
-        const uint32_t ld_sp = add_special(ad, s);
+        const uint32_t tractor_sp = add_special(ad, "Tractor_Beam_Attack_Ability", "Tractor",
+                                                "<Activation_Max_Range>1000</Activation_Max_Range>"
+                                                "<Target_Speed_Decrease_Percent>0.75</Target_Speed_Decrease_Percent>");
+        const uint32_t ew_sp = add_special(ad, "Energy_Weapon_Attack_Ability", "EnergyWeapon",
+                                           "<Activation_Max_Range>800</Activation_Max_Range><Damage_Per_Frame>50</Damage_Per_Frame>");
+        const uint32_t ld_sp = add_special(ad, "Laser_Defense_Ability", "LaserDef",
+                                           "<Defense_Duration_In_Secs>10</Defense_Duration_In_Secs><Protection_Radius>400</Protection_Radius>"
+                                           "<Recharge_Time_In_Secs>0.25</Recharge_Time_In_Secs>"
+                                           "<Projectile_Dist_Travelled>40</Projectile_Dist_Travelled>"
+                                           "<Projectile_Types_Targeted>MISSILE</Projectile_Types_Targeted>");
         tc::UnitDesc u;
         u.name = "SD";
         u.tactical_health = 5000.0f;

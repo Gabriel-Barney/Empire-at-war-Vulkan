@@ -4,6 +4,8 @@
 #include <algorithm>
 
 #include "alamo/core/dmath.hpp"
+#include "classes/sensor_jamming.hpp"
+#include "classes/stealth.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -73,7 +75,7 @@ bool AbilitySystem::set_active(Obj& o, uint32_t t, bool on, uint32_t frame, Obje
     }
     handler(o, t, on, frame, target);
     if (in.mode == 1) o.active[t] = on ? 1 : 0;
-    update_emitter(o);
+    refresh_emitter(*this, o);
     sync_combat(o);
     event(on ? AbilityEventKind::Activated : AbilityEventKind::Deactivated, static_cast<uint8_t>(t), o.id, target, frame);
     return true;
@@ -152,7 +154,7 @@ void AbilitySystem::handler(Obj& o, uint32_t t, bool on, uint32_t frame, ObjectI
                 if (rec && can(o, t, false, true, frame)) activate_by_name(o, rec->gui_name_crc, o.id, -1, frame, static_cast<uint8_t>(t));
             } else {
                 start_recharge(o, t);
-                if (o.stealthed) break_stealth(o, frame);
+                if (o.stealthed) break_stealth(*this, o, frame);
             }
             return;
         case kFullSalvo:
@@ -295,7 +297,7 @@ void AbilitySystem::handler(Obj& o, uint32_t t, bool on, uint32_t frame, ObjectI
         } else if (t == kSensorJamming) {
             start_recharge(o, t);
             for (SpecialState& sp : o.specials)
-                if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::SensorJamming) remove_special(o, sp, frame);
+                if (sp.applied && desc(sp).cls == SpecialClass::SensorJamming) remove_special(o, sp, frame);
         }
         return;
     }

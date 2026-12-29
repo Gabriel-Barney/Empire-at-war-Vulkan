@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "alamo/core/dmath.hpp"
+#include "alamo/tactical/category_reduce.hpp"
 #include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
@@ -56,6 +57,28 @@ float ClassHost::own_recharge_bonus(const AbilityObject& o) const {
 void ClassHost::start_recharge(AbilityObject& o, uint32_t t) {
     const UnitAbilityRecord* r = record_of(o, t);
     if (r && desc(o).countdown) o.cd.start_recharge(t, r->recharge_seconds, own_recharge_bonus(o), config().fps);
+}
+
+void ClassHost::deactivate_early(AbilityObject& o, uint32_t t, uint32_t frame) {
+    const UnitAbilityRecord* r = record_of(o, t);
+    if (!r || !desc(o).countdown) return;
+    if (o.cd.deactivate_early(t, r->recharge_seconds, own_recharge_bonus(o), config().fps))
+        event(AbilityEventKind::Ready, static_cast<uint8_t>(t), o.id, kNoObject, frame);
+}
+
+bool ClassHost::in_nebula_lockout(const AbilityObject& o, uint32_t frame) const {
+    if (o.nebula_frame == kNever) return false;
+    return static_cast<float>(frame - o.nebula_frame) / static_cast<float>(config().fps) < config().nebula_ability_disable_time;
+}
+
+float ClassHost::player_list(int32_t player, PlayerList l) const {
+    // max-then-sum over stacking categories in ascending order (0x33fb70), allocation-free; the sum starts at 0.0f.
+    return reduce_by_category(
+        [&](auto&& f) {
+            for (const PlayerEntry& e : player_entries())
+                if (e.player == player && e.list == static_cast<uint8_t>(l)) f(e.category, e.value);
+        },
+        [](float v, float best) { return v > best; }, false);
 }
 
 bool ClassHost::target_filter(const SpecialAbilityDesc& s, ObjectId target) const {

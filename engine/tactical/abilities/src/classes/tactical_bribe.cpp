@@ -2,6 +2,7 @@
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"
+#include "stealth.hpp"
 
 namespace alamo::tactical::abilities {
 namespace {
@@ -88,8 +89,8 @@ bool apply(ClassCall& c, ObjectId target, int32_t) {
     h.event(AbilityEventKind::BribeApplied, sp.trigger, o.id, target, frame);  // SFXEvent_Success
     h.visual(AbilityVisualKind::Bribed, frame, o.id, target, sp.desc);  // #1294 the bribe effects (presentation)
     // 0x3a9880 on U and X [port: break_stealth only when stealthed, so no StealthBroken event otherwise]
-    if (o.stealthed) h.break_stealth(o, frame);
-    if (AbilityObject* x = h.obj(target); x && x->stealthed) h.break_stealth(*x, frame);
+    if (o.stealthed) break_stealth(h, o, frame);
+    if (AbilityObject* x = h.obj(target); x && x->stealthed) break_stealth(h, *x, frame);
     // cu8l t02 (CU8K_T02_T06_RE §2 rows 0x5b0962 / 0x5b096a): the stop-and-holds of the user, then the target
     // (one draw each when not a squad member).
     h.stop_order(o.id, frame, kStopHold);
