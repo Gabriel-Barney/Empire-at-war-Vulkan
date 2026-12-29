@@ -55,10 +55,8 @@ std::string space_types(std::string types) {
 }
 
 struct Issuer final : AiOrderIssuer {
-    TacticalBattle* battle = nullptr;
     std::vector<Id> dropped;
     void follow_drop(const std::vector<Id>& units) override {
-        battle->team_attack_drop(units);  // as BattleAi::follow_drop
         dropped.insert(dropped.end(), units.begin(), units.end());
     }
     void follow_add(const std::vector<Id>&, Id, float, float, float, FollowKind) override {}
@@ -129,7 +127,6 @@ struct World {
         cfg.order_interval = 0;  // no stand-in orders
         b = std::make_unique<TacticalBattle>(*d.catalog, *gs, d.crules, req, cfg, serial_for);
         b->setup(*mode, std::move(map), rng(), 4, serial_for);
-        ai.battle = b.get();
 
         const auto launch = [&](const char* company, const char* type, int count, int32_t owner, Vec3 at) {
             const std::vector<int32_t> members(static_cast<size_t>(count), static_cast<int32_t>(type_of(d, type)));

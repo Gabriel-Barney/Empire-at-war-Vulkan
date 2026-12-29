@@ -23,17 +23,12 @@ cmd::RejectReason TacticalBattle::order_move(TacticalMode& mode, uint8_t player,
     if (!std::isfinite(x) || !std::isfinite(y)) return R::InvalidPosition;
     std::vector<objects::ObjectId> ids;
     for (const Unit* u : own) ids.push_back(u->id);
-    if (abilities_)  // OI abilities: order cancel 0x38f5d0 (BARRAGE / LUCKY / ION / HUNT off on a new order)
-        for (const objects::ObjectId id : ids) {
-            abilities_->order_cancel(id, frame_);
-            // mcx4 (MCX4_T10_RE_ANSWERS §13, move order 0x4f6b60): Terminate_Effect_On_Move_Command specials end now
-            abilities_->move_ordered(id, frame_);
-        }
+    const NewOrder order = attack_move ? NewOrder::AttackMove : NewOrder::Move;
+    end_for_order(order, OrderStage::Given, ids);
     drop_locked(ids);  // OI follow-up t03: the group move leaves locked units out (after the cancel, §28.9)
     if (ids.empty()) return R::None;
     if (!queued) {
-        fleet_state_.clear_queues(ids);
-        raise_order_replaced(ids);  // signal 0xb
+        end_for_order(order, OrderStage::Taken, ids);
         exec_move(mode, ids, x, y, rng, facing_deg, attack_move, move_flags, switch_locomotor, kNoObjectId,
                   cohesion_for(player, move_flags));
         return R::None;
@@ -89,7 +84,7 @@ cmd::RejectReason TacticalBattle::order_move(TacticalMode& mode, uint8_t player,
     q.attack_move = attack_move;
     q.flags = move_flags;
     const std::vector<objects::ObjectId> now = enqueue(ids, q);
-    raise_order_replaced(now);  // the units that start it now
+    end_for_order(order, OrderStage::Taken, now);  // the units that start it now
     if (!now.empty())
         exec_move(mode, now, q.x, q.y, rng, q.facing, attack_move, move_flags, false, kNoObjectId,
                   cohesion_for(player, move_flags));
@@ -105,11 +100,11 @@ cmd::RejectReason TacticalBattle::order_facing(TacticalMode& mode, uint8_t playe
     const auto own = owned_units<Unit>(st, player, units, [this](objects::ObjectId id) { return unit_by_id(id); }, true);
     if (own.empty()) return R::InvalidUnit;
     for (const Unit* u : own) {
-        if (abilities_) abilities_->order_cancel(u->id, frame_);
+        const objects::ObjectId one[] = {u->id};
+        end_for_order(NewOrder::Face, OrderStage::Given, one);
         if (movement_locked(u->id)) continue;  // OI follow-up t03: the refused move path (§28.9 [M])
-        raise_order_replaced(u->id);  // S7 t31 [M: as Turn_To_Face 0x581cd0]
-        team_attack_drop(std::span<const objects::ObjectId>(&u->id, 1));  // s78n t20 review: the attack block ends too
-        if (space_ && combat_ && combat_->has_unit(u->id)) combat_->set_attack_goal(u->id, tc::kNoObject);
+        end_for_order(NewOrder::Face, OrderStage::Taken, one);  // S7 t31 [M: as Turn_To_Face 0x581cd0]
+        end_for_order(NewOrder::Face, OrderStage::Started, one);
         const Vec3 p = st.position(u->h);
         mv::MoveOrder o;
         o.units = {u->id};
@@ -136,12 +131,10 @@ cmd::RejectReason TacticalBattle::order_attack(TacticalMode& mode, uint8_t playe
     for (const Unit* u : owned_units<Unit>(st, player, units, [this](objects::ObjectId id) { return unit_by_id(id); }, false))
         if (u->id != target && combat_->has_unit(u->id)) ids.push_back(u->id);
     if (ids.empty()) return R::InvalidUnit;
-    if (abilities_)  // OI abilities: order cancel 0x38f5d0
-        for (const objects::ObjectId id : ids) abilities_->order_cancel(id, frame_);
+    end_for_order(NewOrder::Attack, OrderStage::Given, ids);
     if (!queued) {
-        fleet_state_.clear_queues(ids);
-        raise_order_replaced(ids);  // signal 0xb
-        team_attack_drop(ids);  // q6
+        end_for_order(NewOrder::Attack, OrderStage::Taken, ids);
+        end_for_order(NewOrder::Attack, OrderStage::Started, ids);
         exec_attack(mode, ids, target, hp, rng);
         return R::None;
     }
@@ -151,8 +144,8 @@ cmd::RejectReason TacticalBattle::order_attack(TacticalMode& mode, uint8_t playe
     q.target = target;
     q.hardpoint = hp;
     const std::vector<objects::ObjectId> now = enqueue(ids, q);
-    raise_order_replaced(now);  // S7 t31
-    team_attack_drop(now);  // q6
+    end_for_order(NewOrder::Attack, OrderStage::Taken, now);
+    end_for_order(NewOrder::Attack, OrderStage::Started, now);
     if (!now.empty()) exec_attack(mode, now, target, hp, rng);
     return R::None;
 }
@@ -174,6 +167,7 @@ cmd::RejectReason TacticalBattle::order_move_to_object(TacticalMode& mode, uint8
     if (own.empty()) return R::InvalidUnit;
     std::vector<objects::ObjectId> ids;
     for (const Unit* u : own) ids.push_back(u->id);
+    end_for_order(NewOrder::QueuedMoveToObject, OrderStage::Given, ids);
     QueuedOrder q;
     q.kind = QueuedOrder::Kind::MoveToObject;
     q.player = player;
@@ -182,7 +176,7 @@ cmd::RejectReason TacticalBattle::order_move_to_object(TacticalMode& mode, uint8
     q.y = p.y;
     q.attack_move = attack_move;
     const std::vector<objects::ObjectId> now = enqueue(ids, q);
-    raise_order_replaced(now);  // the MoveToObject executor raises 0xb
+    end_for_order(NewOrder::QueuedMoveToObject, OrderStage::Taken, now);
     if (!now.empty()) exec_move(mode, now, p.x, p.y, rng, mv::kNoFacing, attack_move);
     return R::None;
 }
@@ -196,14 +190,8 @@ cmd::RejectReason TacticalBattle::order_stop(TacticalMode& mode, uint8_t player,
     for (const Unit* u : own) {
         all.push_back(u->id);
         if (u->movable) movers.push_back(u->id);
-        if (combat_->has_unit(u->id)) {
-            combat_->clear_order(u->id);
-            combat_->set_attack_goal(u->id, tc::kNoObject);  // refixf t06
-        }
     }
-    fleet_state_.clear_queues(all);  // [port: Gabriel] Stop clears the queue
-    team_attack_drop(all);  // q6
-    fighter_order_clear(all);  // Stop leaves the formation [M]
+    end_for_order(NewOrder::Stop, all);
     if (!movers.empty()) movement_->stop(movers);
     fighter_stop_adopt(mode, movers);
     return R::None;
@@ -459,11 +447,14 @@ void TacticalBattle::advance_queues(TacticalMode& mode, SimRng& rng) {
                 case QueuedOrder::Kind::Attack: {
                     const Unit* t = unit_by_id(o.target);
                     if (const Container* ct = t ? nullptr : team_target(o.target)) {  // q6: a TEAM container target
-                        if (combat_->is_enemy(o.player, st.owner(ct->h))) exec_attack(mode, s.ids, o.target, -1, srng);
+                        if (!combat_->is_enemy(o.player, st.owner(ct->h))) break;
+                        end_for_order(NewOrder::QueuedAttack, OrderStage::Started, s.ids);
+                        exec_attack(mode, s.ids, o.target, -1, srng);
                         break;
                     }
                     if (!t || !t->alive || t->retreated || !combat_->is_enemy(o.player, st.owner(t->h))) break;
                     if (o.hardpoint >= 0 && combat_->hardpoint_destroyed(t->id, static_cast<uint32_t>(o.hardpoint))) break;
+                    end_for_order(NewOrder::QueuedAttack, OrderStage::Started, s.ids);
                     exec_attack(mode, s.ids, t->id, o.hardpoint, srng);
                     break;
                 }

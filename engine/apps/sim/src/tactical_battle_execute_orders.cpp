@@ -234,8 +234,7 @@ void TacticalBattle::exec_move(TacticalMode& mode, std::span<const objects::Obje
         if (admitted.size() != ids.size()) ids = admitted;
         if (ids.empty()) return;
     }
-    s4_cancel(ids);  // S4: a move replaces a pending garrison enter
-    team_attack_drop(ids);  // q6: an ordered move clears the team target (FIGHTER_FLYING §4.10 B writer 3)
+    end_for_order(attack_move ? NewOrder::AttackMove : NewOrder::Move, OrderStage::Started, ids);
     const tactical::Aabb& bb = mode.bounds();
     mv::MoveOrder o;
     o.units.assign(ids.begin(), ids.end());
@@ -251,15 +250,6 @@ void TacticalBattle::exec_move(TacticalMode& mode, std::span<const objects::Obje
     o.skip_destination_check = goal_object != objects::kNoObjectId;
     o.cohesion_tight = cohesion_tight && space_;  // [port] fleet cohesion (space only)
     movement_->move(o, rng, frame_);
-    for (const objects::ObjectId id : o.units) {
-        if (!attack_move) combat_->clear_order(id);
-        // S8 t17 (FIGHTER_FLYING §4.10 B writer 3): an ordered move (0x39f800) clears the squadron's team target - every
-        // member's Set_Target(null) and its hard points'.
-        if (const Unit* mu = attack_move || !space_ ? nullptr : unit_by_id(id);
-            mu && mu->container < teams_.containers.size() && movement_->fighter_squad(teams_.containers[mu->container].id))
-            combat_->clear_targets(id);
-        combat_->set_attack_goal(id, tc::kNoObject);  // a position block has no attack goal (§2.8)
-    }
     // the squadrons' formation (block flags: 0x01 attack-move, 0x02 guard-move; P1_DOUBLE_CLICK §3.3)
     fighter_order(o.units, static_cast<uint8_t>((attack_move ? mv::kMoveFlagAttackMove : 0) | flags), Vec3{o.destination.x, o.destination.y, 0.0f});
 }
