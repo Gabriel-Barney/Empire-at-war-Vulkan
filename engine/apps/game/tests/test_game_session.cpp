@@ -43,6 +43,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/xml.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/game/attract_mode.hpp"
 #include "alamo/game/command_admission.hpp"
 #include "alamo/game/game_controls.hpp"
@@ -5984,6 +5985,59 @@ static void runtime_owner_read_guard_1920_test(const game::GameData& data, const
     CHECK(session.live_read_violations() == 0);
     session.clear_owner_thread();
 }
+static void battle_recipe_test(const FileProvider& files) {
+    terrain::MapData map;
+    map.info.flag_12 = 1;
+    sim::SessionOptions game, headless;
+    sim::PlayBattle play;
+    play.map = &map;
+    play.map_rules = true;
+    play.land = play.control_points = true;
+    play.teams = {1, 0};
+    play.options.set = true;
+    play.options.credits = 8000;
+    play.max_frames = 1200;
+    play.end_hold_frames = game::kBattleEndHoldFrames;
+    sim::enable_live_play(play.settings, nullptr);
+    sim::play_battle(game, play, files);
+    sim::BattleSettings flags;
+    flags.streams = 3;
+    flags.parallel_min = 17;
+    sim::skirmish_run(headless, map, {.skirmish = true, .map_rules = true, .land = true,
+                                      .control_points = true, .human = 0, .max_frames = 1200, .settings = flags});
+    auto expected = game.battle.battle;
+    CHECK(expected.skirmish && expected.skirmish_map && expected.control_point_domination && expected.skip_human_units);
+    CHECK(expected.skirmish_options.credits == 8000 && expected.skirmish_team_game && expected.max_frames == 1200);
+    CHECK((expected.skirmish_slots == std::vector<sim::BattleConfig::SkirmishSlot>{{0, 1}, {1, 0}}));
+    CHECK(expected.end_hold_frames == 150 && expected.settings.parallel_combat);
+    CHECK(expected.settings.space_steering && expected.settings.space_steering_ships == 100);
+    // Headless uses explicit flags, no end hold and no lobby overrides.
+    expected.settings = flags;
+    expected.end_hold_frames = 0;
+    expected.max_frames = 0;
+    expected.skirmish_options = {};
+    expected.skirmish_slots.clear();
+    expected.skirmish_team_game = false;
+    CHECK(headless.battle.battle == expected);
+    CHECK(!game.battle.conflict.fight_ai_battles && headless.battle.conflict.fight_ai_battles);
+    CHECK(game.battle.conflict.human_choice == galactic::BattleChoice::Fight);
+    CHECK(headless.battle.conflict.human_choice == galactic::BattleChoice::Fight);
+    terrain::MapData loaded;
+    CHECK(headless.map_loader("", loaded) && loaded.info.flag_12 == 1);
+
+    sim::SessionOptions sweep, save, campaign;
+    sim::sweep_battle(sweep, map);
+    const auto& directed = sweep.battle.battle;
+    CHECK(!directed.menu_demo && !directed.skirmish && directed.order_interval == 0 && directed.reinforce_interval == 0);
+    CHECK(directed.settings.space_steering && directed.settings.space_steering_ships == 100 && !directed.settings.parallel_combat);
+    sim::skirmish_save_run(save, map, true, flags);
+    CHECK(save.battle.battle.settings == flags);
+    CHECK(save.battle.battle.max_frames == 14400 && !save.battle.battle.skirmish_map && !save.battle.battle.skip_human_units);
+    sim::campaign_run(campaign, files, "fight-all", flags, 0);
+    CHECK(campaign.battle.battle.settings == flags);
+    CHECK(campaign.battle.tactical && campaign.battle.conflict.fight_ai_battles && campaign.battle.battle.skip_human_units);
+}
+
 int main(int argc, char** argv) {
     const bool globals_only = argc == 2 && std::string_view(argv[1]) == "--replacement-globals";
     if (argc > 1 && !globals_only) return 2;
@@ -5995,6 +6049,7 @@ int main(int argc, char** argv) {
     if (!err.empty()) std::printf("data: %s\n", err.c_str());
     const auto map = space_map();
     const game::SessionSpec spec = spec_for(map);
+    if (!g_fail && !globals_only) battle_recipe_test(*data.files);
     if (!g_fail) replacement_globals_test(data, spec);
 #if defined(ALAMO_GAME_HAVE_UI)
     if (!g_fail && !globals_only) story_text_immutable_test(dir);

@@ -322,8 +322,8 @@ endif()
 # animation, battles glue, galactic AI) for alamo_game's GameSession and alamo_headless's runners, and #818's wiring
 # (galactic_ai_wiring.hpp); its own library because alamo_sim does not link the galactic AI.
 if(_alamo_sim AND TARGET alamo_sim_campaign)
-  add_library(alamo_sim_session STATIC sim/src/session_assembly.cpp sim/src/galactic_ai_wiring.cpp)
-  target_link_libraries(alamo_sim_session PUBLIC alamo_sim alamo_ai_galactic alamo_data)
+  add_library(alamo_sim_session STATIC sim/src/battle_recipe.cpp sim/src/session_assembly.cpp sim/src/galactic_ai_wiring.cpp)
+  target_link_libraries(alamo_sim_session PUBLIC alamo_sim alamo_ai_galactic alamo_data PRIVATE alamo_vfs)
 endif()
 
 # alamo_game_rules (game/rules), the skirmish rules alamo_headless's skirmish host and alamo_game share.

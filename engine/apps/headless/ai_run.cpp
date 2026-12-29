@@ -41,7 +41,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/galactic_ai_wiring.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/lua/story_model.hpp"  // the holocron list
 #include "alamo/sim/story_session.hpp"
 #include "alamo/lua/players.hpp"  // q6: the story player world's perception source
@@ -294,15 +294,7 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
         so.story = aopt.story;
         so.story_before_battles = true;
         so.story_required = true;
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = aopt.battles == "auto" ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
-        bo.conflict.fight_ai_battles = aopt.battles == "fight-all";
-        bo.tactical = aopt.battles != "auto";
-        // the --human player's units take commands only, as in alamo_game (game_session.cpp) and the skirmish
-        // run: without it the battle's stand-in ordered the hands-off human's units (UM01: Tyber walked off at frame 482).
-        bo.battle.skip_human_units = human >= 0;
-        bo.battle.settings = opt.flags.battle;  // #1515
-        so.map_loader = sim::CampaignBattles::file_map_loader(*files);
+        sim::campaign_run(so, *files, aopt.battles, opt.flags.battle, human);
         // the galactic AI: the A1 land-battle budget and the survival learning (no galactic resolver), started last.
         so.galactic_resolver = false;
         so.galactic_ai = true;
@@ -378,11 +370,7 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
                     return false;
                 }
             }
-            sim::load_tactical_systems(*files, rules, &db.constants(), b, alamo::headless::clash_speech_frames(*files));  // Int-final: weather, retreat, strikes data
-            // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
-            b.map_candidate_source = sim::map_candidate_source(*files, [v = files](std::string_view gl, bool mod) {
-                return v->list(gl, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
-            });
+            sim::load_battle_data(b, *files, rules, db.constants(), files, alamo::headless::clash_speech_frames(*files));
             return true;
         };
         // Declared after the AI wiring (the world outlives the host), the battles glue after the host.

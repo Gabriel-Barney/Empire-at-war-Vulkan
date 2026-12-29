@@ -23,7 +23,7 @@
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/sim/save_session.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"  // map candidates per layer
@@ -399,46 +399,32 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     so.animation = spec_.animation;
     so.animation_crc = false;
     // 3. Battles: human conflicts fought as tactical battles, AI-vs-AI auto-resolved.
-    sim::CampaignBattleOptions& bo = so.battle;
-    bo.conflict.human_choice = galactic::BattleChoice::Fight;  // without ask_battle_choice: every human conflict is fought
-    bo.conflict.fight_ai_battles = spec_.attract;  // OI host: the attract demo's AI-vs-AI battle is fought
-    // #472: the advanced options' auto-resolve "never" (1) skips the overrun check.
-    bo.conflict.overrun_check = !(spec_.game_options && spec_.auto_resolve_option == ui::kAutoResolveNever);
-    bo.battle.max_frames = spec_.battle_max_frames;
-    bo.fleet_groups = spec_.fleet_groups;  // [port] fleet groups (off = retail)
-    bo.battle.end_hold_frames = spec_.battle_end_hold_frames;
-    bo.battle.order_interval = spec_.battle_order_interval;
-    bo.battle.skirmish = spec_.kind == SessionKind::Skirmish;  // SpecialWeaponsAllowed ANDs the hard-point flag
-    // the skirmish map rules and the game options (start_map_battle sets map_battle).
-    bo.battle.skirmish_map = skirmish_map_battle();
-    if (skirmish_map_battle()) {
-        bo.battle.skirmish_options = spec_.skirmish_options;
-        // every slot (slot k = player k) with its team (SKIRMISH_SETUP §1: team +0x54 = slot +0x98).
-        for (int32_t k = 0; k < skirmish_slot_count(spec_.skirmish); ++k)
-            bo.battle.skirmish_slots.push_back({k, skirmish_slot_team(spec_.skirmish, k)});
-        // The team game (SKIRMISH_SETUP §2 step 1: record +0xb5 = the map's "has start positions" mini 0x12, CU8F_T03_T05_RE
-        // §1.2 [M: that the lobby copies the map's byte]): team relations and TEAM_tt spawn markers; else the faction rules.
-        bo.battle.skirmish_team_game = skirmish_map_.info.flag_12 != 0;
+    sim::PlayBattle play;
+    if (spec_.kind == SessionKind::Skirmish) {
+        play.map = &skirmish_map_;
+        play.map_rules = skirmish_map_battle();
+        play.land = spec_.skirmish.land;
+        play.control_points = spec_.skirmish.control_points;
+        play.options = spec_.skirmish_options;
+        if (play.map_rules)
+            for (int32_t k = 0; k < skirmish_slot_count(spec_.skirmish); ++k)
+                play.teams.push_back(skirmish_slot_team(spec_.skirmish, k));
     }
-    // the Capture Control Points game type (land maps only; SKIRMISH_SETUP §4.2).
-    bo.battle.control_point_domination = spec_.kind == SessionKind::Skirmish && spec_.skirmish.land && spec_.skirmish.control_points;
-    // the battles read the same settings flags as the galactic AI (AI_GALACTIC_TOKENS §4). [port] a skirmish has
-    // no advanced campaign options, so 1.0 there (whether the skirmish options dialog sets flag 0x20 is not traced).
-    bo.battle.interventions_enabled = spec_.interventions_enabled();
-    bo.battle.skip_human_units = true;  // the human's units take orders only from commands (stand-ins skip them)
-    bo.battle.settings = d.battle_settings;  // #1515: the host's (alamo_game's live-play modes)
+    play.attract = spec_.attract;
+    play.never_auto_resolve = spec_.game_options && spec_.auto_resolve_option == ui::kAutoResolveNever;
+    play.interventions = spec_.interventions_enabled();
+    play.fleet_groups = spec_.fleet_groups;
+    play.max_frames = spec_.battle_max_frames;
+    play.end_hold_frames = spec_.battle_end_hold_frames;
+    play.order_interval = spec_.battle_order_interval;
+    play.settings = d.battle_settings;
+    sim::play_battle(so, play, *d.files);
+    auto& bo = so.battle;
+    std::function<int32_t(std::string_view)> speech_frames;
 #ifdef ALAMO_GAME_HAVE_AUDIO
-    // #655: the hero clash conversation lines hold for their speech samples' length (alamo_headless passes the same)
-    sim::load_tactical_systems(*d.files, d.rules, &d.db.constants(), bo, audio::speech_frames_fn(*d.files));
-#else
-    sim::load_tactical_systems(*d.files, d.rules, &d.db.constants(), bo);  // Int-final: weather, retreat, strikes data
+    speech_frames = audio::speech_frames_fn(*d.files);
 #endif
-    if (d.vfs) {
-        // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
-        bo.map_candidate_source = sim::map_candidate_source(*d.files, [v = d.vfs](std::string_view g, bool mod) {
-            return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
-        });
-    }
+    sim::load_battle_data(bo, *d.files, d.rules, d.db.constants(), d.vfs, speech_frames);
     if (spec_.tactical_ai && d.ai && d.ai->tactical) {
         auto ts = std::make_shared<sim::TacticalAiSetup>(*d.ai->tactical);
         if (spec_.kind == SessionKind::Campaign) ts->campaign_ai_types = ai_types_;
@@ -452,15 +438,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     bo.battle_dropping = [this](sim::TacticalBattle& b) {
         if (presentation_on_) b.records().drain_presentation(dropped_presentation_);
     };
-    if (spec_.kind == SessionKind::Skirmish) {
-        const terrain::MapData* mp = &skirmish_map_;
-        so.map_loader = [mp](const std::string&, terrain::MapData& m) {
-            m = *mp;
-            return true;
-        };
-    } else {
-        so.map_loader = sim::CampaignBattles::file_map_loader(*d.files);
-    }
     // the galactic AI's battle hooks (land-battle budget, survival learning, the galactic resolver); without a galactic AI
     // (CampaignAggressor / AI data missing) they do nothing. 6. AI players: A2's galactic AI (T7, player index order),
     // started last; without it the S10 stand-in (campaign only).

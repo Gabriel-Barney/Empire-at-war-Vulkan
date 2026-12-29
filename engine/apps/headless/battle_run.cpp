@@ -23,7 +23,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/campaign_battles.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/sim/sim_anim.hpp"
@@ -105,14 +105,9 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
         // The session (sim::assemble_session): host, galaxy, animation, battles glue; no story, scoring or galactic AI.
         sim::SessionOptions so;
         so.config = cfg;
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = bopt.mode == "auto" ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
-        bo.conflict.fight_ai_battles = bopt.mode == "fight-all";
-        bo.tactical = bopt.mode != "auto";
-        bo.battle.retreat_ratio = bopt.retreat_ratio;
-        bo.battle.max_frames = bopt.max_frames;
-        bo.battle.settings = opt.flags.battle;  // #1515
-        so.map_loader = sim::CampaignBattles::file_map_loader(*files);
+        sim::campaign_run(so, *files, bopt.mode, opt.flags.battle);
+        so.battle.battle.retreat_ratio = bopt.retreat_ratio;
+        so.battle.battle.max_frames = bopt.max_frames;
         so.animation = anim;
         so.animation_crc = true;
         sim::SessionHooks hooks;
@@ -121,13 +116,7 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
             return true;
         };
         hooks.battle_options = [&](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*files, rules, &db.constants(), b, alamo::headless::clash_speech_frames(*files));  // Int-final: weather, retreat, strikes data
-            if (vfs_files) {
-                // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
-                b.map_candidate_source = sim::map_candidate_source(*files, [v = vfs_files](std::string_view g, bool mod) {
-                    return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
-                });
-            }
+            sim::load_battle_data(b, *files, rules, db.constants(), vfs_files, alamo::headless::clash_speech_frames(*files));
             return true;
         };
         std::unique_ptr<sim::SimHost> host_holder;
