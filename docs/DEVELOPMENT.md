@@ -630,6 +630,11 @@ and its CTest processor reservation. The long Empire vs Underworld sweep can run
 Shorter sweeps use up to four so one can run beside it. Without the override each sweep uses up to four.
 Use a smaller limit if other work competes for memory or CPU. Leave the machine-wide test slot count at one.
 
+`dev.cmd test` and `dev.cmd suite` reserve one CTest game slot per rendered smoke, validation scene
+or benchmark. `tests/game-resources.json` provides eight slots. On the development Radeon, starting
+eleven hidden games together lost a device at swapchain creation (#2366). Other tests can use the
+remaining parallel jobs. A custom `--resource-spec-file` must also define the `game` resource.
+
 Time `dev.cmd suite synthetic` and `dev.cmd suite retail` back to back on the same build. Include startup and retries.
 Check the two reports for the same tests, skips and failures, and the per-scenario reports under
 `build/engine/apps/outcome/` for the same seed results. Keep the optional XML archive available at configure
