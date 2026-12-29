@@ -1,7 +1,7 @@
 // test_render: tests split from test_render.cpp.
 #include "test_render_common.hpp"
 #include "alamo/test/support.hpp"
-#include "gamma.hpp"
+#include "output_pass.hpp"
 #include "frame_fade_pass.hpp"
 #include "renderer_core.hpp"  // RendererCore inspection points (src/, target alamo_render_internal)
 #include "alamo/core/host_fs.hpp"
@@ -130,8 +130,8 @@ int run_gpu(const std::string& src_dir) {
     fd.uniform_bytes = 64ull << 20;
     fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;  // one pool per job-system slot
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
-    std::printf("testing expected layout creation failures for gamma and frame fade\n");
-    test_pass_init<render::GammaPass>(g);
+    std::printf("testing expected layout creation failures for the output pass and frame fade\n");
+    test_pass_init<render::OutputPass>(g);
     test_pass_init<render::FrameFadePass>(g);
     render::RendererDesc rd;
     rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -550,7 +550,7 @@ int run_gpu(const std::string& src_dir) {
             CHECK(alamo::remove_all_long(root, lec) > 0 && !lec);
         }
         // ---- #1887 built-in pass pipelines: built on the job system at init, so the first frame with TAA, SMAA, SSAO,
-        //      frame fade and gamma compiles none on the render thread; their cache is saved and reloaded.
+        //      frame fade and the output pass compiles none on the render thread; their cache is saved and reloaded.
         {
             const std::filesystem::path dir = std::filesystem::temp_directory_path() / "alamo_render_builtin_pso";
             std::error_code dec;
@@ -603,7 +603,7 @@ int run_gpu(const std::string& src_dir) {
                     presented.image = swap.color.handle;
                     presented.format = VK_FORMAT_B8G8R8A8_UNORM;
                     presented.before = rhi::ImageState::Undefined;
-                    CHECK(r.draw_gamma(*f, cmd, shown, o.color.view, presented, swap.color.view, 2.2f));
+                    CHECK(r.draw_output(*f, cmd, shown, o.color.view, presented, swap.color.view, 2.2f));
                     CHECK(g.ring.end_frame(*f, {}));
                     g.ring.wait_idle();
                 }

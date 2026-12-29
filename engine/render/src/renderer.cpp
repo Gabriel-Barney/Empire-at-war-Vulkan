@@ -20,9 +20,9 @@
 #include "alamo/render/world.hpp"
 #include "render_internal.hpp"
 #include "fx2_reader.hpp"
-#include "gamma.hpp"  // [port] output gamma
 #include "frame_fade_pass.hpp"  // #66 FrameEffectAlpha
 #include "fsr.hpp"  // [port] FSR upscaling
+#include "output_pass.hpp"  // [port] the frame's last pass
 #include "xess.hpp"  // [port] XeSS upscaling
 #include "smaa.hpp"  // [port] SMAA
 #include "taa.hpp"  // [port] TAA
@@ -343,7 +343,7 @@ std::unique_ptr<WarmPasses> start_pass_warmup(jobs::JobSystem* js, rhi::Context&
                                               VkDescriptorSetLayout hot_set0) {
     if (!js || js->serial()) return nullptr;  // as PipelineManager: no job system, no background creation
     auto warm = std::make_unique<WarmPasses>();
-    warm_pass(*js, warm->gamma, [&ctx, &alloc, &cache, color](GammaPass& p) { return p.init(ctx, alloc, cache) && p.warm(color); });
+    warm_pass(*js, warm->output, [&ctx, &alloc, &cache, color](OutputPass& p) { return p.init(ctx, alloc, cache) && p.warm(color); });
     warm_pass(*js, warm->frame_fade,
               [&ctx, &alloc, &cache, color](FrameFadePass& p) { return p.init(ctx, alloc, cache) && p.warm(color); });
     warm_pass(*js, warm->taa, [&ctx, &alloc, &cache, color, depth, hot_set0](TaaPass& p) {
@@ -358,7 +358,7 @@ std::unique_ptr<WarmPasses> start_pass_warmup(jobs::JobSystem* js, rhi::Context&
 }  // namespace
 
 void WarmPasses::wait(jobs::JobSystem& js) {
-    for (jobs::JobCounter* c : {&gamma.job, &frame_fade.job, &taa.job, &smaa.job, &ssao.job}) StreamTrace::wait(StreamKind::Warmup, js, *c);
+    for (jobs::JobCounter* c : {&output.job, &frame_fade.job, &taa.job, &smaa.job, &ssao.job}) StreamTrace::wait(StreamKind::Warmup, js, *c);
 }
 
 bool RendererCore::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& up, const RendererDesc& desc) {
@@ -504,7 +504,7 @@ void RendererCore::shutdown() {
     taa_.reset();   // [port] TAA pipelines + history
     fsr_.reset();   // [port] FSR context, runtime + output
     xess_.reset();  // [port] XeSS context, runtime + output
-    gamma_.reset();  // [port] gamma pipelines
+    output_.reset();  // [port] output pipelines
     frame_fade_.reset();  // #66 frame fade pipeline + captured scene
     psos_.shutdown(true);
     for (VkPipelineLayout& l : tlayout_) {

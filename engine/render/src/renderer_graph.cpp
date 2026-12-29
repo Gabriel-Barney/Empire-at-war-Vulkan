@@ -24,7 +24,6 @@
 #include "render_internal.hpp"
 #include "fx2_reader.hpp"
 #include "frame_graph.hpp"
-#include "gamma.hpp"  // [port] output gamma
 #include "fsr.hpp"  // [port] FSR upscaling
 #include "xess.hpp"  // [port] XeSS upscaling
 #include "smaa.hpp"  // [port] SMAA

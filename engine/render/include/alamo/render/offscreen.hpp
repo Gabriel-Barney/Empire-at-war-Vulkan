@@ -4,7 +4,7 @@
 //
 // Options instead of per-file copies: a D32F depth attachment of the same size or none, RGBA8 or BGRA8 colour (the
 // swapchain format of a windowed run), and the colour image's debug name. The colour image is always a colour
-// attachment, sampled (Renderer::draw_gamma), transfer source (copied to `readback`) and transfer destination (cleared /
+// attachment, sampled (Renderer::draw_output), transfer source (copied to `readback`) and transfer destination (cleared /
 // blitted into).
 #pragma once
 #include <cstddef>
