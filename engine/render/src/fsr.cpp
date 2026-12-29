@@ -30,7 +30,7 @@ namespace alamo::render {
 #ifdef ALAMO_FSR_RUNTIME
 
 namespace {
-constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // storage-capable everywhere (the 8-bit BGRA is not)
+constexpr VkFormat kFloatFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // storage-capable everywhere (the 8-bit BGRA is not)
 constexpr const wchar_t* kLoaderDll = L"amd_fidelityfx_loader_vk.dll";
 
 const char* ffx_code(ffxReturnCode_t c) {
@@ -136,6 +136,7 @@ void FsrPass::destroy_context() {
 void FsrPass::shutdown() {
     if (ctx_ && (rt_ && rt_->ctx)) ctx_->wait_idle();
     destroy_context();
+    input_.shutdown();
     output_.shutdown();
     rt_.reset();
     available_ = false;
@@ -150,7 +151,7 @@ bool FsrPass::prepare(VkExtent2D display) {
     destroy_context();
     output_.shutdown();
     rhi::RenderTargetDesc d;
-    d.color = rhi::from_vk(kOutputFormat);
+    d.color = rhi::from_vk(kFloatFormat);
     d.extra_color_usage = VK_IMAGE_USAGE_STORAGE_BIT;
     d.name = "render.fsr_output";
     if (!output_.init(*alloc_, d, display)) {
@@ -203,7 +204,21 @@ bool FsrPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& t
     if (!available_ || !rt_->ctx || !output_.has_color()) return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkExtent2D render = scene.extent();
-    scene.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
+    // The FFX API has no name for the scene's 16-bit UNORM format (ffx_api_types.h), so it reads a float copy.
+    if (detail::must_create(*ctx_, graph::resize({detail::size_of(input_)}, render))) {
+        input_.shutdown();
+        rhi::RenderTargetDesc d;
+        d.color = rhi::from_vk(kFloatFormat);
+        d.name = "render.fsr_input";
+        if (!input_.init(*alloc_, d, render)) {
+            log::errorf("render", "FSR input target (%ux%u) could not be created", render.width, render.height);
+            return false;
+        }
+    }
+    const rhi::ImageState read_state = rhi::ImageState::ShaderRead;
+    rhi::cmd_stretch_rect(fn, cmd, detail::copy_of(scene, read_state), detail::copy_of(input_, read_state));
+    scene.set_color_state(read_state);
+    input_.set_color_state(read_state);
     output_.transition_color(fn, cmd, rhi::ImageState::General);
     rhi::RenderTarget& mv = taa.upscale_motion();
     rhi::RenderTarget& depth = taa.upscale_depth();
@@ -211,7 +226,7 @@ bool FsrPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& t
     ffxDispatchDescUpscale dd{};
     dd.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
     dd.commandList = reinterpret_cast<void*>(cmd);
-    dd.color = image_resource(scene.color().handle, scene.color().vk_format(), render, FFX_API_RESOURCE_USAGE_READ_ONLY, read);
+    dd.color = image_resource(input_.color().handle, input_.color().vk_format(), render, FFX_API_RESOURCE_USAGE_READ_ONLY, read);
     dd.depth = image_resource(depth.color().handle, depth.color().vk_format(), render, FFX_API_RESOURCE_USAGE_READ_ONLY, read);
     dd.motionVectors = image_resource(mv.color().handle, mv.color().vk_format(), render, FFX_API_RESOURCE_USAGE_READ_ONLY, read);
     // #1374 the reactive mask (small additive / weather particles: take the current frame there), left in ShaderRead.

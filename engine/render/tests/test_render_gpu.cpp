@@ -226,7 +226,7 @@ int run_gpu(const std::string& src_dir) {
             {
                 render::test::PassLog log(g.ctx);
                 CHECK(render_frame(g, g.renderer, o, fvm, ai, &gm, nullptr, render::DrawMode::Lit, ao));
-                CHECK(log.not_loaded() == 3);  // #1952: the AO pass and both blurs write every pixel
+                CHECK(log.not_loaded() == 4);  // #1952: the AO pass, both blurs and the output write every pixel
             }
             const std::vector<uint8_t> on(o.px(0, 0), o.px(0, 0) + 128 * 128 * 4);
             int brighter = 0, darker = 0, bg_changed = 0;
@@ -788,8 +788,8 @@ int run_gpu(const std::string& src_dir) {
             std::printf("sky: %u sky draws; centre (%d,%d,%d) corner (%d,%d,%d)\n", st.sky_draws, o.px(64, 64)[0], o.px(64, 64)[1],
                         o.px(64, 64)[2], o.px(4, 4)[0], o.px(4, 4)[1], o.px(4, 4)[2]);
             CHECK(st.sky_draws == 1 && rgb_close(o.px(64, 64), 255, 0, 255, 2) && rgb_close(o.px(4, 4), 0, 255, 0, 2));
-            {   // #2005 The background scene is dithered: a flat colour between two levels averages to its true value, exact
-                // levels stay exact, and the same quad in the main scene still rounds every pixel the same way.
+            {   // #2005 #1955 A flat colour between two levels averages to its true value in the image shown, in the background and
+                // in the main scene, and exact levels stay exact.
                 si.light_scale = {0.3f, 40.3f / 255.0f, 0.0f, 1.0f};  // green 40.3 / 255; red and blue exactly 0
                 struct Flat {
                     double mean = 0;
@@ -810,10 +810,9 @@ int run_gpu(const std::string& src_dir) {
                     return result;
                 };
                 const Flat bg = flat({}, {&si, 1}), scene = flat({&si, 1}, {});
-                std::printf("backdrop dither: background %.3f (%d..%d), main scene %.3f (%d..%d), want 40.3\n", bg.mean, bg.lo, bg.hi,
+                std::printf("dither: background %.3f (%d..%d), main scene %.3f (%d..%d), want 40.3\n", bg.mean, bg.lo, bg.hi,
                             scene.mean, scene.lo, scene.hi);
-                CHECK(bg.lo == 40 && bg.hi == 41 && std::fabs(bg.mean - 40.3) < 0.1 && bg.other == 0);
-                CHECK(scene.lo == 40 && scene.hi == 40 && scene.other == 0);
+                for (const Flat& f : {bg, scene}) CHECK(f.lo == 40 && f.hi == 41 && std::fabs(f.mean - 40.3) < 0.1 && f.other == 0);
                 si.light_scale = {1.0f, 1.0f, 1.0f, 1.0f};
                 const Flat full = flat({}, {&si, 1});
                 CHECK(full.lo == 255 && full.other == 0);  // an exact level stays exact
@@ -2612,7 +2611,7 @@ int run_gpu(const std::string& src_dir) {
                         std::printf("  MSAA 4x: %zu rendering scopes, %d resolve, %d of them without a draw, %d do not load\n",
                                     log.passes().size(), log.resolves(), log.empty_resolves(), log.not_loaded());
                         CHECK(log.resolves() == 2 && log.empty_resolves() == 0);
-                        CHECK(log.not_loaded() == 6);  // #1952: the heat composite, the bright filter and four bloom blurs
+                        CHECK(log.not_loaded() == 7);  // #1952: the heat composite, the bright filter, four bloom blurs and the output
                     }
                 }
             }

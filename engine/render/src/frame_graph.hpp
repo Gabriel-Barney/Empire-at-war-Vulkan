@@ -115,7 +115,7 @@ struct FrameInputs {
     Upscaler upscaler = Upscaler::None;
     bool smaa = false;  // without an upscaler only
     bool native = true;  // the scene has the output's size
-    bool output_view = true;  // the caller's image can be drawn into
+    bool output_view = true;  // the caller's image can be drawn into and has the scene's format
     ImageState output_after = ImageState::Present;
 };
 FramePlan plan(const FrameInputs& in);

@@ -22,13 +22,14 @@ struct GpuCore {
     rhi::FrameRing ring;
 };
 
-// render::Offscreen with the tests' call shape, o.create(g, w, h) / o.destroy(g) for any Gpu with an `alloc`: RGBA8
-// colour, plus a D32F depth attachment when `Depth`.
+// render::Offscreen with the tests' call shape, o.create(g, w, h) / o.destroy(g) for any Gpu with an `alloc`: colour
+// (its `readback` fits 4 bytes per pixel), plus a D32F depth attachment when `Depth`.
 template <bool Depth>
 struct GpuOffscreen : render::Offscreen {
     template <class G>
-    bool create(G& g, uint32_t width, uint32_t height) {
+    bool create(G& g, uint32_t width, uint32_t height, rhi::Format format = rhi::Format::RGBA8) {
         OffscreenDesc d;
+        d.format = format;
         d.depth = Depth;
         return render::Offscreen::create(g.alloc, width, height, d);
     }

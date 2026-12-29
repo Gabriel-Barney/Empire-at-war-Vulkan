@@ -123,7 +123,7 @@ public:
     // HUD, post or prim samplers). A texture with fewer levels samples its last one.
     void set_texture_reduction(uint32_t mips) { mip_skip_request_ = mips < 3u ? mips : 3u; }
     uint32_t texture_reduction() const { return mip_skip_request_; }
-    // [port] The frame's last pass: draws the finished frame `src` (after the HUD; view `src_view`,
+    // [port] The frame's last pass: draws the finished frame `src` (scene_color_format, after the HUD; view `src_view`,
     // SAMPLED usage) over the whole of `dst`, dithered to the steps of dst's format and stretched as a linear blit when the
     // sizes differ. Every colour channel is raised to 1 / gamma (Options > Video > Gamma; the original sets the device gamma
     // ramp; outside 0.25..4: 1). Both images go from their `before` to their `after` state. False with nothing recorded
@@ -464,8 +464,9 @@ private:
     std::unique_ptr<XessPass> xess_;  // [port] created on first use (RecordOptions::upscaler = Upscaler::Xess)
     // FSR / XeSS hooks in taa.cpp: true when this frame is drawn at `render` and upscaled by opts.upscaler.
     bool fsr_begin(VkExtent2D display, const RecordOptions& opts, VkExtent2D& render);
-    VkFormat ds_format_ = VK_FORMAT_UNDEFINED;        // scene depth-stencil (D32FS8 here)
-    uint8_t rp_scene_ = 0, rp_external_ = 0, rp_post_ = 0;
+    VkFormat ds_format_ = VK_FORMAT_UNDEFINED;     // scene depth-stencil (D32FS8 here)
+    VkFormat scene_format_ = VK_FORMAT_UNDEFINED;  // scene_color_format()
+    uint8_t rp_scene_ = 0, rp_post_ = 0;
     // [port] MSAA: rp_main_ = the main scene's render pass (rp_scene_ with msaa_ samples; == rp_scene_ at 1 sample), the
     // class render_pass_ holds outside the single-sample world prepass and draw(); rp_world_ = the class the world passes
     // (terrain, decorations, water) build their pipelines for: rp_scene_ in the prepass, rp_main_ in the main scene.

@@ -69,10 +69,9 @@ class BattleReadView;
 
 namespace alamo::game {
 
-inline constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 
-// Per frame-in-flight colour (RGBA8, world + HUD) and depth (HUD 3D shells) images; one readback buffer for PNGs.
+// Per frame-in-flight colour (render::scene_color_format, world + HUD) and depth (HUD 3D shells) images; one readback buffer for PNGs.
 struct FrameTargets {
     struct Slot {
         rhi::Image color, depth;

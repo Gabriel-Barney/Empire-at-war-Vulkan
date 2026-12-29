@@ -21,6 +21,7 @@ constexpr FormatInfo kFormats[] = {
     {"R16F", VK_FORMAT_R16_SFLOAT, 1, 1, 2, false, false, false},
     {"RG16F", VK_FORMAT_R16G16_SFLOAT, 1, 1, 4, false, false, false},
     {"RGBA16F", VK_FORMAT_R16G16B16A16_SFLOAT, 1, 1, 8, false, false, false},
+    {"RGBA16", VK_FORMAT_R16G16B16A16_UNORM, 1, 1, 8, false, false, false},
     {"R32F", VK_FORMAT_R32_SFLOAT, 1, 1, 4, false, false, false},
     {"RG32F", VK_FORMAT_R32G32_SFLOAT, 1, 1, 8, false, false, false},
     {"RGBA32F", VK_FORMAT_R32G32B32A32_SFLOAT, 1, 1, 16, false, false, false},

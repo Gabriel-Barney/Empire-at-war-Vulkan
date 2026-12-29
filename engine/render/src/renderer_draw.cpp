@@ -1341,7 +1341,7 @@ bool RendererCore::draw(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatric
     DrawStats st;
     Built& b = built(kBuiltDraw);
     external_ = true;
-    render_pass_ = rp_external_;
+    render_pass_ = render_pass_id(desc_.color_format, desc_.depth_format);
     const bool ok = build(frame, view, instances, mode, opts, b, st);
     external_ = false;
     render_pass_ = rp_main_;

@@ -28,7 +28,7 @@
 // (water_view_rule()).
 // User clip planes: the translated shaders have no clip-distance output, so the plane is applied as an
 // oblique near plane in the projection (clip_projection()), which works for every program type.
-// Targets use the scene's colour format (B8G8R8A8_UNORM here) and depth-stencil format (D32FS8 here)
+// Targets use the scene's colour format (scene_color_format) and depth-stencil format (D32FS8 here)
 // so the scene pipelines are reused; each water target owns its depth image (the original shares one).
 // Water targets and the tactical overview use TerrainRenderBaked. Once the world is resident, each
 // patch's splats are baked from above into a mipmapped texture under fixed ambient lighting. The baked
@@ -198,8 +198,7 @@ public:
         return false;
     }
     void shutdown();  // GPU idle
-    // (Re)creates the water / sky-cube targets in the renderer's current colour format (init, and
-    // Renderer::set_color_format with the GPU idle). False on allocation failure.
+    // Creates the water / sky-cube targets in the renderer's scene format. False on allocation failure.
     bool create_targets();
     // Call after Uploader::record_acquires each frame; true once every upload is resident.
     bool make_resident();

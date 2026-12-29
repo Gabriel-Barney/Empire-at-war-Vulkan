@@ -255,7 +255,6 @@ void TaaPass::shutdown() {
 
 bool TaaPass::ensure_pipelines(VkFormat scene_format) {
     if (resolve_ && sharpen_ && depth_ && sharpen_format_ == scene_format) return true;
-    // A colour format change (RendererCore::set_color_format) happens with the GPU idle, so the old pipelines are unused.
     destroy_pipelines();
     const std::vector<uint32_t> vs = rhi::spirv_from_bytes({g_taa_vs, sizeof(g_taa_vs)});
     const std::vector<uint32_t> ps_r = rhi::spirv_from_bytes({g_taa_ps_resolve, sizeof(g_taa_ps_resolve)});

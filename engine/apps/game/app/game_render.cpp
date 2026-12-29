@@ -59,7 +59,7 @@ bool FrameTargets::create(rhi::Allocator& a, uint32_t n, uint32_t w, uint32_t h)
     slots.resize(n);
     for (Slot& s : slots) {
         rhi::ImageDesc cd;
-        cd.format = rhi::Format::RGBA8;
+        cd.format = rhi::from_vk(render::scene_color_format(a.context()));
         cd.width = w;
         cd.height = h;
         cd.mips = 1;
@@ -113,7 +113,7 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
     }
     effects = std::make_unique<render::EffectCache>(d.files.get());
     render::RendererDesc rd;
-    rd.color_format = kColorFormat;
+    rd.color_format = render::scene_color_format(c);
     rd.depth_format = kDepthFormat;
     rd.js = js;
     rd.effects = effects.get();
@@ -129,7 +129,7 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
     renderer.set_frame_ring(&ring);
     renderer.set_breadcrumbs(&crumbs);
     ui::HudRendererDesc hd;
-    hd.color_format = kColorFormat;
+    hd.color_format = rd.color_format;
     hd.depth_format = kDepthFormat;
     if (!hud.init(c, alloc, up, hd)) {
         if (err) *err = "HUD renderer init failed";

@@ -389,8 +389,14 @@ struct DrawTiming {
     uint32_t chunks = 0;   // secondary command buffers (0 = inline)
 };
 
+// The format the scene, its post chain and the HUD over it are drawn in; Renderer::draw_output takes the finished frame from it
+// to the format shown. 16 bits per channel [port], and UNORM: as in the original's 8-bit target every blend clamps to 0..1,
+// which additive effects over bright hulls depend on. Vulkan makes drawing into that format optional: 8 bits without it.
+VkFormat scene_color_format(const rhi::Context& ctx);
+VkFormat pick_scene_color_format(VkFormatFeatureFlags unorm16);  // optimal-tiling features of R16G16B16A16_UNORM
+
 struct RendererDesc {
-    VkFormat color_format = VK_FORMAT_B8G8R8A8_UNORM;
+    VkFormat color_format = VK_FORMAT_B8G8R8A8_UNORM;  // of the caller's images: render()'s output and draw()'s target
     VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
     uint32_t texture_capacity = 4096;           // bindless slots (clamped to the device limit)
     uint32_t bindless_slots = 0;                // slots the texture table hands out (0 = texture_capacity; tests)
@@ -559,7 +565,7 @@ public:
     // same latch and same sampler set (meshes, terrain, water, decorations with linear minification and mips; never the
     // HUD, post or prim samplers). A texture with fewer levels samples its last one.
     void set_texture_reduction(uint32_t mips);
-    // [port] The frame's last pass: draws the finished frame `src` (after the HUD; view `src_view`,
+    // [port] The frame's last pass: draws the finished frame `src` (scene_color_format, after the HUD; view `src_view`,
     // SAMPLED usage) over the whole of `dst`, dithered to the steps of dst's format and stretched as a linear blit when the
     // sizes differ. Every colour channel is raised to 1 / gamma (Options > Video > Gamma; the original sets the device gamma
     // ramp; outside 0.25..4: 1). Both images go from their `before` to their `after` state. False with nothing recorded

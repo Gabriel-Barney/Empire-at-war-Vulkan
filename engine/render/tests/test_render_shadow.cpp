@@ -65,7 +65,7 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
     pt.color_after = rhi::ImageState::TransferSrc;
     const bool drawn = r.render(*f, cmd, pt, vm, inst, render::DrawMode::Lit, ro, &st, nullptr, sky);
     if (fade) {  // #66 the game's order: world, frame fade, HUD, gamma
-        const bool fok = r.apply_frame_fade(*f, cmd, o.color.handle, o.color.view, VK_FORMAT_R8G8B8A8_UNORM, {o.w, o.h},
+        const bool fok = r.apply_frame_fade(*f, cmd, o.color.handle, o.color.view, o.color.vk_format(), {o.w, o.h},
                                             rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, fade->alpha, fade->capture);
         if (fade_ok) *fade_ok = fok;
     }
@@ -79,6 +79,7 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
     src.before = src.after = rhi::ImageState::TransferSrc;
     rhi::CopyImage dst = src;
     dst.image = shown.color.handle;
+    dst.format = shown.color.vk_format();
     dst.before = rhi::ImageState::Undefined;
     CHECK(r.draw_output(*f, cmd, src, o.color.view, dst, shown.color.view, gamma));
     VkBufferImageCopy copy{};
@@ -383,12 +384,13 @@ int run_gpu(const std::string& src_dir) {
     {   // ---- output gamma over a flat frame
         render::Renderer r;
         render::RendererDesc rd;
-        rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+        rd.color_format = render::scene_color_format(g.ctx);  // as the game: the frame stays in it until draw_output
         rd.translated = false;
         const bool ok = r.init(g.ctx, g.alloc, g.up, rd);
         CHECK(ok);
         Offscreen o;
-        CHECK(o.create(g, 64, 48));
+        const rhi::Format format = rhi::from_vk(rd.color_format);
+        CHECK(o.create(g, 64, 48, format));
         if (ok) {
             r.set_frame_ring(&g.ring);
             render::OrbitCamera cam;
@@ -417,12 +419,13 @@ int run_gpu(const std::string& src_dir) {
             };
             const uint8_t* p = mid(1.0f);
             CHECK(std::abs(p[0] - 64) <= 1 && std::abs(p[1] - 128) <= 1 && p[2] == 255);
+            check_mean(63.75, 127.5);  // the frame keeps the fraction of a step
             p = mid(2.0f);  // brighter: c^(1/2)
             std::printf("gamma 2: (%d,%d,%d) alpha %d\n", p[0], p[1], p[2], p[3]);
             CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/gamma.png", o.w, o.h,
                                          {o.data(), static_cast<size_t>(o.w) * o.h * 4}));
             CHECK(std::abs(p[0] - 128) <= 2 && std::abs(p[1] - 180) <= 2 && p[2] == 255);
-            check_mean(255.0 * std::sqrt(64.0 / 255.0), 255.0 * std::sqrt(128.0 / 255.0));
+            check_mean(255.0 * std::sqrt(0.25), 255.0 * std::sqrt(0.5));
             p = mid(0.5f);  // darker: c^2
             CHECK(std::abs(p[0] - 16) <= 2 && std::abs(p[1] - 64) <= 2 && p[2] == 255);
             const uint8_t alpha = p[3];
@@ -460,7 +463,7 @@ int run_gpu(const std::string& src_dir) {
             for (const uint32_t width : {48u, 64u}) {
                 g.ring.wait_idle();
                 o.destroy(g);
-                if (!o.create(g, width, 48)) {
+                if (!o.create(g, width, 48, format)) {
                     CHECK(false);
                     break;
                 }
