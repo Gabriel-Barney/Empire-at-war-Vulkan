@@ -522,9 +522,7 @@ void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<con
                                          std::vector<Vec3>& out, const mv::AvoidModel* placed_model) const {
     out.clear();
     const objects::GameObjectTypes& types = catalog_->types();
-    auto has_model = [&](uint32_t t) {
-        return !types_trim(types.get(t, space_ ? objects::tags::Space_Model_Name : objects::tags::Land_Model_Name)).empty();
-    };
+    auto has_model = [&](uint32_t t) { return types.has_model(t, space_ ? objects::ModeKind::Space : objects::ModeKind::Land); };
     constexpr uint64_t kLayer20 = 0x20;  // Space_Layer 0x20: never a blocker (space_member_spots)
     // Blockers: as space_member_spots (the object tree, all owners: live, not dying, not Is_Decoration, a model for the
     // mode, no TRANSPORT_LANDING / LAND_OBSTACLE / PROJECTILE; space: Space_Layer != 0x20), their box in x / y.
@@ -591,7 +589,7 @@ void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<con
 bool TacticalBattle::script_has_model(const TacticalMode& mode, objects::ObjectHandle h) const {
     const objects::ObjectStore& store = mode.primary();
     if (!store.exists(h)) return false;
-    return !types_trim(catalog_->types().get(store.type(h), space_ ? objects::tags::Space_Model_Name : objects::tags::Land_Model_Name)).empty();
+    return catalog_->types().has_model(store.type(h), space_ ? objects::ModeKind::Space : objects::ModeKind::Land);
 }
 
 Vec3 TacticalBattle::script_spawn_facing(Vec3 p) const { return facing_to_origin(p, space_); }

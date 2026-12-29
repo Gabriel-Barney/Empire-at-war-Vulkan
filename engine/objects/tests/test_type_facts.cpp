@@ -56,6 +56,8 @@ constexpr const char* kTypes = R"(<R>
  <SpaceUnit Name="Every_Mode"><Behavior>SELECTABLE</Behavior></SpaceUnit>
  <SpaceUnit Name="By_Mode"><Behavior>TARGETING</Behavior><GalacticBehavior>PLANET</GalacticBehavior>
   <LandBehavior>SELECTABLE</LandBehavior><SpaceBehavior>WEAPON, SELECTABLE</SpaceBehavior></SpaceUnit>
+ <SpaceUnit Name="Space_Model"><Space_Model_Name> a.alo </Space_Model_Name><Land_Model_Name>  </Land_Model_Name></SpaceUnit>
+ <SpaceUnit Name="Other_Models"><Land_Model_Name>b.alo</Land_Model_Name><Galactic_Model_Name>c.alo</Galactic_Model_Name></SpaceUnit>
 </R>)";
 
 void test_members(const World& w) {
@@ -137,6 +139,19 @@ void test_object_behaviors(const World& w) {
     }
 }
 
+void test_models(const World& w) {
+    static constexpr struct {
+        const char* type;
+        bool galactic, land, space;
+    } kRows[] = {{"Plain", false, false, false}, {"Space_Model", false, false, true}, {"Other_Models", true, true, false}};
+    for (const auto& r : kRows) {
+        const TypeIndex t = w[r.type];
+        CHECK(w.types.has_model(t, ModeKind::Galactic) == r.galactic);
+        CHECK(w.types.has_model(t, ModeKind::Land) == r.land);
+        CHECK(w.types.has_model(t, ModeKind::Space) == r.space);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -155,6 +170,7 @@ int main() {
     test_tactical_combat_power(w);
     test_type_counts(w);
     test_object_behaviors(w);
+    test_models(w);
     fs::remove_all(root, ec);
     std::printf(g_fail ? "FAILED\n" : "ok\n");
     return g_fail ? 1 : 0;

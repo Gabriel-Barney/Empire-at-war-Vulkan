@@ -613,7 +613,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
         // data) leaves -1: the radius stands in (CombatSystem::footprint_extents).
         if (s.model_mode >= 0) {
             const bool space = s.model_mode == 1;
-            if (ascii_trim(ty.get(t, space ? objects::tags::Space_Model_Name : objects::tags::Land_Model_Name)).empty()) {
+            if (!ty.has_model(t, space ? objects::ModeKind::Space : objects::ModeKind::Land)) {
                 u.model_x_extent = u.model_y_extent = 0.0f;
             } else if (const tactical::movement::AvoidModel* am = avoid_model(t, space)) {
                 u.model_x_extent = std::fabs(am->bound_h.y) * sc;
@@ -809,8 +809,7 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
     u.named_hero = ty.get(t, objects::tags::Is_Named_Hero);
     u.has_locomotor = ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Locomotor);
     // cu8g t05 (obj +0x2a0, the infection spread candidate test): a model is named for the battle's mode.
-    if (s.model_mode >= 0)
-        u.has_model = !ascii_trim(ty.get(t, s.model_mode == 1 ? objects::tags::Space_Model_Name : objects::tags::Land_Model_Name)).empty();
+    if (s.model_mode >= 0) u.has_model = ty.has_model(t, s.model_mode == 1 ? objects::ModeKind::Space : objects::ModeKind::Land);
     // Death_Clone: (key name, type) pairs (legacy docs/re/S9_DEATH_CLONE_SHIELDS.md §1.4): the static tDamageType enum first, else
     // 0x18 + the name's index in GameConstants Damage_Types (e.g. Damage_Disruptor_Hand). S9 t04.
     const auto clones = ty.get(t, objects::tags::Death_Clone);

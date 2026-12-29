@@ -195,7 +195,7 @@ void drop_half_extents(const objects::GameObjectTypes& types, const BattleCatalo
     // only) -> (0, 0), even with one custom set; else per axis the hard extent when > 0, else the |collision-bound half|
     // of the land model. [port] a named land model that does not load (no art data, or no catalog): per axis the hard
     // extent, else 0.
-    if (ascii_trim(types.get(type, objects::tags::Land_Model_Name)).empty()) return;
+    if (!types.has_model(type, objects::ModeKind::Land)) return;
     const tactical::movement::AvoidModel* am = catalog ? catalog->avoid_model(type, false) : nullptr;
     hx = (cx > 0.0f ? cx : am ? std::fabs(am->bound_h.x) : 0.0f) * sc;
     hy = (cy > 0.0f ? cy : am ? std::fabs(am->bound_h.y) : 0.0f) * sc;
@@ -225,14 +225,9 @@ LandDropShape land_drop_shape(const objects::GameObjectTypes& types, const Battl
     if (const uint32_t f = s.members.front(); f < types.size()) s.create_team = types.get(f, objects::tags::Create_Team);  // original member
     // a1h t06 (TACTICAL_GAPS §4.2.2 item 2): a member without a land model that names a Unique_Ground_Unit (+0x1b60; FoC:
     // General_Veers -> Veers_AT_AT_Walker) is laid out, passability-tested and box-tested as that type.
-    auto trimmed = [](std::string_view v) {
-        while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r' || v.front() == '\n')) v.remove_prefix(1);
-        while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\r' || v.back() == '\n')) v.remove_suffix(1);
-        return v;
-    };
     for (uint32_t& t : s.members) {
-        if (t >= types.size() || !trimmed(types.get(t, objects::tags::Land_Model_Name)).empty()) continue;
-        const std::string_view name = trimmed(types.get(t, objects::tags::Unique_Ground_Unit));
+        if (t >= types.size() || types.has_model(t, objects::ModeKind::Land)) continue;
+        const std::string_view name = types.get(t, objects::tags::Unique_Ground_Unit);
         const objects::TypeIndex u = name.empty() ? objects::kNone : types.resolve_name(name);
         if (u != objects::kNone && u < types.size()) t = u;
     }
@@ -408,11 +403,7 @@ bool TacticalBattle::space_member_spots(TacticalMode& mode, const Participant& p
         out.assign(members.size(), at);
         return true;
     }
-    auto has_model = [&](uint32_t t) {
-        std::string_view v = types.get(t, objects::tags::Space_Model_Name);
-        while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r' || v.front() == '\n')) v.remove_prefix(1);
-        return !v.empty();
-    };
+    auto has_model = [&](uint32_t t) { return types.has_model(t, objects::ModeKind::Space); };
     constexpr uint64_t kLayer20 = 0x20;  // Space_Layer 0x20: placed at P, never a blocker
     // Member boxes first: a member whose model is named but not loaded sends the whole drop to the rows of 6 [port].
     std::vector<FreePlacementBox> local(members.size());

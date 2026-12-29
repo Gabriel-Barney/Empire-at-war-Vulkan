@@ -60,7 +60,7 @@ std::vector<GalacticAiTypeInfo> make_galactic_ai_type_info(const objects::GameOb
         o.dummy_base = types.behavior_count(ti, "DUMMY_STAR_BASE") > 0 || types.behavior_count(ti, "DUMMY_GROUND_BASE") > 0;
         o.super_category = o.has_category("Super");
         // gai1 t01 (legacy docs/re/BKG1_RE_ANSWERS.md §2.1 rule f): Space_Model_Name +0x200 after variant inheritance.
-        o.space_model = !ai_trim(types.get(ti, objects::tags::Space_Model_Name)).empty();
+        o.space_model = types.has_model(ti, objects::ModeKind::Space);
         // A squadron's Hyperspace is its last resolved member's (OBJECT_TYPES §6.2 step 4 [H]); rule k reads it.
         const std::vector<objects::TypeIndex> sq = types.get_type_refs(ti, objects::tags::Squadron_Units);
         for (auto m = sq.rbegin(); m != sq.rend(); ++m)

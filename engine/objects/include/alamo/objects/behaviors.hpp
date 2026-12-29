@@ -16,6 +16,8 @@
 
 namespace alamo::objects {
 
+enum class ModeKind : uint8_t { Galactic = 0, Land = 1, Space = 2 };
+
 using BehaviorTypeId = uint8_t;
 inline constexpr uint32_t kBehaviorTypeCount = 0x6A;  // ids 0..0x69
 inline constexpr BehaviorTypeId kNoBehavior = 0;

@@ -506,7 +506,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             if (!u || u->type >= types.size() || !catalog_->files()) return false;
             scale = types.columns().scale_factor[u->type];
             model = nullptr;
-            if (ascii_trim(types.get(u->type, objects::tags::Space_Model_Name)).empty()) return true;
+            if (!types.has_model(u->type, objects::ModeKind::Space)) return true;
             model = catalog_->avoid_model(u->type, true);
             return model != nullptr;
         });

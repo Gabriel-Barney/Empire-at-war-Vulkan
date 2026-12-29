@@ -187,6 +187,13 @@ public:
         const float s = get(t, tags::Scale_Factor);
         return s > 0.0f ? s : 1.0f;
     }
+    // The type names a model for the mode (0x3729f0: Galactic_, Land_ or Space_Model_Name, no fallback to another mode's).
+    bool has_model(TypeIndex t, ModeKind mode) const {
+        return !get(t, mode == ModeKind::Space  ? tags::Space_Model_Name
+                       : mode == ModeKind::Land ? tags::Land_Model_Name
+                                                : tags::Galactic_Model_Name)
+                    .empty();
+    }
     // A major or a minor hero (Is_Named_Hero, Is_Generic_Hero).
     bool is_hero(TypeIndex t) const { return get(t, tags::Is_Named_Hero) || get(t, tags::Is_Generic_Hero); }
     // Lazy references (Â§4.5): "None" / unknown -> kNone, else the first definition.

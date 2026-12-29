@@ -138,7 +138,7 @@ void TacticalBattle::type_half_extents(uint32_t type, float& hx, float& hy) cons
         hy = sc * cy;
         return;
     }
-    if (ascii_trim(types.get(type, space_ ? objects::tags::Space_Model_Name : objects::tags::Land_Model_Name)).empty()) return;
+    if (!types.has_model(type, space_ ? objects::ModeKind::Space : objects::ModeKind::Land)) return;
     const tactical::movement::AvoidModel* am = catalog_->avoid_model(type, space_);
     if (!am) {
         hx = cx > 0.0f ? sc * cx : 0.0f;
