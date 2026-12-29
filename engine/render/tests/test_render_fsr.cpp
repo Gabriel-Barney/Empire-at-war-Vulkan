@@ -121,6 +121,28 @@ struct Gpu : render::test::GpuCore {
 
 using Offscreen = render::test::OffscreenColorOnly;
 
+// Counts the vkDeviceWaitIdle calls made through `ctx` while it lives. One at a time.
+class WaitIdleCounter {
+public:
+    explicit WaitIdleCounter(rhi::Context& ctx) : fn_(const_cast<rhi::DeviceFns&>(ctx.vkd())) {
+        real = fn_.vkDeviceWaitIdle;
+        n = 0;
+        fn_.vkDeviceWaitIdle = [](VkDevice device) {
+            ++n;
+            return real(device);
+        };
+    }
+    ~WaitIdleCounter() { fn_.vkDeviceWaitIdle = real; }
+    WaitIdleCounter(const WaitIdleCounter&) = delete;
+    WaitIdleCounter& operator=(const WaitIdleCounter&) = delete;
+    uint32_t count() const { return n; }
+
+private:
+    static inline PFN_vkDeviceWaitIdle real = nullptr;
+    static inline uint32_t n = 0;
+    rhi::DeviceFns& fn_;
+};
+
 struct GpuTimes {
     double up = -1, post = -1, scene = -1;  // "fsr" or "taa" scope
 };
@@ -411,9 +433,21 @@ int run_gpu(const std::string& src_dir) {
                 same = true;
                 for (size_t i = 0; i < static_cast<size_t>(o2.w) * o2.h; ++i) same = same && rgb_close_to(o2.data() + i * 4, clear, 2);
                 CHECK(same);
-                // Mode switches: TAA, nothing, FSR again.
+                // An upscaler frame and a TAA frame of one render size share a target that only the second one recreates: the GPU
+                // is done with it first.
+                const render::ViewMatrices v2 = render::make_view(cam, 320, 200);
                 render::RecordOptions taa;
                 taa.taa = true;
+                CHECK(frame(g, r, o2, v2, {}, native, st, clear) && st.fsr && st.render_width == 320);
+                {
+                    const WaitIdleCounter waits(g.ctx);
+                    CHECK(frame(g, r, o2, v2, {}, taa, st, clear) && st.taa && st.taa_reset);
+                    CHECK(waits.count() == 1);
+                    CHECK(frame(g, r, o2, v2, {}, taa, st, clear) && st.taa && !st.taa_reset);
+                    CHECK(waits.count() == 1);
+                }
+                CHECK(frame(g, r, o2, v2, {}, ro, st, clear) && st.fsr);
+                // Mode switches: TAA, nothing, FSR again.
                 CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, taa, st, clear) && !st.fsr && st.taa && st.taa_reset &&
                       st.render_width == 320);
                 CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, taa, st, clear) && st.taa && !st.taa_reset);

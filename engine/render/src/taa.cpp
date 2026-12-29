@@ -330,7 +330,8 @@ bool TaaPass::ensure_velocity_pipelines(VkFormat depth_format) {
 }
 
 bool TaaPass::ensure_history(VkExtent2D ext) {
-    if (!detail::must_create(*ctx_, graph::resize({detail::size_of(history_[0])}, ext))) return true;
+    // velocity_ is there without a history after an upscaler frame (ensure_fsr_targets), and frames in flight may still read it.
+    if (!detail::must_create(*ctx_, graph::resize({detail::size_of(history_[0]), detail::size_of(velocity_)}, ext))) return true;
     for (int i = 0; i < 2; ++i) {
         history_[i].shutdown();
         depth_history_[i].shutdown();
