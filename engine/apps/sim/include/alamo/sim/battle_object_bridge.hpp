@@ -13,7 +13,7 @@
 //   change_owner           Change_Owner                                           -> TacticalBattle::script_change_owner
 //   destroy_object         Despawn / Destroy_Contained_Objects                    -> TacticalBattle::script_despawn
 // and sets ObjectBridge::battle_lifecycle: a binding whose lifecycle hook declines refuses (no object, no damage, no
-// removal) rather than writing the store. Only available with engine/lua (ALAMO_SIM_HAVE_STORY).
+// removal) rather than writing the store.
 #include <functional>
 
 namespace alamo::lua {

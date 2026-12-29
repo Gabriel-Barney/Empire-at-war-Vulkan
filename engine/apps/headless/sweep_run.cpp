@@ -33,17 +33,14 @@
 #include "alamo/sim/battle_script_sweep.hpp"
 #include "alamo/sim/battle_sweep.hpp"
 #include "alamo/sim/campaign_battles.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "audit_out.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"
-#endif
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
 #include "alamo/ai/ai_definitions.hpp"
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/galactic_ai.hpp"
@@ -51,7 +48,6 @@
 #include "alamo/game/difficulty_rules.hpp"
 #include "alamo/sim/galactic_ai_wiring.hpp"
 #include "alamo/vfs/vfs.hpp"
-#endif
 #include "speech_frames.hpp"
 
 namespace {
@@ -504,22 +500,10 @@ struct Session {
             so.scoring_files = d.files.get();
             so.scoring_script = std::string(*scoring);
         }
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = galactic::BattleChoice::Fight;
-        bo.battle.max_frames = 0;
-        bo.battle.order_interval = 0;      // no stand-in orders: the sweep gives every order
-        bo.battle.reinforce_interval = 0;
-        bo.battle.menu_demo = false;
-        bo.battle.settings.space_steering = true;  // as the game plays (GameData::enable_live_play_modes)
-        bo.battle.settings.space_steering_ships = sim::kLiveSteeringShips;
-        const terrain::MapData* mp = &d.map;
-        so.map_loader = [mp](const std::string&, terrain::MapData& m) {
-            m = *mp;
-            return true;
-        };
+        sim::sweep_battle(so, d.map);
         sim::SessionHooks hooks;
         hooks.battle_options = [&d](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*d.files, d.rules, &d.db.constants(), b, headless::clash_speech_frames(*d.files));
+            sim::load_battle_data(b, *d.files, d.rules, d.db.constants(), nullptr, headless::clash_speech_frames(*d.files));
             return true;
         };
         sim::SessionParts parts;
@@ -662,7 +646,6 @@ struct Progress {
     }
 };
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // ---- #1869 the story sweep ----
 
 // Frames ticked after each fire: past the plot scripts' default ServiceRate (0.2 s, 6 frames at 30 a second), so the
@@ -724,20 +707,17 @@ std::string plot_base(std::string_view plot) {
 
 // The galactic AI's data, loaded once: the sweep's campaigns run their AI players, as alamo_headless --galactic-ai --story
 // does, because the plot scripts read it (EvaluatePerception: Thrawn's Revenge's VictoryHandler every service). Data
-// without AI definitions (the synthetic story), or a build without the galactic AI, runs without one.
+// without AI definitions (the synthetic story) runs without one.
 struct StoryAi {
     bool loaded = false;
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
     ai::AiDefinitions defs;
     ai::EquationSet equations;
     std::vector<std::string> plan_files;
     std::vector<ai::GalacticAiDifficulty> difficulties;
     std::vector<ai::GalacticAiTypeInfo> type_info;
     std::map<std::string, std::string> basic_ai;
-#endif
 
     void load(const Data& d) {
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
         if (!d.vfs) return;
         const vfs::Vfs* files = d.vfs;
         const auto lister = [files](std::string_view g) { return files->list(g); };
@@ -747,9 +727,6 @@ struct StoryAi {
         difficulties = ai::load_ai_difficulties(*files);
         type_info = ai::make_galactic_ai_type_info(d.types);
         basic_ai = ai::load_faction_basic_ai(d.rules.factions);
-#else
-        (void)d;
-#endif
     }
 };
 
@@ -757,9 +734,7 @@ struct StoryAi {
 // players at Normal (every faction the campaign gives an AI type, the open slot its faction's Basic_AI, as
 // --galactic-ai) and the battles glue resolving every conflict; started with sim::assemble_session.
 struct StorySweepSession {
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
     sim::GalacticAiWiring galactic_ai;  // before the host: the host's CRC registry captures the AI world
-#endif
     std::unique_ptr<sim::SimHost> host;
     std::unique_ptr<sim::CampaignBattles> battles;
     std::vector<sim::StoryPlotSet> sets;
@@ -767,9 +742,7 @@ struct StorySweepSession {
     bool start(Data& d, jobs::JobSystem& js, const Args& a, const data::CampaignDef* c, const StoryAi& story_ai, std::string& err) {
         battles.reset();
         host.reset();
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
         galactic_ai.reset();  // after the host that read it
-#endif
         std::vector<std::string> diag;
         if (c) d.setup = galactic::build_campaign_setup(d.db, d.rules, c->name, {}, &diag);
         sim::SessionOptions so;
@@ -782,10 +755,7 @@ struct StorySweepSession {
         so.scoring_campaign = c ? c->name : std::string("SWP_Story");
         so.story = true;
         so.story_before_battles = true;
-        so.battle.conflict.human_choice = galactic::BattleChoice::AutoResolve;
-        so.battle.tactical = false;
-        so.map_loader = [](const std::string&, terrain::MapData&) { return false; };
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
+        sim::story_sweep(so);
         if (const StoryAi* ai_in = &story_ai; ai_in->loaded) {
             constexpr int32_t kNormal = 1;
             sim::GalacticAiStart& ga = so.galactic_ai_start;
@@ -818,9 +788,6 @@ struct StorySweepSession {
             ga.story_perception = true;
             so.galactic_ai = true;
         }
-#else
-        (void)story_ai;
-#endif
         sim::SessionHooks hooks;
         hooks.story = [&](galactic::GalacticSim& g, sim::StoryStart& st) {
             st.plot_sets = c ? sim::campaign_plot_sets(*c, g) : std::vector<sim::StoryPlotSet>{{0, "SWP_Story_Plots.xml"}};
@@ -830,9 +797,7 @@ struct StorySweepSession {
         sim::SessionParts parts;
         parts.host = &host;
         parts.battles = &battles;
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
         parts.galactic_ai = &galactic_ai;
-#endif
         sim::SessionInputs in;
         in.types = &d.types;
         in.js = &js;
@@ -1030,7 +995,6 @@ int story_sweep(Data& d, const Args& a) {
     std::printf("wrote %s\n", a.out.c_str());
     return 0;
 }
-#endif
 
 int run(const Args& a) {
     auto data = std::make_unique<Data>();
@@ -1046,12 +1010,7 @@ int run(const Args& a) {
         return 2;
     }
     if (d.story) {
-#ifdef ALAMO_SIM_HAVE_STORY
         return story_sweep(d, a);
-#else
-        std::fprintf(stderr, "sweep %s: this build has no story session (engine/lua)\n", a.kind.c_str());
-        return 2;
-#endif
     }
     const std::vector<std::pair<uint32_t, bool>> types = sweep_types(d, a, err);
     if (!err.empty()) {

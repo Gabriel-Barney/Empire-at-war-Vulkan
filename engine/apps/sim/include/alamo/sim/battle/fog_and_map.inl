@@ -11,7 +11,7 @@
     // #1294 (presentation): the clip type the animation world plays in `id`'s primary slot now, -1 when none / no world.
     int32_t world_clip_type(objects::ObjectId id) const;
     // the battle's fog for the tactical story VMs' FogOfWar.* bindings (FogScriptHooks::fog; null when fog is
-    // off). Defined in tactical_battle_fog.cpp (with engine/lua's fog bindings; otherwise a no-op).
+    // off). Defined in tactical_battle_fog.cpp.
     void bind_script_fog(lua::FogScriptHooks& out);
     // Reward_Enable_FOW on the running battle's fog (FogOfWar::reward_enable_fow). False when fog is off (the
     // caller then applies the rule to its carried flags).

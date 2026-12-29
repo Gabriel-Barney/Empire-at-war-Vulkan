@@ -1,5 +1,10 @@
 // alamo_headless N1 save / load (owner: n1-host): see save_run.hpp.
 #include "save_run.hpp"
+#include "bench_run.hpp"
+#include "alamo/core/visual_log.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "replay_diagnostics.hpp"
+#endif
 #include "crc_out.hpp"
 #include "speech_frames.hpp"  // #655
 
@@ -19,7 +24,6 @@
 
 #include "alamo/commands/recording.hpp"
 #include "alamo/core/file_provider.hpp"
-#include "alamo/core/host_fs.hpp"
 #include "alamo/core/save_compare.hpp"  // #963: the check's saves compared chunk by chunk
 #include "alamo/core/save_file.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -31,23 +35,15 @@
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "skirmish_run.hpp"  // N1 stage 2: the skirmish session
-#ifdef ALAMO_SIM_HAVE_BATTLES
-#include "alamo/sim/campaign_battles.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/story_session.hpp"
-#endif
 
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_BATTLES)
-#define ALAMO_SAVE_RUN_GALACTIC 1
+#ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/ai/ai_definitions.hpp"
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/galactic_ai.hpp"
 #include "alamo/sim/galactic_ai_wiring.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/core/compat_issue.hpp"
 #include "alamo/data/game_database.hpp"
@@ -57,9 +53,7 @@
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/sim/battle_ai.hpp"  // N1 stage 2: TacticalAiSetup (--battles fight-all)
-#endif
 #endif
 
 namespace {
@@ -109,13 +103,11 @@ private:
 // registry and controllers capture it), the battles glue detaches from the host before the host dies.
 struct Session {
     std::unique_ptr<jobs::JobSystem> js;
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
     sim::GalacticAiWiring world;  // the galactic AI (and its battle hooks' land-battle budget rows)
 #endif
     std::unique_ptr<sim::SimHost> host;
-#ifdef ALAMO_SIM_HAVE_ANIM
     std::unique_ptr<sim::SimAnimation> anim;  // N1 stage 2: --battles ...+anim (before the battles glue that points at it)
-#endif
 #ifdef ALAMO_SIM_HAVE_BATTLES
     std::unique_ptr<sim::CampaignBattles> battles;
 #endif
@@ -127,10 +119,8 @@ struct Session {
     // AI lane job counts as one, and the battle AI's world is not read while it runs).
     size_t ai_jobs_in_flight() const {
         size_t n = 0;
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
         if (world) n += world->background_jobs_in_flight();
-#endif
-#if defined(ALAMO_SIM_HAVE_BATTLES) && defined(ALAMO_SIM_HAVE_AI_TACTICAL)
         const sim::CampaignBattles* b = battles.get();
         if (const sim::BattleAi* a = b ? b->tactical_ai() : nullptr)
             n += a->world().background_jobs_in_flight();  // after sync_ai_lane: no lane job runs
@@ -139,7 +129,7 @@ struct Session {
     }
     // #636: a scheduled save's in-flight check joins the AI lane's job first (else one is in flight at almost every tick).
     void sync_ai_lane() {
-#if defined(ALAMO_SIM_HAVE_BATTLES) && defined(ALAMO_SIM_HAVE_AI_TACTICAL)
+#ifdef ALAMO_SIM_HAVE_BATTLES
         sim::CampaignBattles* b = battles.get();
         if (sim::BattleAi* a = b ? b->tactical_ai() : nullptr) a->lane_sync();
 #endif
@@ -158,14 +148,12 @@ struct Session {
 };
 
 // an AI-lane session (--ai-lane) records it (options "ai_lane", "k_ai"; absent = off, so other descriptors are unchanged).
-void record_ai_lane([[maybe_unused]] sim::SessionDescriptor& d, [[maybe_unused]] const BattleFlags& flags) {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+void record_ai_lane(sim::SessionDescriptor& d, const BattleFlags& flags) {
     if (!flags.ai_lane) return;
     sim::TacticalAiSetup s;
     flags.apply_ai(s);
     d.set_option("ai_lane", "1");
     d.set_option("k_ai", std::to_string(s.k_ai));
-#endif
 }
 
 // N1 stage 2: what a harness builds beyond its kind (recorded in the descriptor's options; --load reads them back).
@@ -439,7 +427,7 @@ void underworld_orders(sim::SimHost& h, uint8_t player, uint64_t frame) {
 
 class SyntheticHarness final : public Harness {
 public:
-    explicit SyntheticHarness(bool story) : story_(story && sim::SimHost::story_supported()) {}
+    explicit SyntheticHarness(bool story) : story_(story) {}
     bool init(std::string& err) {
         files_.add("Data\\XML\\GameObjectFiles.xml", "<GameObjectFiles><File>SaveTest.xml</File></GameObjectFiles>\n");
         files_.add("Data\\XML\\SaveTest.xml", syn::kTypesXml);
@@ -512,7 +500,7 @@ private:
 };
 
 // ------------------------------------------------------------------------------------------- galactic (FoC data)
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
 class GalacticHarness final : public Harness {
 public:
     // 1 = loaded, 0 = no data (skip), -1 = error.
@@ -521,16 +509,6 @@ public:
         ho_ = ho;
         if (ho_.battles != "auto" && ho_.battles != "fight" && ho_.battles != "fight-all") {
             err = "galactic: --battles " + ho_.battles + " (auto | fight | fight-all[+anim])";
-            return -1;
-        }
-#ifndef ALAMO_SIM_HAVE_ANIM
-        if (ho_.anim) {
-            err = "galactic: this build has no animation (engine/anim)";
-            return -1;
-        }
-#endif
-        if (ho_.story && !sim::SimHost::story_supported()) {
-            err = "galactic: --story needs engine/lua";
             return -1;
         }
         args_ = game_args;
@@ -593,7 +571,6 @@ public:
             gcfg_.players.push_back({static_cast<int32_t>(p), type, kNormal});
             ai_types_[p] = type;
         }
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (ho_.battles != "auto") {  // N1 stage 2: the tactical AI of fought battles (as skirmish_run.cpp foc_session)
             tai_ = std::make_shared<sim::TacticalAiSetup>();
             sim::load_tactical_ai_data(*tai_, *files_, &db_.constants(), lister);  // plans, difficulties, GameConstants
@@ -603,7 +580,6 @@ public:
             tai_->files = files_.get();
             ho_.flags.apply_ai(*tai_);  // #1515
         }
-#endif
         if (ho_.story && !cdef) {
             err = "galactic: --story: campaign '" + campaign_ + "' has no definition";
             return -1;
@@ -635,19 +611,10 @@ public:
         so.story = ho_.story;  // N1 stage 2: the campaign's story plot sets (as map_run.cpp story_run), before the battles
         so.story_before_battles = true;
         so.story_required = true;
-#ifdef ALAMO_SIM_HAVE_ANIM
         so.animation = ho_.anim;
         so.animation_crc = true;
-#endif
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = ho_.battles == "auto" ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
-        bo.conflict.fight_ai_battles = ho_.battles == "fight-all";
-        bo.tactical = ho_.battles != "auto";
-        bo.battle.settings = ho_.flags.battle;  // #1515
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+        sim::campaign_run(so, *files_, ho_.battles, ho_.flags.battle);
         so.tactical_ai = tai_;
-#endif
-        so.map_loader = sim::CampaignBattles::file_map_loader(*files_);
         so.galactic_resolver = false;
         so.galactic_ai = true;
         sim::GalacticAiStart& ga = so.galactic_ai_start;
@@ -667,19 +634,13 @@ public:
             return true;
         };
         hooks.battle_options = [this](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*files_, rules_, &db_.constants(), b, alamo::headless::clash_speech_frames(*files_));
-            // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
-            b.map_candidate_source = sim::map_candidate_source(*files_, [v = &files_->vfs()](std::string_view g, bool mod) {
-                return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
-            });
+            sim::load_battle_data(b, *files_, rules_, db_.constants(), &files_->vfs(), alamo::headless::clash_speech_frames(*files_));
             return true;
         };
         sim::SessionParts parts;
         parts.host = &s->host;
         parts.battles = &s->battles;
-#ifdef ALAMO_SIM_HAVE_ANIM
         parts.animation = &s->anim;
-#endif
         parts.galactic_ai = &s->world;
         sim::SessionInputs in;
         in.types = &types_;
@@ -729,9 +690,7 @@ public:
 
 private:
     HarnessOptions ho_;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     std::shared_ptr<sim::TacticalAiSetup> tai_;
-#endif
     std::string root_, campaign_;
     std::vector<std::string> args_;
     std::unique_ptr<vfs::ModEnvironment> files_;
@@ -774,9 +733,7 @@ public:
         sim::SessionParts parts;  // skirmish_save_start builds the session into the session's slots
         parts.host = &s->host;
         parts.battles = &s->battles;
-#ifdef ALAMO_SIM_HAVE_ANIM
         parts.animation = &s->anim;
-#endif
         if (!skirmish_save_start(*data_, parts, *s->js, cfg, ho_.anim, ho_.flags, s->skirmish, err)) return nullptr;
         s->after_tick = s->skirmish.after_tick;
         if (sim::GalacticMode* g = s->host->galactic_mode()) s->gs = g->sim();
@@ -822,7 +779,7 @@ std::unique_ptr<Harness> make_harness(std::string_view kind, const HarnessOption
         return h;
     }
     if (kind == "hotm" || kind == "galactic") {
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
         auto h = std::make_unique<GalacticHarness>();
         const int r = h->init(ho.game_dir, ho.game_args, kind == "hotm" ? std::string() : ho.campaign, ho, err);
         if (r == 0) {
@@ -834,7 +791,7 @@ std::unique_ptr<Harness> make_harness(std::string_view kind, const HarnessOption
         return h;
 #else
         skip = true;
-        err = "this build has no galactic AI (engine/ai + engine/lua) or no S10 battles";
+        err = "this build has no S10 battles";
         return nullptr;
 #endif
     }
@@ -1006,65 +963,73 @@ std::unique_ptr<Harness> harness_for_save(const sim::SessionDescriptor& d, const
     }
     ho.anim = d.option("anim") == "1";
     if (d.kind == "skirmish") ho.map = d.option("map");
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (d.option("ai_lane") == "1") {  // a save of an AI-lane session loads into one (its worlds keep the saved k_ai)
         ho.flags.ai_lane = true;
         if (const std::string k = d.option("k_ai"); !k.empty()) ho.flags.k_ai = static_cast<uint32_t>(std::stoul(k));
     }
-#endif
     return make_harness(kind, ho, skip, err);
 }
 
 // --load FILE [--ticks K] [--crc-out F] [--replay F] [--record-orders F]
 int load_mode(const SaveRunOptions& opt) {
     std::string err;
-    SaveFile save;
-    if (!SaveFile::read_file(opt.load_file, save, &err)) {
-        std::fprintf(stderr, "load: %s\n", err.c_str());
+    std::unique_ptr<SaveSessionSource> src;
+    const int opened = open_save_source(opt.load_file, opt.game_dir, opt.game_args, opt.flags, src, err);
+    if (opened != 1) {
+        std::fprintf(stderr, "load: %s%s\n", err.c_str(), opened == 0 ? ": skipped" : "");
+#ifdef ALAMO_DEV_TOOLS
+        if (!opt.diagnostics.visual_log.empty() || !opt.diagnostics.divergence.empty()) return 1;
+#endif
+        return opened == 0 ? 0 : 1;
+    }
+    std::printf("load: %s (tick %" PRIu64 "): %s\n", opt.load_file.c_str(), src->save_tick(), src->describe().c_str());
+    commands::CommandRecording replay, record;
+    if (!opt.replay.empty() && !commands::CommandRecording::load(opt.replay, replay, &err)) {
+        std::fprintf(stderr, "replay: %s\n", err.c_str());
         return 1;
     }
-    sim::SessionDescriptor d;
-    if (!sim::read_session(save, d, &err)) {
-        std::fprintf(stderr, "load: %s\n", err.c_str());
-        return 1;
+    const auto* orders = opt.replay.empty() ? nullptr : &replay;
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.divergence.empty()) {
+        return compare_sessions(opt, [&](bool right, std::string& why) {
+            return src->load(right ? opt.diagnostics.against_workers : opt.workers, orders, nullptr, why);
+        });
     }
-    std::printf("load: %s (tick %" PRIu64 "): %s session '%s', seed %u, written by %s\n", opt.load_file.c_str(), save.tick, d.kind.c_str(),
-                d.campaign.c_str(), d.seed, d.writer.c_str());
-    bool skip = false;
-    auto hz = harness_for_save(d, opt.game_dir, opt.game_args, opt.flags, skip, err);
-    if (!hz) {
-        std::printf("load: %s%s\n", err.c_str(), skip ? ": skipped" : "");
-        return skip ? 0 : 1;
-    }
-    auto s = hz->build(d.seed, opt.workers, err);
+    visual_log::Capture capture;
+#endif
+    auto s = src->load(opt.workers, orders, opt.record_orders.empty() ? nullptr : &record, err);
     if (!s) {
         std::fprintf(stderr, "load: %s\n", err.c_str());
         return 1;
     }
-    sim::LoadReport rep;
-    const bool ok = s->host->load(save, &err, &rep);
-    std::printf("load: %s\n", rep.text().c_str());
-    if (!ok) return 1;
-    const commands::SavePoint at = save_point(save);
-    commands::CommandRecording replay, record;
-    if (!opt.replay.empty()) {
-        if (!commands::CommandRecording::load(opt.replay, replay, &err) || !s->host->replay_after_load(&replay, at, &err)) {
-            std::fprintf(stderr, "replay: %s\n", err.c_str());
+    if (orders)
+        std::printf("replaying %s (%zu commands%s)\n", opt.replay.c_str(), replay.command_count(), replay.from_save ? ", from this save" : "");
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.visual_log.empty()) capture.start(replay_settings(opt.flags));
+#endif
+    for (uint64_t i = 0; i < opt.ticks; ++i) {
+        ALAMO_VISUAL_LOG(visual_log::set_tick(s->frame() + 1));
+        if (!s->tick(err)) {
+            std::fprintf(stderr, "load: %s\n", err.c_str());
             return 1;
         }
-        std::printf("replaying %s (%zu commands%s)\n", opt.replay.c_str(), replay.command_count(), replay.from_save ? ", from this save" : "");
     }
-    if (!opt.record_orders.empty()) s->host->record_after_load(&record, at);
-    if (!run_ticks(*s, opt.ticks, err)) {
-        std::fprintf(stderr, "load: %s\n", err.c_str());
+    std::printf("load: ran %" PRIu64 " ticks to %" PRIu64 ", final CRC %016" PRIx64 "\n", opt.ticks, s->frame(),
+                final_crc(s->crc_log()));
+    if (s->replay_failures()) {
+        std::fprintf(stderr, "replay: %zu recorded commands failed to insert\n", s->replay_failures());
         return 1;
     }
-    std::printf("load: ran %" PRIu64 " ticks to %" PRIu64 ", final CRC %016" PRIx64 "\n", opt.ticks, s->host->frame(),
-                final_crc(s->host->crc_log()));
-    if (!opt.replay.empty() && s->host->pipeline().replay_failures() != 0) {
-        std::fprintf(stderr, "replay: %zu recorded commands failed to insert\n", s->host->pipeline().replay_failures());
-        return 1;
+    if (!write_crc(s->crc_log(), opt.crc_out, "loaded " + opt.load_file + " at tick " + std::to_string(src->save_tick()))) return 1;
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.visual_log.empty()) {
+        s.reset();  // join background AI before sealing the log
+        if (!capture.save(opt.diagnostics.visual_log, src->save_digest(), replay.to_bytes(), err)) {
+            std::fprintf(stderr, "visual-log: %s\n", err.c_str());
+            return 1;
+        }
     }
+#endif
     if (!opt.record_orders.empty()) {
         if (!record.save(opt.record_orders, &err)) {
             std::fprintf(stderr, "record-orders: %s\n", err.c_str());
@@ -1072,7 +1037,7 @@ int load_mode(const SaveRunOptions& opt) {
         }
         std::printf("wrote %s (%zu commands, continues the save)\n", opt.record_orders.c_str(), record.command_count());
     }
-    return write_crc(s->host->crc_log(), opt.crc_out, "loaded " + opt.load_file + " at tick " + std::to_string(save.tick)) ? 0 : 1;
+    return 0;
 }
 
 std::string quoted(const std::string& s) {
@@ -1359,6 +1324,7 @@ namespace {
 class LoadedSessionImpl final : public LoadedSession {
 public:
     explicit LoadedSessionImpl(std::unique_ptr<Session> s) : s_(std::move(s)) {}
+    sim::SimHost& host() override { return *s_->host; }
     bool tick(std::string& err) override { return run_ticks(*s_, 1, err); }
     const CrcLog& crc_log() const override { return s_->host->crc_log(); }
     uint64_t frame() const override { return s_->host->frame(); }
@@ -1378,6 +1344,7 @@ public:
     commands::SavePoint at;
 
     uint64_t save_tick() const override { return save.tick; }
+    uint64_t save_digest() const override { return at.digest; }
     std::string describe() const override {
         const std::string map = d.option("map");
         return d.kind + " '" + d.campaign + "' seed " + std::to_string(d.seed) + (map.empty() ? std::string() : " map " + map);
@@ -1407,6 +1374,10 @@ int open_save_source(const std::string& save_path, const std::string& game_dir, 
     auto src = std::make_unique<SaveSessionSourceImpl>();
     if (!SaveFile::read_file(save_path, src->save, &err) || !sim::read_session(src->save, src->d, &err)) return -1;
     bool skip = false;
+#ifdef ALAMO_HEADLESS_HAVE_GAME_CORE
+    if (src->d.kind.starts_with("game."))
+        return open_game_save_source(save_path, game_dir, game_args, flags, out, err);
+#endif
     src->hz = harness_for_save(src->d, game_dir, game_args, flags, skip, err);
     if (!src->hz) return skip ? 0 : -1;
     src->at = save_point(src->save);
@@ -1432,6 +1403,9 @@ int make_save(const SaveRunOptions& opt, uint64_t& saved_tick, std::string& err)
 }
 
 int save_run(const SaveRunOptions& opt) {
+#ifdef ALAMO_DEV_TOOLS
+    if (!valid_diagnostic_paths(opt)) return 2;
+#endif
     if (!opt.load_file.empty() && !opt.check) return load_mode(opt);
     if (opt.session.empty() || !opt.save_at_set || opt.save_file.empty()) {
         std::fprintf(stderr, "save: --save-session KIND needs --save-at TICK FILE (or use --load FILE)\n");
@@ -1442,7 +1416,26 @@ int save_run(const SaveRunOptions& opt) {
     auto hz = make_harness(opt.session, harness_options(opt), skip, err);
     if (!hz) {
         std::printf("save-session %s: %s%s\n", opt.session.c_str(), err.c_str(), skip ? ": skipped" : "");
+#ifdef ALAMO_DEV_TOOLS
+        if (!opt.diagnostics.divergence.empty()) return 1;
+#endif
         return skip ? 0 : 1;
     }
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.divergence.empty()) {
+        SaveFile save;
+        return compare_sessions(opt, [&](bool reload, std::string& why) -> std::unique_ptr<LoadedSession> {
+            auto s = hz->build(opt.seed, opt.workers, why);
+            if (!s) return nullptr;
+            if (reload) {
+                if (!s->host->load(save, &why)) return nullptr;
+            } else {
+                if (!run_to_save(*s, opt.save_at, opt.save_when, save, why) || !save.write_file(opt.save_file, &why)) return nullptr;
+                s->host->crc_log() = records_from(s->host->crc_log(), save.tick);
+            }
+            return std::make_unique<LoadedSessionImpl>(std::move(s));
+        });
+    }
+#endif
     return opt.check ? check_mode(*hz, opt) : save_mode(*hz, opt);
 }

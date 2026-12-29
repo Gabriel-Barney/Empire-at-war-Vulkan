@@ -39,10 +39,8 @@
 #include "alamo/game/sim_owner.hpp"
 #include "alamo/game/story_feedback.hpp"
 #include "alamo/jobs/job_system.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/story_model.hpp"
-#endif
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/test/galactic_dummies.hpp"
@@ -59,7 +57,6 @@ inline void stop_and_join(game::SimOwner& owner) {
     owner.join();
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 struct ScopedVmLeakCheck {
     static inline std::mutex mu;
     static inline std::unordered_map<uint64_t, bool> live;
@@ -98,7 +95,6 @@ struct ScopedVmLeakCheck {
         out_leaked = live.size();
     }
 };
-#endif
 
 inline terrain::MapData make_synthetic_map(bool land) {
     terrain::MapData m;
@@ -346,7 +342,6 @@ inline bool pump_campaign_poll_frame(game::SimOwner& owner, game::CampaignPollCh
 }
 
 inline void run_campaign_special_cases_1938() {
-#ifdef ALAMO_SIM_HAVE_STORY
     alamo::test::section("#1938 (19b): campaign special cases on SimOwner + CampaignPollChannel + MediaGateFence + StoryFeedbackRouter");
     CampaignDataFixture fx;
     CHECK(build_campaign_fixture(fx, "lifecycle"));
@@ -957,7 +952,6 @@ inline void run_campaign_special_cases_1938() {
 
     std::printf("  [19b transition & teardown trace]\n");
     for (const std::string& line : trace) std::printf("    %s\n", line.c_str());
-#endif
 }
 
 }  // namespace campaign_special_1938

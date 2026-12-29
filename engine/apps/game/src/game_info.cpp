@@ -16,10 +16,8 @@
 #include "alamo/game/story_script.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/ui/hud_abilities.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/story_session.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -223,7 +221,6 @@ void Holocron::sample(const render::GalacticPanelSnapshot& snap) {
 ui::DroidLogInfo Holocron::droid_log(const GameSession& s, const GameData& d, const ui::TextDatabase& text,
                                      std::span<const std::u32string> advisor_rows, std::span<const ui::Rgba8> advisor_colors) const {
     ui::DroidLogInfo out;
-    (void)d;
     const galactic::GalacticSim* g = s.galaxy();
     if (!g) return out;
     std::vector<std::u32string> lines;
@@ -623,7 +620,6 @@ std::vector<ui::StoryDialogInfo> build_story_dialogs(std::span<const CopiedStory
     return out;
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 CopiedStoryDialogEntry copy_story_dialog_entry(const lua::StoryHolocron& holo, const lua::StoryDialogEntry& e) {
     const size_t at = holo.index_of(e.holocron_id);
     const lua::StoryHolocronEntry* rec = at < holo.size() ? &holo.entries()[at] : nullptr;
@@ -657,7 +653,6 @@ std::vector<HolocronRecord> copy_holocron_records(const lua::StoryHolocron& holo
     }
     return records;
 }
-#endif
 
 HolocronSummaryView holocron_summary_from_records(const std::vector<HolocronRecord>& records, const StoryDialogCache& cache,
                                                   const ui::TextDatabase& text, bool completed, uint64_t selected_id) {
@@ -690,7 +685,6 @@ HolocronSummaryView holocron_summary_from_records(const std::vector<HolocronReco
 
 HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, bool completed,
                                      uint64_t selected_id) {
-#ifdef ALAMO_SIM_HAVE_STORY
     const sim::StorySession* story = s.host().story();
     const lua::StoryHolocron* holo = story ? story->holocron() : nullptr;
     if (!holo) {
@@ -700,16 +694,6 @@ HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCach
         return v;
     }
     return holocron_summary_from_records(copy_holocron_records(*holo), cache, text, completed, selected_id);
-#else
-    (void)s;
-    (void)cache;
-    (void)text;
-    (void)selected_id;
-    HolocronSummaryView v;
-    v.info.completed = completed;
-    v.info.has_completed = false;
-    return v;
-#endif
 }
 
 // ---- campaign end -----------------------------------------------------------------------------------------------

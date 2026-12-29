@@ -57,22 +57,16 @@ struct LiveStoryBatch {
     bool stop_advisor = false;
     std::vector<CopiedStoryReward> rewards;
     GalacticFeedbackBatch galactic_feedback;  // #2041: App::galactic_feedback's facts, every owner tick
-#ifdef ALAMO_SIM_HAVE_STORY
     std::vector<lua::PresentationEvent> lua_events;
     std::vector<lua::ParticleEffectRequest> particle_effects;
     std::vector<std::string> dialog_loads;
     std::vector<CopiedStoryDialogEntry> dialog_entries;
     std::vector<std::string> lua_messages;  // #2036: StorySession::lua_messages() since the last batch ([story lua])
     std::vector<CinematicSoundFact> cinematic_sounds;  // #2067
-#endif
 
     bool empty() const noexcept {
-        bool e = !stop_advisor && rewards.empty() && galactic_feedback.empty();
-#ifdef ALAMO_SIM_HAVE_STORY
-        e = e && lua_events.empty() && particle_effects.empty() && dialog_loads.empty() && dialog_entries.empty() &&
-            lua_messages.empty() && cinematic_sounds.empty();
-#endif
-        return e;
+        return !stop_advisor && rewards.empty() && galactic_feedback.empty() && lua_events.empty() && particle_effects.empty() &&
+               dialog_loads.empty() && dialog_entries.empty() && lua_messages.empty() && cinematic_sounds.empty();
     }
 
     void append(LiveStoryBatch&& other) {
@@ -85,14 +79,12 @@ struct LiveStoryBatch {
         };
         move_into(rewards, other.rewards);
         galactic_feedback.append(std::move(other.galactic_feedback));
-#ifdef ALAMO_SIM_HAVE_STORY
         move_into(lua_events, other.lua_events);
         move_into(particle_effects, other.particle_effects);
         move_into(dialog_loads, other.dialog_loads);
         move_into(dialog_entries, other.dialog_entries);
         move_into(lua_messages, other.lua_messages);
         move_into(cinematic_sounds, other.cinematic_sounds);
-#endif
     }
 };
 

@@ -324,6 +324,9 @@ bool Allocator::create_image(const ImageDesc& d, Image& out) {
     if (d.name) {
         vmaSetAllocationName(vma_, a, d.name);
         ctx_->set_name(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<uint64_t>(out.handle), d.name);
+        ctx_->set_name(VK_OBJECT_TYPE_IMAGE_VIEW, reinterpret_cast<uint64_t>(out.view), d.name);
+        if (out.attachment_view && out.attachment_view != out.view)
+            ctx_->set_name(VK_OBJECT_TYPE_IMAGE_VIEW, reinterpret_cast<uint64_t>(out.attachment_view), d.name);
     }
     return true;
 }

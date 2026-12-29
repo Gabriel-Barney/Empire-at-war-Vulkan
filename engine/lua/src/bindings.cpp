@@ -10,6 +10,9 @@
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "vm_internal.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "debugger.hpp"
+#endif
 
 #include "lobject.h"
 #include "lstate.h"
@@ -369,6 +372,9 @@ int Call::script_error_stop(const char* fmt, ...) {
     va_start(ap, fmt);
     std::vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
+#ifdef ALAMO_DEV_TOOLS
+    if (debug::attached()) debug::script_stopped(buf);
+#endif
     vm->message(std::string("SCRIPT ERROR: ") + buf);
     vm->exit_requested = true;
     return 0;
@@ -676,7 +682,7 @@ int mt_eq(lua_State* L) {
         uvalue(L->base)->uv.len == sizeof(Ud) && uvalue(L->base + 1)->uv.len == sizeof(Ud)) {
         const auto* a = static_cast<const Ud*>(static_cast<const void*>(uvalue(L->base) + 1));
         const auto* b = static_cast<const Ud*>(static_cast<const void*>(uvalue(L->base + 1) + 1));
-        eq = a->cls == b->cls && a->binding == b->binding && a->value == b->value && a->id == b->id && a->reserved == b->reserved;
+        eq = same_userdata(*a, *b);
     }
     setbvalue(L->top, eq ? 1 : 0);
     L->top++;
@@ -684,38 +690,8 @@ int mt_eq(lua_State* L) {
 }
 
 int mt_tostring(lua_State* L) {
-    char buf[320];
-    LuaVm::Impl* vm = vm_of(L);
-    const auto* ud = static_cast<const Ud*>(lua_touserdata(L, 1));
-    if (!ud) {
-        lua_pushstring(L, "userdata");
-        return 1;
-    }
-    const auto* types = vm->host.types;
-    if (ud->cls == cls_game_object()) {
-        const objects::ObjectStore* st = wrapper_store(*vm, *ud);
-        const bool alive = alive_in(st, *ud);
-        std::string_view type_name = "?";
-        if (alive && types) {
-            const uint32_t mt = member_view_type(*vm, *ud);  // a member view prints its member type
-            const objects::TypeIndex t = mt != objects::kNone ? mt : st->type(object_handle(*ud));
-            if (t < types->raw().type_count()) type_name = types->name(t);
-        }
-        std::snprintf(buf, sizeof buf, "GameObject %.*s (id %d)%s", static_cast<int>(type_name.size()),
-                      type_name.data(), ud->id, alive ? "" : " [dead]");
-    } else if (ud->cls == cls_type()) {
-        std::string_view n = "?";
-        if (types && ud->value < types->raw().type_count()) n = types->name(static_cast<objects::TypeIndex>(ud->value));
-        std::snprintf(buf, sizeof buf, "GameObjectType %.*s", static_cast<int>(n.size()), n.data());
-    } else if (ud->cls == cls_player()) {
-        std::snprintf(buf, sizeof buf, "Player %d", ud->id);
-    } else if (ud->cls == cls_script()) {
-        std::snprintf(buf, sizeof buf, "%s", vm->options.script_name.c_str());
-    } else if (ud->binding != kNoBinding) {
-        std::snprintf(buf, sizeof buf, "%s", binding_table()[ud->binding].name);
-    } else {
-        std::snprintf(buf, sizeof buf, "%s", class_names()[ud->cls].c_str());
-    }
+    char buf[320] = "userdata";
+    if (const auto* ud = static_cast<const Ud*>(lua_touserdata(L, 1))) describe_userdata(*vm_of(L), *ud, buf, sizeof buf);
     lua_pushstring(L, buf);
     return 1;
 }
@@ -726,6 +702,38 @@ void push_registry_table(lua_State* L, const char* key) {
 }
 
 }  // namespace
+
+bool same_userdata(const Ud& a, const Ud& b) {
+    return a.cls == b.cls && a.binding == b.binding && a.value == b.value && a.id == b.id && a.reserved == b.reserved;
+}
+
+void describe_userdata(LuaVm::Impl& vm, const Ud& ud, char* buf, size_t cap) {
+    const auto* types = vm.host.types;
+    if (ud.cls == cls_game_object()) {
+        const objects::ObjectStore* st = wrapper_store(vm, ud);
+        const bool alive = alive_in(st, ud);
+        std::string_view type_name = "?";
+        if (alive && types) {
+            const uint32_t mt = member_view_type(vm, ud);  // a member view prints its member type
+            const objects::TypeIndex t = mt != objects::kNone ? mt : st->type(object_handle(ud));
+            if (t < types->raw().type_count()) type_name = types->name(t);
+        }
+        std::snprintf(buf, cap, "GameObject %.*s (id %d)%s", static_cast<int>(type_name.size()),
+                      type_name.data(), ud.id, alive ? "" : " [dead]");
+    } else if (ud.cls == cls_type()) {
+        std::string_view n = "?";
+        if (types && ud.value < types->raw().type_count()) n = types->name(static_cast<objects::TypeIndex>(ud.value));
+        std::snprintf(buf, cap, "GameObjectType %.*s", static_cast<int>(n.size()), n.data());
+    } else if (ud.cls == cls_player()) {
+        std::snprintf(buf, cap, "Player %d", ud.id);
+    } else if (ud.cls == cls_script()) {
+        std::snprintf(buf, cap, "%s", vm.options.script_name.c_str());
+    } else if (ud.binding != kNoBinding) {
+        std::snprintf(buf, cap, "%s", binding_table()[ud.binding].name);
+    } else {
+        std::snprintf(buf, cap, "%s", class_names()[ud.cls].c_str());
+    }
+}
 
 void install_metatable(lua_State* L, LuaVm::Impl& vm) {
     lua_newtable(L);

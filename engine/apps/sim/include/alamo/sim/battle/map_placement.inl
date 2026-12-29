@@ -6,10 +6,10 @@ public:  // #817 BattleAi host interface
     // #1239: the map's secondary structure, retail DAT_140b30570 (map load 0x2b0a20 [H]): the type of the last
     // Map_Load_Spawn_Table pick (FoC: the Random_Secondary_Structure_* markers, or Bonus_Spawn_Point); kNone = none.
     objects::TypeIndex map_secondary_type() const { return bt_.secondary_type; }
-    // #414: consumes UnitAI data-pack stamps drawn at vf7 Attach during bt_map_load so BattleAi::fill reuses them
-    // without drawing a second time.
-    using MapUnitAiStamps = BattleMapState::MapUnitAiStamps;
-    std::optional<MapUnitAiStamps> take_unit_ai_stamps(objects::ObjectId id);
+    // #414: transfer the stamps drawn during map load to the AI before a battle-entry save.
+    std::vector<BattleMapState::MapUnitAiStamps> take_unit_ai_stamps() {
+        return std::exchange(map_state_.map_unit_ai_stamps, {});
+    }
 private:
     bool campaign_space() const { return space_ && !cfg_.skirmish && !cfg_.map_battle; }
     void bt_map_prepass();                                  // setup: base-level filter + discard rule, map types -> tables

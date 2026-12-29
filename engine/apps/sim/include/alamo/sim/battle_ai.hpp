@@ -33,7 +33,6 @@
 // stub locomotor of the TacticalMode, not the battle's MovementSystem / CombatSystem (integrator ask in
 // legacy docs/PHASE4.md); the AI uses its own CommandPipeline::execute_direct whose handler is BattleAi::execute.
 #pragma once
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -179,6 +178,9 @@ public:
     std::function<std::string_view(objects::ObjectHandle)> lane_ship_name(std::function<std::string_view(objects::ObjectHandle)> live);
     // #634: the AI bridge's Hide_Sub_Object lists for presentation: with the lane on, the copy published at collect.
     std::span<const std::string> hidden_sub_objects(objects::ObjectId id) const;
+#ifdef ALAMO_DEV_TOOLS
+    std::string unit_assignment(objects::ObjectId id) const;
+#endif
     size_t lane_pushes_pending() const { return lane_pushes_.size(); }  // #633 (tests)
     uint32_t lane_mismatches() const { return lane_mismatch_; }  // applied with another result than predicted [diagnostic]
     // ref5 t06 (host tests): captures the lane view now and runs `f` as lane code, so the host answers `f` asks for come from
@@ -604,7 +606,19 @@ private:
     class LaneThread;
     std::unique_ptr<LaneThread> lane_thread_;
     std::function<void()> lane_wait_;
-    WorldCounts lane_counts_;  // #636: world_counts() with the lane on, published at each join
+    struct Diagnostics {
+        WorldCounts counts;  // #636: world_counts() with the lane on, published at each join
+#ifdef ALAMO_DEV_TOOLS
+        // Simulation owner only. Publish the requested unit after the next completed AI update.
+        mutable objects::ObjectId requested = objects::kNoObjectId;
+        objects::ObjectId unit = objects::kNoObjectId;
+        std::string assignment;
+#endif
+    };
+    Diagnostics diagnostics_;
+#ifdef ALAMO_DEV_TOOLS
+    void publish_assignment();
+#endif
     BattleHangarGlue::RowCache hg_rows_;  // #646: the builder rows (BattleHangarGlue::builders)
     std::vector<int32_t> hg_cand_;  // #646: the capture's production candidates (types_used_ with a tactical queue)
     size_t hg_cand_used_ = static_cast<size_t>(-1);  // types_used_'s size when hg_cand_ was built
@@ -649,22 +663,18 @@ private:
     commands::RejectReason execute_live(uint8_t player, const commands::EventData& ev);  // execute_order + signals + count
     std::map<std::string, std::pair<uint32_t, uint32_t>> executed_;  // event name -> (applied, rejected) [diagnostic]
     std::vector<std::pair<uint64_t, int32_t>> opp_prev_;  // battle host: (unit id << 8 | hp, target), ascending key
-    // UnitAI data-pack re-projection stamps (A1_READINGS §14) of the listed UNIT_AI objects, drawn once per object
-    // (draw_unit_ai_stamps, two synced draws) when fill() first lists it; ascending id.
+    // UnitAI data-pack stamps (A1_READINGS §14), saved and hashed by object id from map load
+    // or the first perception fill that lists a later spawn.
     std::map<objects::ObjectId, int32_t> unit_ai_stamps_;
     // the second draw of the same pack (+0x34, UnitAiStamps::second: the attack-positioning stamp), same keys.
-    // Not hashed (it is read only through the AI world's attack-positioning records, which are); saved (battle.ai 7 / 8).
     std::map<objects::ObjectId, int32_t> unit_ai_second_;
     // signal 0xb (a new order replaces the unit's order) on every unit an executed AI / script order took.
     void order_signals(uint8_t player, const commands::EventData& ev);
     // battle host: the tactical AI VMs' hooks (script_hooks.hpp, by domain: special weapons, Divert, land strikes, damage
     // stats, fields, weather, shields, ...)
     lua::ScriptHooks script_hooks_;
-#ifdef ALAMO_LUA_HAVE_FOG
     // object_hidden (Find_Nearest's FOW_Object_Hidden test); fog = the battle's fog (FogOfWar.*).
     lua::FogScriptHooks fog_hooks_;
-#endif
 };
 
 }  // namespace alamo::sim
-#endif

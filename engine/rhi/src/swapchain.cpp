@@ -341,6 +341,8 @@ bool Swapchain::build(uint32_t width, uint32_t height) {
         ok = vk_check(fn.vkCreateImageView(dev, &vci, nullptr, &v), "swapchain view");
         if (!ok) break;
         views.push_back(v);
+        ctx_->set_name(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<uint64_t>(images[i]), "swapchain");
+        ctx_->set_name(VK_OBJECT_TYPE_IMAGE_VIEW, reinterpret_cast<uint64_t>(v), "swapchain");
         auto sci = vk_struct<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
         VkSemaphore s = VK_NULL_HANDLE;
         ok = vk_check(fn.vkCreateSemaphore(dev, &sci, nullptr, &s), "render-finished semaphore");

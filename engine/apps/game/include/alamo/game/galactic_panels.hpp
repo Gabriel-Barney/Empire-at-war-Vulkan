@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 
 #include <array>
 #include <map>
@@ -67,7 +68,7 @@ public:
     void pending_rename_request(RequestId req_id, uint32_t id, std::string name);
     void on_rename_ack(const AdmissionAck& ack);
     void expire_renames(uint64_t frame);
-    std::string_view displayed_object_name(const galactic::GalacticSim& galaxy, objects::ObjectHandle object) const;
+    std::optional<std::string_view> pending_name(uint32_t object_id) const;
     std::string_view displayed_object_name(uint32_t object_id, std::string_view fallback_name) const;
 
     std::array<ui::HudPanel*, 6> all() { return {&heroes, &enemy_heroes, &market, &sabotage, &corruption, &hack}; }

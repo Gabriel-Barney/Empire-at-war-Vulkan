@@ -1,8 +1,6 @@
 #include "alamo/game/story_playback.hpp"
 #include "alamo/game/story_present.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"
-#endif
 
 #include <algorithm>
 
@@ -37,7 +35,6 @@ void StoryPlayback::reset_session() {
     events_ = audio_ = effects_ = 0;
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 StoryPlayback::Rewards StoryPlayback::consume(std::span<const Plot> plots, Plot tactical, const lua::StoryModel* model,
                                                uint64_t battle, Start start) {
     Rewards out;
@@ -71,7 +68,6 @@ StoryPlayback::Rewards StoryPlayback::consume(std::span<const Plot> plots, Plot 
     first_ = false;
     return out;
 }
-#endif
 
 namespace {
 bool advance(uint32_t sequence, uint32_t& cursor) {

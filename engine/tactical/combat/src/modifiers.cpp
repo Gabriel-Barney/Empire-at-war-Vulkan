@@ -3,7 +3,7 @@
 
 #include <cmath>
 
-#include "alamo/core/sim_crc.hpp"
+#include "alamo/core/crc_dump.hpp"
 #include "alamo/tactical/category_reduce.hpp"
 
 namespace alamo::tactical::combat {
@@ -175,15 +175,17 @@ void ModifierSet::clear() {
 }
 
 void ModifierSet::hash(StateHasher& h) const {
-    h.u32(static_cast<uint32_t>(entries_.size()));
-    for (const ModifierEntry& e : entries_) {
-        h.u8(e.list);
-        h.i32(e.category);
-        h.f32(e.value);
-        h.u32(e.expiry);
-        h.u32(e.source_crc);
-        h.i32(e.source_id);
-    }
+    crc_fields(h, [&](auto fields) {
+        fields.u32("entries_count", static_cast<uint32_t>(entries_.size()));
+        for (const ModifierEntry& e : entries_) {
+            fields.u8("list", e.list);
+            fields.i32("category", e.category);
+            fields.f32("value", e.value);
+            fields.u32("expiry", e.expiry);
+            fields.u32("source_crc", e.source_crc);
+            fields.i32("source_id", e.source_id);
+        }
+    });
 }
 
 float reduce_list(const ModifierSet* player, const ModifierSet* object, ModList list, const ListClamp& clamp) {

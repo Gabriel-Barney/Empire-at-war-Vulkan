@@ -39,6 +39,7 @@
 #include "alamo/render/snapshot_exchange.hpp"
 #include "alamo/render/transient_effects.hpp"
 #include "battle_capture.hpp"
+#include "session_start.hpp"
 #include "alamo/render/sim_view.hpp"
 #include "alamo/render/battle_frame.hpp"
 #include "alamo/render/surface_fx.hpp"
@@ -53,9 +54,7 @@
 #include "alamo/ui/picking.hpp"
 #include "alamo/ui/hud_markers.hpp"  // #319 HudWaypointLine
 #include "alamo/ui/selection_blob.hpp"
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
 #include "alamo/render/anim/anim_pose_cache.hpp"
-#endif
 #ifdef ALAMO_PARTICLES_HAVE_SIM
 #include "alamo/render/particles/particle_attach.hpp"
 #include "alamo/render/particles/particle_data.hpp"
@@ -122,14 +121,7 @@ struct ProfileSceneStats {
 class GalacticView {
 public:
     void init(GpuCore& gpu, const GameData& data, std::vector<render::FactionColor> colors, render::RouteLineStyle style);
-    struct StartInfo {
-        render::GalacticPalette palette;
-        render::GalacticViewOptions view_options;
-        int32_t local_player = 0;
-        std::string local_faction;
-        ui::CameraBox bounds{};
-        Vec3 start_look_at{};
-    };
+    using StartInfo = GalacticStartInfo;
     void attach(const galactic::GalacticSim& sim, int32_t local_player);  // palette, builder, camera start
     void attach_from_info(const StartInfo& info);
     void accept_published(std::shared_ptr<const render::GalacticSnapshot> snap, bool discontinuity = false);
@@ -139,11 +131,7 @@ public:
     // from the next capture. Returns true when `c.on` changed.
     bool set_simplified_colors(const galactic::GalacticSim& sim, const render::SimplifiedColors& c);
     // #2045: the same, built on the dedicated SimOwner (set_dedicated_campaign_simplified_colors) with no galaxy here.
-    struct PaletteUpdate {
-        render::GalacticPalette palette;
-        render::SimplifiedColors simplified;
-        std::vector<uint8_t> friendly;
-    };
+    using PaletteUpdate = GalacticPaletteUpdate;
     void apply_palette(PaletteUpdate u);
     bool simplified_on() const { return simplified_.on; }
     // #727 the galactic game's pause for the next prepare() (Animate_During_Galactic_Mode_Pause, render::GalacticPauseClock).
@@ -269,63 +257,11 @@ struct BattleOverlayFrame;
 
 class BattleView {
 public:
-    // Loads the battle's map scene (terrain / water / sky; placements off - the battle's objects replace them).
-    // #1910 (11a): immutable setup facts extracted on the simulation owner so BattleView can start without reading GameSession.
-    struct StartInfo {
-        struct SpaceFieldObj {
-            int32_t id = 0;
-            objects::TypeIndex type = objects::kNone;
-            float x = 0.0f, y = 0.0f;
-        };
-        struct LandPassabilitySnapshot {
-            uint32_t width = 0, height = 0;
-            std::vector<uint32_t> effective;
-            bool passable_world(float x, float y, uint32_t mask) const {
-                if (effective.empty() || width == 0 || height == 0) return true;
-                const int32_t cx = tactical::movement::world_to_cell(x);
-                const int32_t cy = tactical::movement::world_to_cell(y);
-                const uint32_t cell =
-                    (cx >= 0 && cy >= 0 && static_cast<uint32_t>(cx) < width && static_cast<uint32_t>(cy) < height)
-                        ? effective[static_cast<size_t>(cy) * width + static_cast<size_t>(cx)]
-                        : tactical::movement::kOutOfRangeCell;
-                return tactical::movement::passable(cell, mask);
-            }
-        };
-        int32_t local_player = 0;
-        bool space = true;
-        bool standalone = false;
-        bool skirmish_rules = false;  // a campaign battle that starts under the story reward SKIRMISH_RULES (owner colours only)
-        bool fleet_groups_option = false;
-        uint32_t terrain_env_count = 0;
-        uint32_t terrain_type = 0;
-        uint32_t env_wanted = 0;
-        std::string map;
-        std::string skirmish_map;
-        std::string local_faction;
-        int32_t faction_icon = 3;
-        uint32_t battle_planet_type = galactic::kNoIndex;
-        std::string battle_planet_map_name;
-        std::vector<std::string> player_factions;
-        std::vector<uint8_t> skirmish_colors;
-        std::vector<uint32_t> owner_factions;
-        uint32_t neutral_faction = UINT32_MAX;
-        ui::Rgba8 radar_neutral_color{128, 128, 128, 255};
-        ui::Rgba8 local_drag_color{255, 255, 255, 255};
-        std::vector<ui::Rgba8> selection_colors;
-        std::vector<std::string> space_selection_blobs;
-        std::vector<std::string> land_selection_blobs;
-        std::vector<std::string> land_garrison_selection_blobs;
-        std::vector<tactical::abilities::SpaceField> space_fields;
-        std::vector<SpaceFieldObj> space_field_objects;
-        std::vector<uint8_t> land_terrain_material;
-        LandPassabilitySnapshot land_passability;
-        tactical::Aabb bounds{};
-        Vec3 start_look_at{};
-    };
-    static bool capture_start_info(const GameSession& session, StartInfo& out, std::string* err = nullptr);
+    using StartInfo = BattleStartInfo;
 
+    // Loads the battle's map scene (terrain / water / sky; placements off - the battle's objects replace them).
     bool start_from_info(GpuCore& gpu, const GameData& data, const StartInfo& info, uint32_t width, uint32_t height,
-                         std::string* err = nullptr, std::span<const ui::HudTypeInfo> hud_types = {}, const ui::HudConstants* hud_consts = nullptr);
+                         std::string* err = nullptr, std::span<const ui::HudTypeInfo> hud_types = {});
     void stop(GpuCore& gpu);
     bool active() const { return scene_ != nullptr; }
     const std::string& map() const { return start_info_.map; }
@@ -355,10 +291,11 @@ public:
     void block_first_frame() {
         if (blocking_models_ == Blocking::Off) blocking_models_ = Blocking::FirstFrame;
     }
-    void capture(const GameSession& session, bool capture_full_hud = false);  // after every battle tick (const reads)
+    void capture(const GameSession& session);  // after every battle tick (const reads)
     BattleCaptureOutput capture_tick(const GameSession& session, bool show_path_lines = false,
                                      bool capture_full_hud = false);
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::shared_ptr<const TacticalHudCopy> focus_hud(const GameSession& session, HudFocus focus);
     // #1910 (11a): inline reduced capture that retains the TacticalHudCopy cost alongside BattleCapture.
     BattleCaptureOutput capture_with_hud(const GameSession& session, const TacticalHudView& hud_view);
 #endif
@@ -367,12 +304,19 @@ public:
     // #1911 (04b): drains pending transient events while minimized, preserving accumulated particle steps.
     void drain_minimized();
     render::SnapshotExchange& exchange() { return exchange_; }
-    std::shared_ptr<const render::SnapshotTypeTable> pinned_table() const { return table_; }
-    std::shared_ptr<const render::BeamStyleTable> pinned_beam_styles() const { return beam_styles_; }
+    BattleCaptureResources capture_resources() const {
+        BattleCaptureResources resources;
+        resources.table = table_;
+        resources.beam_styles = beam_styles_;
+        resources.status_bones = status_bones_;
+        resources.target_poses = target_poses_;
+#ifdef ALAMO_DEV_TOOLS
+        resources.debug = debug;
+#endif
+        return resources;
+    }
     int32_t local_player() const { return start_info_.local_player; }
     const StartInfo& start_info() const { return start_info_; }
-    const std::string& status_bones() const { return status_bones_; }
-    const render::TargetPoseConstants& target_poses() const { return target_poses_; }
     void pre_frame(const BattleOverlayFrame& overlays);  // before begin_frame (fog uploads)
     void prepare(GpuCore& gpu, float alpha);
     void use_scene(GpuCore& gpu);
@@ -429,12 +373,21 @@ public:
     // the scroll as given; the colour and texture are the original's. #1247: the WaypointFlagModelName model stands at every
     // point after the unit's (on the ground under the line). Set before prepare().
     bool draws_waypoint_lines() const { return beams_on_ && scene_ != nullptr; }
-    void set_fog_switches(bool master, bool distance) { fog_master_ = master; fog_distance_ = distance; }
+    bool draw_fog_of_war() const { return fog_settings_.draw_fow; }
+    void set_draw_fog_of_war(bool show) {
+        fog_settings_.draw_fow = show;
+        reinforce_overlay_.sync.reset();
+    }
+    bool draw_distance_fog = true;
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<BattleDebugRequest> debug;
+#endif
+    void set_fog_switches(bool master, bool distance) { fog_settings_.master = master; fog_settings_.distance = distance; }
     // #998 (legacy docs/re/STORY_PRESENTATION_LUA.md 2.1 / 2.7): the Lua cinematic camera clears the FOW render option: no
     // fog-of-war overlay while `hidden` (the fogged objects stay hidden). Re-applied at the next pre_frame.
     void set_fow_render_hidden(bool hidden) {
-        if (hidden != fow_render_hidden_) reinforce_overlay_.sync.reset();
-        fow_render_hidden_ = hidden;
+        if (hidden != fog_settings_.hide_fow) reinforce_overlay_.sync.reset();
+        fog_settings_.hide_fow = hidden;
     }
     const render::FogRenderer& fog() const { return fog_; }
     // P1 move acknowledgement (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3; presentation only): spawns the particle object type `type`
@@ -464,8 +417,10 @@ private:
     std::vector<render::WaypointLine> waypoint_lines_;  // #319
     render::BattleFrameComposer composer_;
     std::vector<render::Mat3x4> waypoint_flags_;        // #1247 this frame's flag transforms (set_waypoint_lines)
-    bool fog_master_ = true, fog_distance_ = true;     // ui2 t08
-    bool fow_render_hidden_ = false;                   // #998
+    struct FogSettings {
+        bool master = true, distance = true, hide_fow = false;  // story switches
+        bool draw_fow = true;
+    } fog_settings_;
     void apply_environment();
     // vis1 t01 (WEATHER_VISUALS §1): the scenario emitter in the particle world, its intensity as the Detail scalar.
     void sync_weather_emitter();

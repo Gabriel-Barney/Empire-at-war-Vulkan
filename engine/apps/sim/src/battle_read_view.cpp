@@ -113,6 +113,12 @@ std::span<const tactical::movement::V2> LiveBattleReadView::land_path(ObjectId i
 std::span<const tactical::movement::SpaceWaypoint> LiveBattleReadView::space_path(ObjectId id) const {
     return b_->movement().space_path(id);
 }
+#ifdef ALAMO_DEV_TOOLS
+BattleReadView::ActiveOrders LiveBattleReadView::active_orders(ObjectId unit) const {
+    return {b_->combat().ordered_target(unit), b_->combat().ordered_hardpoint(unit),
+            b_->abilities().pending_type(unit), b_->abilities().pending_target(unit)};
+}
+#endif
 std::vector<BattleReadView::QueuedOrder> LiveBattleReadView::queued_orders(ObjectId unit) const { return b_->queued_orders(unit); }
 float LiveBattleReadView::bribe_cost(std::span<const uint32_t> users, ObjectId target) const {
     const std::vector<tactical::abilities::ObjectId> ids(users.begin(), users.end());
@@ -228,6 +234,9 @@ size_t LiveBattleReadView::projectile_count() const { return b_->combat().projec
 tactical::combat::ProjectileView LiveBattleReadView::projectile(size_t index) const { return b_->combat().projectile(index); }
 
 std::vector<objects::ObjectId> LiveBattleReadView::movement_unit_ids() const { return b_->movement().unit_ids(); }
+bool LiveBattleReadView::team_slot(ObjectId member, ObjectId& container, tactical::movement::V2& slot) const {
+    return b_->movement().team_slot(member, container, slot);
+}
 const tactical::movement::PassabilityGrid& LiveBattleReadView::passability() const { return b_->movement().grid(); }
 uint32_t LiveBattleReadView::movement_mask(ObjectId id) const { return b_->movement().mask_of(id); }
 bool LiveBattleReadView::hyperspace_departing(ObjectId id) const { return b_->hyperspace().departing(id); }

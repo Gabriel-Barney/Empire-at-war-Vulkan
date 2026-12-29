@@ -101,7 +101,6 @@ bool App::bench_start() {
         tcfg.replay = bench_replay();
         recording_ = {};
         tcfg.record = &recording_;
-        tcfg.hud_consts = &hud_consts_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         tcfg.hud_types = ui_.hud_types;
 #endif
@@ -142,14 +141,14 @@ bool App::bench_start() {
         const auto kind = opt_.bench_reduced ? Start::ReducedBenchmark : Start::Benchmark;
         const auto capture = [&] {
             if (!opt_.bench_reduced) audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
-            return tb->attach_view_and_capture_initial(bview_, data_, &err);
+            return tb->attach_and_capture_initial(bview_.capture_resources(), &err);
         };
         if (!enter_battle_view(kind, tb->start_info(), capture, err)) {
             tb->owner().join();
             bench_fail("dedicated battle entry failed: " + err);
             return true;
         }
-        tb->drain_into(bview_);
+        drain_benchmark_into(*tb, bview_);
         driver_.bench.threaded_replay = tb;
         flow_.on(ScreenEvent::BattleShown);
         driver_.bench.retry_boxes = totals_.retry_boxes;
@@ -163,7 +162,6 @@ bool App::bench_start() {
     }
     if (bench_live_battle()) {
         bool ready = false;
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
         const auto* ai = session_->battles() ? session_->battles()->tactical_ai() : nullptr;
         const auto* mode = session_->host().modes().top_tactical();
         if (bench_live_land()) {
@@ -177,7 +175,6 @@ bool App::bench_start() {
                     data_.ai && data_.ai->tactical && data_.ai->tactical->amortize_ai &&
                     ai->world().ai_lane() == opt_.ai_lane;
         }
-#endif
         if (!ready) {
             bench_fail(std::string(bench_live_label()) +
                        (bench_live_land() ? " requires tactical AI on land with live settings and the AI lane "
@@ -224,7 +221,7 @@ void App::bench_fail(std::string why) {
     if (auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay))
         tb->owner().request_stop();
     if (bench_done()) return;
-    std::fprintf(stderr, "benchmark: %s\n", why.c_str());
+    log::errorf("benchmark", "%s", why.c_str());
     driver_.bench.failed = true;
     driver_.bench.error = std::move(why);
     if (driver_.bench.t_start != Clock::time_point{}) driver_.bench.wall = ms_since(driver_.bench.t_start) / 1000.0;
@@ -250,7 +247,7 @@ void App::bench_step_sim() {
     if (bench_dedicated()) {
         auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
         if (!tb) return;
-        const uint32_t drained = tb->drain_into(bview_, &ui_.bench_rt.pending_ticks);
+        const uint32_t drained = drain_benchmark_into(*tb, bview_, &ui_.bench_rt.pending_ticks);
         if (drained > 0) {
             driver_.bench.rt_ticks = tb->published_ticks();
             driver_.bench.ticked = true;
@@ -521,7 +518,7 @@ bool App::bench_write_samples() const {
     std::ostringstream frames;
     frames << "frame,tick,ticked,wall,wait,acquire,present,sim,post_tick,capture,pre_frame,prepare,world,draw_build,cull,sort,fill,record,"
               "post,hud_feed,hud_build,hud_record,audio,gpu,draws,units,pending_assets,logic,hud_copy,hud_bytes,start_ns,pub_completed_ns\n";
-    for (const FrameTimes& f : overlay_.logged_frames()) {
+    for (const FrameTimes& f : tools_.overlay.logged_frames()) {
         if (!f.benchmark_sample) continue;
         frames << f.frame_index << ',' << f.sim_tick << ',' << unsigned(f.ticks_ran) << ',' << f.frame << ',' << f.wait << ','
                << f.wait_acquire << ',' << f.wait_present << ',' << f.sim << ',' << f.snapshot << ',' << f.battle_capture << ','
@@ -597,7 +594,7 @@ int App::bench_finish() {
         if (!opt_.bench.crc_out.empty()) {
             std::string e;
             if (!tb->owner().crc_log().save(opt_.bench.crc_out, &e)) {
-                std::fprintf(stderr, "benchmark: CRC log: %s\n", e.c_str());
+                log::errorf("benchmark", "CRC log: %s", e.c_str());
                 if (bench_live_battle() && !b.failed) {
                     b.failed = true;
                     b.error = std::string("cannot write ") + bench_live_label() + " CRC log: " + e;
@@ -623,7 +620,7 @@ int App::bench_finish() {
         if (!opt_.bench.crc_out.empty()) {
             std::string e;
             if (!session_->host().crc_log().save(opt_.bench.crc_out, &e)) {
-                std::fprintf(stderr, "benchmark: CRC log: %s\n", e.c_str());
+                log::errorf("benchmark", "CRC log: %s", e.c_str());
                 if (bench_live_battle() && !b.failed) {
                     b.failed = true;
                     b.error = std::string("cannot write ") + bench_live_label() + " CRC log: " + e;
@@ -632,7 +629,7 @@ int App::bench_finish() {
         }
     }
     if (tb) {
-        (void)tb->drain_into(bview_, &ui_.bench_rt.pending_ticks, true);
+        (void)drain_benchmark_into(*tb, bview_, &ui_.bench_rt.pending_ticks, true);
         consume_published_battle_streams();
     } else if (bench_live_battle()) {
         consume_published_battle_streams();
@@ -672,7 +669,7 @@ int App::bench_finish() {
         plt->stop_and_join();
         std::printf("%s\n", plt->format_summary().c_str());
         if (!opt_.present_latency_out.empty() && !plt->write_csv(opt_.present_latency_out)) {
-            std::fprintf(stderr, "present_latency: cannot write %s\n", opt_.present_latency_out.c_str());
+            log::errorf("present_latency", "cannot write %s", opt_.present_latency_out.c_str());
             if (!b.failed) {
                 b.failed = true;
                 b.error = "cannot write present latency CSV " + opt_.present_latency_out;
@@ -681,7 +678,7 @@ int App::bench_finish() {
         ui_.bench_rt.present_latency.reset();
     }
     if (!opt_.bench_ctrl.event_log.empty() && !bench_write_event_log()) {
-        std::fprintf(stderr, "benchmark: cannot write event log %s\n", opt_.bench_ctrl.event_log.c_str());
+        log::errorf("benchmark", "cannot write event log %s", opt_.bench_ctrl.event_log.c_str());
         if (!b.failed) {
             b.failed = true;
             b.error = "cannot write event log " + opt_.bench_ctrl.event_log;
@@ -707,7 +704,7 @@ int App::bench_finish() {
     std::printf("benchmark %s: %s, %" PRIu64 " ticks, %" PRIu64 " frames, frame ms median %.3f p99 %.3f worst %.3f, final CRC %016" PRIx64 "\n",
                 r.mode.c_str(), r.result.c_str(), r.ticks, r.frames, r.frame_ms.median, r.frame_ms.p99, r.frame_ms.worst, r.final_crc);
     if (!opt_.bench.report.empty() && !write_text_file(opt_.bench.report, json)) {  // #137: a UTF-8 path
-        std::fprintf(stderr, "benchmark: cannot write %s\n", opt_.bench.report.c_str());
+        log::errorf("benchmark", "cannot write %s", opt_.bench.report.c_str());
         return 1;
     }
     if (b.cancelled) return game::kBenchExitCancelled;  // #160: 4, the menu shows "cancelled"

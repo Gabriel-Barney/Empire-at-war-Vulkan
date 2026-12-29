@@ -25,9 +25,7 @@
 #include "alamo/game/sim_owner.hpp"
 #include "alamo/game/story_capture.hpp"
 #include "alamo/render/galactic/galactic_panel_snapshot.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/presentation.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -318,9 +316,5 @@ private:
     uint64_t high_water_gen_ = 0;
     std::shared_ptr<void> host_context_;
 };
-
-inline LiveSessionHost* live_session_host_ptr(const std::shared_ptr<void>& p) {
-    return static_cast<LiveSessionHost*>(p.get());
-}
 
 }  // namespace alamo::game

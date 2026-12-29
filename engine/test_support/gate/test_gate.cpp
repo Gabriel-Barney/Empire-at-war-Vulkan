@@ -1,4 +1,4 @@
-// alamo_test_gate: runs one optional-suite CTest entry (retail game data, Vulkan, retail traces) only when its
+// alamo_test_gate: runs one optional-suite CTest entry (retail game data, Vulkan, retail traces, validation) only when its
 // prerequisites are present, so a run without them reports the entry as skipped with a reason instead of passing it.
 //
 //   alamo_test_gate --suite <retail|vulkan|traces|...> --needs <need>[,<need>...] [--] <command> [args...]
@@ -203,6 +203,7 @@ bool skip_line_for_suite(const std::string& line, const std::string& suite) {
         if (part == "vulkan") hit = hit || gpu;
         else if (part == "retail") hit = hit || (data && !gpu);
         else if (part == "traces") hit = hit || traces;
+        else if (part == "validation") hit = hit || gpu || data;
     }
     return hit;
 }

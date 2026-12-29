@@ -37,8 +37,8 @@ bool App::bench_scenario_start() {
     scenario.gpu_on = gpu_.timer.init(ctx_, gpu_.ring.frames_in_flight(), 512);
     scenario.slot_counted.assign(gpu_.ring.frames_in_flight(), 0);
     if (bench_live_battle()) {
-        overlay_.set_log(true);
-        overlay_.set_gpu_init(scenario.gpu_on, gpu_.ring.frames_in_flight());
+        tools_.overlay.set_log(true);
+        tools_.overlay.set_gpu_init(scenario.gpu_on, gpu_.ring.frames_in_flight());
     }
     if (!scenario.gpu_on) std::printf("benchmark: no GPU timestamps on this queue (no GPU timer scopes)\n");
     return true;
@@ -92,7 +92,7 @@ void App::bench_collect_scopes(uint32_t slot) {
     ++scenario.gpu_frames;
     for (const rhi::GpuTimerResult& res : gpu_.timer.results()) {
         if (bench_live_battle() && res.name == "frame")
-            overlay_.record_gpu_slot(slot, {{res.name, static_cast<float>(res.ms)}});
+            tools_.overlay.record_gpu_slot(slot, {{res.name, static_cast<float>(res.ms)}});
         auto it = std::find_if(scenario.gpu_ms.begin(), scenario.gpu_ms.end(), [&](const auto& e) { return e.first == res.name; });
         if (it == scenario.gpu_ms.end()) it = scenario.gpu_ms.insert(scenario.gpu_ms.end(), {res.name, {}});
         it->second.push_back(static_cast<float>(res.ms));
@@ -125,7 +125,7 @@ void App::bench_gpu_counted(bool counted) {
     if (scenario.gpu_slot < scenario.slot_counted.size()) {
         scenario.slot_counted[scenario.gpu_slot] = counted ? 1 : 0;
         if (counted && bench_live_battle())
-            overlay_.mark_gpu_slot(scenario.gpu_slot, ft_.frame_index, ft_.start_ns, current_profile_mode());
+            tools_.overlay.mark_gpu_slot(scenario.gpu_slot, ft_.frame_index, ft_.start_ns, current_profile_mode());
     }
     scenario.gpu_slot = UINT32_MAX;
 }

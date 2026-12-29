@@ -18,9 +18,7 @@
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/sim_host.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/story_session.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -171,11 +169,9 @@ LiveBattleEnterSnapshot build_battle_enter(const GameSession& session, uint64_t 
             }
         }
     }
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const sim::StorySession* story = session.host().story()) {
         enter.battle_plots = story->tactical_plots_file();
     }
-#endif
     return enter;
 }
 
@@ -189,7 +185,6 @@ std::optional<LiveCampaignEndSnapshot> check_campaign_end_on_owner(GameSession& 
     std::string lc_name;
     int32_t lc_side = -1;
     int32_t lc_diff = 1;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (sim::StorySession* story = session.host().story()) {
         if (std::optional<sim::StoryLoadCampaign> lc = story->take_load_campaign()) {
             have_load_campaign = true;
@@ -198,7 +193,6 @@ std::optional<LiveCampaignEndSnapshot> check_campaign_end_on_owner(GameSession& 
             lc_diff = lc->difficulty;
         }
     }
-#endif
     const int32_t outcome = galactic::victory_outcome(*g, local_player);
     if (outcome == 0 && !have_load_campaign) return std::nullopt;
 
@@ -245,7 +239,6 @@ struct LiveSessionHost::OwnerStoryCursors {
     uint64_t cinematic_mode = 0;        // #2067: the battle mode instance ScriptCinematics belongs to
 };
 
-#ifdef ALAMO_SIM_HAVE_STORY
 namespace {
 // #2067: what App::script_cinematic_event / lua_presentation do inline, on the owner's battle: this tick's
 // Cinematic_Hyperspace_In calls go to the session's ScriptCinematics (the capture's hides read it), and the arrival
@@ -280,18 +273,11 @@ void run_script_cinematics(GameSession& session, uint64_t& cinematic_mode, const
         if (st.alive(h)) out.push_back({false, static_cast<uint64_t>(id), st.owner(h), -1, st.position(h)});
     }
 }
-}  // namespace
-#endif
 
-namespace {
 // Dedicated readers also need an owned copy of the full mission summary between ticks.
 std::optional<std::vector<HolocronRecord>> capture_holocron(const GameSession& session) {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const auto* story = session.host().story())
         if (const auto* holo = story->holocron()) return copy_holocron_records(*holo);
-#else
-    (void)session;
-#endif
     return std::nullopt;
 }
 }  // namespace
@@ -366,9 +352,7 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
         auto story_batch = cursors.story.capture(session, cfg.story_text, story_st);
         auto holo_recs = capture_holocron(session);
         story_batch.galactic_feedback = capture_galactic_feedback(session, local_player, cursors.corruption_speech_seen);
-#ifdef ALAMO_SIM_HAVE_STORY
         run_script_cinematics(session, cursors.cinematic_mode, story_batch.lua_events, story_batch.cinematic_sounds);
-#endif
         std::lock_guard<std::mutex> lk(state_->mu);
         if (state_->session_generation == my_gen) {
             state_->story_state = story_st;
@@ -1156,7 +1140,6 @@ bool LiveSessionHost::mark_holocron_read(size_t index) {
     const uint64_t expected_gen = session_generation();
     if (expected_gen == 0) return false;
     return owner_->enqueue_session_op([st, expected_gen, index](GameSession& session) {
-#ifdef ALAMO_SIM_HAVE_STORY
         {
             std::lock_guard<std::mutex> lk(st->mu);
             if (st->session_generation != expected_gen) return;
@@ -1169,12 +1152,6 @@ bool LiveSessionHost::mark_holocron_read(size_t index) {
                 if (st->session_generation == expected_gen) st->holocron_records = std::move(recs);
             }
         }
-#else
-        (void)session;
-        (void)st;
-        (void)expected_gen;
-        (void)index;
-#endif
     });
 }
 

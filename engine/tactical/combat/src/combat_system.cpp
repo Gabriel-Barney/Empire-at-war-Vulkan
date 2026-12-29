@@ -1,5 +1,9 @@
 #include "combat_system_internal.hpp"
 
+#include <format>
+
+#include "alamo/core/visual_log.hpp"
+
 namespace alamo::tactical::combat {
 
 namespace combat_detail {
@@ -385,6 +389,12 @@ void CombatSystem::order_attack(ObjectId attacker, ObjectId target, int32_t hard
     if (const Unit* t = unit(target); t && (t->flags & kUnitHeroClash)) return;
     if (!clash_allows(attacker, target)) return;
     auto order = [&](Unit& w) {
+        ALAMO_VISUAL_LOG(
+            if (const Unit* t = unit(target); t && (w.ordered_target != target || w.ordered_hp != hardpoint)) {
+                const auto cause = &w == u ? "Attack order" : std::format("Squad attack order from #{}", attacker);
+                visual_log::line(w.id, "target", {w.pos.x, w.pos.y, w.pos.z}, {t->pos.x, t->pos.y, t->pos.z},
+                                 std::format("{} on #{}{}", cause, target, hardpoint < 0 ? "" : std::format(" hardpoint {}", hardpoint)));
+            });
         w.ordered_target = target;
         w.ordered_hp = hardpoint;
         w.locked = 0;
@@ -433,7 +443,11 @@ void CombatSystem::share_target(const Unit& u, ObjectId t, float score) {
     for (Unit& w : units_) {
         if (&w == &u || w.share_group != u.share_group || (w.flags & kUnitDead)) continue;
         if (w.ordered_target != kNoObject && live(unit(w.ordered_target))) continue;
-        if (w.auto_target != t) w.auto_hp = choose_target_hardpoint(w, *tu);
+        if (w.auto_target != t) {
+            ALAMO_VISUAL_LOG(visual_log::line(w.id, "target", {w.pos.x, w.pos.y, w.pos.z}, {tu->pos.x, tu->pos.y, tu->pos.z},
+                                             std::format("Squad member #{} acquired #{} with score {}", u.id, t, score)));
+            w.auto_hp = choose_target_hardpoint(w, *tu);
+        }
         w.auto_target = t;
         w.target_score = score;
         w.aim_target = kNoObject;

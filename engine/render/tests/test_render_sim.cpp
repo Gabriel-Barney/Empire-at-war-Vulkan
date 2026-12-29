@@ -22,7 +22,10 @@
 #include <cstring>
 #include <filesystem>
 #include <latch>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -606,11 +609,7 @@ static void test_synthetic(const render::SyntheticSimWorld& w) {
         const bool has = std::find(e.systems.begin(), e.systems.end(), "anim") != e.systems.end();
         std::printf("synthetic + sim-owned animation (\"anim\" CRC %s): world %s\n", crc ? "on" : "off", seen ? "exposed" : "MISSING");
         CHECK(same_log(c, e, "snapshots off vs on"));
-#ifdef ALAMO_SIM_HAVE_ANIM
         CHECK(has == crc && seen);
-#else
-        CHECK(!has);
-#endif
     }
 
     // Thread determinism of snapshot building: per-tick digests for every worker count + serial.
@@ -1011,6 +1010,60 @@ struct Gpu : render::test::GpuCore {
 
 using Offscreen = render::test::OffscreenWithDepth;  // alamo/render/offscreen.hpp
 
+// #2198: the debug labels of one Renderer::render, per command buffer. The calls still reach the driver.
+class LabelLog {
+public:
+    explicit LabelLog(const rhi::Context& ctx) : fn_(const_cast<rhi::InstanceFns&>(ctx.vki())), saved_(fn_) {
+        log_ = this;
+        if (!saved_.vkCmdBeginDebugUtilsLabelEXT) return;
+        fn_.vkCmdBeginDebugUtilsLabelEXT = [](VkCommandBuffer cmd, const VkDebugUtilsLabelEXT* label) {
+            {
+                std::lock_guard lock(log_->mutex_);
+                Buffer& b = log_->buffers_[cmd];
+                b.names.insert(label->pLabelName);
+                ++b.open;
+            }
+            log_->saved_.vkCmdBeginDebugUtilsLabelEXT(cmd, label);
+        };
+        fn_.vkCmdEndDebugUtilsLabelEXT = [](VkCommandBuffer cmd) {
+            {
+                std::lock_guard lock(log_->mutex_);
+                CHECK(--log_->buffers_[cmd].open >= 0);
+            }
+            log_->saved_.vkCmdEndDebugUtilsLabelEXT(cmd);
+        };
+    }
+    ~LabelLog() {
+        // Only these two: pipeline jobs may be reading the rest of the table.
+        fn_.vkCmdBeginDebugUtilsLabelEXT = saved_.vkCmdBeginDebugUtilsLabelEXT;
+        fn_.vkCmdEndDebugUtilsLabelEXT = saved_.vkCmdEndDebugUtilsLabelEXT;
+        log_ = nullptr;
+    }
+    LabelLog(const LabelLog&) = delete;
+    LabelLog& operator=(const LabelLog&) = delete;
+
+    // Every label closed; each secondary labelled with the pass it was recorded for.
+    void check(VkCommandBuffer primary, uint32_t secondaries) const {
+        if (!saved_.vkCmdBeginDebugUtilsLabelEXT) return;
+        CHECK(buffers_.size() == secondaries + 1u && buffers_.contains(primary));
+        for (const auto& [cmd, b] : buffers_) {
+            CHECK(b.open == 0);
+            if (cmd != primary) CHECK(b.names == std::set<std::string>{"scene.opaque"});
+        }
+    }
+
+private:
+    struct Buffer {
+        std::set<std::string> names;
+        int open = 0;
+    };
+    static inline LabelLog* log_ = nullptr;
+    rhi::InstanceFns& fn_;
+    const rhi::InstanceFns saved_;
+    std::mutex mutex_;
+    std::map<VkCommandBuffer, Buffer> buffers_;
+};
+
 static bool render_frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, std::span<const render::Instance> inst,
                          render::GpuModel& resident, render::DrawStats& stats, uint32_t threads = 2) {
     rhi::Frame* f = g.ring.begin_frame();
@@ -1038,7 +1091,12 @@ static bool render_frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, s
     ro.post = false;
     ro.shadows = false;
     render::DrawTiming timing;
-    const bool drawn = g.renderer.render(*f, cmd, pt, vm, inst, render::DrawMode::Unlit, ro, &stats, &timing);
+    bool drawn = false;
+    {
+        const LabelLog labels(g.ctx);
+        drawn = g.renderer.render(*f, cmd, pt, vm, inst, render::DrawMode::Unlit, ro, &stats, &timing);
+        labels.check(cmd, timing.chunks);
+    }
     CHECK(threads == 1 ? timing.chunks == 0 : timing.chunks >= 2);
     VkBufferImageCopy copy{};
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};

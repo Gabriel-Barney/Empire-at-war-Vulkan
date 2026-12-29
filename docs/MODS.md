@@ -902,10 +902,10 @@ Every list is sorted by its key fields, so equal runs give equal files. The coun
 count, with or without the AI lane. Line coverage shares the one Lua hook of the runaway budget
 ("Fault containment and the no-abort rule"): with coverage on, the hook takes line events as well as the budget's
 count, which still stops a script that never yields at the same instruction. A coroutine a script makes with
-`coroutine.create` runs without the hook (Lua 5.0 gives a new thread none), so its lines are not listed. Each line
-event reserves Lua stack, so a Lua stack can grow sooner with the switch than without; `alamo_headless_audit_out`
-checks that the synthetic skirmish's CRCs do not move, but a run of a mod with the switch is not proof of its CRCs
-without it.
+`coroutine.create` runs without the hook (Lua 5.0 gives a new thread none), so its lines are not listed. In a package
+build each line event reserves Lua stack, so a Lua stack can grow sooner with the switch than without;
+`alamo_headless_audit_out` checks that the synthetic skirmish's CRCs do not move, but a run of a mod with the switch is
+not proof of its CRCs without it.
 
 ### Directed sweep
 

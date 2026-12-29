@@ -13,6 +13,7 @@
 
 #include "alamo/assets/texture.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/game/host_text.hpp"
@@ -64,7 +65,7 @@ private:
 };
 
 void report_gui_fallback(const char* path, const std::string& why, const std::string& where) {
-    std::fprintf(stderr, "gui_fallback: %s did not load (%s); using the next layer's copy %s\n", path, why.c_str(),
+    log::warnf("gui_fallback", "%s did not load (%s); using the next layer's copy %s", path, why.c_str(),
                  where.c_str());
 }
 
@@ -105,8 +106,8 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         }
         gui_data = ui::GuiData{};
     }
-    if (!gui_data.script.merge(ui::kPortDialogsRc, &e)) std::fprintf(stderr, "port dialogs: %s\n", e.c_str());  // camera / controls
-    if (!gui_data.script.extend(ui::kPortDialogExtensionsRc, &e)) std::fprintf(stderr, "port dialog controls: %s\n", e.c_str());  // v-sync mode
+    if (!gui_data.script.merge(ui::kPortDialogsRc, &e)) log::warnf("ui", "port dialogs: %s", e.c_str());  // camera / controls
+    if (!gui_data.script.extend(ui::kPortDialogExtensionsRc, &e)) log::warnf("ui", "port dialog controls: %s", e.c_str());  // v-sync mode
     std::vector<uint8_t> mtd;
     constexpr const char* kMtd = "Data\\Art\\Textures\\MT_CommandBar.mtd";
     while (true) {
@@ -159,8 +160,8 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         const std::string language = ui::retail_language_for_langid(GetUserDefaultLangID());
         std::string log;
         if (!ui::load_master_text(*data.files, language, text, &log))
-            std::fprintf(stderr, "MasterTextFile not loaded: keys shown as text\n");
-        if (!log.empty()) std::fprintf(stderr, "%s", log.c_str());
+            log::warnf("ui", "MasterTextFile not loaded: keys shown as text");
+        if (!log.empty()) alamo::log::write(alamo::log::Level::Warn, "ui", log);
         std::printf("text: %s, %zu strings\n", text.language.c_str(), text.size());
     }
     // [port] dev tool, off by default: ALAMO_PSEUDO_LOC=1 makes every MasterTextFile string 35 % longer (overflow check)
@@ -187,7 +188,7 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
     front.init(gui, ui::build_campaign_menu(data.db), std::move(providers));
 
     // HUD tables and shells.
-    if (!components.load(*data.files, &e)) std::fprintf(stderr, "CommandBarComponents: %s\n", e.c_str());
+    if (!components.load(*data.files, &e)) log::warnf("ui", "CommandBarComponents: %s", e.c_str());
     const render::TextureSource tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
     auto loader = [&gpu](std::string_view n) { return gpu.cache->model(n); };
     {
@@ -209,7 +210,7 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         }
         std::vector<std::string> missing;
         galactic_shells.load(components, loader, names, &missing);
-        for (const std::string& m : missing) std::fprintf(stderr, "galactic HUD: shell %s missing\n", m.c_str());
+        for (const std::string& m : missing) log::warnf("ui", "galactic HUD: shell %s missing", m.c_str());
         galactic_shells_ok = !galactic_shells.empty() && galactic_drawer.upload(gpu.renderer, galactic_shells, tex, &e);
     }
     {
@@ -218,7 +219,7 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         const std::string names[] = {"i_main_skirmish", "pause_shell", "i_main_reinforce"};
         std::vector<std::string> missing;
         tactical_shells.load(components, loader, names, &missing);
-        for (const std::string& m : missing) std::fprintf(stderr, "tactical HUD: shell %s missing\n", m.c_str());
+        for (const std::string& m : missing) log::warnf("ui", "tactical HUD: shell %s missing", m.c_str());
         tactical_shells_ok = !tactical_shells.empty() && tactical_drawer.upload(gpu.renderer, tactical_shells, tex, &e);
     }
     radar_drawer.set_loader(loader, tex);  // models are uploaded the first time a ping names them (prepare)

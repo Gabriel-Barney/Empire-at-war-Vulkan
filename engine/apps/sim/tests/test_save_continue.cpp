@@ -125,7 +125,6 @@ const Fixture kFixtures[] = {
 // #420: the story fixture's file provider (made after its plots were written beside the default data)
 std::unique_ptr<DirectoryProvider> g_story_files;
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 // #948: the tactical AI fixtures' setups (lane off / on), over g_ai_defs / g_ai_eqs (made once in main)
 ai::AiDefinitions g_ai_defs;
 ai::EquationSet g_ai_eqs;
@@ -176,7 +175,6 @@ void make_tactical_ai(const Data& d) {
     g_tactical_ai = std::move(ts);
     g_tactical_ai_lane = std::move(tl);
 }
-#endif
 
 // #420: the weather fixture's tables (the Rain_Test scenario of test_battle_l1: CLEAR 4 s, RAIN 6 s), loaded once.
 std::shared_ptr<const tactical::combat::WeatherData> g_weather;
@@ -283,9 +281,7 @@ struct Session {
     std::unique_ptr<SimHost> host;
     galactic::GalacticSim* gs = nullptr;
     std::unique_ptr<CampaignBattles> battles;
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     std::vector<ai::tactical::TacticalBudgetCategory> budget = std::vector<ai::tactical::TacticalBudgetCategory>(1);
-#endif
     bool land = false, invaded = false;
     uint64_t ability_frame = 0, reward_frame = 0, hangar_kill_frame = 0, garrison_frame = 0, skirmish_buy_frame = 0;
     float bombard_delay = 0.0f;
@@ -342,12 +338,8 @@ struct Session {
         opt.battle.skirmish = f.skirmish_buy_frame > 0 || f.map_battle;  // #420, #949
         opt.battle.skirmish_map = f.map_battle;                           // #949
         opt.conflict.attach_to_flagship = f.flagship_kill_frame > 0;  // #758
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (f.tactical_ai) opt.tactical_ai = f.tactical_ai == 2 ? g_tactical_ai_lane : g_tactical_ai;  // #948
-#endif
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
         battles_budget_hook(opt, budget, *gs);
-#endif
         const bool records = f.records, bunker = f.garrison_frame > 0, weather = f.weather;
         battles = std::make_unique<CampaignBattles>(*host, d.crules, *d.catalog,
                                                     [records, bunker, weather](const std::string& name, terrain::MapData& m) {
@@ -877,11 +869,9 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, cons
         }
         if (allowed && b && save.find("battle.ai")) ++r.ai_saves;  // #948
         if (continuous) {  // #944: the reference saves (saving changes nothing: the checkpoint records stay the golden's)
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
             // #948: the AI's goal decisions so far (read after the save, whose "battle.ai" write synced the lane)
             if (const BattleAi* ai = allowed && b ? s->battles->tactical_ai() : nullptr)
                 r.ai_decisions = std::max(r.ai_decisions, ai->world().decision_log().size());
-#endif
             if (allowed) r.saves.emplace(tick, std::move(save));
             continue;
         }
@@ -960,9 +950,7 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, cons
             // #952: the pair gates and hero clash pairs are the saving run's before a tick (the load's finalize step)
             if (gates_and_clashes(*lb, *s->host->tactical(), r.gated_seen) != gates_want && r.gate_mismatches++ == 0)
                 std::printf("  %s: pair gates / hero clash pairs differ after the load at tick %" PRIu64 "\n", f.name, tick);
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
             if (s->battles->tactical_ai()) ++r.ai_battle_loads;  // #948
-#endif
             const ObjectScriptHost* os = s->host->object_scripts();  // #947
             if (copy.find("object_scripts") && os && os->live(s->host->tactical()->primary()) > 0) ++r.object_script_loads;
             r.record(tick, *lb, *s->host->tactical(), *s->host);
@@ -1463,9 +1451,7 @@ int main(int argc, char** argv) {
     g_temp_prefix = object_script_prefix.c_str();
     auto dos = make_data({}, {.types = object_script_types, .data_extra = object_script_files});
     g_temp_prefix = prefix.c_str();
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     make_tactical_ai(*d);  // #948
-#endif
     {  // #420: the weather tables beside the default data (only the weather fixture's battles get them)
         const fs::path x = d->root / "Data/XML";
         write_file(x / "WeatherScenarios.xml",
@@ -1551,7 +1537,6 @@ int main(int argc, char** argv) {
             CHECK(false);
         }
     }
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     // #1779: the same profile from a campaign assignment alone must reproduce
     // the playable faction's complete checkpoint sequence at every worker count.
     auto& underworld = d->rules.factions[d->rules.find_faction("Underworld")];
@@ -1559,7 +1544,6 @@ int main(int argc, char** argv) {
     underworld.basic_ai.clear();
     for (const Fixture& f : kFixtures)
         if (f.tactical_ai == 2) CHECK(text.find(test_fixture(*d, f, workers)) != std::string::npos);
-#endif
     if (!out_path.empty()) {
         std::ofstream o(out_path, std::ios::binary | std::ios::trunc);
         o << text;

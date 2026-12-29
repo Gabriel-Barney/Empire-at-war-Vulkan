@@ -400,7 +400,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             g->regions.build(g->grid, g->masks, pf);
         });
     }
-#ifdef ALAMO_SIM_HAVE_ANIM
     // #109: the animation models of the map load's start-frame draws (SimAnimation::preload_*) load on a job as well;
     // the map load adopts them, so its draws find them cached.
     SimAnimation* const map_models = bt_map_models();
@@ -416,7 +415,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
                 map_models->preload_load(*map_models_ahead, pf);
         }
     }
-#endif
     bt_add_pad_types(map_state_.map);    // battle host: the map's pad UC / constructed types join the tables (before combat exists)
     oi_add_ability_types();    // OI abilities: ability-spawned / survivor types join the tables (before combat exists)
     hg_add_types();            // hangars: launched squadrons / ships and the station chain join the tables
@@ -425,10 +423,8 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     // hg_add_types adds the tactical production lists (_Multiplayer in a skirmish, _Campaign otherwise, #660), so the ability / survivor types of those units join now
     // (Pirate_Skiff_U's Destruction_Survivors pilot was created as a prop: no combat, no movement, never used by the AI).
     oi_add_ability_types();
-#if defined(ALAMO_SIM_HAVE_ASSETS) || defined(ALAMO_SIM_HAVE_ANIM)
     std::vector<uint32_t> secondary_types, survivor_members;
     collect_preload_types(0, 0, secondary_types, &survivor_members);
-#endif
 #ifdef ALAMO_SIM_HAVE_ASSETS
     // the model files of the map's placements (after the prepass: a land skirmish's team markers are its pads
     // now), the participants, and all secondary battle types (death clones, breakoffs, debris particles, projectiles,
@@ -514,7 +510,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             model = catalog_->avoid_model(u->type, true);
             return model != nullptr;
         });
-#ifdef ALAMO_SIM_HAVE_ANIM
     // REMAINING_GAPS §4.3-4.7: special-locomotor anim lengths = the model's clip (variant 0) in sim frames (30 / s).
     movement_->set_anim_length_fn([this](objects::ObjectId id, int32_t type) -> uint32_t {
         const anim::AnimWorld* w = hooks_ ? hooks_->world() : nullptr;
@@ -539,7 +534,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         fps = c->clip->fps;
         return true;
     });
-#endif
     if (space_) {
         // S7 t07 (MOVEMENT §2.2): SPACE_OBSTACLE types without an XML radius are sized by their space model's collision
         // bound (the capture / construction pods), as in space_obstacles_sync.
@@ -698,10 +692,8 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     combat_->bind_rng(&rng);  // Take_Damage listeners called outside the tick (host damage) draw here
     hg_setup(mode);           // hangars: SPAWN_SQUADRON descriptors and the HangarSystem (before any unit exists)
     oi_install(mode, rng);    // OI abilities: AbilityHost hooks, the abilities' RNG, repair credit hooks
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (anim_) hooks_->set_anim(anim_, &anim_->world(mode), mode.kind());
     if (anim_) hooks_->set_anim_mode(&mode);  // R3 anim: behaviour hand-offs
-#endif
     story_state_.retreat_allowed_frame = static_cast<uint32_t>(frames_trunc((space_ ? rules_->space_retreat_allowed : rules_->land_retreat_allowed) * 30.0f));
     fog_begin(mode, players);  // fog of war: grids (owner: fog agent)
     if (callbacks_.before_map_load) {  // the host binds the object bridge before the map objects attach their scripts
@@ -710,7 +702,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         fn();
     }
     l1_create();                // #57 t05: the special-weapon system the map objects register into
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (map_models_ahead) {
         if (map_models_wait) {  // empty: loaded inline (no job, or a serial pool)
             const std::function<void()> wait = std::move(map_models_wait);
@@ -730,7 +721,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         for (const uint32_t t : survivor_members) battle_types.push_back(static_cast<objects::TypeIndex>(t));
         if (!battle_types.empty()) map_models->preload(battle_types, mode.kind(), pf);
     }
-#endif
     bt_map_load(mode, rng);     // REMAINING_GAPS §3.1: map objects in map order (Map_Load_Spawn_Table draws)
     // cu8g t02 (CU8G_T02_ENV_PICK_RE §1 / §3 step 7): the environment pick, the map loader's last synced draw - after the
     // chunk-0x102 objects and their spawn-table draws, before every post-load step (skirmish base / start forces, the

@@ -18,6 +18,7 @@
 #include <algorithm>
 
 #include "alamo/core/file_provider.hpp"
+#include "alamo/core/crc_dump.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/hash.hpp"
@@ -1233,8 +1234,12 @@ static void test_store() {
     CrcRegistry reg;
     x.register_crc(reg, "objects.space");
     const CrcRecord rec1 = reg.capture(0);
+    const auto before = reg.dump_system("objects.space");
     x.set_health(x.all_objects()[0], 1.0f);
     const CrcRecord rec2 = reg.capture(1);
+    const auto after = reg.dump_system("objects.space");
+    CHECK(before.digest == rec1.systems[0] && after.digest == rec2.systems[0]);
+    CHECK(compare_dumps(before, after) == "object 1 health: 40 -> 1\n");
     CHECK(rec1.systems.size() == 1 && rec1.systems[0] != rec2.systems[0] && rec1.parity != rec2.parity);
 
     // Per-behaviour tables: slot order, and per-member outputs independent of the thread count.

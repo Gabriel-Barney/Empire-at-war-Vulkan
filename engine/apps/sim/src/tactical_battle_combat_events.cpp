@@ -7,7 +7,6 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
     objects::ObjectStore& store = mode.primary();
     // #360 / #382 / #402: events_.consumed is kUnread from the combat tick (abilities_combat); each step below marks its list read
     // a. damage events -> DAMAGE_TRACKING (call order, before the deaths disable the victims).
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A1_READINGS §7 [H; M flag names]: amount = the actual hull + shield loss (shield absorbed + hull damage; a hit
     // routed to a hard point changes neither), recorded only when > 0 and only for DAMAGE_TRACKING victims. A per-attacker
     // entry needs the source type's Is_Valid_Target (+0x6b) and Collidable_By_Projectile_Living (+0x41); its key is the
@@ -32,7 +31,6 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
             damage_tracking_.record(static_cast<int32_t>(e.victim), key, amount);
         }
     }
-#endif
     // b. projectile detonations -> PARTICLE objects: detonation particle, then the synced hit pick.
     for (const tc::HitEvent& e : combat_->hit_events()) {
         if (e.projectile_desc >= tables_state_.data->projectiles.size()) continue;
@@ -49,9 +47,7 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
         const Vec3 normal{-e.travel.x, -e.travel.y, -e.travel.z};
         const Vec3* turn = e.absorbed ? &normal : nullptr;
         place_hit_particle(store, spawn_particle(mode, det, at, e.owner), vh, at, turn);
-#ifdef ALAMO_SIM_HAVE_ANIM
         hooks_->anim_hit(e, pv.flinch_intensity);  // R3 anim: flinch
-#endif
         if (e.pick < 0 || !store.exists(vh)) continue;
         if (const BattleTables::UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(vh)))) {
             const std::vector<int32_t>& list = e.absorbed ? vis->shield_hit : vis->hit;
@@ -293,7 +289,6 @@ void TacticalBattle::death_effects(TacticalMode& mode, Unit& unit, const tc::Dea
         // clones off, a failed spawn) spawns the dying type's here, as before #358.
         if (!silent && !ch && !corpse_path) spawn_death_explosion_start(mode, u->type, at, owner, rng, false);
         if (ch) schedule_death_clone(mode, ch, u->id, d.death_clone, d.kind, rng, persist, motion);
-#ifdef ALAMO_SIM_HAVE_ANIM
         {  // R3 anim: death clip / corpse of the unit (unless a clone carries it), or the infantry corpse path
             bool carried = carried_by_clone || silent;  // s78n t12 review: a silent removal plays no death clip
             // #359 (gap 20, [port] as "with a Death_Clone the original plays no death clip"): the corpse path carries the death
@@ -304,9 +299,6 @@ void TacticalBattle::death_effects(TacticalMode& mode, Unit& unit, const tc::Dea
             }
             hooks_->anim_death(u->id, carried, d.kind, d.death_clone < 0 ? std::optional<bool>(d.spin_away) : std::nullopt);
         }
-#else
-        (void)carried_by_clone;
-#endif
         if (!silent && corpse_path) spawn_death_explosion_start(mode, static_cast<uint32_t>(d.death_clone), at, owner, rng, false);  // #358
         // #327 t06: the death for the presentation (Unit_Lost, the clone's Start_Die), late and between-tick deaths too.
         if (!silent) {

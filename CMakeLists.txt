@@ -18,6 +18,11 @@ add_compile_options(/utf-8 /permissive- /Zc:__cplusplus /EHsc)
 # flag forbids it; clang then warns that it overrides the first.
 add_compile_options(/fp:precise /clang:-ffp-contract=off -Wno-overriding-option)
 
+option(ALAMO_DEV_TOOLS "Include development-only debugging tools" ON)
+if(ALAMO_DEV_TOOLS)
+  add_compile_definitions(ALAMO_DEV_TOOLS=1)
+endif()
+
 option(ALAMO_RELEASE_PDB "Release: write PDBs (/Z7 + /DEBUG) so crash dumps show function names" OFF)
 if(ALAMO_RELEASE_PDB OR "$ENV{ALAMO_RELEASE_PDB}" STREQUAL "1")
   message(STATUS "Release PDBs: on")
@@ -68,7 +73,7 @@ endif()
 include(cmake/AlamoBuildIdentity.cmake)
 
 enable_testing()
-# Suite labels (synthetic / retail / vulkan / traces), the prerequisite gate and companion entries for mixed tests.
+# Suite labels (synthetic / retail / vulkan / traces / validation), the prerequisite gate and companion entries for mixed tests.
 # Included before any test is added: it overrides add_test.
 include(cmake/AlamoTestSuites.cmake)
 add_subdirectory(tools/meg)

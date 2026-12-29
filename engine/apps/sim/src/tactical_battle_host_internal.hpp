@@ -20,12 +20,8 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/map_spawn.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
 #include "alamo/ai/tactical/threat_grid.hpp"
-#endif
 #include "tactical_battle_common.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"

@@ -69,22 +69,18 @@ void App::audio_flags() {
         }
     }
 #endif
-#ifdef ALAMO_SIM_HAVE_STORY
     if (screen() == Screen::Battle && session_)
         if (const sim::StorySession* story = session_->host().story()) {
             const std::vector<int32_t>& marked = story->tutorial().marked_players;
             tutorial = std::find(marked.begin(), marked.end(), local_player()) != marked.end();
         }
-#endif
     audio_.set_tutorial_player(tutorial);
 }
 
 void App::story_lua_log() {
-#ifdef ALAMO_SIM_HAVE_STORY
     auto& messages = session_ui_.live_story.batch.lua_messages;
-    for (const auto& m : messages) std::fprintf(stderr, "[story lua] %s\n", m.c_str());
+    for (const auto& m : messages) log::warnf("session", "[story lua] %s", m.c_str());
     messages.clear();
-#endif
 }
 
 // The Lua presentation's camera is cinematic (listener at the camera, legacy docs/re/AUDIO.md §1.2).
@@ -97,14 +93,10 @@ bool App::presentation_cinematic() const {
         }
     }
 #endif
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!session_) return session_ui_.live_story.state.cinematic_camera;  // #2067 the owner's, galactic mode too
     sim::StorySession* story = session_ ? session_->host().story() : nullptr;  // unique_ptr: non-const pointee
     const lua::PresentationLog* log = story ? story->presentation() : nullptr;
     return log && log->state().camera == lua::CameraMode::Cinematic;
-#else
-    return false;
-#endif
 }
 // --- end OI host ---
 
@@ -112,7 +104,7 @@ bool App::presentation_cinematic() const {
 bool App::next_movie() {
     std::string err;
     if (!movies_available(&err)) {
-        std::fprintf(stderr, "movies skipped: %s\n", err.c_str());
+        log::warnf("video", "movies skipped: %s", err.c_str());
         return false;
     }
     while (menu_.movie_index < opt_.movies.size()) {
@@ -121,7 +113,7 @@ bool App::next_movie() {
             std::printf("movie: %s (%s)\n", name.c_str(), full_movie_.audio_clock() ? "audio clock" : "wall clock");
             return true;
         }
-        std::fprintf(stderr, "movie %s: %s\n", name.c_str(), err.c_str());
+        log::warnf("session", "movie %s: %s", name.c_str(), err.c_str());
     }
     return false;
 }
@@ -145,7 +137,6 @@ void App::movie_step() {
     show_menu_after_intro();
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // Galactic Lua Attach_Particle_Effect on a planet (lua::ParticleEffectRequest; binding-consumer:
 // GameObjectWrapper.Attach_Particle_Effect). The effect is an object of the PARTICLE type attached to the planet: its
 // Galactic_Model_Name plays at the planet (at the bone when its model has it) until Particle_Lifetime_Frames run out.
@@ -174,8 +165,6 @@ void App::galactic_lua_particles(std::span<const lua::ParticleEffectRequest> fx,
     }
 }
 
-#endif
-
 void App::drain_live_story(game::LiveSessionHost& live) {
     session_ui_.live_story.state = live.story_state();
     session_ui_.live_story.pending.apply(session_ui_.live_story.state);  // #2061
@@ -186,7 +175,6 @@ void App::drain_live_story(game::LiveSessionHost& live) {
 // slot, or the HUD advisor slot for *_LOOP* movies [port]; Stop_Bink_Movie stops both; the audio ops go to GameAudio
 // (apply_presentation_audio). The script's movie block finishes on sim frames (movie_frames), not on playback.
 void App::lua_presentation() {
-#ifdef ALAMO_SIM_HAVE_STORY
     auto make_events = [this](const lua::PresentationLog* log) {
         game::StoryOverlay::Events events;
         events.log = log;
@@ -197,7 +185,7 @@ void App::lua_presentation() {
             std::string err;
             const bool loop = up.find("_LOOP") != std::string::npos;
             const bool opened = loop ? open_advisor_movie(name, true, &err) : full_movie_.open(data_, audio_, name, false, &err);
-            if (!opened) std::fprintf(stderr, "Lua movie %s: %s\n", name.c_str(), err.c_str());
+            if (!opened) log::warnf("session", "Lua movie %s: %s", name.c_str(), err.c_str());
         };
         events.stop_movies = [this] { stop_movies(); };
         events.message = [this](const auto& e) { story_present_lua(e); };
@@ -206,7 +194,6 @@ void App::lua_presentation() {
     };
 
     auto apply_gui_events = [this](std::span<const lua::PresentationEvent> evs) {
-#ifdef ALAMO_UI_HAVE_LUA
         std::vector<ui::GuiScriptCall> calls;
         ui::gui_script_calls(evs, calls);
         if (calls.empty()) return;
@@ -214,13 +201,10 @@ void App::lua_presentation() {
         std::vector<std::string> errs;
         totals_.gui_calls_applied +=
             ui::apply_gui_scripts(std::span<const ui::GuiScriptCall>(calls), ui_.components, buttons, &ui_.text, now_s_, &errs);
-        for (const std::string& er : errs) std::fprintf(stderr, "Lua GUI: %s\n", er.c_str());
-#else
-        (void)evs;
-#endif
+        for (const std::string& er : errs) log::warnf("lua", "Lua GUI: %s", er.c_str());
     };
 
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* live = session_ui_.live_sim.get();
     if (!session_ && !live) return;
     auto& batch = session_ui_.live_story.batch;
     sim::StorySession* story = session_ ? session_->host().story() : nullptr;
@@ -259,9 +243,7 @@ void App::lua_presentation() {
         apply_gui_events(batch.lua_events);
         batch.lua_events.clear();
     }
-#endif
 }
-#ifdef ALAMO_SIM_HAVE_STORY
 // mcx6 t05 (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md): a new battle (another TacticalBattle, or its frame went back: a load)
 // starts with no cinematic arrival or cleanup state.
 void App::script_cinematic_frame() {
@@ -303,7 +285,6 @@ void App::script_cinematic_event(const lua::PresentationEvent& e) {
         default: break;
     }
 }
-#endif
 
 // L1/S4 wave 1 (story_ui.hpp): this frame's UI notifications -> GameSession::notify_story_ui (a command; port_event hands
 // it to StorySession::notify_ui at the next command phase, so a replay sees the same story). Galactic screen: the
@@ -322,8 +303,7 @@ void App::script_cinematic_event(const lua::PresentationEvent& e) {
 // ends through the recorded story UI commands. ui2: the presentation rewards (text, pointers, locks, camera, hints) go through
 // StoryPresenter; any MULTIMEDIA / SPEECH / COMMANDBAR_MOVIE movie or speech is a cue here.
 void App::story_reward_step() {
-#ifdef ALAMO_SIM_HAVE_STORY
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* live = session_ui_.live_sim.get();
     const void* source = session_ ? static_cast<const void*>(session_.get()) : live;
     if (!source || demo_session() || !session_ui_.live_story.state.story_running) {
         if (session_ui_.story_present_story) {
@@ -387,7 +367,7 @@ void App::story_reward_step() {
             if (c.kind == StoryMediaCue::Kind::AdvisorMovie) session_ui_.presenter.clear_shown_hint(c.name);  // 6.2: the hint text goes first
             advisor_.light_loop = false;  // the cue owns the advisor slot now (a COMMANDBAR_MOVIE "Light_Loop" included)
             if (c.kind == StoryMediaCue::Kind::AdvisorStop) advisor_movie_.stop(audio_);
-            else if (!open_advisor_movie(c.name, c.loop, &err)) std::fprintf(stderr, "advisor movie %s: %s\n", c.name.c_str(), err.c_str());
+            else if (!open_advisor_movie(c.name, c.loop, &err)) log::warnf("session", "advisor movie %s: %s", c.name.c_str(), err.c_str());
             if (!advisor_movie_.playing()) gpu_.hud.clear_image_page(kAdvisorPage);
             continue;
         }
@@ -405,25 +385,20 @@ void App::story_reward_step() {
             full_movie_.stop(audio_);
         }
         if (!full_movie_.open(data_, audio_, c.name, false, &err)) {
-            std::fprintf(stderr, "story movie %s: %s\n", c.name.c_str(), err.c_str());
+            log::warnf("session", "story movie %s: %s", c.name.c_str(), err.c_str());
             session_ui_.story_ui.movie_done(c.name);
         }
     }
-#endif
 }
 
 bool App::tactical_story() const {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!session_) {
-        const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        const auto* live = session_ui_.live_sim.get();
         return live && live->in_battle() && session_ui_.live_story.state.has_tactical_story;
     }
     if (!session_ || !session_->battle()) return false;
     const sim::StorySession* story = session_->host().story();
     return story && story->tactical_model() != nullptr;
-#else
-    return false;
-#endif
 }
 
 void App::story_ui_step() {
@@ -432,7 +407,7 @@ void App::story_ui_step() {
         session_ui_.story_ui.speech_done(e);  // STORY_SPEECH_DONE
         intro_movie_speech_done(e);
     }
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* live = session_ui_.live_sim.get();
     if ((!session_ && !live) || demo_session()) {
         (void)session_ui_.story_ui.take();
         return;
@@ -506,7 +481,7 @@ void App::shutdown() {
     gpu_.timer.shutdown();  // the benchmark's GPU timer (bench_finish normally shuts it down first)
     // #2042: join the dedicated SimOwner before anything its hooks read goes: gview_'s types, the HUD types, the
     // battle audio / notice streams, the media gate and shot_z_adjust ([this]).
-    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) {
+    if (auto* live = session_ui_.live_sim.get()) {
         live->stop_and_join();
         session_ui_.live_sim.reset();
     }
@@ -520,7 +495,7 @@ void App::shutdown() {
         plt->stop_and_join();
         std::printf("%s\n", plt->format_summary().c_str());
         if (!opt_.present_latency_out.empty() && !plt->write_csv(opt_.present_latency_out))
-            std::fprintf(stderr, "present_latency: cannot write %s\n", opt_.present_latency_out.c_str());
+            log::warnf("present_latency", "cannot write %s", opt_.present_latency_out.c_str());
         ui_.bench_rt.present_latency.reset();
     }
     gpu_.shutdown();
@@ -572,7 +547,7 @@ bool App::start_session(const SessionSpec& spec) {
             session_ui_.battle.reset_streams();
             battle_overlays_.reset(data_);
             const int64_t now = unix_now();
-            DedicatedSkirmishConfig dcfg;
+            DedicatedSessionConfig dcfg;
             dcfg.data = &data_;
             dcfg.sim_js = js_.get();
             dcfg.spec = spec;
@@ -587,7 +562,6 @@ bool App::start_session(const SessionSpec& spec) {
             dcfg.story_text = ui_.story_text_lookup();
             dcfg.admission_queue = &session_ui_.admission.queue();
             dcfg.media_gate = &session_ui_.media_gate();
-            dcfg.hud_consts = &hud_consts_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
             dcfg.hud_types = ui_.hud_types;
 #endif
@@ -607,19 +581,19 @@ bool App::start_session(const SessionSpec& spec) {
                 std::printf("sim_thread: session=dedicated mode=%s map=%s seed=%u\n",
                             rt.start_info->space ? "space" : "land", spec.skirmish_map.c_str(), spec.seed);
                 begin_dedicated_battle({rt.start_info, [this, attach = rt.attach](game::LiveSessionHost& live, std::string* attach_err) {
-                                            return attach(live, bview_, attach_err);
+                                            return attach(live, bview_.capture_resources(), attach_err);
                                         }},
                                        kInvalidPlanet, {});
                 return true;
             }
-            std::fprintf(stderr, "sim_thread: dedicated skirmish start failed (%s), falling back to inline\n",
+            log::warnf("sim_thread", "dedicated skirmish start failed (%s), falling back to inline",
                          err.c_str());
         } else if (spec.kind == SessionKind::Campaign && !spec.attract && gpu_.render_pool != nullptr) {
             driver_.stop();
             end_session();
             std::string err;
             if (start_dedicated_campaign({.spec = spec}, &err)) return true;
-            std::fprintf(stderr, "sim_thread: dedicated campaign start failed (%s), falling back to inline\n",
+            log::warnf("sim_thread", "dedicated campaign start failed (%s), falling back to inline",
                          err.c_str());
         } else {
             const char* reason = spec.attract ? "attract_demo" : "insufficient_cores";
@@ -634,7 +608,7 @@ bool App::start_session(const SessionSpec& spec) {
 void App::report_stopped_owner(game::LiveSessionHost& live) {
     std::string why;
     if (!live.take_owner_stop(&why)) return;
-    std::fprintf(stderr, "sim_thread: the dedicated simulation stopped: %s\n", why.c_str());
+    log::errorf("sim_thread", "the dedicated simulation stopped: %s", why.c_str());
     // [port-text: a failure of the port's own sim thread, shown with its English error]
     screen_line(ui::utf8_to_utf32("The simulation stopped: " + why), ui::Rgba8{255, 80, 80, 255});
     if (!script_.empty()) script_.control.smoke_ok = false;
@@ -650,14 +624,11 @@ void App::note_owner_tick_time(const game::LiveSessionHost& live, uint32_t drain
 }
 
 void App::step_dedicated_live_session() {
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* live = session_ui_.live_sim.get();
     if (!live) return;
     report_stopped_owner(*live);
-    game::SimGateInput gate = sim_gate_input();  // #2063: inline sim_tick_plan's holds stop the owner's battle ticks too
-    gate.session = true;
-    live->set_gate_hold(live->in_battle() && game::sim_tick_plan(gate).hold != game::SimHold::None);
     // #2041, #2292: before the drain below, which then has every story reward the save counts as shown
-    if (!menu_.saves.dedicated_checkpoint) menu_.saves.dedicated_checkpoint = live->poll_save_checkpoint();
+    if (!menu_.saves.pending_checkpoint) menu_.saves.pending_checkpoint = running_game().poll_save();
     if (!live->campaign_poll()) {
         const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
         note_owner_tick_time(*live, drained);
@@ -703,15 +674,8 @@ void App::step_dedicated_live_session() {
     sync_simplified_colors();  // #468
     drain_live_story(*live);
     drain_and_reconcile_admission();
-    if (screen() == Screen::Galactic) {
-        if (const auto snap = gview_.latest_snapshot(); snap && snap->panels) {
-            const auto auth = game::galactic_authoritative_selection(*snap->panels, session_ui_.admission.selection.selection());
-            if (session_ui_.admission.selection.on_published_tick(snap->tick, auth))
-                session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
-        }
-    } else if (bview_.active()) {
-        reconcile_published_battle_selection();  // #2066
-    }
+    if (screen() == Screen::Galactic) reconcile_published_galactic_selection();
+    else if (bview_.active()) reconcile_published_battle_selection();
 
     // Galaxy -> Battle transition on the SAME SimOwner.
     if (const auto enter = live->take_battle_enter()) {
@@ -746,7 +710,6 @@ void App::step_dedicated_live_session() {
 
     // Campaign end / LOAD_CAMPAIGN captured on the owner thread (#1938 19b.1).
     if (const auto cend = live->campaign_end()) {
-#ifdef ALAMO_SIM_HAVE_STORY
         if (cend->load_campaign_pending) {
             sim::StoryLoadCampaign lc;
             lc.name = cend->load_campaign_name;
@@ -755,7 +718,6 @@ void App::step_dedicated_live_session() {
             load_story_campaign(lc);
             return;
         }
-#endif
         if (cend->ended && !session_ui_.campaign_over && end_screen_clear()) {
             show_campaign_end(cend->victory);
         }
@@ -772,7 +734,7 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
     // shows as itself (0x140a7bc58).
     std::vector<std::string> diag;
     if (!enter_game_session(*session_, recording_, replay, ui_.story_text_lookup(), diag)) {
-        for (const std::string& d : diag) std::fprintf(stderr, "session: %s\n", d.c_str());
+        for (const std::string& d : diag) log::errorf("session", "%s", d.c_str());
         session_.reset();
         return false;
     }
@@ -803,7 +765,6 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
     return true;
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // the campaign a story LOAD_CAMPAIGN reward names replaces the running game. Retail (§2.1): the set member whose
 // Starting_Active_Player is faction `side` starts as a fresh game, that faction plays (the active player [M]), difficulty =
 // P3 or 1; the old game's options are kept [M]. [port] P4 (every player's tech level) is not applied (no shipped data sets it).
@@ -816,10 +777,8 @@ void App::load_story_campaign(const sim::StoryLoadCampaign& lc) {
     }
     // a fresh game of the new campaign keeps the old game's options (run options, advanced game options,
     // InterventionsEnabled) - make_session_spec's StoryCampaign kind.
-    const SessionSpec old = session_ ? session_->spec()
-                                     : (live_session_host_ptr(session_ui_.live_sim)
-                                            ? live_session_host_ptr(session_ui_.live_sim)->snapshot().spec
-                                            : SessionSpec{});
+    const auto* current = active_spec();
+    const SessionSpec old = current ? *current : SessionSpec{};
     SessionChoice choice;
     choice.kind = GameKind::StoryCampaign;
     choice.campaign = c->name;
@@ -835,7 +794,6 @@ void App::load_story_campaign(const sim::StoryLoadCampaign& lc) {
         open_main_menu();
     }
 }
-#endif
 
 void App::init_session_panels() {
     session_ui_.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
@@ -949,7 +907,7 @@ void App::stop_intro_movie() {
 }
 
 void App::end_session() {
-    if (auto* live = live_session_host_ptr(session_ui_.live_sim)) {
+    if (auto* live = session_ui_.live_sim.get()) {
         live->stop_and_join();
         session_ui_.live_sim.reset();
     }
@@ -971,8 +929,8 @@ void App::end_session() {
     }
     story_.cancel_load();  // #1014: a loaded game's fade / bars not yet restored go with it
     if (menu_.saves.async_ops) menu_.saves.async_ops->cancel_all();
-    menu_.saves.dedicated_checkpoint.reset();
-    if (const std::string lost = std::exchange(menu_.saves.dedicated_pending, {}); !lost.empty())
+    menu_.saves.pending_checkpoint.reset();
+    if (const std::string lost = std::exchange(menu_.saves.pending_name, {}); !lost.empty())
         std::printf("saves: %s was not written, its session ended first\n", lost.c_str());
     session_.reset();
     ft_.loading = true;  // also a save loaded within this one frame
@@ -1016,6 +974,9 @@ void App::begin_battle(bool from_save) {
     BattleTransition::Start entry;
     entry.from_save = from_save;
     entry.autosave = from_save && session_->battle_at_start();
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline) entry.autosave = false;  // a seek never waits for Begin
+#endif
     if (request) {
         entry.story_map = request->story_map;
         entry.map = request->map;
@@ -1038,7 +999,7 @@ void App::begin_battle(bool from_save) {
     if (session_ && autosave_at_battle_begin(from_save, demo_session(), !menu_.saves.directory.empty()) && session_->check_save().empty()) {
         std::string err;
         if (!save_game(*session_, menu_.saves.directory, kAutoSaveName, session_title(), unix_now(), nullptr, &err))
-            std::fprintf(stderr, "autosave: %s\n", err.c_str());
+            log::errorf("autosave", "%s", err.c_str());
         else ui_.front.refresh_saves();
     }
     // the dialog first, the blocking BattleView::start only after it has been presented (a Fight answer or a
@@ -1072,12 +1033,12 @@ void App::start_battle_view() {
     BattleView::StartInfo info;
     using Start = game::BattlePresentation::Start;
     const auto kind = demo_session() ? Start::Attract : Start::Inline;
-    if (!BattleView::capture_start_info(*session_, info, &err) ||
+    if (!capture_battle_start(*session_, info, &err) ||
         !enter_battle_view(kind, info, [this] {
-            bview_.capture(*session_, bench_live_battle() && !opt_.bench_reduced);
+            bview_.capture_tick(*session_, menu_.options.camera.show_path_lines, !opt_.bench_reduced);
             return true;
         }, err)) {
-        std::fprintf(stderr, "battle view: %s\n", err.c_str());
+        log::errorf("render", "battle view: %s", err.c_str());
         control().notes.push_back("battle view failed: " + err);
         if (demo_session()) {
             driver_.clear_fades();  // the failed view cannot reach the reveal frame
@@ -1095,7 +1056,7 @@ bool App::enter_battle_view(game::BattlePresentation::Start kind, const BattleVi
     using Start = game::BattlePresentation::Start;
     return session_ui_.battle.enter_view(kind, {
         .open = [&] {
-            return bview_.start_from_info(gpu_, data_, info, targets_.width, targets_.height, &err, ui_.hud_types, &hud_consts_);
+            return bview_.start_from_info(gpu_, data_, info, targets_.width, targets_.height, &err, ui_.hud_types);
         },
         .reset_history = [this] { gpu_.renderer.reset_taa_history(); },
         .camera = [this] {
@@ -1143,22 +1104,18 @@ void App::stop_battle_view() {
 void App::end_battle() {
     if (session_ && session_->battles())
         for (const std::string& l : session_->battles()->log()) std::printf("  %s\n", l.c_str());
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (session_ && session_->battles() && !session_->battles()->ai_log().empty())
         std::printf("  tactical AI: %s\n", session_->battles()->ai_log().back().c_str());
-#endif
     const BattleViewStats& bs = bview_.stats();
     std::printf("battle view: %u objects (%u drawn, %u fog-hidden), %u effects, %u corpse draws, %" PRIu64 " particles spawned, fog %s, %" PRIu64
                 " scorch decals, %" PRIu64 " muzzle flashes shown\n",
                 bs.objects, bs.drawn, bs.fog_hidden, bs.effects, bs.corpses, bs.particles_spawned, bs.fog_drawn ? "drawn" : (bs.fog ? "present" : "none"),
                 bs.decals, bs.muzzles);
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (session_ && session_->animation()) {
         const sim::SimAnimStats& as = session_->animation()->stats();
         std::printf("animation: %u models (%u with clips), %u rows created, %u muzzle flashes, %u flinches, %u death clips\n", as.models,
                     as.models_with_clips, as.created, as.muzzle_flashes, as.flinches, as.death_clips);
     }
-#endif
     cinematic_reset();  // a shot still running when the battle ends (the hold is released before frame 765)
     story_.linked().reset();  // story t13
     const auto* cb = session_ ? session_->battles() : nullptr;
@@ -1216,15 +1173,15 @@ void App::leave_skirmish() {
 // Vulkan it may use only Context::read_device_fault and Breadcrumbs::read, which are made for a lost device.
 
 std::optional<RecoverySave> App::save_on_device_loss() {
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* live = session_ui_.live_sim.get();
     if (bench_active() || demo_session() || (!session_ && !live)) return std::nullopt;
     const std::string& dir = menu_.saves.directory;
     if (session_) return write_recovery_save(*session_, dir, session_title(), unix_now());
     // The dedicated owner has one save in hand at a time, and one the player asked for goes first.
     const auto deadline = Clock::now() + std::chrono::seconds(10);
-    while (!menu_.saves.dedicated_pending.empty() && !live->owner_stopped() && Clock::now() < deadline) {
-        if (!menu_.saves.dedicated_checkpoint) menu_.saves.dedicated_checkpoint = live->poll_save_checkpoint();
-        write_dedicated_save();
+    while (!menu_.saves.pending_name.empty() && !live->owner_stopped() && Clock::now() < deadline) {
+        if (!menu_.saves.pending_checkpoint) menu_.saves.pending_checkpoint = running_game().poll_save();
+        finish_pending_save();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     return write_recovery_save(*live, presentation_save_data(), dir, session_title(), unix_now(), std::chrono::seconds(10));
@@ -1240,8 +1197,7 @@ void App::end_on_device_loss() {
     char driver[64];
     std::snprintf(driver, sizeof driver, "0x%08X, Vulkan %u.%u.%u", gpu.driver_version, VK_API_VERSION_MAJOR(gpu.api_version),
                   VK_API_VERSION_MINOR(gpu.api_version), VK_API_VERSION_PATCH(gpu.api_version));
-    std::string mods;
-    for (const vfs::ModDescriptor& m : data_.mods) mods += (mods.empty() ? "" : ", ") + m.name + " (" + m.id + ")";
+    const std::string mods = data_.mod_list();
     const SessionSpec* spec = active_spec();
     rhi::LossReport r;
     r.facts = {{"reason", "GPU device lost"},
@@ -1262,7 +1218,7 @@ void App::end_on_device_loss() {
     // [port-text-end]
     const std::string text = rhi::format_loss_report(r);
     const std::string report = crash::write_report("_gpu.txt", text);
-    std::fprintf(stderr, "GPU device lost\n%sreport: %s\n", text.c_str(), report.empty() ? "not written" : report.c_str());
+    log::write(log::Level::Error, "gpu", "GPU device lost\n" + text + "report: " + (report.empty() ? "not written" : report));
 
     if (live_input()) {
         std::u32string say = port_text(U"The graphics driver stopped responding, so the game has to close.");

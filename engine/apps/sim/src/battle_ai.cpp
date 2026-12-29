@@ -1,7 +1,6 @@
 // A1 stage 2 hookup: BattleAi (battle_ai.hpp) - the tactical AI host of one S10 TacticalBattle.
 #include "battle_ai_impl.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -185,6 +184,12 @@ void load_tactical_ai_data(TacticalAiSetup& s, const FileProvider& files, const 
 
 BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, const TacticalAiSetup& setup)
     : b_(&battle), mode_(&mode), host_(&host) {
+    // #414: map objects drew both stamps at UNIT_AI vf7 Attach. A save can precede the first
+    // perception fill, so put them in battle.ai now. Loading replaces the rebuild's stamps.
+    for (const auto& stamp : battle.take_unit_ai_stamps()) {
+        unit_ai_stamps_.emplace(stamp.id, stamp.reprojection_check);
+        unit_ai_second_.emplace(stamp.id, stamp.second);
+    }
     const galactic::GalacticSim& g = *b_->galaxy();
     at::TacticalAiConfig cfg;
     cfg.mode = b_->is_space() ? at::TacticalMode::Space : at::TacticalMode::Land;
@@ -335,9 +340,7 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
         // #816: Get_Bribe_Cost's battle planet (ref5 t04, §2.8), the story VMs' rule; read from the capture with the lane on.
         src.battle_planet_corruption = [this] { return battle_planet_corruption_live(); };
         BattleScriptHookSlots slots{br, script_hooks_};
-#ifdef ALAMO_LUA_HAVE_FOG
         slots.fog = &fog_hooks_;
-#endif
         wire_battle_script_hooks(BattleVm::Ai, std::move(src), slots);
     }
     // #816: Get_Name of the AI VMs (the host's ship names; before, CampaignBattles::ai_begin set it after construction).
@@ -410,14 +413,12 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
         return world_->ai_lane() ? world_->point_danger_from(lane_danger_, owner, p.x, p.y) : world_->point_danger(owner, p.x, p.y);
     });
     world_->set_global_values(host.global_values());  // the session-wide GlobalValue table (L1_S4_REMAINING §1.5)
-#ifdef ALAMO_LUA_HAVE_FOG
     // the AI VMs' FogOfWar.* (Reveal_All in BurnUnits' fire sale, Reveal, Temporary_Reveal) run on the battle's fog, as the
     // story VMs' (CampaignBattles::story_begin); before, `fog` stayed null and every call was a "Command only valid in a
     // tactical game" SCRIPT ERROR. Null when the battle runs without fog (BattleConfig::fog).
     // [port] the AI VMs' FOWCells handles are not in the save (none of the shipped AI scripts keeps one).
     bt->bind_script_fog(fog_hooks_);  // ref3 t06
     script_hooks_.fog = &fog_hooks_;
-#endif
     br.script_hooks = &script_hooks_;
     // --- fog of war (owner: fog agent): FOW refog (a cell of a player's grid regrew to 0) -> threat-grid refog at
     // the FOW cell centre (FOG_OF_WAR §4.3, AI_TACTICAL_PERCEPTION §4.7). Cleared in the destructor. ---
@@ -550,6 +551,9 @@ void BattleAi::update() {
         }
     } else {
         world_->update(static_cast<int64_t>(host_->frame()), b_->frame());
+#ifdef ALAMO_DEV_TOOLS
+        publish_assignment();
+#endif
     }
     standin_orders();
 }
@@ -611,14 +615,14 @@ void BattleAi::lane_join() {
 }
 
 void BattleAi::publish_counts() {
-    lane_counts_.orders = world_->orders_issued();
-    lane_counts_.rejected = world_->orders_rejected();
-    lane_counts_.decisions = world_->decision_log().size();
-    lane_counts_.lua_errors = world_->lua_errors();
+    diagnostics_.counts.orders = world_->orders_issued();
+    diagnostics_.counts.rejected = world_->orders_rejected();
+    diagnostics_.counts.decisions = world_->decision_log().size();
+    diagnostics_.counts.lua_errors = world_->lua_errors();
 }
 
 BattleAi::WorldCounts BattleAi::world_counts() const {
-    if (world_->ai_lane()) return lane_counts_;
+    if (world_->ai_lane()) return diagnostics_.counts;
     return {world_->orders_issued(), world_->orders_rejected(), world_->decision_log().size(), world_->lua_errors()};  // live
 }
 
@@ -646,7 +650,23 @@ void BattleAi::lane_publish_copies() {
     for (uint32_t p = 0; p < host_->players(); ++p) lane_prevent_answer_[p] = world_->prevent_ai_answer(static_cast<int32_t>(p));
     world_->attack_positioning_ids(lane_attack_pos_);  // #634
     lane_hidden_ = world_->object_bridge().hidden_sub_object_map();
+#ifdef ALAMO_DEV_TOOLS
+    publish_assignment();
+#endif
 }
+
+#ifdef ALAMO_DEV_TOOLS
+void BattleAi::publish_assignment() {
+    diagnostics_.unit = diagnostics_.requested;
+    diagnostics_.requested = objects::kNoObjectId;
+    if (diagnostics_.unit != objects::kNoObjectId) diagnostics_.assignment = world_->diagnostic_unit_owner(diagnostics_.unit);
+}
+
+std::string BattleAi::unit_assignment(objects::ObjectId id) const {
+    diagnostics_.requested = id;
+    return diagnostics_.unit == id ? diagnostics_.assignment : "waiting for AI update";
+}
+#endif
 
 void BattleAi::lane_rebuild_difficulty() {  // #634: the world's, then the queued changes
     lane_difficulty_.resize(host_->players());
@@ -752,4 +772,3 @@ void BattleAi::standin_orders() {
 }
 
 }  // namespace alamo::sim
-#endif

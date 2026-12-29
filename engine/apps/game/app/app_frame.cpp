@@ -1,8 +1,10 @@
 // alamo_game App: render, frame and the presentation on/off check (split from game_main.cpp).
 #include <ctime>
 #include <filesystem>
+#include <sstream>
 
 #include "game_app.hpp"
+#include "alamo/ui/hud_font.hpp"
 #include "present_latency.hpp"
 #include "bench_threaded.hpp"
 #include "app_mods.hpp"
@@ -11,6 +13,15 @@
 namespace alamo_game_app {
 
 namespace {
+
+// WM_CHAR text for GUI edit boxes: rhi::Window::take_text (printable characters only; Backspace / Enter / Tab / Esc reach
+// the GUI as key presses).
+std::u32string printable(std::u32string s) {
+    std::u32string out;
+    for (const char32_t c : s)
+        if (c >= 0x20 && c != 0x7F) out.push_back(c);
+    return out;
+}
 
 std::vector<GpuScopeSample> copy_gpu_scopes(const rhi::GpuTimer& timer) {
     std::vector<GpuScopeSample> out;
@@ -41,56 +52,86 @@ profile::Mode App::current_profile_mode() const {
 }
 
 rhi::GpuTimer* App::live_gpu_timer() {
-    return !bench_active() && overlay_.want_gpu_timer() && overlay_.gpu_on() && gpu_.timer.enabled() ? &gpu_.timer : nullptr;
+    return !bench_active() && tools_.overlay.want_gpu_timer() && tools_.overlay.gpu_on() && gpu_.timer.enabled() ? &gpu_.timer : nullptr;
 }
 
 void App::live_gpu_begin(rhi::Frame& f, VkCommandBuffer cmd) {
-    overlay_.set_gpu_frame_scope(UINT32_MAX);
-    if (!overlay_.want_gpu_timer()) return;
-    if (!overlay_.gpu_tried()) {
+    tools_.overlay.set_gpu_frame_scope(UINT32_MAX);
+    if (!tools_.overlay.want_gpu_timer()) return;
+    if (!tools_.overlay.gpu_tried()) {
         const uint32_t slots = gpu_.ring.frames_in_flight();
         const bool ok = gpu_.timer.init(ctx_, slots, 512);
-        overlay_.set_gpu_init(ok, slots);
+        tools_.overlay.set_gpu_init(ok, slots);
         if (!ok) std::printf("profile: no GPU timestamps on this queue (no GPU pass timings)\n");
     }
-    if (!overlay_.gpu_on()) return;
+    if (!tools_.overlay.gpu_on()) return;
     const uint32_t slot = f.slot();
     gpu_.timer.begin_frame(cmd, slot);
-    if (overlay_.gpu_slot_valid(slot)) overlay_.record_gpu_slot(slot, copy_gpu_scopes(gpu_.timer));
-    overlay_.mark_gpu_slot(slot, frames_, ft_.start_ns, current_profile_mode());
-    overlay_.set_gpu_frame_scope(gpu_.timer.begin_scope(cmd, "frame"));
+    if (tools_.overlay.gpu_slot_valid(slot)) tools_.overlay.record_gpu_slot(slot, copy_gpu_scopes(gpu_.timer));
+    tools_.overlay.mark_gpu_slot(slot, frames_, ft_.start_ns, current_profile_mode());
+    tools_.overlay.set_gpu_frame_scope(gpu_.timer.begin_scope(cmd, "frame"));
 }
 
 void App::live_gpu_end(VkCommandBuffer cmd) {
-    const uint32_t scope = overlay_.gpu_frame_scope();
-    if (overlay_.gpu_on() && scope != UINT32_MAX) gpu_.timer.end_scope(cmd, scope);
-    overlay_.set_gpu_frame_scope(UINT32_MAX);
+    const uint32_t scope = tools_.overlay.gpu_frame_scope();
+    if (tools_.overlay.gpu_on() && scope != UINT32_MAX) gpu_.timer.end_scope(cmd, scope);
+    tools_.overlay.set_gpu_frame_scope(UINT32_MAX);
 }
 
 void App::live_gpu_flush() {
-    if (!overlay_.gpu_on() || !gpu_.timer.enabled()) return;
+    if (!tools_.overlay.gpu_on() || !gpu_.timer.enabled()) return;
     gpu_.ring.wait_idle();
-    const uint32_t n = overlay_.gpu_slot_count();
+    const uint32_t n = tools_.overlay.gpu_slot_count();
     std::vector<uint32_t> order;
     order.reserve(n);
     for (uint32_t slot = 0; slot < n; ++slot)
-        if (overlay_.gpu_slot_valid(slot)) order.push_back(slot);
+        if (tools_.overlay.gpu_slot_valid(slot)) order.push_back(slot);
     std::sort(order.begin(), order.end(),
-              [&](uint32_t a, uint32_t b) { return overlay_.gpu_slot_frame(a) < overlay_.gpu_slot_frame(b); });
+              [&](uint32_t a, uint32_t b) { return tools_.overlay.gpu_slot_frame(a) < tools_.overlay.gpu_slot_frame(b); });
     for (const uint32_t slot : order) {
         if (!gpu_.timer.collect(slot)) continue;
-        overlay_.record_gpu_slot(slot, copy_gpu_scopes(gpu_.timer));
+        tools_.overlay.record_gpu_slot(slot, copy_gpu_scopes(gpu_.timer));
     }
 }
 
+void App::draw_console(ui::HudDrawList& dl, const ui::HudCanvas& c) {
+    auto& fonts = *ui_.fonts;
+    ui::HudTextStyle st;
+    st.font = fonts.font("Consolas", 12.0f, c.font_height());
+    if (st.font < 0) return;
+    const float h = static_cast<float>(std::max(12, fonts.metrics(st.font).line_height));
+    const float width = static_cast<float>(c.screen_width);
+    const float height = static_cast<float>(c.screen_height) * 0.55f;
+    ui::HudQuad box;
+    box.min = c.pixel_to_canvas(0, height);
+    box.max = c.pixel_to_canvas(width, 0);
+    box.color = {8, 14, 23, 237};
+    dl.add(ui::kHudLayers - 1, ui::HudList::Alpha, box);
+    float y = height - h;
+    const auto row = [&](const std::string& s, ui::Rgba8 color) {
+        st.color = color;
+        ui::add_text(dl, ui::kHudLayers - 1, ui::HudList::Text, fonts, c, ui::utf8_to_utf32(s), c.pixel_to_canvas(10, y), st);
+        y -= h;
+    };
+    row("> " + tools_.console.line() + "_", {115, 240, 214, 255});
+    auto lines = log::recent();
+    const size_t logs = lines.size();
+    std::istringstream reply(tools_.console.response());
+    for (std::string line; std::getline(reply, line);) lines.push_back(std::move(line));
+    const size_t rows = static_cast<size_t>(std::max(1.0f, y / h));
+    const size_t skip = std::min(tools_.console.scroll(), lines.size() > rows ? lines.size() - rows : 0);
+    for (size_t i = lines.size() - skip; i > 0 && y >= h * 0.5f; --i)
+        row(lines[i - 1], i > logs ? ui::Rgba8{255, 215, 131, 255} : ui::Rgba8{211, 225, 242, 255});
+}
+
 void App::toggle_profile_capture() {
-    if (!overlay_.capturing()) {
-        overlay_.begin_capture(now_s_, frames_);
+    if (!tools_.overlay.capturing()) {
+        tools_.overlay.begin_capture(now_s_, frames_);
         std::printf("profile: live capture started (press Shift+F11 to stop and save)\n");
         return;
     }
     live_gpu_flush();
-    const FrameOverlay::CaptureData cap = overlay_.end_capture(now_s_, opt_.profile);
+    const FrameOverlay::CaptureData cap = tools_.overlay.end_capture(now_s_, opt_.profile);
     const std::string dir = profile_captures_dir(opt_.profile_out);
     std::error_code ec;
     std::filesystem::create_directories(host_path(dir), ec);
@@ -112,21 +153,21 @@ void App::toggle_profile_capture() {
     if (ok_txt && ok_trace) {
         std::printf("profile: captured %.1f s (%zu frames, %zu ticks, %zu GPU frames)\n  report: %s\n  trace:  %s\n",
                     cap.duration_s, cap.frames.size(), cap.ticks.size(), cap.gpu.size(), txt_path.c_str(), trace_path.c_str());
-        overlay_.set_status(std::string("saved ") + stem + ".{txt,trace.json}", now_s_ + 6.0);
+        tools_.overlay.set_status(std::string("saved ") + stem + ".{txt,trace.json}", now_s_ + 6.0);
     } else {
-        std::fprintf(stderr, "profile: capture write failed (%s / %s)\n", txt_path.c_str(), trace_path.c_str());
-        overlay_.set_status("profile save failed (see console)", now_s_ + 6.0);
+        log::errorf("profile", "capture write failed (%s / %s)", txt_path.c_str(), trace_path.c_str());
+        tools_.overlay.set_status("profile save failed (see console)", now_s_ + 6.0);
     }
 }
 
 // [port] #2011 (docs/DECISIONS.md "Graphics and display") Ctrl+F11: the overlay's next place, kept in the video options. The toast shows it when the panel is hidden.
 void App::move_overlay() {
-    overlay_.set_anchor(next_overlay_anchor(overlay_.anchor()));
-    display_.profile.overlay_anchor = overlay_.anchor();
+    tools_.overlay.set_anchor(next_overlay_anchor(tools_.overlay.anchor()));
+    display_.profile.overlay_anchor = tools_.overlay.anchor();
     save_video_options();
-    std::string place = overlay_anchor_name(overlay_.anchor());
+    std::string place = overlay_anchor_name(tools_.overlay.anchor());
     std::replace(place.begin(), place.end(), '_', ' ');
-    overlay_.set_status("F11 overlay: " + place, now_s_ + 2.0);
+    tools_.overlay.set_status("F11 overlay: " + place, now_s_ + 2.0);
 }
 
 // The HUD the overlay stays clear of: every part that has a place in the command bar and minimap shells, shown or not (so the
@@ -259,7 +300,7 @@ bool App::render_frame() {
     if (bench_active()) bench_gpu_begin(*f, cmd);  // GPU timer scopes (the slot's last results, "frame" opens)
     else live_gpu_begin(*f, cmd);
     gpu_.crumbs.begin_frame(f->slot(), frames_);
-    rhi::GpuPassScope whole_frame({nullptr, &gpu_.crumbs}, cmd, "frame");
+    rhi::GpuPassScope whole_frame({ctx_, nullptr, &gpu_.crumbs}, cmd, "frame");
     const rhi::DeviceFns& fn = ctx_.vkd();
     const auto ra0 = Clock::now();
     const rhi::AcquireResult acq = gpu_.up.record_acquires(cmd);
@@ -282,6 +323,9 @@ bool App::render_frame() {
     draw_stats_ = {};
     const bool galactic = screen() == Screen::Galactic && gview_.attached();
     bool camera_ready = false;
+#ifdef ALAMO_DEV_TOOLS
+    ui::CameraParams debug_camera;
+#endif
     const bool battle_view = (screen() == Screen::Battle || screen() == Screen::BattleLoad || (screen() == Screen::Menu && demo_session())) && bview_.active();
     const int world_view = galactic ? 1 : battle_view ? 2 : 0;
     if (camera_.change_world(world_view)) gpu_.renderer.reset_taa_history();
@@ -320,29 +364,14 @@ bool App::render_frame() {
     gro.render_scale = bro.render_scale = render_scale_value(display_.profile.advanced.render_scale);
     rhi::GpuTimer* const gpu_timer = bench_active() ? bench_gpu_timer() : live_gpu_timer();
     gro.gpu_timer = bro.gpu_timer = gpu_timer;  // renderer GPU pass scopes
-    const rhi::PassMarks marks{gpu_timer, &gpu_.crumbs};
+    const rhi::PassMarks marks{ctx_, gpu_timer, &gpu_.crumbs};
     if (galactic) {
         ui::CameraParams cp = gview_.camera_params(w, h);
         bench_camera(cp, 1, w, h);  // a scenario's scripted camera
         const auto prep0 = Clock::now();
-        // #727 0x2be640: the galactic pause, the mode's pause count (GalacticSim::paused: the battle banner, a story block)
-        // or the player's pause, from its request on.
-        const bool galaxy_paused = galaxy() ? galaxy()->paused()
-                                            : (game::live_session_host_ptr(session_ui_.live_sim) &&
-                                               session_ui_.live_story.state.galaxy_paused);  // #2061: the owner's
-        gview_.set_paused(pause_requested_now() || galaxy_paused);
+        update_map_pause();
         gview_.set_zoom_planet(session_ui_.zoom_planet);  // #1245
-        {  // #1027 the battle banner's planet runs the red colour cycle (0x3ca480 flag 1 while the banner is up)
-            uint32_t bp = 0;
-            if (const galactic::GalacticSim* g = galaxy(); g && session_ui_.transition.choosing() && session_ui_.transition.prompt.planet != kInvalidPlanet &&
-                                                         session_ui_.transition.prompt.planet < g->planets().size() &&
-                                                         g->store().exists(g->planets()[session_ui_.transition.prompt.planet].object))
-                bp = static_cast<uint32_t>(g->store().id(g->planets()[session_ui_.transition.prompt.planet].object));
-            else if (!session_ && session_ui_.transition.choosing() && session_ui_.transition.prompt.planet != kInvalidPlanet)
-                if (const auto snap = gview_.latest_snapshot(); snap && session_ui_.transition.prompt.planet < snap->planets.size())
-                    bp = static_cast<uint32_t>(snap->planets[session_ui_.transition.prompt.planet].id);  // #2061: published
-            gview_.set_battle_planet(bp);
-        }
+        gview_.set_battle_planet(battle_planet_id());  // #1027 the battle banner's planet runs the red colour cycle
         gview_.prepare(render_alpha(), now_s_, session_ui_.selected_planet, &cp);
         ft_.prepare += static_cast<float>(ms_since(prep0));
         gview_.use_scene(gpu_);
@@ -374,6 +403,9 @@ bool App::render_frame() {
         bro.tactical_overview = !bro.space && bview_.camera().shown_overview_level() > 0;
         camera_ready = cinematic_camera(cp) || driver_.demo.shot_start >= 0.0;
         bench_camera(cp, 2, w, h);  // a scenario's scripted camera replaces the drawn view in a benchmark run
+#ifdef ALAMO_DEV_TOOLS
+        if (bview_.debug) debug_camera = cp;
+#endif
         const float env_scale = display_.detail_options ? environment_fade_scale(display_.profile.advanced.environment) : 1.0f;  // Environment detail [M]
         gpu_.renderer.set_object_fade(cp.fade_begin * env_scale, cp.fade_end * env_scale);
         for (int i = 0; i < 4; ++i) pt.clear[i] = bview_.clear_color(i);
@@ -418,9 +450,7 @@ bool App::render_frame() {
     } else
 #endif
     {
-        fast_forward = session_ && session_->fast_forward_active();
-        // #2034 / #2061: the dedicated owner's published fast mode; unlit while paused, as fast_forward_active
-        if (!session_) fast_forward = fast_forward_now() && !pause_requested_now();
+        fast_forward = fast_mode_active();
     }
     ui_.galactic_hud.buttons().set_fast_forward(fast_forward);
     ui_.tactical_hud.buttons().set_fast_forward(fast_forward);
@@ -596,12 +626,50 @@ bool App::render_frame() {
     info_ui_.dialogs.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
     if (menu_.credits.active() && !menu_.credits.build(dialogs, *ui_.fonts, *canvas, now_s_, &hud_images_)) end_credits();  // ended
     if (auto& prompt = session_ui_.panels.rename; prompt.active()) prompt.build(dialogs, *ui_.fonts, *canvas, now_s_);
-    if (overlay_.visible(now_s_)) {  // the frame-time overlay / capture badge, top layer of the dialogs list (under the cursor)
-        if (overlay_.shown()) overlay_.read_ticks();
-        overlay_.build(dialogs, *canvas, *ui_.fonts, now_s_, overlay_hud_boxes(*canvas));
+    if (!tools_.console.open() && tools_.overlay.visible(now_s_)) {  // the frame-time overlay / capture badge, top layer of the dialogs list (under the cursor)
+        if (tools_.overlay.shown()) tools_.overlay.read_ticks();
+        tools_.overlay.build(dialogs, *canvas, *ui_.fonts, now_s_, overlay_hud_boxes(*canvas));
     }
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline && !tools_.console.open()) {
+        if (battle_view && screen() == Screen::Battle) {
+            const auto view = ui::make_view(debug_camera, canvas->screen_width, canvas->screen_height);
+            draw_debug(tools_.timeline->shapes(view), debug_camera, hud_list, *canvas, *ui_.fonts);
+        }
+        tools_.timeline->draw(dialogs, *canvas, *ui_.fonts);
+    }
+    if (battle_view && screen() == Screen::Battle && bview_.debug) {
+        if (const auto& pub = bview_.drawn_publication()) {
+            const auto* frame = static_cast<const BattleDebugFrame*>(pub->debug_payload.get());
+            if (frame && bview_.debug->layers.load().any())
+                draw_debug(frame->drawing, debug_camera, hud_list, *canvas, *ui_.fonts);
+            if (tools_.inspect && !tools_.console.open()) {
+                auto& id = bview_.debug->inspect_id;
+                if (!id.load()) {
+                    const auto facts = published_scene_facts(*pub);
+                    if (facts && !facts->selection.empty()) {
+                        id = facts->selection.front();
+                    } else if (bench_active()) {
+                        // Replays have no mouse. Follow a local ship for the inspection/CRC comparison.
+                        for (const auto& o : pub->snapshot->objects) {
+                            if (o.owner != bview_.local_player() || !(o.flags & render::kSnapDrawable)) continue;
+                            id = o.id;
+                            break;
+                        }
+                    }
+                }
+                const bool left = tools_.overlay.visible(now_s_) && (tools_.overlay.anchor() == OverlayAnchor::TopRight ||
+                                                                   tools_.overlay.anchor() == OverlayAnchor::BottomRight);
+                const InspectorPanel pending;
+                const auto& panel = frame && frame->inspector.id == id.load() ? frame->inspector : pending;
+                draw_inspector(dialogs, *canvas, *ui_.fonts, panel, left);
+            }
+        }
+    }
+#endif
+    if (tools_.console.open()) draw_console(dialogs, *canvas);
     ui::HudDrawList cursor_list;
-    if (!bench_active()) update_cursor(cursor_list);  // BM2a: no cursor
+    if (!bench_active() && (opt_.visual_log.empty() || opt_.png_dir.empty())) update_cursor(cursor_list);
     if (drawer) drawer->make_resident(gpu_.renderer);
     if (ui_.panel_shells_ok) ui_.panel_drawer.make_resident(gpu_.renderer);
     // Radar event models (tactical HUD only): uploaded the first time a ping names them, drawn at the Models2 step.
@@ -610,13 +678,13 @@ bool App::render_frame() {
         radar_models = ui_.tactical_hud.radar_models();
         std::string merr;
         if (!radar_models.empty() && !ui_.radar_drawer.prepare(gpu_.renderer, radar_models, &merr))
-            std::fprintf(stderr, "radar event models: %s\n", merr.c_str());
+            log::warnf("render", "radar event models: %s", merr.c_str());
         ui_.radar_drawer.make_resident(gpu_.renderer);
     }
     const std::vector<ui::HudModelDraw> story_arrows = std::exchange(info_ui_.story_arrows, {});
     if (!story_arrows.empty()) {
         std::string aerr;
-        if (!ui_.story_arrow_drawer.prepare(gpu_.renderer, story_arrows, &aerr)) std::fprintf(stderr, "story arrows: %s\n", aerr.c_str());
+        if (!ui_.story_arrow_drawer.prepare(gpu_.renderer, story_arrows, &aerr)) log::warnf("render", "story arrows: %s", aerr.c_str());
         ui_.story_arrow_drawer.make_resident(gpu_.renderer);
     }
     ft_.gui_build += static_cast<float>(ms_since(gb0));
@@ -749,7 +817,7 @@ bool App::render_frame() {
             pub_tick = tb ? tb->current_frame() : 0;
         }
         const bool wait2 = sc_.present_wait2_active() && present_id != 0;
-        const game::PresentedMotion motion{bench_active() ? bench_measuring() : in_gameplay() && !pause_requested_now() && overlay_.counting(),
+        const game::PresentedMotion motion{bench_active() ? bench_measuring() : in_gameplay() && !pause_requested_now() && tools_.overlay.counting(),
                                            ft_.drawn_tick, static_cast<double>(ft_.drawn_period_ms)};
         plt->record_frame_presented(ft_.frame_index, swapchain_gen, present_id, pub_tick, submit_ns, present_call_ns, wait2, motion);
     }
@@ -792,7 +860,7 @@ void App::frame() {
         if (frame_t0_ != Clock::time_point{}) {
             ft_.end_ns = std::max(now_ns, ft_.start_ns);
             ft_.frame = static_cast<float>(std::chrono::duration<double, std::milli>(start - frame_t0_).count());
-            overlay_.add_frame(ft_);
+            tools_.overlay.add_frame(ft_);
             if (bench_active()) bench_sample(ft_);  // BM2a: the frame just closed, when it was a measured one
         }
         ft_ = {};
@@ -825,16 +893,16 @@ void App::frame() {
             const auto result = script_.step(*this, raw);
             if (result == SmokeDriver::Result::Completed) {
                 std::printf("script: %s done (frame %" PRIu64 ", %s, tick %" PRIu64 ")\n", name.c_str(), frames_, screen_name(screen()),
-                            session_ ? session_->host().frame() : 0);
+                            game_frame());
                 std::fflush(stdout);  // a killed or stuck run still shows how far it came
             } else if (script_.step_frames() % 1800 == 0) {
                 std::printf("script: still on '%s' (frame %" PRIu64 ", %u frames in)\n", name.c_str(), frames_, script_.step_frames());
                 std::fflush(stdout);
             }
             if (result == SmokeDriver::Result::Timeout) {
-                std::fprintf(stderr, "script: step '%s' timed out (%s); dialogs:", name.c_str(), screen_name(screen()));
-                for (const std::string& n : ui_.gui.open_names()) std::fprintf(stderr, " %s", n.c_str());
-                std::fprintf(stderr, "\n");
+                std::string dialogs;
+                for (const auto& n : ui_.gui.open_names()) dialogs += " " + n;
+                log::errorf("script", "step '%s' timed out (%s); dialogs:%s", name.c_str(), screen_name(screen()), dialogs.c_str());
                 flow_.on(ScreenEvent::Quit);
                 return;
             }
@@ -852,26 +920,33 @@ void App::frame() {
             raw.mouse_x = static_cast<int32_t>(std::clamp<int64_t>(x, 0, static_cast<int64_t>(v.width) - 1));
         }
     }
+    std::u32string typed = printable(win_.take_text());
+    if (bench_active()) typed.clear();
+    if (opt_.developer && live_input()) tools_.console.input(raw, typed);
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline) {
+        timeline_input(raw);
+        if (screen() == Screen::Quit) return;
+    }
+#endif
     if (raw.keys_pressed.test(kVkF11)) {  // F11 toggles the frame-time overlay, Shift+F11 a live capture window; Ctrl+F11 moves the overlay
         const auto f11_0 = Clock::now();
         const bool shift = raw.keys_down.test(ui::vk::kShift) || raw.keys_down.test(0xA0) || raw.keys_down.test(0xA1);
         const bool ctrl = raw.keys_down.test(ui::vk::kControl);
         if (shift && !bench_active()) toggle_profile_capture();
         else if (ctrl && !bench_active()) move_overlay();
-        else overlay_.set_shown(!overlay_.shown(), opt_.profile);
+        else tools_.overlay.set_shown(!tools_.overlay.shown(), opt_.profile);
         raw.keys_pressed.set(kVkF11, false);
         raw.keys_down.set(kVkF11, false);
         input0 += (Clock::now() - f11_0);  // exclude profiler capture write I/O from gameplay input timing
     }
     cinematic_input(raw);  // the cinematic controller takes the mouse first (legacy docs/re/TSW_PLANET_DESTROY.md §11.2)
-    std::u32string typed = printable(win_.take_text());
-    if (bench_active()) typed.clear();
     // [port: Gabriel] The fleet / ship rename prompt takes the keyboard while open (typed text, Backspace, Enter, Esc): no
     // key reaches the camera, the hotkeys, the dialogs or the pause menu. It closes when its screen does (galactic for
     // fleets and ships, the battle for a fleet group, #176).
     auto& prompt = session_ui_.panels.rename;
     if (prompt.active()) {
-        if (screen() != (prompt.fleet_group() ? Screen::Battle : Screen::Galactic) || (!session_ && !dedicated_live()) ||
+        if (screen() != (prompt.fleet_group() ? Screen::Battle : Screen::Galactic) || !has_game() ||
             ui_.gui.has_focus()) {  // #2068 a dedicated session's prompt stays open
             prompt.close();
         } else {
@@ -930,6 +1005,21 @@ void App::frame() {
         hooks.chord_first_eligible = [this](ui::Button b) { return !controls_.world.button(b).in_double_press; };
     }
     controls_.route(raw, hooks);
+#ifdef ALAMO_DEV_TOOLS
+    if ((tools_.inspect || tools_.timeline) && live_input() && screen() == Screen::Battle && !menu_.paused && !ui_.gui.has_focus() &&
+        !session_ui_.battle.targeting.picks().any() && take_inspector_click(controls_.routed.world) && !tools_.console.open()) {
+        const auto& pub = bview_.drawn_publication();
+        if (const auto pick = pub ? published_pick_view(*pub) : nullptr) {
+            const auto w = targets_.width, h = targets_.height;
+            const auto camera = ui::make_view(bview_.camera_params(w, h), w, h);
+            const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+            if (const auto hit = pick_displayed_world(*pick, poses, camera, ui::pixel_ray(camera, raw.mouse_x, raw.mouse_y))) {
+                if (tools_.timeline) tools_.timeline->select(static_cast<int32_t>(hit->id));
+                bview_.debug->inspect_id = static_cast<objects::ObjectId>(hit->id);
+            }
+        }
+    }
+#endif
     // #426 (docs/re/CREDITS_ROLL.md, key handler 0x61fe0 [H]): Esc or Space skips the roll, and other keys do nothing.
     // [port] a click skips it too; retail's mouse path was not traced.
     if (menu_.credits.active() && (controls_.world.button(ui::Button::Left).click || controls_.world.button(ui::Button::Right).click ||
@@ -940,10 +1030,7 @@ void App::frame() {
     ui_.front.update(controls_.gui_events, raw, acts);
     handle_menu_actions(acts);
     {
-        std::optional<game::SaveEligibilityResult> elig;
-        if (menu_.saves.async_ops) elig = menu_.saves.async_ops->poll_eligibility();
-        if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); !elig && live && !session_)
-            elig = live->poll_save_eligibility();  // #2041: the dedicated owner's probe
+        const auto elig = poll_save_eligibility();
         if (elig && !elig->cancelled && elig->session_generation == session_ui_.admission.session_generation) {
             ui::SaveEligibilityStatus status;
             status.state = elig->allowed ? ui::SaveEligibility::Allowed : ui::SaveEligibility::Blocked;
@@ -968,26 +1055,7 @@ void App::frame() {
         ui_.load.update(controls_.gui_events, lev);
         for (const ui::LoadScreenEvent& e : lev)
             if (e.kind == ui::LoadScreenEvent::Kind::Begin && session_ui_.transition.load_begin(*this)) {
-                const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
-                // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
-                // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
-                const auto b = sim::live_battle_view(battle());
-                const auto entered = live ? live->battle_enter() : std::nullopt;
-                const bool linked_battle = entered ? entered->linked : b && b->battle_request()->linked;
-                if (camera_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
-                    objects::ObjectId ship = objects::kNoObjectId;
-                    if (b && session_->spec().kind == game::SessionKind::Campaign && b->battle_request()->info.attacker == local_player()) {
-                        for (size_t i = 0; i < b->combat_unit_count(); ++i) {
-                            const auto id = b->combat_unit_at(i);
-                            if (b->combat_owner(id) != local_player()) continue;
-                            const auto mover = b->movement(id);
-                            if (!mover || mover->max_speed <= 0.0f || mover->locomotor == tactical::movement::LocomotorKind::Fighter) continue;
-                            ship = id;
-                            break;
-                        }
-                    }
-                    cine().begin_entry(bview_.camera(), ship);
-                }
+                begin_entry_camera();
             }
     } else if (screen() == Screen::BattleLoad && !session_ui_.transition.pending() && (!bview_.active() || bview_.load_progress() >= 1.0f)) {
         (void)session_ui_.transition.load_begin(*this);  // #2286: a running battle's save has no load screen and no Begin
@@ -997,8 +1065,7 @@ void App::frame() {
     if (screen() == Screen::Movie) movie_step();
     // bkc1 t01 (BKC1_RE_ANSWERS Q1 step 2): an in-game full-screen Bink takes the key first: Esc or Space stops it
     // unless the movie is Cannot_Skip, and neither the pause menu nor Story_Handle_Esc sees that Esc.
-    auto* live_host = game::live_session_host_ptr(session_ui_.live_sim);
-    const bool has_session = session_ != nullptr || live_host != nullptr;
+    const bool has_session = has_game();
     const bool movie_key = has_session && !menu_.paused && screen() != Screen::Movie && full_movie_.playing() &&
                            (controls_.world.key_pressed(ui::vk::kEscape) || controls_.world.key_pressed(ui::vk::kSpace));
     if (movie_key && !full_movie_.cannot_skip()) {
@@ -1011,23 +1078,7 @@ void App::frame() {
         !(screen() == Screen::Battle && session_ui_.battle.targeting.picks().escape_goes_to_pick())) {
         // bkc1 t01 (BKC1_RE_ANSWERS Q1): with the story's cinematic camera on, Esc goes to the plots' Story_Handle_Esc
         // and consumes the key (no pause menu); otherwise it opens the pause menu.
-        bool handled_by_story = false;
-        if (!session_ui_.story_feedback().replay_active()) {
-            if (session_) {
-                handled_by_story = session_->story_esc();
-            } else if (live_host && session_ui_.live_story.state.esc_goes_to_story) {
-                const uint64_t origin_tick = (screen() == Screen::Battle && bview_.active())
-                                                 ? published_battle_tick()
-                                                 : (gview_.latest_snapshot() ? gview_.latest_snapshot()->tick : 0);
-                const auto rec = session_ui_.story_feedback().submit_story_esc(
-                    session_ui_.admission.session_generation, live_host->mode_instance(), origin_tick,
-                    game::kNoStoryOpKey, session_ui_.admission.queue());
-                if (rec.submitted()) {
-                    live_host->wake_controls();
-                    handled_by_story = true;
-                }
-            }
-        }
+        const bool handled_by_story = !session_ui_.story_feedback().replay_active() && story_escape();
         if (!handled_by_story) {
             menu_.paused = true;  // (Esc during a targeted-ability / reinforcement / bombing-run / beacon pick only cancels the pick: battle_input)
             ui_.front.show_pause_menu();
@@ -1044,10 +1095,21 @@ void App::frame() {
         ui_.galactic_hud.cancel_drag();
         gview_.set_drag_lines({});
     }
-    // #2035: the dedicated SimOwner answered last frame's gameplay feedback (story_ui_step's clicks, planet selections,
-    // movie / speech ends) after this thread reconciled. Take those replies before input submits player orders.
-    if (!session_ && game::live_session_host_ptr(session_ui_.live_sim)) drain_and_reconcile_admission();
-    if (has_session && !menu_.paused) {
+    prepare_input();
+    bool gameplay_input = has_session && !menu_.paused;
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline) {
+        gameplay_input = false;
+        if (live_input() && !tools_.console.open()) {
+            if (screen() == Screen::Battle) bview_.camera().update(controls_.world, ui_.bindings, dt_);
+            if (screen() == Screen::Galactic) {
+                gview_.camera().update(controls_.world, ui_.bindings, dt_);
+                gview_.camera().step(dt_);
+            }
+        }
+    }
+#endif
+    if (gameplay_input) {
         if (screen() == Screen::Galactic) galactic_input();
         else if (screen() == Screen::Battle) battle_input();
     }
@@ -1081,11 +1143,11 @@ void App::frame() {
         if (bench_live_battle()) return;
         hologram_step();  // #331 the corruption talking head, every galactic frame
         story_reward_step();
-        write_dedicated_save();
+        finish_pending_save();
     };
     story_frame_ops.scene = [this] { return bench_live_battle() ? game::StoryOverlay::Scene{} : story_scene(); };
     story_frame_ops.movies = [this] {
-        if (screen() == Screen::Galactic && (session_ || game::live_session_host_ptr(session_ui_.live_sim))) galactic_screens();
+        if (screen() == Screen::Galactic && has_game()) galactic_screens();
         if (bench_active()) bench_autopilot();  // BM2a: battle prompts, load screens, battle-end and story dialogs, movies
         if (screen() != Screen::Movie) {
             if (full_movie_.playing() && !full_movie_.update(dt_, gpu_.hud, kMoviePage)) {
@@ -1106,13 +1168,18 @@ void App::frame() {
         }
     };
     story_frame_ops.notifications = [this] { if (!bench_live_battle()) story_ui_step(); };
-    const void* story_token = session_ ? static_cast<const void*>(session_.get()) : static_cast<const void*>(live_host);
+    // Playback is reset with SessionPresentation on every game replacement.
+    const auto* story_token = has_game() ? &session_ui_.playback : nullptr;
     const auto story0 = Clock::now();
     story_.step({now_s_, ui_.gui.has_focus(), static_cast<StoryPlayback::Screen>(screen()), totals_.battles, story_token},
                 session_ui_.playback, session_ui_.presenter, session_ui_.transition, story_frame_ops);
     ft_.story = std::max(0.0f, static_cast<float>(ms_since(story0)) - ft_.sim);
     // 4. Render, 5. audio (listener from the camera).
     if (screen() == Screen::Quit) return;
+#ifdef ALAMO_DEV_TOOLS
+    if (tools_.timeline && !opt_.png_dir.empty() && frames_ + 1 == static_cast<uint64_t>(opt_.frames))
+        script_.control.shot_path = opt_.png_dir + "/visual_log.png";
+#endif
     // BM2a: a PNG of every Nth counted frame (named by its index; an unsettled frame is drawn again under the same name).
     if (bench_measuring() && opt_.bench.png_every && script_.control.shot_path.empty()) {
         const uint64_t idx = bench_fixed() ? driver_.bench.clock.frames() : static_cast<uint64_t>(driver_.bench.frame_ms.size());
@@ -1131,20 +1198,16 @@ void App::frame() {
         consume_published_battle_streams();
         bench_maybe_hold_present();
         bench_probe_local_click();
-    } else if (!session_ && bview_.active() && screen() == Screen::Battle) {
-        consume_published_battle_streams();
+    } else {
+        finish_frame_streams();
+        if (has_game()) session_ui_.panels.expire_renames(game_frame());
     }
     const auto render0 = Clock::now();
-    if (!guard_pres) {
-        if (session_) session_ui_.panels.expire_renames(session_->host().frame());
-        else if (game::live_session_host_ptr(session_ui_.live_sim))  // #2045: the owner's published galactic tick
-            session_ui_.panels.expire_renames(session_ui_.live_story.state.host_frame);
-    }
     const bool rendered = render_frame();
     ft_.render = static_cast<float>(ms_since(render0));
     if (!rendered && ctx_.device_lost()) return;  // #1961: App::run ends the game
     if (!rendered) {
-        std::fprintf(stderr, "render failed\n");
+        log::errorf("render", "render failed");
         script_.control.smoke_ok = false;
         flow_.on(ScreenEvent::Quit);
         return;
@@ -1169,7 +1232,7 @@ void App::frame() {
         audio_.update(bench_active() ? (driver_.bench.ticked ? 1.0f / 30.0f : 0.0f) : dt_);
         ft_.audio = static_cast<float>(ms_since(audio0));
     }
-    if (bench_active() && session_ && !demo_session()) {
+    if (bench_active() && has_game() && !demo_session()) {
         for (const std::string& e : audio_.take_speech_done()) {
             session_ui_.story_ui.speech_done(e);
             intro_movie_speech_done(e);
@@ -1182,9 +1245,7 @@ void App::frame() {
     if (bview_.active()) {
         ft_.sim_tick = published_battle_tick();
     } else {
-        ft_.sim_tick = session_ ? session_->host().frame() : (tb_frame ? tb_frame->current_frame() : 0);
-        if (!session_ && !tb_frame && game::live_session_host_ptr(session_ui_.live_sim))
-            ft_.sim_tick = session_ui_.live_story.state.host_frame;  // #2041: the dedicated owner's galactic tick
+        ft_.sim_tick = tb_frame ? tb_frame->current_frame() : game_frame();
     }
     if (bench_measuring() && opt_.bench_ctrl.present_delay_ms > 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(opt_.bench_ctrl.present_delay_ms));
@@ -1226,58 +1287,6 @@ uint64_t App::published_battle_tick() const {
     }
     if (const auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay)) return tb->current_frame();
     return 0;
-}
-
-// ------------------------------------------------------------------------------------------------ presentation on/off check
-bool App::crc_check() {
-    auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
-    if (!session_ && !tb) {
-        // #2045: --sim-thread dedicated records no command stream to replay (start_session keeps smoke and bench runs,
-        // the only callers, on the inline session or the threaded bench), so it has no presentation-off log to compare.
-        const bool dedicated = game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
-        std::fputs(dedicated ? "crc check: the dedicated sim thread records no command stream\n" : "crc check: no session\n", stderr);
-        return false;
-    }
-    if (session_) session_->host().capture_crc_now();  // both logs end with the current tick (checkpoint cadence)
-    const CrcLog& on = tb ? tb->owner().crc_log() : session_->host().crc_log();
-    const uint64_t ticks = tb ? tb->owner().ticks_completed() : session_->ticks();
-    CrcLog off;
-    if (tb || session_->loaded()) {  // N1 / t09: the same save loaded again, then the stream recorded after the load
-        jobs::JobSystem js(jobs::JobSystemConfig{opt_.workers});
-        std::string err;
-        const std::string& save_path = tb ? opt_.bench.save : menu_.saves.loaded_path;
-        std::unique_ptr<GameSession> replay =
-            load_game(data_, js, save_path, &err, &recording_, nullptr, nullptr, false, nullptr, ui_.story_text_lookup());
-        if (!replay) {
-            std::fprintf(stderr, "replay: %s\n", err.c_str());
-            return false;
-        }
-        if (opt_.crc_every > 0) replay->host().set_crc_cadence(opt_.crc_every);
-        if (replay->pause_requested()) replay->set_paused(false);
-        for (uint64_t i = 0; i < ticks; ++i) replay->tick();
-        replay->host().capture_crc_now();
-        off = replay->host().crc_log();
-    } else {
-        jobs::JobSystem js(jobs::JobSystemConfig{opt_.workers});
-        GameSession replay(data_, js, session_->spec(), ui_.story_text_lookup());
-        std::vector<std::string> diag;
-        if (!replay.start(&diag, &recording_, nullptr)) {
-            for (const std::string& d : diag) std::fprintf(stderr, "replay: %s\n", d.c_str());
-            return false;
-        }
-        for (uint64_t i = 0; i < ticks; ++i) replay.tick();
-        replay.host().capture_crc_now();
-        off = replay.host().crc_log();
-    }
-    if (!opt_.png_dir.empty() && !opt_.smoke.empty()) {  // the run's CRC log and command stream, for cross-build comparisons
-        std::string e;
-        const std::string base = opt_.png_dir + "/game_smoke_" + opt_.smoke;
-        if (!on.save(base + ".crc", &e) || !recording_.save(base + ".rec", &e)) std::fprintf(stderr, "crc / recording save: %s\n", e.c_str());
-    }
-    const CrcDivergence d = first_divergence(on, off);
-    std::printf("presentation on vs off (replay of %zu recorded batches): %zu vs %zu records, final %016" PRIx64 " vs %016" PRIx64 ": %s\n",
-                recording_.batches.size(), on.records.size(), off.records.size(), final_crc(on), final_crc(off), d.message.c_str());
-    return !d.diverged && on.records.size() == off.records.size() && !on.records.empty();
 }
 
 }  // namespace alamo_game_app

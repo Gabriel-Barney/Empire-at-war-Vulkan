@@ -1,5 +1,9 @@
 #include "movement_system_internal.hpp"
 
+#include <format>
+
+#include "alamo/core/visual_log.hpp"
+
 namespace alamo::tactical::movement {
 
 // ---------------------------------------------------------------- orders
@@ -44,6 +48,15 @@ void MovementSystem::move(const MoveOrder& order, SimRng& rng, uint32_t frame) {
     // kept; the rest of the selection moves, and an all-deployed selection gets no move.
     if (cfg_.mode == MoveMode::Land)
         std::erase_if(idx, [this](uint32_t i) { return deployed_d(units_[i]) && !auto_deployer(units_[i]); });
+    ALAMO_VISUAL_LOG(
+        const auto goal = order.attack.target >= 0 ? order.attack.target : order.goal_object;
+        const auto text = std::format("{}{} to ({}, {}){}", order.flags & kMoveFlagQueue ? "Queue " : "",
+                                      order.flags & kMoveFlagAttackMove ? "Attack move" : "Move", order.destination.x,
+                                      order.destination.y, goal >= 0 ? std::format(" target #{}", goal) : "");
+        for (const auto i : idx) {
+            const auto& u = units_[i];
+            visual_log::line(u.d.id, "move", {u.m.pos.x, u.m.pos.y, u.z}, {order.destination.x, order.destination.y, u.z}, text);
+        });
     if (!fform_internal_) fform_waypoint(order, idx);  // fighters with a formation append the block instead
     if (idx.empty()) return;
     if (!fform_internal_)  // #714: an order cancels the idle wait and ends a drift

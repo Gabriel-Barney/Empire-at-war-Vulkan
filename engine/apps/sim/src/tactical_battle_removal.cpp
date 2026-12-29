@@ -80,12 +80,10 @@ void TacticalBattle::remove_unit(TacticalMode& mode, Unit& u, RemovalCause cause
             movement_->object_removed(u.id);  // s78f review: fighter formation blocks naming a station / structure
         }
     }
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     if (p.damage_tracking && u.tracked) {
         rm_note(u.id, RemovalStep::DamageTracking);
         damage_tracking_.disable(u.id);
     }
-#endif
     if (before_container) before_container();
     rm_note(u.id, RemovalStep::Container);
     unit_gone(mode, u);
@@ -111,14 +109,12 @@ void TacticalBattle::unit_gone(TacticalMode& mode, Unit& u) {
 }
 
 void TacticalBattle::service_damage_tracking() {
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // Behaviour service step of DAMAGE_TRACKING (object service order is irrelevant: per-object state only).
     for (Unit& u : units_) {
         if (!u.tracked || !u.alive || u.retreated || frame_ < u.dt_next) continue;
         damage_tracking_.service(u.id, catalog_->threat_decay_step());
         u.dt_next = frame_ + kDamageTrackingInterval;
     }
-#endif
 }
 
 void TacticalBattle::finish(int32_t winner, uint8_t victory, int32_t retreated) {

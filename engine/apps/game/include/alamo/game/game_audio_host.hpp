@@ -724,7 +724,7 @@ public:
     // Music_Event_Strategic_*; `enemy_faction` is unused).
     void campaign_end(bool won, std::string_view enemy_faction = {});
     // Lua presentation audio ops (Play_Music, Stop_All_Speech, SFX permissions, ...) of events with seq >= *next_seq
-    // through GameAudio (audio::apply_presentation_audio); *next_seq advances. No-op without engine/lua.
+    // through GameAudio (audio::apply_presentation_audio); *next_seq advances.
     void apply_presentation(const std::vector<lua::PresentationEvent>& events, uint32_t* next_seq);
     void update(double dt_seconds);
 

@@ -122,8 +122,8 @@ struct BattlePresentation {
     ui::Rgba8 win_banner_color{};
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)
     uint64_t autofire_stamp = 0;          // ObjectStore::stamp() when autofire_seen was last checked
-    uint64_t observers_change_frame = ~uint64_t{0};  // TacticalMode::frame() when capture_changes last ran
     std::optional<uint64_t> bombard_tick;            // the last tick the bombardment lights stepped
+    uint64_t observers_change_tick = ~uint64_t{0};
     uint64_t overlay_radar_tick = ~uint64_t{0};      // #1934: last published overlay/radar batch tick consumed
     std::shared_ptr<PreviewQueryChannel> preview_channel = std::make_shared<PreviewQueryChannel>();  // #1934
     struct SpaceWeaponCache {
@@ -137,14 +137,6 @@ struct BattlePresentation {
         bool station = false;
     };
     mutable SpaceWeaponCache space_weapon_cache;
-    struct HoverPickCache {
-        uint64_t frame = ~uint64_t{0};
-        int32_t mx = -1, my = -1;
-        Vec3 eye{};
-        Vec3 look{};
-        uint32_t hover = 0;
-    };
-    HoverPickCache hover_cache;
     bool tsw_pressed = false;
     BattleCamera camera;
     Encyclopedia encyclopedia;
@@ -159,10 +151,10 @@ struct SessionPresentation {
     SessionPresentation& operator=(SessionPresentation&&) = default;
     ~SessionPresentation() { live_sim.reset(); }
 
-    // #1931/#1932: type-erased LiveSessionHost (keeps App member count at cap). #2042: its SimOwner polls media_gate_ptr
+    // #1931/#1932: the dedicated session host. #2042: its SimOwner polls media_gate_ptr
     // and writes battle.audio_stream / notice_stream through raw pointers until it is joined, so it goes before them: the
     // destructor resets it, and as the first member it is what a move-assignment replaces first (#2077).
-    std::shared_ptr<void> live_sim;
+    std::shared_ptr<LiveSessionHost> live_sim;
     GalacticPanels panels;
     Holocron holocron;
     bool summary_completed = false;

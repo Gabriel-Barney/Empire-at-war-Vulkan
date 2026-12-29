@@ -51,13 +51,11 @@ StorySession::StorySession(galactic::GalacticSim& sim, objects::ObjectStore& sto
     // mcx4 t07 (MCX4_RE_ANSWERS_GALACTIC Q7.6): the global lock +0x41 starts as the campaign's Is_Autoresolve_Allowed false
     // (0x28dbe0 at L14); DISABLE / ENABLE_AUTORESOLVE rewrite it later. A loaded story save restores its own value.
     autoresolve_disabled_ = sim.campaign_autoresolve_disabled();
-#if defined(ALAMO_LUA_PLAYERS)
     lua_->players.attach_galactic(sim_);
     lua::LuaPlayerWorld* world = &lua_->players;
     lua_->bridge.is_enemy = [world](int32_t a, int32_t b) {
         return world->valid(a) && world->valid(b) && world->relation(a, b) == lua::PlayerRelation::Enemy;
     };
-#endif
     // A2k t12 (legacy docs/re/A2K_T07_STORY_LOAD_RE.md §4): every spawn_unit creation (story spawn rewards, Lua Spawn_Unit, AI
     // HIJACK_UNIT) raises CONSTRUCT inside the creating call. The sim may outlive this session: a stale hook does nothing.
     self_ = std::make_shared<StorySession*>(this);
@@ -225,11 +223,7 @@ lua::ObjectBridge* StorySession::object_bridge() { return &lua_->bridge; }
 lua::StoryTable* StorySession::galactic_story_table() { return &lua_->table; }
 lua::StoryModel* StorySession::first_story_model() { return sets_.empty() ? nullptr : &sets_.front()->model; }
 lua::LuaPlayerWorld* StorySession::player_world() {
-#if defined(ALAMO_LUA_PLAYERS)
     return &lua_->players;
-#else
-    return nullptr;
-#endif
 }
 
 const lua::StoryModel& StorySession::model(size_t set) const { return sets_.at(set)->model; }
@@ -333,9 +327,7 @@ bool StorySession::start(const StoryStart& st, std::vector<std::string>* diagnos
             sc.vm = std::make_unique<lua::LuaVm>(host, opt);
             lua::attach_story(*sc.vm, &s.model);
             lua::attach_story_table(*sc.vm, &lua_->table);  // q6 t03
-#if defined(ALAMO_LUA_PLAYERS)
             lua::attach_player_world(*sc.vm, &lua_->players);
-#endif
             lua::attach_object_bridge(*sc.vm, &lua_->bridge);
             lua::attach_presentation(*sc.vm, &lua_->presentation);
             if (global_values_) lua::attach_global_values(*sc.vm, global_values_);  // Int-final

@@ -207,6 +207,8 @@ jobs:
     # Keep each bounded. A larger cache cannot reuse objects invalidated by a header edit.
     env:
       CTEST_PARALLEL_LEVEL: 4
+      # Keep the server alive through linking and tests until the workflow flushes it.
+      SCCACHE_IDLE_TIMEOUT: 0
       # Allow room for PR objects locally without increasing the size of main's uploaded caches.
       SCCACHE_CACHE_SIZE: ${{ github.event_name == 'pull_request' && '2304M' || '1536M' }}
       HELPER_KEY: helper-objects-${{ github.run_id }}-${{ github.run_attempt }}
@@ -304,7 +306,8 @@ jobs:
         if: matrix.role == 'primary'
         shell: cmd
         run: call .\dev.cmd doctor --engine-only
-      # Both groups use the same fast configuration. Leave linking and the full suite to the primary.
+      # Start sccache from the runner shell for each compile phase. A server auto-started by a compiler
+      # belongs to dev.cmd's Windows job and dies on exit, before --stop-server can flush the cache.
       - name: Compile ${{ matrix.role }} objects
         id: objects
         if: strategy.job-total == 2 && steps.mode.outputs.sccache == 'true'
@@ -314,6 +317,7 @@ jobs:
           CMAKE_CXX_COMPILER_LAUNCHER: sccache
         run: |
           if "${{ matrix.role }}"=="helper" python -I tools/pr_cache.py snapshot-helper || exit /b 1
+          sccache --start-server || exit /b 1
           call .\dev.cmd build-objects ${{ matrix.role }} || exit /b 1
           sccache --stop-server > build\logs\objects-stats.txt || exit /b 1
           type build\logs\objects-stats.txt
@@ -348,6 +352,7 @@ jobs:
           USE_SCCACHE: ${{ steps.mode.outputs.sccache }}
         run: |
           if "%USE_SCCACHE%"=="true" (
+            sccache --start-server || exit /b 1
             set "CMAKE_C_COMPILER_LAUNCHER=sccache"
             set "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
           )
@@ -383,6 +388,8 @@ jobs:
             if [ -n "$(find "$(cygpath -u "$SCCACHE_DIR")" -type f -size +0c -print -quit)" ]; then
               echo "populated=true" >> "$GITHUB_OUTPUT"
             fi
+          else
+            echo "::warning::Could not stop sccache. Skipping compiler cache and tested-tree publication."
           fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Remove this run's temporary helper cache

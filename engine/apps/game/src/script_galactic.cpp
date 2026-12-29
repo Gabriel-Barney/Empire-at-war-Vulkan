@@ -1,3 +1,4 @@
+#include "alamo/core/log.hpp"
 #include "script_steps.hpp"
 
 namespace alamo_game_app::script {
@@ -551,7 +552,7 @@ ScriptStep step_galactic_move(bool drag) {
                 }
                 // Order sent: refused -> fail; else wait for the fleet to leave and to orbit the target.
                 if (a.refused() != st->refused0) {
-                    std::fprintf(stderr, "script: galactic move refused (see the submit line)\n");
+                    alamo::log::errorf("script", "galactic move refused (see the submit line)");
                     a.control().notes.push_back("galactic move: order refused");
                     a.control().smoke_ok = false;
                     return true;
@@ -568,7 +569,7 @@ ScriptStep step_galactic_move(bool drag) {
                         st->retries = retries;
                         return false;
                     }
-                    std::fprintf(stderr, "script: the moving fleet's unit died\n");
+                    alamo::log::errorf("script", "the moving fleet's unit died");
                     a.control().failed = true;
                     return true;
                 }

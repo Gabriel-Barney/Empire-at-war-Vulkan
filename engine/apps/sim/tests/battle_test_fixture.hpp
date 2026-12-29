@@ -37,12 +37,10 @@
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"  // SPRINT
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/ai/ai_definitions.hpp"        // OI host: BattleAi order test
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/lua/lua_vm.hpp"  // Find_All_Objects_Of_Type from a battle VM
 #include "alamo/lua/object_bridge.hpp"
-#endif
 #include "alamo/sim/map_spawn.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/tactical/movement/ted_grid.hpp"  // SPACE_OBSTACLE footprints
@@ -51,9 +49,7 @@
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 #include "adoption_check.hpp"  // ref2 t04
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
 
 using namespace alamo;
 using namespace alamo::sim;
@@ -992,7 +988,6 @@ inline std::vector<uint8_t> skeleton_alo(const std::vector<std::pair<std::string
     return out;
 }
 
-#ifdef ALAMO_SIM_HAVE_ANIM
 // One-bone skeleton, clips without tracks: only the frame counts matter.
 inline std::unique_ptr<anim::AnimModel> synth_model(const char* base, std::initializer_list<std::pair<int32_t, uint32_t>> clips) {
     auto m = std::make_unique<anim::AnimModel>();
@@ -1015,7 +1010,6 @@ inline std::unique_ptr<anim::AnimModel> synth_model(const char* base, std::initi
     anim::bind_clips(*m);
     return m;
 }
-#endif
 
 // #754: put a new S10_Hero_Team of `player` into its fleet at `planet` and make the fleet's last corvette the lead
 // (set_gui_index 999). The team, or no handle when a step fails.
@@ -1109,7 +1103,6 @@ struct Run {
     bool bm_saved = false, bm_save_ok = false, bm_grid_ok = false;
 };
 
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
 inline void battles_budget_hook(CampaignBattleOptions& opt, std::vector<ai::tactical::TacticalBudgetCategory>& budget,
                          const galactic::GalacticSim& gs) {
     opt.tactical_budget = [&budget, &gs](int32_t player) {
@@ -1119,7 +1112,6 @@ inline void battles_budget_hook(CampaignBattleOptions& opt, std::vector<ai::tact
         return std::span<ai::tactical::TacticalBudgetCategory>(budget);
     };
 }
-#endif
 
 // Fog of war probe after each tick (owner: fog agent): player 0 = human Empire, 1 = AI Underworld, 2 = neutral.
 inline void fog_probe(TacticalBattle& b, TacticalMode& tm, Run& out, StateHasher& acc, bool& refog_set) {
@@ -1327,11 +1319,9 @@ inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
     opt.battle.end_hold_frames = options.end_hold_frames;
     opt.battle.fog = options.fog;  // fog of war (owner: fog agent)
     opt.battle.settings = options.settings;
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A1 credit transfer with a stand-in budget: one category, allowance 0.5 of the AI's credits.
     std::vector<ai::tactical::TacticalBudgetCategory> budget(1);
     battles_budget_hook(opt, budget, *gs);
-#endif
     CampaignBattles battles(host, d.crules, *d.catalog,
                             [](const std::string& name, terrain::MapData& m) {
                                 if (name == "S10_Space_B") m = space_map();

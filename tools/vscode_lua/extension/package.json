@@ -1,0 +1,29 @@
+{
+  "name": "alamo-lua",
+  "displayName": "Alamo Lua debugger",
+  "description": "Connects VS Code to the Lua debugger of a development build (docs/DEVELOPMENT.md).",
+  "version": "1.0.0",
+  "publisher": "alamo",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Debuggers"],
+  "contributes": {
+    "breakpoints": [{ "language": "lua" }],
+    "debuggers": [
+      {
+        "type": "alamo-lua",
+        "label": "Alamo Lua",
+        "languages": ["lua"],
+        "configurationAttributes": {
+          "attach": {
+            "properties": {
+              "modPath": {
+                "type": "string",
+                "description": "The folder that holds Data\\Scripts. Scripts found there open from it."
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

@@ -54,9 +54,7 @@ void StorySession::hash(StateHasher& h) const {
     h.u32(static_cast<uint32_t>(sets_.size()));
     for (const auto& s : sets_) hash_plot_set(h, *s);
     h.u32(static_cast<uint32_t>(triggers_.size()));
-#if defined(ALAMO_LUA_PLAYERS)
     lua_->players.hash(h);
-#endif
     lua_->bridge.hash(h);
     // Wave 2a: only while a tactical plot set is attached (runs without one hash exactly as before).
     if (tactical_ && tactical_->set) {
@@ -685,19 +683,11 @@ void StorySession::write_bridge(ByteWriter& w) const { write_system(lua_->bridge
 bool StorySession::read_bridge(ByteReader& r) { return read_system(lua_->bridge, r); }
 
 void StorySession::write_players(ByteWriter& w) const {
-#if defined(ALAMO_LUA_PLAYERS)
     write_system(lua_->players, w);
-#else
-    (void)w;  // no players family: nothing to save
-#endif
 }
 
 bool StorySession::read_players(ByteReader& r) {
-#if defined(ALAMO_LUA_PLAYERS)
     return read_system(lua_->players, r);
-#else
-    return r.done();
-#endif
 }
 
 void StorySession::write_presentation(ByteWriter& w) const { write_system(lua_->presentation, w); }  // N1 stage 2

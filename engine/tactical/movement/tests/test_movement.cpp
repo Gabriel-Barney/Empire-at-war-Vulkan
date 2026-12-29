@@ -27,6 +27,7 @@
 
 #include "alamo/test/engagement_fns.hpp"
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/crc_dump.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
@@ -4679,6 +4680,9 @@ static CrcLog land_crc_run(const ParallelFor& pf) {
     build_land_scenario(sys, 36);
     CrcRegistry reg;
     sys.register_crc(reg, "movement");
+    const auto dump = reg.dump_system("movement");
+    CHECK(dump.digest == reg.hash_system(0));
+    CHECK(dump.text().find("position.x=140") != std::string::npos);
     CrcLog log;
     log.systems = reg.names();
     SimRng rng(4321);

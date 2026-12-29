@@ -116,4 +116,3 @@ polyline table, which the death path never reads [H, M for "no other reader"].
 
 - **No clone.** A death without a clone object (kind 15, a failed spawn, the infantry corpse path) has no DeathBehavior holder to move. Its spin corpse (combat's draw, #356) stays an animation record and vanishes after `Spin_Away_On_Death_Time`.
 - **Debris.** A debris clone (`sp_debris_expire`) takes V = 0.
-- **No animation module.** A build without engine/anim plans no spin-away.

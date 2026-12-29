@@ -227,14 +227,12 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
         s4_register(mode, u);  // S4: garrison holder / occupant
         arrival_note(u.id, ArrivalStep::SpecialWeapons);
         l1_register(mode, u.h, static_cast<int32_t>(u.type));  // L1 systems: special-weapon / TSW pack
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
         if (mode.primary().has_behavior(u.h, kDamageTrackingBehavior)) {
             arrival_note(u.id, ArrivalStep::DamageTracking);
             damage_tracking_.enable(u.id, combat_->max_health(u.id), combat_->max_shield_of(u.id));
             u.tracked = true;
             u.dt_next = frame_;  // a new behaviour instance is due at once
         }
-#endif
     }
     // cu8j t02 (MOVEMENT §4.7.3): the team helper 0x2a5a60 adopts each chunk's container (0x39bcb0, one FormationClass
     // ctor draw when it qualifies) right after creating it, before the next chunk: the adopt follows each container's

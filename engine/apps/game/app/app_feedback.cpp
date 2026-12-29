@@ -63,7 +63,7 @@ void App::hologram_reset() {
 // heads use; it replaces what the slot plays). [port] a story dialog's MOVIE on the slot keeps it (the line still
 // plays), as for the tactical intro movie. Stop ends the Bink when its line is gone.
 void App::hologram_step() {
-    if ((!session_ && !game::live_session_host_ptr(session_ui_.live_sim)) || screen() != Screen::Galactic) return;
+    if (!has_game() || screen() != Screen::Galactic) return;
     using A = game::ExternalHologram::Action::Kind;
     const game::ExternalHologram::Action a = advisor_.hologram.update(audio_.current_speech(), audio_.speech_pending(advisor_.hologram_ticket),
                                                               ui_.gui.has_focus());
@@ -76,7 +76,7 @@ void App::hologram_step() {
             advisor_.light_loop = false;  // the hologram owns the advisor slot now
             advisor_.hologram_movie = a.bink;
         } else {
-            std::fprintf(stderr, "corruption hologram %s: %s\n", a.bink.c_str(), err.c_str());
+            log::warnf("video", "corruption hologram %s: %s", a.bink.c_str(), err.c_str());
         }
     } else if (a.kind == A::Stop) {
         advisor_.hologram_ticket = 0;
@@ -414,7 +414,7 @@ void App::say_battle_intro() {
         advisor_.light_loop = false;
         session_ui_.battle.intro_movie_line = speech;
     } else {
-        std::fprintf(stderr, "intro movie %s: %s\n", movie.c_str(), err.c_str());
+        log::warnf("video", "intro movie %s: %s", movie.c_str(), err.c_str());
     }
 }
 
@@ -482,11 +482,6 @@ void App::consume_published_battle_streams() {
                         battle_overlays_.ground_tints(orb->ground_tints, hud_consts_, now_s_);
 #ifdef ALAMO_GAME_HAVE_CONTROLS
                     session_ui_.battle.radar.feed.battle_tick(orb->radar, radar_.settings, observers.radar_events);
-                    const auto pv = published_pick_view(*pub);
-                    observers.capture_changes(
-                        orb->radar,
-                        [pv](int32_t owner) { return pv && pv->is_enemy(owner); },
-                        local_player(), radar_.settings);
 #endif
                 }
             }

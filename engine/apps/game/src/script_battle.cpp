@@ -1,3 +1,4 @@
+#include "alamo/core/log.hpp"
 #include "script_steps.hpp"
 
 #include <algorithm>
@@ -47,7 +48,7 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
                      const uint32_t tabs = a.ui().tactical_hud.stats().fleet_tabs;
                      std::printf("script: fleet groups: %u header tab(s) in the selected-unit bar\n", tabs);
                      if (tabs == 0) {
-                         std::fprintf(stderr, "script: no fleet group tab in the selected-unit bar\n");
+                         alamo::log::errorf("script", "no fleet group tab in the selected-unit bar");
                          a.control().failed = true;
                      }
                      return true;
@@ -70,7 +71,7 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
                      if (st->phase < 0) {  // released last frame: done
                          std::printf("script: fleet groups: move preview shown while aiming %d\n", st->shown ? 1 : 0);
                          if (!st->shown) {
-                             std::fprintf(stderr, "script: no fleet group move preview while aiming\n");
+                             alamo::log::errorf("script", "no fleet group move preview while aiming");
                              a.control().failed = true;
                          }
                          return true;
@@ -146,7 +147,7 @@ void add_control_group_steps(std::vector<ScriptStep>& s) {
                      const double dx = cp.target.x - (k ? x / k : 0.0), dy = cp.target.y - (k ? y / k : 0.0);
                      std::printf("script: control group 1: %zu units, camera %.0f units from their centroid\n", g.size(), std::sqrt(dx * dx + dy * dy));
                      if (k == 0 || dx * dx + dy * dy > 400.0 * 400.0) {
-                         std::fprintf(stderr, "script: the camera did not jump to control group 1\n");
+                         alamo::log::errorf("script", "the camera did not jump to control group 1");
                          a.control().failed = true;
                      }
                      return true;
@@ -189,7 +190,7 @@ void add_card_click_steps(std::vector<ScriptStep>& s) {
                 return true;
             }
             if (++st->frames < 60) return false;
-            std::fprintf(stderr, "script: card click %s: still %zu of %zu units, %u of %u cards\n", when.c_str(), a.selection().size(),
+            alamo::log::errorf("script", "card click %s: still %zu of %zu units, %u of %u cards", when.c_str(), a.selection().size(),
                          st->units, cards(a), st->cards);
             return a.control().failed = true;
         }, 300));
@@ -212,7 +213,7 @@ void add_card_click_steps(std::vector<ScriptStep>& s) {
                 return true;
             }
             if (++*frames < 60) return false;
-            std::fprintf(stderr, "script: %s in a pause: still %zu units, %u cards\n", what.c_str(), a.selection().size(), cards(a));
+            alamo::log::errorf("script", "%s in a pause: still %zu units, %u cards", what.c_str(), a.selection().size(), cards(a));
             return a.control().failed = true;
         }, 300));
     };
@@ -627,7 +628,6 @@ ScriptStep step_combat(bool land) {
                 // Sim-only end condition (frame counts, no render state): the run's ticks stay machine independent.
                 if (bs.shots == 0 || bs.deaths == 0 || st->n < st->first_death + 60) return false;
                 if (land && a.battle_draw_stats().corpses == 0) a.control().notes.push_back("land combat: no corpse drawn yet");
-#ifdef ALAMO_SIM_HAVE_ANIM
                 // Animation feed: land infantry / vehicles walk, idle and attack (anim plays); every battle's shots flash
                 // muzzles. FoC's space capital ships ship no idle / move / attack clips (only _D_DIE_00), so space
                 // skirmishes legitimately log 0 anim plays.
@@ -635,7 +635,6 @@ ScriptStep step_combat(bool land) {
                     if (land && bs.anim_plays == 0) a.control().notes.push_back("land combat: no animation played");
                     if (an->stats().muzzle_flashes == 0) a.control().notes.push_back("combat: no muzzle flash");
                 }
-#endif
                 // a mod may draw its bolts as projectile models (Thrawn's Revenge: Proj_Space_Laser_*.alo) instead of
                 // procedural lasers; only a battle with neither is noted. Vanilla lines unchanged.
                 if (!land && a.battle_draw_stats().lasers_peak == 0)

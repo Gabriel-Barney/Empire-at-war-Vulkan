@@ -188,7 +188,6 @@ void test_synthetic() {
     }
     CHECK(d.skirmish_forces.count("EMPIRE") == 0 && d.skirmish_forces.count("PIRATES") == 0);
 
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     CHECK(d.basic_ai.size() == 4);
     CHECK(d.basic_ai.count("CHISS") && d.basic_ai.at("CHISS") == "ChissAI");  // first definition wins (ai::load_faction_basic_ai)
     CHECK(d.basic_ai.count("REBEL") && d.basic_ai.at("REBEL") == "GenericAI");
@@ -219,7 +218,6 @@ void test_synthetic() {
         const std::vector<std::string> none;
         CHECK(game::resolve_ai_type("Chiss", d.basic_ai, &none, &defs).empty());
     }
-#endif
 
     // modc t45 (STORY_REWARDS_GALACTIC §2.1): LOAD_CAMPAIGN's P1 picks the set, P2 (a faction index: Empire 0, Rebel 1,
     // Neutral 2, Chiss 3) the member whose Starting_Active_Player it is; any case; unknown -> nullptr.
@@ -1173,7 +1171,6 @@ void test_shipped_data() {
         CHECK(fleet.size() >= it->second.space.size() && it->second.space.size() >= 1);
         CHECK(std::equal(it->second.space.begin(), it->second.space.end(), fleet.end() - static_cast<std::ptrdiff_t>(it->second.space.size())));
     }
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     CHECK(d.ai != nullptr);
     const ai::AiDefinitions* defs = d.ai ? &d.ai->defs : nullptr;
     // the types the port's old built-in table gave (Empire -> BasicEmpire, Rebel -> BasicRebel, Underworld ->
@@ -1196,7 +1193,6 @@ void test_shipped_data() {
             }
         }
     }
-#endif
 }
 
 // #1624 / #1626 / #1627: the menu starts a one-planet loader. Its Lua script chooses

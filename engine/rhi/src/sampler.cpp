@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "alamo/rhi/context.hpp"
 
@@ -86,6 +87,19 @@ SamplerKey SamplerKey::point_clamp() {
     return k;
 }
 
+namespace {
+const char* address_name(VkSamplerAddressMode m) {
+    switch (m) {
+        case VK_SAMPLER_ADDRESS_MODE_REPEAT: return "repeat";
+        case VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT: return "mirror";
+        case VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE: return "clamp";
+        case VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER: return "border";
+        case VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE: return "mirror once";
+        default: return "?";
+    }
+}
+}  // namespace
+
 SamplerCache::~SamplerCache() { shutdown(); }
 
 void SamplerCache::shutdown() {
@@ -133,6 +147,13 @@ VkSampler SamplerCache::get(const SamplerKey& key) {
     ci.borderColor = k.border;
     VkSampler s = VK_NULL_HANDLE;
     if (!vk_check(ctx_->vkd().vkCreateSampler(ctx_->device(), &ci, nullptr, &s), "vkCreateSampler")) return VK_NULL_HANDLE;
+    // "<min>/<mag>/<mip> <u>/<v>/<w>", as the key asked for it.
+    const auto filter = [](bool linear) { return linear ? "linear" : "point"; };
+    char name[96];
+    std::snprintf(name, sizeof(name), "%s/%s/%s %s/%s/%s", filter(k.min_filter == VK_FILTER_LINEAR), filter(k.mag_filter == VK_FILTER_LINEAR),
+                  filter(k.mip_mode == VK_SAMPLER_MIPMAP_MODE_LINEAR), address_name(k.address_u), address_name(k.address_v),
+                  address_name(k.address_w));
+    ctx_->set_name(VK_OBJECT_TYPE_SAMPLER, reinterpret_cast<uint64_t>(s), name);
     map_.emplace(packed, s);
     return s;
 }

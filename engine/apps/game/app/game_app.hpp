@@ -1,6 +1,7 @@
 // alamo_game (P host), the App class and the helpers its sources share. game_main.cpp has init / run / main; the other
 // app_*.cpp files hold the App methods by section: session flow, input, screens, HUD frames, render + frame, script.
 #pragma once
+#include "alamo/game/running_game.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -82,9 +83,7 @@
 #include "alamo/ui/hud_panels.hpp"
 #include "alamo/ui/hud_radar.hpp"
 #include "alamo/ui/hud_sim_bridge.hpp"
-#ifdef ALAMO_UI_HAVE_LUA
 #include "alamo/ui/gui_script_lua.hpp"
-#endif
 #ifdef ALAMO_UI_HAVE_ABILITIES
 #include "alamo/ui/hud_abilities.hpp"
 #endif
@@ -94,6 +93,10 @@
 #include "alamo/ui/rename_prompt.hpp"
 #include "alamo/ui/targeting.hpp"
 #include "alamo/ui/window_input.hpp"
+#include "console.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "visual_timeline.hpp"
+#endif
 #include "frame_overlay.hpp"
 #include "motion_clock.hpp"
 #include "game_display.hpp"
@@ -103,14 +106,11 @@
 #include "game_render.hpp"
 #include "game_ui.hpp"
 #include "game_movies.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/presentation.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/story_session.hpp"
-#endif
 
 namespace alamo_game_app {
-
 
 using namespace alamo;
 using namespace alamo::game;
@@ -124,15 +124,6 @@ inline int64_t clock_ns(Clock::time_point t) {
 inline double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 inline uint64_t final_crc(const CrcLog& log) { return log.records.empty() ? 0 : log.records.back().combined; }
 
-
-// WM_CHAR text for GUI edit boxes: rhi::Window::take_text (printable characters only; Backspace / Enter / Tab / Esc reach
-// the GUI as key presses).
-inline std::u32string printable(std::u32string s) {
-    std::u32string out;
-    for (const char32_t c : s)
-        if (c >= 0x20 && c != 0x7F) out.push_back(c);
-    return out;
-}
 struct Options {
     std::string game, cache_dir, png_dir, smoke;
     std::vector<std::string> game_args;
@@ -183,6 +174,9 @@ struct Options {
     // N1 / t09: --saves-dir DIR = where the Save / Load dialogs keep saves (default: %LOCALAPPDATA%\alamo\Saves; smoke
     // runs: <png-dir>\saves).
     std::string saves_dir;
+    bool developer = false;
+    std::vector<std::string> console_commands;
+    std::string replay_save, replay, visual_log;
     // --frame-overlay (F11 toggles it, Ctrl+F11 moves it, Shift+F11 starts/stops a live capture); --profile [--profile-out FILE]
     // [--profile-trace FILE] [--profile-budget MS]: tick profiler + per-mode frame/GPU report and Perfetto trace (frame_overlay.hpp).
     bool frame_overlay = false, profile = false;
@@ -198,22 +192,10 @@ struct Options {
     bool size_set = false;
 };
 
+const char* usage_text();
 inline int usage() {
-    std::fprintf(stderr,
-                 "usage: alamo_game [--game DIR] [--width W] [--height H] [--hidden] [--audio device|null|off] [--seed S]\n"
-                 "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--vsync|--mailbox|--immediate]\n"
-                 "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
-                 "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
-                 "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-trace FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
-                 "                  [--sim-thread dedicated|inline] [--present-latency-out FILE] [--inject-device-lost FRAME] [--hang-gpu FRAME]\n"
-                 "       alamo_game --benchmark realtime|fixed --bench-save FILE [--bench-preset NAME] [--bench-ticks N]\n"
-                 "                  [--bench-frames-per-tick K] [--bench-settle N] [--bench-max-unsettled N] [--bench-report FILE]\n"
-                 "                  [--bench-crc-out FILE] [--bench-png-dir DIR --bench-png-every N] [--bench-no-verify]\n"
-                 "                  presets: bm-low, bm-medium, bm-high (default), bm-ultra, bm-smoke\n"
-                 "       alamo_game --bench-scenario S.abench [--bench-* flags]     a BM1/BM2 scenario (host game); flags win over the file\n"
-                 "       alamo_game --bench-make S.abench --bench-save FILE [...]   run from the save, then write the scenario S\n"
-                 "       alamo_game --export-save SAVE.alsv --out FILE.json [--game DIR] [MODPATH=..]   (a save as JSON, no window)\n"
-                 "       game data: --game DIR or ALAMO_FOC_DATA (the corruption folder)\n");
+    std::fprintf(stderr, "%s",
+                 usage_text());
     return 2;
 }
 
@@ -221,10 +203,6 @@ constexpr uint16_t kVkF11 = 0x7A;  // frame-time overlay toggle (not in the defa
 
 // #154: the only public members are the constructor and run(). The smoke script reaches the running game through the
 // AppProbe base (app_probe.hpp); the overrides below are private, called through AppProbe&.
-// The save dialog's failure lines (app_screens.cpp, app_dedicated.cpp).
-inline constexpr std::u32string_view kSaveFailed = U"Failed to save game. Check available disk space.";
-inline constexpr std::u32string_view kCannotSave = U"The game cannot be saved now";  // [port-text: no retail key]
-
 class App final : public AppProbe, private BattleTransition::View, private BattleTransition::Dolly {
 public:
     explicit App(Options o) : opt_(std::move(o)) {}
@@ -286,6 +264,21 @@ private:
     game::StoryOverlay story_;
     std::optional<game::StoryOverlay::Link> story_link();
     SessionPresentation session_ui_;
+    // The replay input must outlive the session that borrows its command batches.
+    struct DeveloperTools {
+        FrameOverlay overlay;
+#ifdef ALAMO_DEV_TOOLS
+        bool inspect = false;
+        commands::CommandRecording replay_orders;
+        std::optional<VisualTimeline> timeline;
+#endif
+        Console console;
+    } tools_;
+#ifdef ALAMO_DEV_TOOLS
+    bool open_timeline();
+    bool seek_timeline();
+    void timeline_input(ui::InputFrame& frame);
+#endif
     std::unique_ptr<GameSession> session_;
     commands::CommandRecording recording_;
     // Bink movies: the full-screen slot (intro / logos, Lua Play_Bink_Movie) and the HUD advisor loop slot.
@@ -357,8 +350,8 @@ private:
     const std::map<std::string, uint32_t>& bought() const override { return info_ui_.purchase.bought; }
     uint64_t refused() const override { return totals_.refused; }
     uint64_t reinforce_drops() const override { return totals_.tactical.reinforce_drops; }
-    const std::vector<ui::HudWaypointLine>& waypoints() const override { return session_ui_.battle.hud.feed().waypoints(); }
-    const std::vector<ui::HudOrderQueue>& queues() const override { return session_ui_.battle.hud.feed().queues(); }
+    const std::vector<ui::HudWaypointLine>& waypoints() const override { return session_ui_.battle.hud.reader().waypoints(); }
+    const std::vector<ui::HudOrderQueue>& queues() const override { return session_ui_.battle.hud.reader().queues(); }
     uint32_t width() const override { return targets_.width; }
     uint32_t height() const override { return targets_.height; }
     bool battle_active() const override { return bview_.active(); }
@@ -385,21 +378,11 @@ private:
         capture_galactic_view();
     }
     uint32_t panel_preview() const override { return session_ui_.panels.preview; }
-    void set_panel_preview(uint32_t panel) override {
-        if (session_ui_.panels.preview == panel) return;
-        session_ui_.panels.preview = panel;
-        capture_galactic_view();
-    }
+    void set_panel_preview(uint32_t panel) override;
     const GameSession* session() const override { return session_.get(); }
-    bool dedicated_live() const override { return !session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr; }
+    bool dedicated_live() const override { return session_ui_.live_sim != nullptr; }
     uint64_t live_tick() const override { return session_ui_.live_story.state.host_frame; }
-    uint64_t game_clock() const override {
-        if (screen() == Screen::Galactic) {
-            const auto panels = galactic_panels();
-            return panels ? static_cast<uint64_t>(panels->mode_frame) : 0;
-        }
-        return published_battle_tick();
-    }
+    uint64_t game_clock() const override;
     bool sim_paused() const override { return pause_requested_now(); }
     // #2046: --sim-thread dedicated stays off for smoke runs but --smoke dedicated (which turns it on)
     bool smoke_keeps_inline() const { return !opt_.smoke.empty() && opt_.smoke != "dedicated"; }
@@ -449,8 +432,7 @@ private:
         if (live_input() && !save_video_profile(display_.profile_path, display_.profile)) std::printf("video options: %s not written\n", display_.profile_path.c_str());
     }
     render::DrawStats draw_stats_;
-    // the frame-time overlay and this frame's phase times (wall clock, presentation only).
-    FrameOverlay overlay_;
+    void draw_console(ui::HudDrawList& dl, const ui::HudCanvas& canvas);
     FrameTimes ft_;
     Clock::time_point frame_t0_{};
     RunTotals totals_;
@@ -544,9 +526,7 @@ private:
     void story_ui_step();
     bool tactical_story() const;  // a battle runs with a tactical plot set (battle-screen notifications go there)
     void story_reward_step();
-#ifdef ALAMO_SIM_HAVE_STORY
     void load_story_campaign(const sim::StoryLoadCampaign& lc);  // LOAD_CAMPAIGN replaces the running game
-#endif
     void story_present_setup();
     bool story_present_restore();  // the loaded save's presenter state
     void story_present_lua(const lua::PresentationEvent& e);
@@ -645,9 +625,9 @@ private:
     // #2045: the cinematic pacing lock (inline: GameSession; dedicated: the SetPresentationRateLock control).
     void set_presentation_rate_lock(bool on);
     // A submit the session took: inline play answers synchronously (Scheduled), dedicated play later (Accepted).
-    bool admitted(const game::AdmissionAck& ack) const { return session_ ? ack.scheduled() : !ack.refused(); }
+    bool admitted(const game::AdmissionAck& ack) const { return !ack.refused(); }
     void audio_flags();
-    // [port] The story scripts' Lua errors and notes (StorySession::lua_messages) to stderr as they appear: retail
+    // [port] The story scripts' Lua errors and notes (StorySession::lua_messages) to the log as they appear: retail
     // writes its script errors to the log, and a mod's broken script is otherwise silent here.
     void story_lua_log();
     // The Lua cinematic camera is up: retail's cinematic controller active in state 4 (Start_Cinematic_Camera 0x2ccd80),
@@ -707,14 +687,14 @@ private:
                                          uint32_t rename_object = 0, std::string rename_name = {});
     game::AdmissionAck submit_control(game::ControlRequest ctrl);
     game::AdmissionAck submit_galactic_special(const game::GalacticSpecialAction& action);
-    game::AdmissionAck drain_and_reconcile_admission(game::RequestId track = game::kNoRequestId);
+    game::RunningGame running_game();
+    bool has_game() const { return session_ || session_ui_.live_sim; }
+    void drain_and_reconcile_admission();
+    void reconcile_replies(std::span<const game::AdmissionAck> replies);
     void toggle_pause();
     void open_buy_units(const SessionSpec& spec);
     // A land skirmish map? Its catalog kind (mini 01) when the map is cataloged, else the old name rule ("_LAND" in the name).
     bool skirmish_map_is_land(const std::string& map) const;
-    // Planet type shown for battle planet row `p`: in a skirmish the map's planet (skirmish_map_planet_type, [port]),
-    // else / when the map names none the row's own type.
-    uint32_t display_planet_type(const galactic::GalacticSim& g, PlanetIndex p) const;
     void update_display_rate(bool force);
     void set_present_mode(rhi::PresentMode m);
     // [port: Gabriel 2026-11-13] apply_display_mode for the current display_.window_mode (logged as "video: ..."), remembered for
@@ -827,6 +807,33 @@ private:
     bool bench_child_running() const { return static_cast<bool>(driver_.menu.process); }
     bool enter_session(std::unique_ptr<GameSession> next, std::string path, const commands::CommandRecording* replay);
     bool start_session(const SessionSpec& spec);
+    uint64_t game_frame() const;
+    bool story_escape();
+    bool lua_controls_locked() const;
+    void begin_entry_camera();
+    void prepare_input();
+    void finish_frame_streams();
+    void continue_after_results();
+    void auto_resolve_now();
+    void sync_game_palette(const render::SimplifiedColors& colors);
+    void focus_game_hud(game::HudFocus focus, std::shared_ptr<const game::TacticalHudCopy>& hud);
+    void update_map_pause();
+    bool fast_mode_active() const;
+    std::string_view skirmish_planet() const;
+    bool load_is_stale() const;
+    game::ScoringStats campaign_stats();
+    game::HolocronSummaryView story_summary();
+    void mark_chapter_read(size_t index);
+    std::optional<game::SaveEligibilityResult> poll_save_eligibility();
+    std::optional<game::BattleInputResult> route_battle_orders();
+    void update_battle_camera(uint32_t w, uint32_t h);
+    void show_battle_picks(const game::BattleInputResult& result);
+    game::RetreatState retreat_state() const;
+    uint32_t battle_planet_id() const;
+    void set_group_hotkeys();
+    objects::TypeIndex ability_user_type(uint32_t id) const;
+    void target_cursor(ui::CursorContext& c);
+    void step_inline(const game::SimGateInput& start, const game::SimTickPlan& plan);
     void step_dedicated_live_session();
     void report_stopped_owner(game::LiveSessionHost& live);
     void note_owner_tick_time(const game::LiveSessionHost& live, uint32_t drained);
@@ -844,15 +851,12 @@ private:
     bool load_save_file(const std::string& path, const commands::CommandRecording* replay = nullptr, bool allow_different_data = false);
     void delete_saved_game(const std::string& name);
     void save_message(std::u32string caption, const std::string& detail);
-    // #2041 (app_dedicated.cpp): dedicated play's save and load through the LiveSessionHost (request_save, then the
-    // checkpoint written here; start_dedicated_campaign). save_game_dedicated / load_save_dedicated: nullopt = not dedicated.
-    std::optional<bool> save_game_dedicated(const std::string& typed);
-    void write_dedicated_save();  // the checkpoint the owner answered with, once this frame showed its rewards
+    void report_save(const game::GameSaveResult& result);
+    void finish_pending_save();  // the checkpoint the owner answered with, once this frame showed its rewards
     GamePresentationSaveData presentation_save_data();  // the presentation sections of a dedicated save
     // #1961 / #1963: the GPU device is lost. Writes the recovery save and the report, tells the player, exits (kGpuLostExitCode).
     [[noreturn]] void end_on_device_loss();
     std::optional<RecoverySave> save_on_device_loss();  // nullopt: no game was running
-    std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);
     struct DedicatedCampaignStart {
         SessionSpec spec{};
         std::string save_path{};  // empty: a new campaign from `spec`
@@ -865,7 +869,6 @@ private:
     void dedicated_session_started(const game::LoadedSessionSnapshot* loaded);
     void show_different_data_load(const std::string& path, const std::string& err);  // mcx3 t05 "Load anyway"
     std::string session_title() const;  // the campaign's display name / the skirmish map (save descriptions)
-    const SessionSpec* running_spec() const;  // #2068 the inline session's, else the dedicated host's; null without one
     void begin_battle(bool from_save = false);  // from_save: the battle came back with its save
     void start_battle_view() override;
     void preload_battle_assets();
@@ -883,6 +886,7 @@ private:
     void reveal_dedicated_battle();
     void dedicated_battle_left(bool skipped_dialog);
     void reconcile_published_battle_selection();
+    void reconcile_published_galactic_selection();
     // the battle load screen, filled from the planet's text, is on screen before the blocking loads.
     struct BattlePlace {
         uint32_t type = galactic::kNoIndex;
@@ -920,19 +924,13 @@ private:
     void build_tactical_hud();
     bool over_tactical_ui();
     bool selection_can_repair() const;
-    void tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
-    void send_hud_focus();  // the selection and the hovered object, to a simulation on its own thread
+    void tactical_hover(ui::TacticalHudFrame& hf, const game::PublishedPickView& published);
     bool bribing() const;   // a Tactical_Bribe pick runs
     void hardpoint_tooltip(ui::TacticalHudFrame& hf) const;
     std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);
     bool present_settled() const override;
     bool in_gameplay() const;  // the map or a battle, with no load, menu, summary or dialog over it
-    int32_t local_player() const override {
-        if (session_) return session_->local_player();
-        if (bview_.active()) return bview_.local_player();
-        if (const auto gp = galactic_panels()) return gp->local_player;
-        return 0;
-    }
+    int32_t local_player() const override;
     // the session's galaxy / running tactical battle, nullptr without a session.
     const galactic::GalacticSim* galaxy() const { return session_ ? session_->galaxy() : nullptr; }
     const sim::TacticalBattle* battle() const override { return session_ ? session_->battle() : nullptr; }
@@ -946,7 +944,6 @@ private:
     bool crc_check();
     // Script helpers.
     ui::InputFrame idle_frame() const;
-    std::vector<uint32_t> synced_selection() const;
 };
 
 // HudDrawList b's quads appended to a (every layer / sub-list, in order).
@@ -956,12 +953,6 @@ inline void merge_lists(ui::HudDrawList& a, const ui::HudDrawList& b) {
             for (const ui::HudQuad& q : b.items(l, static_cast<ui::HudList>(s))) a.add(l, static_cast<ui::HudList>(s), q);
 }
 // Display name of planet row `p` (its type's Text_ID, else the row name).
-inline std::u32string planet_label(const GameData& d, const ui::TextDatabase& text, const galactic::GalacticSim& g, PlanetIndex p) {
-    if (p >= g.planets().size()) return {};
-    const uint32_t t = g.planets()[p].type;
-    if (t < d.types.size()) return type_label(d, text, static_cast<objects::TypeIndex>(t));
-    return ui::utf8_to_utf32(p < g.map().planets.name.size() ? g.map().planets.name[p] : std::string());
-}
 inline std::u32string planet_label(const GameData& d, const ui::TextDatabase& text, const render::GalacticPanelSnapshot& snap, PlanetIndex p) {
     const auto* pe = snap.planets.at(p);
     if (!pe) return {};

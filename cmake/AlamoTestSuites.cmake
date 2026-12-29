@@ -6,6 +6,8 @@
 #   retail     needs the installed game (ALAMO_FOC_DATA, sometimes ALAMO_EAW_DATA, or extracted/foc_data_text.zip).
 #   vulkan     needs a Vulkan 1.3 device.
 #   traces     needs retail trace captures (ALAMO_Q2_TRACES).
+#   validation needs a Vulkan 1.3 device and the pinned validation layer; its game entries need the installed game too.
+#              Runs with the layer's slow checks on (alamo_set_validation_env).
 #
 # Optional-suite entries run through alamo_test_gate, which exits 77 (SKIP_RETURN_CODE) with a "SKIP-PREREQ" reason
 # when a prerequisite is missing, turns "SKIP ..." lines the test prints for that suite into a skipped result, and fails
@@ -21,6 +23,7 @@
 # companion entries are added by a deferred call at the end of the directory that created the test, after its own
 # set_tests_properties calls (whose properties the companions copy).
 
+set(_alamo_vvl_dir "${PROJECT_SOURCE_DIR}/toolchain/vvl/bin")
 set(ALAMO_TEST_SUITES_FILE "${PROJECT_SOURCE_DIR}/tests/test_suites.txt")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ALAMO_TEST_SUITES_FILE}")
 
@@ -101,7 +104,7 @@ function(_alamo_suite_parse entry suites_out needs_out suffix_out)
   endif()
   string(REPLACE "+" ";" _given "${_s}")
   foreach(_x IN LISTS _given)
-    if(NOT _x MATCHES "^(synthetic|retail|vulkan|traces)$")
+    if(NOT _x MATCHES "^(synthetic|retail|vulkan|traces|validation)$")
       message(FATAL_ERROR "tests/test_suites.txt: unknown suite '${_x}' in '${entry}'")
     endif()
   endforeach()
@@ -109,7 +112,7 @@ function(_alamo_suite_parse entry suites_out needs_out suffix_out)
   set(_suites "")
   set(_suffix "")
   set(_explicit_needs "${_needs}")
-  foreach(_x synthetic retail vulkan traces)
+  foreach(_x synthetic retail vulkan traces validation)
     if(NOT _x IN_LIST _given)
       continue()
     endif()
@@ -121,6 +124,8 @@ function(_alamo_suite_parse entry suites_out needs_out suffix_out)
       list(APPEND _needs vulkan)
     elseif(_x STREQUAL "traces")
       list(APPEND _needs traces)
+    elseif(_x STREQUAL "validation")
+      list(APPEND _needs vulkan "file:${_alamo_vvl_dir}/VkLayer_khronos_validation.json")
     endif()
   endforeach()
   list(REMOVE_DUPLICATES _needs)
@@ -130,7 +135,8 @@ function(_alamo_suite_parse entry suites_out needs_out suffix_out)
   set(${suffix_out} "${_suffix}" PARENT_SCOPE)
 endfunction()
 
-# The environment an entry runs in: game data only for retail / traces entries, Vulkan drivers only for vulkan ones.
+# The environment an entry runs in: game data only for retail / traces / validation entries, Vulkan drivers only for
+# vulkan / validation ones.
 function(_alamo_suite_apply_env name suites)
   string(REPLACE ";" "+" _label_list "${suites}")
   # Files written for a person (PNGs, coverage reports) go to one folder per entry under the build tree
@@ -141,13 +147,13 @@ function(_alamo_suite_apply_env name suites)
   file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/tmp/${name}" _tmp)
   file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/tmp/${name}")
   list(APPEND _mods "TEMP=set:${_tmp}" "TMP=set:${_tmp}")
-  if(NOT "retail" IN_LIST suites AND NOT "traces" IN_LIST suites)
+  if(NOT "retail" IN_LIST suites AND NOT "traces" IN_LIST suites AND NOT "validation" IN_LIST suites)
     list(APPEND _mods "ALAMO_FOC_DATA=unset:" "ALAMO_EAW_DATA=unset:")
   endif()
   if(NOT "traces" IN_LIST suites)
     list(APPEND _mods "ALAMO_Q2_TRACES=unset:")
   endif()
-  if(NOT "vulkan" IN_LIST suites)
+  if(NOT "vulkan" IN_LIST suites AND NOT "validation" IN_LIST suites)
     list(APPEND _mods "VK_LOADER_DRIVERS_DISABLE=set:*")
   endif()
   set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT_MODIFICATION ${_mods})
@@ -185,6 +191,27 @@ function(_alamo_suite_add_gated name newname suites needs)
   endforeach()
   _add_test(${_fwd})
   set_property(TEST ${newname} PROPERTY SKIP_RETURN_CODE 77)
+endfunction()
+
+# The two variants of the validation suite. The probes (engine/rhi) and the game's smokes both get their settings here, so
+# a probe that sees its deliberate error proves the settings the smokes run with.
+#   sync  synchronization validation, beside the layer's normal checks. The shader access setting is off by default in the
+#         layer, which then misses every hazard with a shader's read or write.
+#   gpu   GPU-assisted validation: shaders are instrumented and checked while they run. The normal checks are off: the
+#         layer warns against running both, and the sync variant has them. The engine has no ray queries, and with
+#         their check left on the layer warns that it is turning it off.
+# ALAMO_VK_VALIDATION=1: a 0 in the caller's shell would turn the game's validation off.
+function(alamo_set_validation_env name variant)
+  set(_env "VK_LAYER_PATH=${_alamo_vvl_dir}" "VK_LOADER_LAYERS_DISABLE=~implicit~" "ALAMO_VK_VALIDATION=1")
+  if(variant STREQUAL "sync")
+    list(APPEND _env "VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true" "VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC=true")
+  elseif(variant STREQUAL "gpu")
+    list(APPEND _env "VK_KHRONOS_VALIDATION_VALIDATE_GPU_BASED=GPU_BASED_GPU_ASSISTED" "VK_KHRONOS_VALIDATION_VALIDATE_CORE=false"
+         "VK_KHRONOS_VALIDATION_GPUAV_VALIDATE_RAY_QUERY=false")
+  else()
+    message(FATAL_ERROR "alamo_set_validation_env(${name} ${variant}): the variants are sync and gpu")
+  endif()
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT "${_env}")
 endfunction()
 
 set(_alamo_copied_test_props TIMEOUT ENVIRONMENT ENVIRONMENT_MODIFICATION PASS_REGULAR_EXPRESSION FAIL_REGULAR_EXPRESSION

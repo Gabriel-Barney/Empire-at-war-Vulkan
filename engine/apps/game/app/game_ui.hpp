@@ -77,9 +77,6 @@ public:
     std::vector<ui::HudTypeInfo> hud_types;
     ui::HotkeyTable hotkeys;
     ui::Bindings bindings;
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-    TacticalHudReader published_hud_reader;
-#endif
     BenchReplayRuntime bench_rt;
     // #2282: this frame's quads of retail's hero glow (0x2fa890 [H]: p_hero_empire_fx.alo, for both bars) around (0, 0).
     std::vector<ui::HudQuad> hero_glow(const FileProvider& files, double seconds);

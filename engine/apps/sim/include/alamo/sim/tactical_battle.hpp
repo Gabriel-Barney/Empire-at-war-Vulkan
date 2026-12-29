@@ -133,9 +133,7 @@
 #include "alamo/sim/battle_stats.hpp"
 #include "alamo/tactical/spatial_tree.hpp"  // #365: the presence query context
 #include "alamo/terrain/ted.hpp"
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
 #include "alamo/ai/tactical/damage_tracking.hpp"
-#endif
 #include "alamo/sim/ai_order_issuer.hpp"  // #147 (no AI dependency)
 #include "alamo/tactical/fog/fog_of_war.hpp"  // fog of war hookup (owner: fog agent)
 #include "alamo/tactical/garrison/capture.hpp"   // S4 garrisons + structure capture (owner: S4 agent)
@@ -282,12 +280,10 @@ public:
     bool station_special_weapon_fire(objects::ObjectId station, objects::ObjectId target);
     const BattleTables& tables() const { return *tables_state_.data; }
     std::span<const AttachedEffect> attached_effects() const { return visuals_.effects; }
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A1 DAMAGE_TRACKING (behaviour 0x3E) per battle: objects with the behaviour are enabled at spawn and
     // serviced on their behaviour cadence (interval 30, first service at once) with AI_SpaceThreatDecayStep.
     // Fed every tick from CombatSystem::damage_events, recorded inline in TacticalBattle (S10-int).
     const ai::tactical::DamageTrackingStore& damage_tracking() const { return damage_tracking_; }
-#endif
 #include "alamo/sim/battle/fog_and_map.inl"
     void hash(StateHasher& h) const;  // battle-host state (participants, units, retreat, result)
     // S10-int: abilities.objects + combat.ext (S9 state) and the integration state (speed factors, particles,
@@ -310,7 +306,7 @@ public:
     //   Garrison   GarrisonSystem, CapturePointSystem (nothing without the garrison lib)
     //   Hangar     HangarSystem, ContentsSystem, TacticalProduction, EngineLoops (absent ones: a flag)
     //   Fog        FogOfWar (nothing without engine/tactical/fog)
-    //   Damage     DamageTrackingStore (nothing without engine/ai)
+    //   Damage     DamageTrackingStore
     // Every module system is written through write_system / read_system (save_session.hpp; a system without write /
     // read is a build error). read_part() returns false (State: unchanged) on bad data.
     enum class SavePart : uint8_t { State, Movement, Combat, Abilities, Garrison, Hangar, Fog, Damage, Count };
@@ -388,9 +384,9 @@ private:
 public:  // #817 BattleAi host interface
     tactical::fog::FogOfWar* fog_rw() { return fog_state_.enabled ? &fog_state_.system : nullptr; }  // mutable fog (the AI's lane writes; null: no fog)
 private:
-    // s78k t05 test seams (ALAMO_SIM_HAVE_ANIM; without it both return false): the combat hook of slot 47 (the attack-idle
-    // pose, CombatHooks::attack_idle) on `id` with the caller's generator, and a clip play on the battle's animation world
-    // (index 0, looping, hard cut). False when the battle has no animation world or `id` has no row in it.
+    // s78k t05 test seams: the combat hook of slot 47 (the attack-idle pose, CombatHooks::attack_idle) on `id` with the
+    // caller's generator, and a clip play on the battle's animation world (index 0, looping, hard cut).
+    // False when the battle has no animation world or `id` has no row in it.
     bool test_attack_idle(objects::ObjectId id, bool arg, SimRng& rng);
     bool test_play_clip(objects::ObjectId id, int32_t clip_type);
     // r3g t05 test seam (MOVEMENT §5.5): `crusher` (a battle unit) crushes `victim` now, as a movement crush event does.
@@ -716,9 +712,7 @@ private:
     // normal: the world normal it is turned to, zero when not turned. A record goes with its particle.
     using HitParticle = BattleVisuals::HitParticle;
     static constexpr uint32_t kForeverFrame = 0xFFFFFFFFu;
-#ifdef ALAMO_SIM_HAVE_ANIM
     mutable std::unique_ptr<SimAnimation> own_clone_models_;  // made on first use when neither anim_ nor visuals_.clone_models is set
-#endif
     // #359: `dying` - the object the clone replaces (the animation service copies its row's slot to the clone).
     void schedule_death_clone(TacticalMode& mode, objects::ObjectHandle clone, objects::ObjectId dying, int32_t clone_type, uint8_t kind,
                               SimRng& rng, const float* persistence_override = nullptr, const DeathMotion& motion = {});
@@ -760,9 +754,7 @@ private:
     bool finished_ = false;
     galactic::BattleResult result_;
     BattleStats stats_;
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     ai::tactical::DamageTrackingStore damage_tracking_;
-#endif
 #include "alamo/sim/battle/fog_service.inl"
     BattleFogState fog_state_;
     // --- end fog ---

@@ -50,6 +50,8 @@
 
 namespace alamo {
 
+struct CrcDump;
+
 class StateHasher {
 public:
     // One round of the algorithm above (P1 / P2 are the xxHash64 primes).
@@ -109,7 +111,11 @@ public:
     // SIMP sp6: the fan-out a hasher may use for hash_blocks (set by CrcRegistry::capture; null = serial). Scheduling
     // only: the bytes fed never depend on it.
     void set_parallel(const ParallelFor* pf) noexcept { pf_ = pf; }
-    const ParallelFor* parallel() const noexcept { return pf_; }
+    const ParallelFor* parallel() const noexcept { return dump_ ? nullptr : pf_; }
+
+    // A dump observes one serial traversal. Parts and blocks inherit the sink.
+    void set_dump(CrcDump* dump) noexcept { dump_ = dump; }
+    CrcDump* dump() const noexcept { return dump_; }
 
 private:
     template <class T>
@@ -140,6 +146,7 @@ private:
     uint64_t len_ = 0;
     uint64_t acc_ = 0;       // pending bytes of the next word, little-endian, zero above tail_len_
     uint32_t tail_len_ = 0;  // bytes in acc_ (0..7)
+    CrcDump* dump_ = nullptr;
     const ParallelFor* pf_ = nullptr;  // sp6: not part of the hashed state
 };
 
@@ -185,6 +192,7 @@ template <class Fn>
 void hash_blocks(StateHasher& h, uint32_t count, Fn&& fn, CrcBlockCache* cache) {
     const uint32_t blocks = (count + kCrcBlockItems - 1) / kCrcBlockItems;
     std::vector<uint64_t> digests(blocks);
+    if (h.dump()) cache = nullptr;  // Visit even clean items without changing the next capture's cache.
     if (cache) cache->prepare(count, blocks);
     const RangeFn body = [&](uint32_t b, uint32_t e) {
         for (uint32_t blk = b; blk < e; ++blk) {
@@ -193,6 +201,7 @@ void hash_blocks(StateHasher& h, uint32_t count, Fn&& fn, CrcBlockCache* cache) 
                 continue;
             }
             StateHasher bh;
+            bh.set_dump(h.dump());
             const uint32_t begin = blk * kCrcBlockItems;
             fn(bh, begin, std::min(count, begin + kCrcBlockItems));
             digests[blk] = bh.digest();
@@ -222,6 +231,7 @@ void hash_parts(StateHasher& h, Fns&&... fns) {
         for (uint32_t i = b; i < e; ++i) {
             StateHasher ph;
             ph.set_parallel(pf);
+            ph.set_dump(h.dump());
             parts[i](ph);
             digests[i] = ph.digest();
         }
@@ -309,6 +319,8 @@ public:
 
     // Digest of one system (fresh StateHasher, seed 0). pf: the fan-out its hash_blocks calls may use (sp6).
     uint64_t hash_system(SystemId id, const ParallelFor* pf = nullptr) const;
+    // Diagnostic rehash at the current tick. See crc_dump.hpp for the field comparison.
+    CrcDump dump_system(std::string_view name) const;
     // Runs every hasher (in parallel through `pf` if given; outputs are per index, so the
     // result is identical) and combines them: combined = StateHasher over (str(name), u64(crc))
     // for each system in order.

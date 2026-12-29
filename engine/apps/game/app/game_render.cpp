@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/galactic/economy.hpp"  // #314 kFramesPerSecond
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/values.hpp"
@@ -105,9 +106,9 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
         size_t ok = 0;
         for (const FxPrebuildSource& f : fx.sources) {
             if (f.ok) ++ok;
-            else std::fprintf(stderr, "fx prebuild: %s not compiled: %s\n", f.path.c_str(), f.error.c_str());
+            else log::warnf("render", "fx prebuild: %s not compiled: %s", f.path.c_str(), f.error.c_str());
         }
-        std::fprintf(stderr, "fx prebuild: %zu of %zu .fx sources compiled (fxc %s, %.0f ms)\n", ok, fx.sources.size(),
+        log::warnf("render", "fx prebuild: %zu of %zu .fx sources compiled (fxc %s, %.0f ms)", ok, fx.sources.size(),
                      fx.fxc.empty() ? "not found" : fx.fxc.c_str(), fx.ms);
     }
     effects = std::make_unique<render::EffectCache>(d.files.get());
@@ -137,7 +138,7 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
     cache = std::make_unique<assets::AssetCache>(*d.files, effects->model_load_options());
     streamer = std::make_unique<render::ModelStreamer>(renderer, *cache, *js);
     resolver = std::make_unique<render::GameTypeResolver>(d.db);
-    if (!resolver->load_render_xml(*d.files)) std::fprintf(stderr, "hardpoint XML not found: damage decals use the name rule\n");
+    if (!resolver->load_render_xml(*d.files)) log::warnf("render", "hardpoint XML not found: damage decals use the name rule");
     return true;
 }
 
@@ -197,7 +198,7 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
         prender_.set_sort_range(render::MapScene::kFar);
         pattach_ = std::make_unique<render::particles::ProxyAttachments>(*pworld_, *plib_);
     } else {
-        std::fprintf(stderr, "galactic: particle renderer init failed - no corruption smoke\n");
+        log::warnf("galactic", "particle renderer init failed - no corruption smoke");
     }
 #endif
 }
@@ -549,100 +550,8 @@ ProfileSceneStats GalacticView::profile_stats() const {
 }
 
 // ------------------------------------------------------------------------------------------------ battle
-bool BattleView::capture_start_info(const GameSession& session, StartInfo& out, std::string* err) {
-    const sim::TacticalBattle* b = session.battle();
-    const sim::TacticalMode* tm = session.host().modes().top_tactical();
-    if (!b || !tm) {
-        if (err) *err = "no battle running";
-        return false;
-    }
-    const sim::LiveBattleReadView view(*b);
-    out = {};
-    out.local_player = session.local_player();
-    out.space = tm->kind() == objects::ModeKind::Space;
-    out.standalone = session.spec().kind == SessionKind::Skirmish;
-    const sim::StorySession* story = session.host().story();
-    out.skirmish_rules = !out.standalone && story && story->tutorial().skirmish_rules;
-    out.fleet_groups_option = session.spec().fleet_groups;
-    out.terrain_env_count = view.map().info.counts[4];
-    out.terrain_type = view.terrain_type();
-    out.env_wanted = view.environment_index();
-    out.skirmish_map = session.spec().skirmish_map;
-    out.skirmish_colors = out.standalone ? session.spec().skirmish.colors : std::vector<uint8_t>{};
-    if (const auto* galaxy = session.galaxy()) {
-        const auto& rules = galaxy->rules();
-        out.neutral_faction = rules.neutral_faction();
-        const auto parse_rgba = [](std::string_view text, ui::Rgba8 fallback) {
-            ui::Rgba8 c = fallback;
-            (void)ui::parse_rgba8(text, c);
-            return c;
-        };
-        if (out.neutral_faction < rules.factions.size()) {
-            out.radar_neutral_color = parse_rgba(rules.factions[out.neutral_faction].xml_text("Color"), out.radar_neutral_color);
-        }
-        const auto& players = galaxy->players();
-        out.owner_factions.reserve(players.size());
-        out.player_factions.reserve(players.size());
-        out.selection_colors.reserve(players.size());
-        out.space_selection_blobs.reserve(players.size());
-        out.land_selection_blobs.reserve(players.size());
-        out.land_garrison_selection_blobs.reserve(players.size());
-        for (size_t pi = 0; pi < players.size(); ++pi) {
-            const uint32_t fi = players[pi].faction;
-            out.owner_factions.push_back(fi);
-            if (fi < rules.factions.size()) {
-                const galactic::FactionRules& fr = rules.factions[fi];
-                out.player_factions.push_back(fr.name);
-                out.selection_colors.push_back(parse_rgba(fr.xml_text("Selection_Blob_RGBA"), {255, 255, 255, 255}));
-                out.space_selection_blobs.push_back(fr.space_selection_blob);
-                out.land_selection_blobs.push_back(fr.land_selection_blob);
-                out.land_garrison_selection_blobs.push_back(fr.land_garrison_selection_blob);
-                if (static_cast<int32_t>(pi) == out.local_player) {
-                    out.local_faction = fr.name;
-                    out.faction_icon = space_weapon_faction_icon(fr.name);
-                    out.local_drag_color = parse_rgba(fr.xml_text("Color"), out.local_drag_color);
-                }
-            } else {
-                out.player_factions.emplace_back();
-                out.selection_colors.push_back({255, 255, 255, 255});
-                out.space_selection_blobs.emplace_back();
-                out.land_selection_blobs.emplace_back();
-                out.land_garrison_selection_blobs.emplace_back();
-            }
-        }
-        if (const auto* req = view.battle_request(); req && req->info.planet < galaxy->planets().size()) {
-            out.battle_planet_type = galaxy->planets()[req->info.planet].type;
-            if (req->info.planet < galaxy->map().planets.name.size())
-                out.battle_planet_map_name = galaxy->map().planets.name[req->info.planet];
-        }
-    }
-    if (out.space) {
-        const auto fields = view.space_fields();
-        out.space_fields.assign(fields.begin(), fields.end());
-        const objects::ObjectStore& st = tm->primary();
-        out.space_field_objects.reserve(fields.size());
-        for (const tactical::abilities::SpaceField& f : fields) {
-            const objects::ObjectHandle h = st.find(static_cast<objects::ObjectId>(f.id));
-            if (!st.exists(h)) continue;
-            const auto pos = st.position(h);
-            out.space_field_objects.push_back({static_cast<int32_t>(f.id), st.type(h), pos.x, pos.y});
-        }
-    } else {
-        out.land_terrain_material = view.map().terrain.material;
-        const tactical::movement::PassabilityGrid& grid = view.passability();
-        out.land_passability.width = grid.width();
-        out.land_passability.height = grid.height();
-        const auto eff = grid.effective_values();
-        out.land_passability.effective.assign(eff.begin(), eff.end());
-    }
-    out.map = out.standalone ? session.spec().skirmish_map : view.battle_request()->map;
-    out.bounds = tm->bounds();
-    out.start_look_at = view.start_look_at(*tm, out.local_player);
-    return true;
-}
-
 bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const StartInfo& info, uint32_t width, uint32_t height,
-                                 std::string* err, std::span<const ui::HudTypeInfo> hud_types, const ui::HudConstants* hud_consts) {
+                                 std::string* err, std::span<const ui::HudTypeInfo> hud_types) {
     gpu_ = &gpu;
     types_ = &data.types;
     start_info_ = info;
@@ -701,7 +610,6 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     // #1906 (04a): all appearance callbacks read strictly from active_appearance_ (pinned from the held
     // PublishedSnapshot for this frame) — zero callbacks retain GameSession, TacticalBattle or AnimWorld.
     active_appearance_.reset();
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
     pose_fn_ = [this](objects::ObjectId id, const render::GpuModel& m) {
         if (!m.asset || !active_appearance_ || !active_appearance_->anim_poses) return std::span<const render::Mat3x4>{};
         return static_cast<const render::AnimPoseCache*>(active_appearance_->anim_poses.get())
@@ -713,7 +621,6 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
         return static_cast<const render::AnimPoseCache*>(active_appearance_->anim_poses.get())
             ->visibility(id, m.asset->skeleton.size());
     });
-#endif
     builder_->set_hidden_mesh_source([this](objects::ObjectId id) -> std::span<const std::string> {
         return active_appearance_ ? active_appearance_->hidden_sub_objects(id) : std::span<const std::string>{};
     });
@@ -747,7 +654,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
         for (uint32_t y = 0; y < t.height; ++y)
             for (uint32_t x = 0; x < t.width; ++x) h[static_cast<size_t>(y) * t.width + x] = t.height_at(x, y);
         if (!prender_.set_terrain(h, t.width, t.height, terrain::kVertexSpacing))
-            std::fprintf(stderr, "battle: particle ground test off (terrain upload failed)\n");
+            log::warnf("battle", "particle ground test off (terrain upload failed)");
     }
     pattach_ = std::make_unique<render::particles::ProxyAttachments>(*pworld_, *plib_);
 #endif
@@ -782,7 +689,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     {
         render::parse_laser_constants(game_constants(data), laser_k_);
         if (!gpu.renderer.init_lasers([&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); }))
-            std::fprintf(stderr, "battle: laser projectiles not drawn (PrimAdditive / textures unavailable)\n");
+            log::warnf("battle", "laser projectiles not drawn (PrimAdditive / textures unavailable)");
     }
     // Lens flares (LensFlares.xml; the star domes' LENSFLARE0 proxies, docs/re/LENS_FLARES_AND_LIGHT_SOURCES.md 1).
     {
@@ -791,7 +698,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
         if (data.files->read("Data\\XML\\LensFlares.xml", xml)) flares.load(xml);
         if (flares.size() > 0 &&
             !gpu.renderer.init_lens_flares([&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); }, flares))
-            std::fprintf(stderr, "battle: lens flares not drawn (PrimAdditive / texture unavailable)\n");
+            log::warnf("battle", "lens flares not drawn (PrimAdditive / texture unavailable)");
     }
     // --- R3/R5 render: T6 scene models (hardpoint Model_To_Attach idle clips) ---
     scene_anim_ = std::make_unique<render::SceneModelAnimator>(data.files.get());
@@ -850,25 +757,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     active_frame_ = {};
     reinforce_overlay_.sync.reset();
     reinforce_overlay_.mask.reset();
-    BattleCaptureConfig cap_cfg;
-    cap_cfg.table = table_;
-    cap_cfg.beam_styles = beam_styles_;
-    cap_cfg.types = types_;
-    cap_cfg.local_player = start_info_.local_player;
-    cap_cfg.space = start_info_.space;
-    cap_cfg.standalone = start_info_.standalone;
-    cap_cfg.fleet_groups_option = start_info_.fleet_groups_option;
-    cap_cfg.faction_icon = start_info_.faction_icon;
-    cap_cfg.status_bones = status_bones_;
-    cap_cfg.target_poses = target_poses_;
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-    cap_cfg.hud_types = hud_types;
-    cap_cfg.hud_consts = hud_consts;
-#else
-    (void)hud_types;
-    (void)hud_consts;
-#endif
-    capture_ = std::make_unique<BattleCapture>(std::move(cap_cfg));
+    capture_ = std::make_unique<BattleCapture>(start_info_, capture_resources(), data.types, hud_types);
     captured_any_ = false;
     pending_ticks_ = 0;
     stats_ = {};
@@ -967,6 +856,9 @@ void BattleView::stop(GpuCore& gpu) {
     overlays_ = nullptr;
     acks_.clear();
     capture_.reset();
+#ifdef ALAMO_DEV_TOOLS
+    if (debug) debug->inspect_id = 0;
+#endif
     weather_ = {};
     bombard_.clear();  // #314 no bombardment light outlives its battle
     weather_fx_ = 0;  // the particle world goes below
@@ -1019,9 +911,9 @@ void BattleView::stop(GpuCore& gpu) {
 BattleCaptureInput BattleView::make_capture_input(bool capture_full_hud) const {
     BattleCaptureInput in;
     in.fog_reinforce = false;  // #1917 (07a): overlay mask is cached on main from PublishedReinforceOverlay
-    in.fog_master = fog_master_;
-    in.fog_distance = fog_distance_;
-    in.fow_render_hidden = fow_render_hidden_;
+    in.fog_master = fog_settings_.master;
+    in.fog_distance = fog_settings_.distance;
+    in.fow_render_hidden = fog_settings_.hide_fow;
     in.capture_full_hud = capture_full_hud;
     return in;
 }
@@ -1039,8 +931,8 @@ void BattleView::record_capture_stats(const BattleCaptureOutput& res) {
     stats_.last_copy_ms = res.copy_ms;
 }
 
-void BattleView::capture(const GameSession& session, bool capture_full_hud) {
-    (void)capture_tick(session, false, capture_full_hud);
+void BattleView::capture(const GameSession& session) {
+    (void)capture_tick(session);
 }
 
 BattleCaptureOutput BattleView::capture_tick(const GameSession& session, bool show_path_lines, bool capture_full_hud) {
@@ -1054,6 +946,10 @@ BattleCaptureOutput BattleView::capture_tick(const GameSession& session, bool sh
 }
 
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+std::shared_ptr<const TacticalHudCopy> BattleView::focus_hud(const GameSession& session, HudFocus focus) {
+    return capture_ ? capture_->focus_hud(session, std::move(focus)) : nullptr;
+}
+
 BattleCaptureOutput BattleView::capture_with_hud(const GameSession& session, const TacticalHudView& hud_view) {
     BattleCaptureOutput res;
     if (!capture_ || !gpu_ || !gpu_->simulation) return res;
@@ -1285,7 +1181,7 @@ void BattleView::pre_frame(const BattleOverlayFrame& overlays) {
     const render::SnapshotTiming& timing = active_frame_.curr->timing;
     if (reinforce_overlay_.sync.matches(timing.generation, timing.mode_instance, p.curr->tick, active_frame_.published)) return;
     reinforce_overlay_.sync.set(timing.generation, timing.mode_instance, p.curr->tick, active_frame_.published);
-    const bool fow_hidden = fow_render_hidden_ || (active_appearance_ && active_appearance_->fow_render_hidden);
+    const bool fow_hidden = !draw_fog_of_war() || fog_settings_.hide_fow || (active_appearance_ && active_appearance_->fow_render_hidden);
     if (p.curr->fog && !fow_hidden) {
         const bool want_reinforce = start_info_.space && fog_.space_reinforce();
         reinforce_overlay_.mask.update(timing.generation, timing.mode_instance, active_frame_.curr->reinforce_overlay.get(),
@@ -1345,7 +1241,6 @@ bool BattleView::bone_world(const render::SnapshotObject& o, std::string_view na
     const int32_t bone = m->asset->skeleton.find(name);
     if (bone < 0) return false;
     std::span<const assets::Mat3x4> pose;
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
     auto app = active_appearance_;
     if (!app) {
         const auto latest = exchange_.acquire();
@@ -1353,7 +1248,6 @@ bool BattleView::bone_world(const render::SnapshotObject& o, std::string_view na
     }
     if (app && app->anim_poses)
         pose = static_cast<const render::AnimPoseCache*>(app->anim_poses.get())->pose(o.id, m->asset->skeleton.size());
-#endif
     out = render::attachment_transform(*m->asset, render::object_transform(o, (*table_)[o.type].scale), pose, bone);
     return true;
 }
@@ -1373,7 +1267,7 @@ void BattleView::use_scene(GpuCore& gpu) {
     lit.flash = lightning_.light();                                                  // vis1 t01 (§2)
     lit.bombard = bombard_.lights();                                                 // #314
     const bool pub_fog_ok = !active_appearance_ || (active_appearance_->fog_master && active_appearance_->fog_distance);
-    lit.fog_enabled = lit.fog_enabled && fog_master_ && fog_distance_ && pub_fog_ok;  // Enable_Fog / Enable_Distance_Fog
+    lit.fog_enabled = lit.fog_enabled && draw_distance_fog && fog_settings_.master && fog_settings_.distance && pub_fog_ok;  // Enable_Fog / Enable_Distance_Fog
     gpu.renderer.set_lighting(lit);
     gpu.renderer.set_world(&scene_->world());
 #ifdef ALAMO_PARTICLES_HAVE_SIM

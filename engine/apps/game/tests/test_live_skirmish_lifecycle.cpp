@@ -32,6 +32,7 @@
 #include "alamo/game/media_gate.hpp"
 #include "alamo/game/save_checkpoint.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/game/running_game.hpp"
 #include "alamo/game/setup_drag.hpp"
 #include "alamo/game/world_pick.hpp"
 #include "alamo/jobs/job_system.hpp"
@@ -41,8 +42,12 @@
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/core/diagnostics.hpp"
 #include "alamo/test/heap_leak.hpp"
 #include "alamo/test/support.hpp"
+#ifdef ALAMO_TEST_DEDICATED
+#include "../app/dedicated_session.hpp"
+#endif
 
 using namespace alamo;
 namespace fs = std::filesystem;
@@ -275,6 +280,129 @@ std::vector<uint32_t> collect_local_units(game::GameSession& s) {
 }
 
 // ------------------------------------------------------------------ 1. Skirmish startup + battle-entry [AutoSave]
+// Use the same consumer for both owners. The fixture controls the first tick so Pause
+// has taken effect before the selection and checkpoint are submitted.
+void running_game_contract(const Fixture& f, bool threaded) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::AdmissionHost admission;
+    admission.begin_session();
+    auto spec = f.make_skirmish_spec();
+    std::vector<uint32_t> units;
+    std::unique_ptr<game::GameSession> session;
+    game::LiveSessionHost live;
+    std::string err;
+    if (threaded) {
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = spec;
+        cfg.start_paused = true;
+        cfg.realtime_pacing = true;
+        cfg.session_generation = admission.session_generation;
+        cfg.admission_queue = &admission.queue();
+        cfg.on_battle_ready = [&](game::GameSession& s, std::string&) {
+            units = collect_local_units(s);
+            return !units.empty();
+        };
+        CHECK(live.start(std::move(cfg), &err));
+        if (!live.owner()) return;
+    } else {
+        session = std::make_unique<game::GameSession>(f.data, js, spec);
+        std::vector<std::string> diag;
+        CHECK(session->start(&diag));
+        for (int i = 0; i < 200 && !session->in_battle(); ++i) CHECK(session->tick());
+        units = collect_local_units(*session);
+    }
+    CHECK(!units.empty());
+    if (units.empty()) return;
+    const auto run = threaded ? game::RunningGame(admission, live) : game::RunningGame(admission, *session);
+    game::SimGateInput gate;
+    gate.screen = game::SimGateInput::Screen::Battle;
+    const auto check_step = [&](bool paused) {
+        gate.paused = paused;
+        int steps = 0;
+        run.step(gate, [&](const game::SimTickPlan& plan) {
+            CHECK(!threaded && plan.hold == (paused ? game::SimHold::Paused : game::SimHold::None));
+            ++steps;
+        }, [&] {
+            CHECK(threaded);
+            ++steps;
+        });
+        CHECK(steps == 1);
+    };
+    check_step(true);
+    check_step(false);
+    int feedback = 0;
+    auto terminal = [&](game::AdmissionAck ack, bool stale = false) {
+        const auto generation = admission.session_generation + (stale ? 1u : 0u);
+        CHECK(ack.id && ack.session_generation == generation);
+        CHECK(ack.mode_instance == run.mode_instance());
+        CHECK(ack.accepted() == threaded);
+        if (ack.accepted()) {
+            const auto reply = wait_opt([&]() -> std::optional<game::AdmissionAck> {
+                const auto batch = run.poll();
+                if (batch.empty()) return {};
+                CHECK(batch.size() == 1 && batch.front().id == ack.id);
+                return batch.front();
+            });
+            CHECK(reply.has_value());
+            if (reply) ack = *reply;
+        }
+        CHECK(ack.session_generation == generation && ack.mode_instance == run.mode_instance());
+        if (stale) {
+            CHECK(ack.refused() && ack.refusal == game::AdmissionRefusal::StaleGeneration);
+        } else {
+            CHECK(ack.scheduled() && ack.gameplay_outcome == game::GameplayOutcome::Pending);
+        }
+        CHECK(run.poll().empty());
+        return ack;
+    };
+    const auto pause = terminal(run.control({game::ControlOpKind::Pause, true}));
+    CHECK(pause.is_control && pause.control_kind == game::ControlOpKind::Pause);
+    if (threaded) {
+        live.begin_run();
+        CHECK(live.owner()->wait_publication(1, 5000));
+        CHECK(wait_opt([&] { return live.story_state().session_paused ? std::optional<bool>(true) : std::nullopt; }));
+    } else {
+        CHECK(session->tick());
+        CHECK(session->paused());
+    }
+    game::AdmissionRequest select;
+    select.event = commands::ev::select(units);
+    select.predicted_selection = units;
+    const auto ack = terminal(run.order(std::move(select), [&](const game::AdmissionAck&) { ++feedback; }));
+    CHECK(feedback == 1 && ack.effect_tick > pause.effect_tick);
+    CHECK(ack.session_generation == admission.session_generation && ack.mode_instance == run.mode_instance());
+    CHECK(!ack.is_control && ack.sequence > pause.sequence);
+    game::AdmissionRequest stale;
+    stale.session_generation = admission.session_generation + 1;
+    stale.event = commands::ev::select(units);
+    const auto refusal = terminal(run.order(std::move(stale), [&](const game::AdmissionAck&) { ++feedback; }), true);
+    CHECK(feedback == 2 && refusal.id != ack.id && refusal.effect_tick == 0);
+    game::SaveCheckpointRequest request;
+    request.dir = path_to_utf8(f.saves_dir);
+    request.name = threaded ? "threaded" : "inline";
+    request.title = "Paused";
+    request.saved_at = 2100;
+    auto save = run.save(request);
+    if (save.status == game::SaveStatus::Pending) {
+        auto checkpoint = wait_opt([&] { return run.poll_save(); });
+        CHECK(checkpoint && checkpoint->ok);
+        if (checkpoint) save = run.finish_save(*checkpoint, {}, request.dir, request.name);
+    }
+    CHECK(save.status == game::SaveStatus::Saved && fs::exists(save.path));
+    CHECK(threaded ? live.story_state().session_paused : session->paused());
+    // A failed inline replacement must resume a parked owner, so quit still completes.
+    bool tried_inline = false;
+    CHECK(!run.load(save.path, [&] {
+        tried_inline = true;
+        return false;
+    }, [](const std::string&) { return true; }, err));
+    CHECK(tried_inline);
+    CHECK(run.quit_skirmish() != game::QuitResult::Unavailable);
+    if (threaded) CHECK(wait_opt([&] { return live.battle_end(); }));
+}
+
 void test_skirmish_startup_and_autosave(const Fixture& f) {
     const uint64_t base_vms = lua::live_lua_vm_count();
     const fs::path run_saves = f.saves_dir / "t1";
@@ -606,6 +734,9 @@ void test_cancel_and_error_injection(const Fixture& f) {
         std::string swap_err;
         CHECK(!host.replace_from_save(auto_path, false, snap, &diff_data, &swap_err));
         CHECK(swap_err.find("injected swap failure") != std::string::npos);
+        static char storage[diagnostics::kSnapshotBytes];
+        const std::string_view report(storage, diagnostics::copy_snapshot(storage));
+        CHECK(report.starts_with("seed: 1931\nmode: space\nmap: GS_SPACE_LIVE\n"));
         CHECK(host.session_generation() == orig_gen);
         CHECK(host.mode_instance() == orig_mode);
         CHECK(host.owner() != nullptr && host.owner()->running());
@@ -1017,6 +1148,91 @@ void test_gate_hold_and_paused_idle_2063(const Fixture& f) {
     std::printf("[ok] test_gate_hold_and_paused_idle_2063\n");
 }
 
+#ifdef ALAMO_TEST_DEDICATED
+// Use the player's assembly, including the owner-side full HUD, pick view and startup hold.
+// The initial snapshot and three ticks fit in the owner's queue even if this thread is descheduled.
+void test_dedicated_publications(const Fixture& f, const game::SessionSpec& spec) {
+    constexpr uint64_t ticks = 3;
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    auto table = std::make_shared<render::SnapshotTypeTable>();
+    table->build(f.data.types, spec.skirmish.land ? objects::ModeKind::Land : objects::ModeKind::Space);
+    game::BattleCaptureResources resources;
+    resources.table = table;
+
+    game::BattleStartInfo start;
+    std::vector<game::BattleCaptureOutput> expected;
+    {
+        game::GameSession session(f.data, js, spec);
+        std::vector<std::string> diagnostics;
+        CHECK(session.start(&diagnostics));
+        session.set_presentation_events(true);
+        for (int i = 0; i < 200 && !session.in_battle(); ++i) CHECK(session.tick());
+        CHECK(game::capture_battle_start(session, start));
+        if (!session.in_battle()) return;
+        game::BattleCapture capture(start, resources, f.data.types, {});
+        render::SnapshotExchange exchange;
+        game::BattleCaptureInput input;
+        input.capture_full_hud = true;
+        for (uint64_t seq = 0; seq <= ticks; ++seq) {
+            if (seq) CHECK(session.tick());
+            input.discontinuity = seq == 0;
+            expected.push_back(capture.capture(session, js, exchange, input));
+        }
+    }
+
+    game::CommandAdmissionQueue queue;
+    game::DedicatedSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = spec;
+    cfg.admission_queue = &queue;
+    cfg.max_ticks = ticks;
+    cfg.session_generation = 27;
+    game::DedicatedSkirmishRuntime runtime;
+    std::string err;
+    CHECK(game::start_dedicated_live_skirmish(cfg, runtime, &err));
+    if (!runtime.host || !runtime.start_info || !runtime.attach) return;
+    CHECK(runtime.start_info->map == spec.skirmish_map);
+    CHECK(runtime.start_info->space == !spec.skirmish.land);
+    CHECK(runtime.start_info->local_player == start.local_player);
+    CHECK(runtime.start_info->player_factions == start.player_factions);
+    game::LiveSessionHost& host = *runtime.host;
+    CHECK(runtime.attach(host, resources, &err));
+    CHECK(host.owner()->ticks_completed() == 0);
+    CHECK(host.resume_after_battle_enter());
+    const auto last = host.owner()->wait_publication(ticks, 5000);
+    CHECK(last && last->timing.sequence == ticks);
+    for (uint64_t seq = 0; seq <= ticks; ++seq) {
+        const auto pub = host.owner()->pop_publication();
+        CHECK(pub && pub->timing.sequence == seq && pub->in_battle && pub->payload);
+        if (!pub || !pub->payload) break;
+        const auto actual = std::static_pointer_cast<const game::BattleCaptureOutput>(pub->payload);
+        const auto& ref = expected[seq];
+        CHECK(ref.snapshot && actual->snapshot && ref.tick == actual->tick);
+        if (!ref.snapshot || !actual->snapshot) break;
+        CHECK(actual->snapshot->timing.generation == cfg.session_generation);
+        CHECK(actual->snapshot->timing.mode_instance == host.mode_instance());
+        CHECK(actual->snapshot->timing.discontinuity == (seq == 0));
+        CHECK(actual->snapshot->table == table);
+        const auto& appearance = actual->snapshot->appearance;
+        CHECK(appearance && appearance->fog_master && appearance->fog_distance && !appearance->fow_render_hidden);
+        CHECK(actual->snapshot->snapshot && ref.snapshot->snapshot);
+        if (actual->snapshot->snapshot && ref.snapshot->snapshot)
+            CHECK(actual->snapshot->snapshot->digest() == ref.snapshot->snapshot->digest());
+        CHECK(actual->snapshot_digest == ref.snapshot_digest);
+        CHECK(game::published_hud_copy(*actual->snapshot) && actual->hud_digest == ref.hud_digest);
+        CHECK(actual->transient_events == ref.transient_events && actual->transient_digest == ref.transient_digest);
+        const auto picks = game::published_pick_view(*actual->snapshot);
+        const auto ref_picks = game::published_pick_view(*ref.snapshot);
+        CHECK(picks && ref_picks && !picks->objects.empty() && picks->objects.size() == ref_picks->objects.size());
+        if (picks && ref_picks && picks->objects.size() == ref_picks->objects.size()) {
+            for (size_t i = 0; i < picks->objects.size(); ++i) CHECK(picks->objects[i].id == ref_picks->objects[i].id);
+        }
+    }
+    host.stop_and_join();
+}
+#endif
+
 // #2245: a battle whose load screen waits for Begin: held before the run is released, it runs no tick until the reveal.
 void test_first_tick_waits_for_reveal(const Fixture& f) {
     jobs::JobSystem js(jobs::JobSystemConfig{2});
@@ -1050,10 +1266,18 @@ int main(int argc, char** argv) {
     CHECK(f.ok);
     if (!f.ok) return 1;
 
+#ifdef ALAMO_TEST_DEDICATED
+    if (argc > 1 && std::string_view(argv[1]) == "--dedicated") {
+        test_dedicated_publications(f, f.make_skirmish_spec());
+        test_dedicated_publications(f, f.make_land_skirmish_spec());
+    } else
+#endif
     if (argc > 1 && std::string_view(argv[1]) == "--leak-gate") {
         test_repeated_restarts_and_same_save_reloads(f);
     } else {
         test_skirmish_startup_and_autosave(f);
+        running_game_contract(f, false);
+        running_game_contract(f, true);
         test_live_commands_controls_and_save_ops(f);
         test_battle_end_snapshot_and_clean_exit(f);
         test_quit_skirmish(f);

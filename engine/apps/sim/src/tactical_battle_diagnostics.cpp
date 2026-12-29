@@ -4,14 +4,9 @@
 namespace alamo::sim {
 
 bool TacticalBattle::test_attack_idle(objects::ObjectId id, bool arg, SimRng& rng) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (!hooks_ || !hooks_->world() || !hooks_->world()->contains(id)) return false;
     hooks_->attack_idle(id, arg, frame_, rng);
     return true;
-#else
-    (void)id, (void)arg, (void)rng;
-    return false;
-#endif
 }
 
 bool TacticalBattle::test_crush(objects::ObjectId crusher, objects::ObjectId victim) {
@@ -22,17 +17,12 @@ bool TacticalBattle::test_crush(objects::ObjectId crusher, objects::ObjectId vic
 }
 
 bool TacticalBattle::test_play_clip(objects::ObjectId id, int32_t clip_type) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (!hooks_ || !hooks_->world() || !hooks_->world()->contains(id)) return false;
     anim::PlayRequest r;
     r.type = clip_type;
     r.index = 0;
     r.loop = true;
     return hooks_->world()->play(id, r, nullptr, hooks_->global_frame()) == anim::PlayResult::Played;
-#else
-    (void)id, (void)clip_type;
-    return false;
-#endif
 }
 
 // ---- reporting / CRC ----------------------------------------------------------------------------------------------

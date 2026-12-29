@@ -41,6 +41,7 @@ Open PowerShell in the project root.
 | `.\dev.cmd suite synthetic --fast` | The same without tests labelled `slow` (the inner loop) |
 | `.\dev.cmd suite all` | Run every suite; retail and Vulkan entries skip with a reason when the machine lacks them |
 | `.\dev.cmd suite retail` | Run the retail-data suite; missing game data fails the run |
+| `.\dev.cmd suite validation` | Run the game's smoke scenes under synchronization and GPU-assisted validation ("Test suites"); a validation error or warning fails the run |
 | `.\dev.cmd test -R alamo_core_tests` | Run CTest directly with any CTest options |
 | `.\dev.cmd package --commit <sha>` | Build that commit (it must be `HEAD`, with a clean tree) and stage an internal package outside the checkout ("Internal packages") |
 | `.\dev.cmd train-profile` | Play the training scenes on a counting build and write `cmake\package.profdata`, which packages are optimised with ("Package profile") |
@@ -59,6 +60,263 @@ shell it watches ends that job and frees its test slot. Other runs keep going. A
 Project code compiles with `/WX`. Configure with `-DALAMO_WARNINGS_AS_ERRORS=OFF` to see a warning backlog without stopping.
 
 To play and test mods directly from the build tree without making a test package, run `.\dev.cmd play` or double-click `build\bin\command-center.exe` (staged by `.\dev.cmd launcher` and `.\dev.cmd sync`). When `command-center.exe` sits next to `alamo_game.exe`, it automatically targets that build instead of an older remembered path. To keep your local `main` checkout and `build\bin\` inline with GitHub after pull requests merge, run `.\dev.cmd sync`.
+
+## Game logs
+
+Each game run creates a separate `%LOCALAPPDATA%\alamo\logs\engine-*.log` file. The engine keeps the newest five
+runs and leaves files open in other games alone. Command Center also keeps its own console capture.
+Each file line gives UTC time, Windows thread ID, the last completed simulation tick, level and channel.
+
+The file and the 200 recent lines default to Info. Use `--log jobs=debug,vk=warn` to change channels or
+`--log "*=trace"` to change the default. Levels are trace, debug, info, warn and error. The console
+continues to show warnings and errors. The file writer flushes warnings and errors. Use `--log-flush`
+to flush every line. If the disk stalls and the queue fills, the writer reports a gap in the file.
+
+## Developer console
+
+Launch `build\bin\alamo_game.exe --developer` and press the grave accent key to open or close the console.
+Escape closes it. Use Tab for completion, Up and Down for history and Page Up and Page Down for older output.
+`help` lists commands. Try `log ai debug`, `overlay on`, `distance_fog off` or `fog_of_war off`. The fog settings
+control only shading. A setting without a value prints its current value.
+
+For a scripted run, add `--developer --console-command "log ai debug" --console-command "overlay on"`.
+Add `--console-command "console on"` to start with the console visible. Startup commands run in order. A bad command or a missing developer switch stops the run.
+
+Development builds (`ALAMO_DEV_TOOLS`, off for the package preset) also offer the following battle settings.
+Turn each on or off from the console. The simulation owner copies the requested data between ticks, so
+changes appear on the next published tick. The display never borrows live battle objects.
+
+| Setting | What it shows |
+| --- | --- |
+| `draw_paths` | Remaining movement paths in cyan |
+| `draw_targets` | Red lines from units and weapon hardpoints to their targets |
+| `draw_ranges` | Nominal minimum (orange) and maximum (gold) weapon ranges before modifiers |
+| `draw_slots` | Green circles and object IDs at assigned formation slots or individual destinations |
+| `draw_fog` | Local fog cells in violet (fogged), cyan (revealed) and gold (regrowing) |
+| `inspect` | A unit's orders, target, abilities, AI assignment and script state |
+
+With `inspect on` the panel follows the first selected unit. Left-click a unit in the world to follow it
+instead, including an enemy. While inspecting, these clicks do not issue orders. A destroyed unit stays
+marked as gone until another pick. Use `inspect off` to return to normal controls.
+
+### Gameplay commands
+
+These commands require `--developer` and an active game. They run through the same command queue as
+orders. A queued command takes effect when the simulation advances.
+
+| Command | Effect |
+| --- | --- |
+| `credits 500` | Give your faction 500 credits in a campaign or battle |
+| `spawn <type>` | Spawn a unit for your side at the centre of the battle map using its XML type name |
+| `invulnerable <id>` | Protect a unit by its tactical object ID |
+| `win` or `lose` | Award battle victory to you or to the first enemy in battle order |
+
+The first successful command marks the session as cheated. The mark follows a saved game, appears in
+crash reports and stays in Command Center's bug report for that session, even after clearing its console
+or watching an automatic menu demo. Starting a clean game clears the report flag.
+Replays and pending orders in saves still run without `--developer`.
+
+## Crash reports
+
+By default, look in %LOCALAPPDATA%\alamo\crashes. ALAMO_CRASHDUMP_DIR overrides the directory.
+The text report beside a minidump is also embedded in its CommentStreamA stream. It includes the Windows
+build identifier (PE timestamp and image size), seed, mode, map, last tick, mods in load order and up to
+200 recent log lines. Before a session starts the report says “session: none”. The snapshot reserves
+2,304 bytes per line, 4 KiB for session details and 32 KiB for mods. Longer entries end in an ellipsis.
+Command Center’s **Copy bug report** includes the newest dump filename for that process and launch window.
+
+## Capture a Vulkan frame
+
+GFXReconstruct records the Vulkan calls of chosen frames and replays them (`docs/DECISIONS.md` "Vulkan frame captures").
+A capture contains game assets, so keep it in `build\` and never commit or publish it. Replay it on the GPU and driver
+that made it. Run these from the project root in one PowerShell window.
+
+1. Build the tool once. It needs Git and downloads about 400 MB of source, which it deletes afterwards.
+
+   ```powershell
+   .\tools\gfxreconstruct.cmd
+   ```
+
+2. Capture a frame. Frames count from 1 at the game's start. Frame 600 of this scripted skirmish is in the battle, and
+   the game quits once it is written. The file takes about 700 MB.
+
+   ```powershell
+   New-Item -ItemType Directory -Force build\capture
+   $env:VK_LAYER_PATH = "$PWD\toolchain\gfxreconstruct\bin"
+   $env:VK_INSTANCE_LAYERS = 'VK_LAYER_LUNARG_gfxreconstruct'
+   $env:ALAMO_VK_VALIDATION = '0'
+   $env:GFXRECON_CAPTURE_FILE = "$PWD\build\capture\battle.gfxr"
+   $env:GFXRECON_CAPTURE_FRAMES = '600'
+   $env:GFXRECON_CAPTURE_COMPRESSION_TYPE = 'NONE'
+   $env:GFXRECON_QUIT_AFTER_CAPTURE_FRAMES = 'true'
+   .\build\bin\alamo_game.exe --smoke skirmish --hidden --audio null --png-dir build\capture
+   ```
+
+   Then clear the variables, or later runs in this window are captured too:
+
+   ```powershell
+   Remove-Item Env:VK_LAYER_PATH, Env:VK_INSTANCE_LAYERS, Env:ALAMO_VK_VALIDATION, Env:GFXRECON_*
+   ```
+
+3. Replay the capture and write the frame to `build\capture\replay_frame_1.bmp`.
+
+   ```powershell
+   $capture = (Get-Item build\capture\battle_frame_600_*.gfxr | Select-Object -Last 1).FullName
+   .\toolchain\gfxreconstruct\bin\gfxrecon-replay.exe --screenshots 1 --screenshot-dir build\capture --screenshot-prefix replay $capture
+   ```
+
+4. List the frame's calls, one JSON object per line. Each has an `index`. The `vkCmdBeginDebugUtilsLabelEXT` calls name
+   the passes (`scene.opaque`, `hud`).
+
+   ```powershell
+   .\toolchain\gfxreconstruct\bin\gfxrecon-convert.exe --format jsonl --output build\capture\battle.jsonl $capture
+   ```
+
+5. To see the render target after a draw, write `build\capture\dump.json` with the indexes from step 4: the
+   `vkQueueSubmit2`, the `vkBeginCommandBuffer`, the `vkCmdBeginRendering` and `vkCmdEndRendering` around the draw, and
+   the draw itself. The images and a JSON file that names them go to `build\capture\dump`.
+
+   ```json
+   {"SchemaVersion": "1.0", "QueueSubmits": [{"Index": 7941, "CommandBuffers": [
+     {"Index": 6937, "RenderPasses": [[7285, 7685]], "Draw": [7684]}]}]}
+   ```
+
+   ```powershell
+   New-Item -ItemType Directory -Force build\capture\dump
+   .\toolchain\gfxreconstruct\bin\gfxrecon-replay.exe --dump-resources build\capture\dump.json --dump-resources-dir build\capture\dump $capture
+   ```
+
+The game disables implicit layers (`VK_LOADER_LAYERS_DISABLE=~implicit~`) unless the variable is already set. The capture
+layer is explicit, so it loads anyway.
+
+## Replay diagnostics
+
+Use the development build. A replay starts with a save and its command recording. A CRC checkpoint
+only contains checksums and cannot restore the world. For a self-contained example with no game data,
+run these commands from the root in PowerShell.
+
+```powershell
+$hostExe = '.\build\bin\alamo_headless.exe'
+& $hostExe --save-session skirmish --campaign synthetic --save-at 25 build/start.alsv --save-when battle --ticks 500 --record-orders build/orders.acmd
+& $hostExe --load build/start.alsv --replay build/orders.acmd --ticks 500 --visual-log build/battle.tsv --crc-out build/battle.crc
+& $hostExe --load build/start.alsv --replay build/orders.acmd --ticks 500 --workers 0 --against-workers 4 --divergence build/workers
+& $hostExe --save-session synthetic --save-at 30 build/check.alsv --ticks 100 --divergence build/continue
+```
+
+The last command compares the uninterrupted run with a reload at the save tick. A difference exits
+with a failure and names the first tick and system. The tool reruns both sides through that tick and
+writes `.left.txt`, `.right.txt` and `.diff.txt` beside the specified prefix. Look for stable IDs and
+field values in `objects`, `battle.movement` and `battle.combat`. Other systems say they lack a dump.
+Matching dumps despite different CRCs indicate missing diagnostic coverage.
+
+The TSV begins with the format version, save and recording fingerprints, inclusive tick range, row count
+and battle settings.
+Subsequent rows give tick, object ID (0 for global notes), channel, shape, start XYZ, end XYZ and text.
+For example, use the first three columns to isolate a decision in the synthetic battle.
+
+```powershell
+Get-Content build/battle.tsv | Where-Object {
+    $row = $_ -split "`t"
+    $row[1] -eq '23' -and $row[2] -eq 'target' -and [long]$row[0] -in 500..520
+}
+```
+
+### View a recorded game
+
+Use an **alamo_game save** for the viewer. The synthetic headless harness has no corresponding game map.
+Set `ALAMO_FOC_DATA` in this shell or pass `--game DIR` to each command. Use the same mod arguments throughout.
+For a live-play save, include `--space-steering --parallel-combat --ai-amortize` on both headless
+commands. The save leaves those modes to the host. The viewer takes them from the log and ignores
+local gameplay preferences. This example uses the default benchmark settings to make a Kuat skirmish
+and record the next 600 ticks. Skip the first two commands for an
+existing game save and matching recording.
+
+```powershell
+.\build\bin\alamo_game.exe --bench-new-save build/kuat.alsv --bench-map _MP_SPACE_KUAT --bench-human Empire --bench-ai Rebel --bench-scale 6 --bench-save-after 1000 --bench-seed 1
+.\build\bin\alamo_headless.exe --load build/kuat.alsv --ticks 600 --record-orders build/kuat.acmd
+.\build\bin\alamo_headless.exe --load build/kuat.alsv --replay build/kuat.acmd --ticks 600 --visual-log build/kuat.tsv
+.\build\bin\alamo_game.exe --developer --load build/kuat.alsv --replay build/kuat.acmd --visual-log build/kuat.tsv --console-command "tick 1004" --console-command "unit 204" --console-command "channel target"
+```
+
+Click the timeline or use Left/Right to step, Up/Down to visit matching marks and Home/End to reach
+the bounds. Page Up/Down scroll notes. Click a unit or enter `unit 204`, and use Backspace or `unit all`
+to clear the selection. Use `channel goal`, `channel plan`, `channel move`, `channel target` or `channel all`
+and `tick 1004` in the console. The same filters apply to marks, notes and world lines. Escape exits.
+Rewinding rebuilds from the starting save. Keep the replay short for faster seeks and lower capture memory.
+Append `--hidden --audio null --frames 100 --png-dir build/view` to save `build/view/visual_log.png`.
+
+### Profile a tick and debug a replay
+
+- **Perfetto.** Create `build/evidence` first. Run `build\bin\alamo_game.exe --smoke saveload --hidden --audio null --png-dir build/evidence --saves-dir build/evidence/saves --profile-trace build/evidence/ticks.json`. Choose **Open trace file** in [Perfetto](https://ui.perfetto.dev/) and open that JSON locally. Expand **alamo_game**, find the slow slice on **Sim Ticks** and compare **Host Frame** and **GPU** at the same time. The local smoke loaded all three tracks. Import Errors reported overlapping slices, including a 100 ns overlap between blit and HUD. Check the source JSON before relying on exact boundaries.
+- **PIX timing capture (unverified locally, PIX absent).** In [PIX for Windows](https://learn.microsoft.com/en-us/windows/pix/timing-captures/timing-captures-overview), choose **Launch Process**, select `build\bin\alamo_game.exe` and **Timing Capture**. Launch, start timing capture just before the slow interval, stop and inspect CPU threads on the timeline. This recipe covers CPU scheduling and timing only.
+- **Crash dump.** Keep the PDB and executable from the exact build. In [WinDbg](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/analyzing-a-user-mode-dump-file), open the `.dmp` from [Crash reports](#crash-reports), run `.sympath+ D:\path\to\matching\symbols`, `.reload /f`, `.ecxr`, then `k`. Look for named engine frames. Verified with WinDbg's CDB command-line debugger on the crash test fixture and matching debug PDB.
+- **Time Travel Debugging (recording blocked locally by the first-run license prompt).** Save immediately before the suspect tick and verify the short replay without tracing. For the synthetic example above, create `build\ttd`, then use [TTD](https://learn.microsoft.com/en-us/windows-hardware/drivers/debuggercmds/time-travel-debugging-ttd-exe-command-line-util) from an administrator prompt with `TTD.exe -out build\ttd -launch build\bin\alamo_headless.exe --load build/start.alsv --replay build/orders.acmd --workers 0 --ticks 10`. Adjust the count to reach the suspect tick from the actual save tick. Open the resulting `.run` in WinDbg and step backward from the failure. Keep traces private and short because recording adds overhead and captures process memory.
+
+## Debug a Lua script
+
+Development builds (`ALAMO_DEV_TOOLS`, off for the package preset) can stop at a breakpoint in a Lua script and show the
+stack, locals, upvalues and globals in VS Code. The game and `alamo_headless` take the same two flags.
+
+| Flag | What it does |
+| --- | --- |
+| `--lua-debug PORT` | Starts at once. Attach at any time |
+| `--lua-debug-wait PORT` | Starts once a debugger has attached and sent its breakpoints. Use it for a script that runs early |
+
+Port 0 takes any free port. The run prints the address, which is always on `127.0.0.1`, so other machines cannot reach it.
+A port that is already in use ends the run with exit code 2.
+
+Set VS Code up once. It needs a small extension that names the debugger. Run this from the root in PowerShell, then restart
+VS Code. Copying the folder into `%USERPROFILE%\.vscode\extensions` does not work once VS Code has its own list there.
+
+```powershell
+Compress-Archive tools\vscode_lua\extension build\alamo-lua.zip -Force
+Move-Item build\alamo-lua.zip build\alamo-lua.vsix -Force
+code --install-extension build\alamo-lua.vsix
+```
+
+Open the mod's folder, the one that holds `Data\Scripts`, in VS Code and save this as `.vscode\launch.json`:
+
+```json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Alamo Lua",
+      "type": "alamo-lua",
+      "request": "attach",
+      "debugServer": 4711,
+      "modPath": "${workspaceFolder}"
+    }
+  ]
+}
+```
+
+`debugServer` is the port. `modPath` is the folder that holds `Data\Scripts`, so scripts in the stack open from your files.
+
+Start the game with the mod, or a headless replay. The replay uses the files from
+[View a recorded game](#view-a-recorded-game). Set `ALAMO_FOC_DATA` first or pass `--game DIR`.
+
+```powershell
+.\build\bin\alamo_game.exe --lua-debug 4711 MODPATH=Mods\MyMod
+.\build\bin\alamo_headless.exe --load build/kuat.alsv --replay build/kuat.acmd --ticks 600 --crc-out build/kuat.crc --lua-debug-wait 4711
+```
+
+Set breakpoints in the scripts and press F5 in VS Code. At a stop you can step and hover over names or add watches.
+
+- **Steps** go into script functions and coroutines, and over engine calls. A step that reaches a yield ends in the script
+  that resumed the coroutine, or at the thread's next line in a later tick when the engine resumed it.
+- **Conditions and watches** are Lua 5.0 expressions that only read values. What would call a function, assign a variable
+  or create a table is refused, because it would change the run. A condition that fails while the script runs stops there
+  and says why.
+- **Script errors** stop where they are raised, with the stack intact. "Uncaught Script Errors" is on by default. "All
+  Script Errors" adds those the script catches with `pcall`.
+- **The game freezes at a breakpoint.** A stopped script blocks its thread, so the window can stop responding until you
+  continue. Disconnecting also lets the script run on.
+- **Debugging does not change the run.** A replay that is stopped, stepped and watched writes the same CRC log as one that is not.
+- **Scripts you have no copy of** open read-only from the game's data. To set a breakpoint in one, pause first and open it
+  from the stack. VS Code keeps the breakpoint for later sessions. Compiled `.lc` scripts have no text to show.
+- **Engine functions** appear in the stack without a source.
+- **Changing mods from the main menu** restarts the game without the debugger.
 
 ## Automatic landing
 
@@ -93,6 +351,27 @@ the requested output. Client permissions and repository protections still apply.
    it, so move it and run sync again. Report the PR URL, merge SHA and sync result.
    If blocked at any step, preserve local work and report the last completed step and the blocker.
 
+### Landing an engine change without a second build
+
+Keep the PR up to date with `main` before its final push and land one PR at a time. Wait for the required
+`landing` job on the exact head and squash-merge with `--match-head-commit` as above. The PR tests GitHub's
+merge candidate. The squash commit has a different commit ID, but when the files match it has the same Git
+tree ID. That lets `main` reuse the engine check without bypassing branch protection.
+
+To verify reuse, check both runs in Actions.
+
+1. On the PR, look for a successful **Record the tested tree** step and a `tested-tree-<tree>` artifact.
+   The artifact lists the objects used and carries any new ones. Only a successful `landing` from this
+   repository's PR workflow qualifies it for reuse.
+2. Find the push run for the squash commit with
+   `gh run list --workflow landing.yml --event push --branch main --commit <merge-sha>`.
+   In `gh run view <run-id>`, expect `seed`, `launcher` and `landing` to pass and the engine job to be skipped.
+   The `landing` summary names the PR run that tested the tree.
+
+If the engine runs, compare `git rev-parse "<merge-sha>^{tree}"` with the artifact name and check the
+push's `classify` and `seed` logs. A different tree, missing evidence or failed seed requires a full check.
+Let it finish. The local `dev.cmd sync` rebuild is independent of this hosted CI decision.
+
 ### Several pull requests at once
 
 When one piece of work (an issue run, a roadmap box, several tickets) has more than one PR open, land them so the
@@ -104,7 +383,8 @@ PRs still open never need a rebase:
 - **Test each PR once, on the `main` it lands on.** Keep finished work local and checked with `dev.cmd check` until its
   turn. Every push starts a CI run, on a draft PR too. When the PR before it has merged, bring in `origin/main` (rebase
   a branch that was never pushed, merge into one that was). If that moved the head, record the new `<sha>` and rerun
-  `dev.cmd check` and the affected local suites on it. Push once and merge when `landing` passes. `main` then skips the engine job ("Continuous integration").
+  `dev.cmd check` and the affected local suites on it. Push once and merge when `landing` passes. See
+  "Landing an engine change without a second build" for the conditions that let `main` skip the engine job.
 - **When `main` moved after a PR passed**, updating the branch costs the CI run it saves on `main`. Merge an unrelated
   change as it is and let `main` run in full. Update a PR that overlaps what landed, so a break shows on the PR.
 - **Group small related work.** One PR with several small related tickets needs one engine run. Put a docs change in
@@ -160,11 +440,15 @@ Caches:
 - Only pushes to `main` publish shared compiler caches, after a successful engine check or from `seed`. Keep two
   distinct commits capped at 1536 MiB each, prioritizing the tip of `main` and then recency. Prefer the PR base or previous tip for pushes, then the newest compatible
   entry with the same sccache version and toolchain scripts. A PR never waits for a cache to finish building.
-- A passing engine check on a same-repository PR uploads the artifact `tested-tree-<tree>`: the new objects its build
-  used and the names of all it used. When that tree is pushed to `main`, `seed` adds them to `main`'s cache and drops
-  the least recently used objects over the cap. A missing artifact (a cold PR build, more than 512 MiB of new objects,
-  a docs-only PR, older than 7 days) or a failed `seed` means the full engine job. The launcher job saves `main`'s
-  toolchain cache when it is missing, since `seed` does not install one.
+- A passing engine check on a same-repository PR with a warm cache uploads `tested-tree-<tree>`. It lists the
+  objects the build used and includes the new ones. On a push of that tree, `seed` adds them to `main`'s cache
+  and drops the least recently used objects over the cap. Cold builds and builds with more than 512 MiB of new
+  objects skip the upload. Artifacts expire after 7 days. The launcher job saves `main`'s toolchain cache when
+  it is missing, since `seed` does not install one.
+- The runner shell starts sccache before each cached `dev.cmd build-objects` or `dev.cmd check` and stops it
+  after that phase. Keep the server outside the Windows job that cleans up command descendants on exit.
+  If the PR's `sccache stats` step reports a refused connection, the workflow cannot confirm a clean cache
+  flush and skips **Record the tested tree** even when the tests pass.
 - The validation layers and FFmpeg are compiled from source, 18 of a toolchain install's 20 minutes on the hosted runner.
   They also have their own cache entry, so only a change to their own setup scripts builds them again
   (`.github/actions/toolchain`).
@@ -299,18 +583,36 @@ Every CTest entry belongs to one suite, carried as a CTest label:
 | `retail` | `ALAMO_FOC_DATA` and sometimes `ALAMO_EAW_DATA` | Also covers entries that need `extracted\foc_data_text.zip`. |
 | `vulkan` | A Vulkan 1.3 device | |
 | `traces` | `ALAMO_Q2_TRACES` | |
+| `validation` | `ALAMO_FOC_DATA`, a Vulkan 1.3 device and the pinned validation layer (`toolchain\vvl`) | The game's smoke scenes under the layer's slow checks. Run it for changes to barriers, uploads, descriptors, shaders or frame resources. |
 
 A test that mixes kinds of checks has a synthetic entry plus companion entries named `<test>_retail`, `<test>_vulkan` or `<test>_retail_vulkan`. A skipped data or GPU part therefore appears as its own skipped result instead of hiding inside a pass. `tests\test_suites.txt` lists the tests that are not purely synthetic. Update it when a test gains a data or GPU part.
 
-The `retail`, `vulkan` and `traces` entries run behind `alamo_test_gate`. It checks the prerequisites first. If any are missing, it exits with skip code 77 and prints the reason. A `SKIP ...` line from the test inside a gated entry also turns the entry into a skip. When a suite is required, missing prerequisites fail the run instead. `dev.cmd suite retail` requires `retail`. Add `--require retail,vulkan` to `dev.cmd suite all` to require more suites, or set `ALAMO_TEST_REQUIRE`.
+The `retail`, `vulkan`, `traces` and `validation` entries run behind `alamo_test_gate`. It checks the prerequisites first. If any are missing, it exits with skip code 77 and prints the reason. A `SKIP ...` line from the test inside a gated entry also turns the entry into a skip. When a suite is required, missing prerequisites fail the run instead. `dev.cmd suite retail` requires `retail`. Add `--require retail,vulkan` to `dev.cmd suite all` to require more suites, or set `ALAMO_TEST_REQUIRE`.
 
 `dev.cmd suite` writes `build\test-results\report-<suite>.md`. The report counts passed, failed, skipped and flaky entries by suite and gives the reasons for skips. A synthetic run fails when an entry listed in `tests\required_synthetic.txt` is missing from the build tree, for example because a module was left out or Python was not found. After adding or renaming a synthetic test, regenerate the list with `dev.cmd suite synthetic --write-required` and review the diff.
 
-Each failed test gets one retry, except determinism checks. A test that passes on the retry counts as passed and appears as flaky in the report. Its first failing output is kept in `build\test-results\flaky.jsonl`.
+Each failed test gets one retry, except determinism checks and the `validation` suite. A test that passes on the retry counts as passed and appears as flaky in the report. Its first failing output is kept in `build\test-results\flaky.jsonl`.
 
-A known flaky, non-critical test can be quarantined in `tests\quarantine.txt`: test name, tracking issue, owner and expiry date, tab-separated. Through its expiry date (local time), the test's failure is listed under "Quarantined" in the report and does not fail the run. After the expiry it fails again, and the run names the expired entry. Determinism checks cannot be quarantined, and a malformed or repeated entry fails the run before any test runs.
+A known flaky, non-critical test can be quarantined in `tests\quarantine.txt`: test name, tracking issue, owner and expiry date, tab-separated. Through its expiry date (local time), the test's failure is listed under "Quarantined" in the report and does not fail the run. After the expiry it fails again, and the run names the expired entry. Determinism checks and `validation` entries cannot be quarantined, and a malformed or repeated entry fails the run before any test runs.
 
 Tests write images and reports to `build\artifacts\<entry>\`, never to the source tree.
+
+### Validation suite
+
+`dev.cmd suite validation` plays the skirmish, campaign and land smokes twice, about two minutes in all. `suite retail` and `suite vulkan` do not include it. `suite all` does.
+
+- `alamo_game_validation_sync_*` use synchronization validation, including what shaders read and write. They find missing or wrong barriers. The pinned layer does not report one case: two dispatches that write the same storage buffer with no barrier between them.
+- `alamo_game_validation_gpu_*` use GPU-assisted validation, which checks shaders while they run. They find accesses outside a descriptor's range, and textures used in the wrong image layout. The layer's normal checks are off here, because the `sync` runs have them. The pinned layer does not check the range when a shader loads a whole struct, as the mesh and fixed-function shaders do with their draw data, so a wrong index there goes unreported.
+
+A run fails on any validation error or warning the engine counts, and when validation is off. The engine logs these without counting them (`Context::on_debug_message`): loader messages, messages raised inside a third-party upscaler's own calls, and one notice the pinned layer prints at every GPU-assisted start. Both variants' settings are in `alamo_set_validation_env` (`cmake\AlamoTestSuites.cmake`).
+
+`alamo_rhi_validation_probe_sync` and `alamo_rhi_validation_probe_gpu` make deliberate errors with the same settings and pass only when the layer reports each one. If a probe says an error was not reported, the game runs of that variant prove nothing, so look at the probe first, for example after a layer or driver update.
+
+The pinned layer can lose GPU-assisted errors when a command buffer is reset or freed right after its wait. With GPU-assisted validation on, `Queue::submit` therefore waits for the queue to go idle, so those runs say nothing about timing between frames. The GPU probe also fails when the layer stops losing errors, because the wait can then go.
+
+Read the first error of a failed GPU-assisted run first. After an error the layer skips its layout update for that command buffer, so thousands of `InvalidImageLayout` errors can follow that have no cause of their own.
+
+To run one entry: `dev.cmd suite validation -- -R alamo_game_validation_sync_land`.
 
 ### Local test parallelism
 

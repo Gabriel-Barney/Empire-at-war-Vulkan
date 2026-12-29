@@ -14,7 +14,6 @@
 
 namespace bo3split {
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 void test_battle_ai_orders(const Data& d);
 void test_space_defender_attack_follow(const Data& d);
 void test_campaign_defender_ai();
@@ -224,7 +223,6 @@ void test_reserve_drop_facing(bool attacker_marker);
 void test_battle_ai_land_drop(const Data& d);
 void test_tactical_ai_constants_load();
 void test_battle_ai_credit_notify(const Data& d, bool skirmish);  // #222
-#endif
 // t03 (test_battles_ai_land_auto_engage.cpp): land Auto_Engage, the land scan range while moving, land Order_Attack issue
 void test_land_auto_engage();
 

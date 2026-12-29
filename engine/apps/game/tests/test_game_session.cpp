@@ -37,12 +37,14 @@
 #include "alamo/core/ascii.hpp"
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include "alamo/game/presentation_lifetime.hpp"
+#include "observed_session_host.hpp"
 #endif
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/xml.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/game/attract_mode.hpp"
 #include "alamo/game/command_admission.hpp"
 #include "alamo/game/game_controls.hpp"
@@ -451,7 +453,7 @@ void test_presentation_lifetime() {
     campaign.selected_planet = 9;
     battle.intro_movie_line = "INTRO";
     ui::TacticalHudFrame frame;
-    battle.hud.hover(nullptr, 0, 7, -1, battle.observers, frame);
+    battle.hud.hover(game::PublishedPickView{}, 7, -1, battle.observers, frame);
     battle.observers.flash(7, 0, 1.0);
     CHECK(!battle.camera.select_wing(3, 1.0));
     battle.interface_hidden = true;
@@ -476,12 +478,11 @@ void test_presentation_lifetime_live_sim() {
         bool released = false, gate = false, feedback = false, streams = false;
     };
     auto watch = [](game::SessionPresentation& sp, Seen& seen) {
-        sp.live_sim = std::shared_ptr<void>(new int(0), [&sp, &seen](void* p) {
+        sp.live_sim = test::observed_session_host([&sp, &seen] {
             seen.released = true;
             seen.gate = sp.media_gate_ptr != nullptr;
             seen.feedback = sp.story_feedback_ptr != nullptr;
             seen.streams = sp.battle.audio_stream != nullptr && sp.battle.notice_stream != nullptr;
-            delete static_cast<int*>(p);
         });
     };
     auto sp = std::make_unique<game::SessionPresentation>();
@@ -2713,7 +2714,6 @@ void skirmish_four_slot_real_test() {
         } else {
             CHECK(c.is_enemy(0, 1) && c.is_enemy(0, 2) && c.is_enemy(0, 3) && c.is_enemy(1, 2) && !c.is_enemy(1, 3) && c.is_enemy(2, 3));
         }
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (const sim::BattleAi* ai = s.battles()->tactical_ai()) {
             for (int32_t k = 1; k < 4; ++k) CHECK(ai->world().is_ai_player(k));
             // the perception's IsDifficulty input per slot (Easy / Hard / Normal), none for the human; team mates
@@ -2728,7 +2728,6 @@ void skirmish_four_slot_real_test() {
             std::printf("  tactical AI build-time multipliers: %.3f / %.3f / %.3f\n", static_cast<double>(ai->world().build_time_multiplier(1)),
                         static_cast<double>(ai->world().build_time_multiplier(2)), static_cast<double>(ai->world().build_time_multiplier(3)));
         }
-#endif
         // Team 1 loses slot 1: slot 2 is left, so nothing is declared.
         const uint32_t k1 = kill_players(s, {1});
         for (int i = 0; i < 260 && s.battle(); ++i) s.tick();
@@ -3182,17 +3181,32 @@ void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec&
     v.objects = objs;
     v.selection = mine;
     v.types = &data.types;
-    v.consts = &consts;
     v.faction_icon = game::space_weapon_faction_icon("Rebel");
-    v.beacon_ready = v.standalone = true;
-    game::TacticalHudFeed feed;
-    std::vector<ui::HudUnit> units;
-    std::optional<sim::LiveBattleReadView> view;  // #810: the feed reads the battle through its read view
+    v.standalone = true;
+    game::TacticalHudCopy copy;
+    game::TacticalHudReader reader;
+    game::TacticalHudExtra extra;
+    extra.galaxy = s.galaxy();
+    game::TacticalHudStaticInfo info;
+    info.standalone = info.beacon_ready = true;
+    info.types = &data.types;
+    std::vector<std::string> space_blobs, land_blobs, garrison_blobs;
+    for (const auto& player : s.galaxy()->players()) {
+        const auto& faction = s.galaxy()->rules().factions[player.faction];
+        space_blobs.push_back(faction.space_selection_blob);
+        land_blobs.push_back(faction.land_selection_blob);
+        garrison_blobs.push_back(faction.land_garrison_selection_blob);
+    }
+    info.space_selection_blobs = space_blobs;
+    info.land_selection_blobs = land_blobs;
+    info.land_garrison_selection_blobs = garrison_blobs;
     auto frame = [&](const sim::TacticalBattle* battle) {
         ui::TacticalHudFrame hf;
-        view.reset();
-        if (battle) view.emplace(*battle);
-        feed.fill(view ? &*view : nullptr, s.galaxy(), &store, v, units, hf);
+        if (battle) {
+            const sim::LiveBattleReadView view(*battle);
+            copy.capture(s.host().frame(), view, &store, v, {}, &extra);
+            reader.fill_full(copy, consts, info, {}, hf);
+        } else reader.fill_full(game::TacticalHudCopy{}, consts, info, {}, hf);
         return hf;
     };
     {  // the human ships: guns and engines; the command bar has the held frigate and the cap
@@ -4142,7 +4156,7 @@ void save_files_test() {
     remove_all_long(udir, ec);
 }
 
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_GAME_HAVE_UI)
+#ifdef ALAMO_GAME_HAVE_UI
 static std::vector<uint8_t> build_test_dat(const std::vector<std::pair<std::string, std::u16string>>& rows) {
     std::vector<uint8_t> out;
     auto push32 = [&out](uint32_t v) {
@@ -4421,7 +4435,6 @@ static void story_text_immutable_test(const std::string& base_dir) {
 #endif
 
 // A rejected replacement must leave both sections of the current game's globals intact.
-#ifdef ALAMO_SIM_HAVE_STORY
 void replacement_globals_test(const game::GameData& data, const game::SessionSpec& initial) {
     auto spec = std::make_unique<game::SessionSpec>(initial);
     spec->animation = false;
@@ -4500,7 +4513,79 @@ void replacement_globals_test(const game::GameData& data, const game::SessionSpe
     check_survivor();
     lua::process_global_values().clear();
 }
-#endif
+
+void cheat_test(const game::GameData& data, game::SessionSpec spec, bool win) {
+    spec.animation = false;
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    commands::CommandRecording rec;
+    game::GameSession s(data, js, spec);
+    CHECK(s.start(nullptr, nullptr, &rec));
+    if (!s.started()) return;
+    for (int i = 0; i < 20; ++i) s.tick();
+    CHECK(!s.port_stats().cheated);
+    CHECK(!game::cheat_event(true, "spawn", ""));
+    CHECK(!game::cheat_event(true, "invulnerable", "0"));
+    CHECK(!game::cheat_event(true, "win", "extra"));
+    CHECK(!game::cheat_event(false, "credits", "500"));
+    CHECK(!game::cheat_event(true, "credits", "-1"));
+    CHECK(!game::cheat_event(true, "credits", "42 bad"));
+    const float balance = s.galaxy()->credits(s.local_player());
+    auto grant = game::cheat_event(true, "credits", "500");
+    CHECK(grant && s.submit(*grant).ok());
+    CHECK(!s.port_stats().cheated && s.galaxy()->credits(s.local_player()) == balance);
+    s.tick();
+    s.tick();
+    CHECK(s.port_stats().cheated && s.galaxy()->credits(s.local_player()) == balance + 500);
+
+    auto send = [&](std::string_view name, std::string_view args = {}) {
+        CHECK(!game::cheat_event(false, name, args));
+        const auto command = game::cheat_event(true, name, args);
+        CHECK(command && s.submit(*command).ok());
+        s.tick();
+        s.tick();
+    };
+    for (int i = 0; i < 4000 && !s.in_battle(); ++i) {
+        if (s.battle_choice_pending()) CHECK(s.choose_battle(galactic::BattleChoice::Fight));
+        s.tick();
+    }
+    CHECK(s.in_battle());
+    if (!s.in_battle()) return;
+    for (int i = 0; i < 60; ++i) s.tick();
+    const auto& b = *s.battle();
+    const size_t before = b.units().size();
+    send("spawn", "GS_Corvette");
+    CHECK(b.units().size() == before + 1);
+    if (b.units().size() <= before) return;
+    const auto id = b.units()[before].id;
+    CHECK(b.units()[before].type == data.rules.find_type("GS_Corvette"));
+    CHECK(b.combat().owner(id) == s.local_player());
+    CHECK(!(b.combat().flags(id) & tactical::combat::kUnitInvulnerable));
+    send("invulnerable", std::to_string(id));
+    CHECK(b.combat().flags(id) & tactical::combat::kUnitInvulnerable);
+    send(win ? "win" : "lose");
+    CHECK(b.victory_declared());
+    CHECK(b.victory_declared_player() == (win ? 0 : 1));
+
+    commands::CommandRecording decoded;
+    CHECK(commands::CommandRecording::from_bytes(rec.to_bytes(), decoded));
+    const auto& live = s.host().crc_log();
+    CHECK(!live.records.empty());
+    const auto report = jobs::check_worker_counts([&](int32_t workers) {
+        jobs::JobSystem replay_jobs(jobs::JobSystemConfig{workers});
+        game::GameSession replay(data, replay_jobs, spec);
+        CHECK(replay.start(nullptr, &decoded));
+        for (uint64_t tick = 0; tick < s.host().frame(); ++tick) replay.tick();
+        CHECK(replay.port_stats().cheated);
+        return replay.host().crc_log();
+    });
+    CHECK(report.ok());
+    CHECK(report.first.records.size() == live.records.size() && !first_divergence(live, report.first).diverged);
+    for (const auto& r : report.runs)
+        std::printf("cheats (%s), %d workers: %s\n", win ? "win" : "lose", r.workers, r.vs_first.message.c_str());
+    if (!live.records.empty())
+        std::printf("cheats (%s), %zu records through tick %" PRIu64 ", CRC %016" PRIx64 "\n",
+                    win ? "win" : "lose", live.records.size(), live.records.back().tick, live.records.back().combined);
+}
 
 // A skirmish saved through the menus' path (save_game) on the galactic map, loaded into a new session: the load continues
 // the saving run bit for bit; another seed / fleet / a non-game save / a corrupt file / a system without a save are
@@ -4581,6 +4666,7 @@ void save_load_test(const game::GameData& data, game::SessionSpec spec) {
     {
         game::GameSession b(data, js, back);
         CHECK(b.start_from_save(f, &err, &rec));
+        CHECK(!b.port_stats().cheated);
         commands::CommandRecording replayed;
         std::vector<std::string> entry_diag;
         CHECK(game::enter_game_session(b, replayed, &rec, {}, entry_diag));
@@ -5314,7 +5400,6 @@ void radar_feed_test() {
 // mcx3 t05 (D3, docs/MODS.md "Saves, mod versions and the launcher"): a save from an older stack. The save is made on data whose stack says
 // "Stack Sub" 1.0; the current data has one value changed (the type list unchanged) and says 1.1. The load is refused
 // with the mod and both versions named and marked as a data difference; allowed, it loads and the session is marked.
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 // gai1 t06 (legacy docs/re/AI_GALACTIC.md §1.2, GetAdj 0x4b0500): the sim's difficulty row of an AI player (economy and
 // combat read PlayerState::difficulty) is its AIPlayerType's Difficulty_Adjustments entry, here a mod's custom rows, not
 // the fixed Easy / Normal / Hard_Default names; the human has none. Synthetic data plus one AIPlayerType (no plans: the
@@ -5361,7 +5446,6 @@ static void ai_type_difficulty_row_test(const std::string& data_dir, game::Sessi
     CHECK(row(ai_player) == data.rules.find_difficulty("Mod_Hard"));
     CHECK(row(human) == galactic::kNoIndex);
 }
-#endif
 
 static void different_data_save_test(const std::string& data_dir, game::SessionSpec spec) {
     spec.animation = false;
@@ -5706,6 +5790,13 @@ void command_admission_1915_test(const game::GameData& data, const game::Session
         CHECK(sel.selection() == std::vector<uint32_t>({88}));
         CHECK(sel.on_published_tick(20, std::vector<uint32_t>{88, 99}));  // at effect_tick: adopt authoritative
         CHECK(sel.selection() == std::vector<uint32_t>({88, 99}));
+        CHECK(!sel.on_ack(req11_sched, synced_before));  // a duplicate cannot re-open an applied selection
+        CHECK(!sel.pending());
+        sel.on_local_select(12, {101});
+        stale_refusal.id = 12;
+        CHECK(sel.on_ack(stale_refusal, synced_before));
+        CHECK(!sel.on_ack(stale_refusal, std::vector<uint32_t>{42}));
+        CHECK(sel.selection() == synced_before);
         // #2284: a control group assigned here counts until the simulation has it; a refused one is forgotten.
         CHECK(!sel.local_group(2));
         sel.on_local_group(12, 2, {9, 7, 9});
@@ -5901,13 +5992,61 @@ static void runtime_owner_read_guard_1920_test(const game::GameData& data, const
     CHECK(session.live_read_violations() == 0);
     session.clear_owner_thread();
 }
+static void battle_recipe_test(const FileProvider& files) {
+    terrain::MapData map;
+    map.info.flag_12 = 1;
+    sim::SessionOptions game, headless;
+    sim::PlayBattle play;
+    play.map = &map;
+    play.map_rules = true;
+    play.land = play.control_points = true;
+    play.teams = {1, 0};
+    play.options.set = true;
+    play.options.credits = 8000;
+    play.max_frames = 1200;
+    play.end_hold_frames = game::kBattleEndHoldFrames;
+    sim::enable_live_play(play.settings, nullptr);
+    sim::play_battle(game, play, files);
+    sim::BattleSettings flags;
+    flags.streams = 3;
+    flags.parallel_min = 17;
+    sim::skirmish_run(headless, map, {.skirmish = true, .map_rules = true, .land = true,
+                                      .control_points = true, .human = 0, .max_frames = 1200, .settings = flags});
+    auto expected = game.battle.battle;
+    CHECK(expected.skirmish && expected.skirmish_map && expected.control_point_domination && expected.skip_human_units);
+    CHECK(expected.skirmish_options.credits == 8000 && expected.skirmish_team_game && expected.max_frames == 1200);
+    CHECK((expected.skirmish_slots == std::vector<sim::BattleConfig::SkirmishSlot>{{0, 1}, {1, 0}}));
+    CHECK(expected.end_hold_frames == 150 && expected.settings.parallel_combat);
+    CHECK(expected.settings.space_steering && expected.settings.space_steering_ships == 100);
+    // Headless uses explicit flags, no end hold and no lobby overrides.
+    expected.settings = flags;
+    expected.end_hold_frames = 0;
+    expected.max_frames = 0;
+    expected.skirmish_options = {};
+    expected.skirmish_slots.clear();
+    expected.skirmish_team_game = false;
+    CHECK(headless.battle.battle == expected);
+    CHECK(!game.battle.conflict.fight_ai_battles && headless.battle.conflict.fight_ai_battles);
+    CHECK(game.battle.conflict.human_choice == galactic::BattleChoice::Fight);
+    CHECK(headless.battle.conflict.human_choice == galactic::BattleChoice::Fight);
+    terrain::MapData loaded;
+    CHECK(headless.map_loader("", loaded) && loaded.info.flag_12 == 1);
+
+    sim::SessionOptions sweep, save, campaign;
+    sim::sweep_battle(sweep, map);
+    const auto& directed = sweep.battle.battle;
+    CHECK(!directed.menu_demo && !directed.skirmish && directed.order_interval == 0 && directed.reinforce_interval == 0);
+    CHECK(directed.settings.space_steering && directed.settings.space_steering_ships == 100 && !directed.settings.parallel_combat);
+    sim::skirmish_save_run(save, map, true, flags);
+    CHECK(save.battle.battle.settings == flags);
+    CHECK(save.battle.battle.max_frames == 14400 && !save.battle.battle.skirmish_map && !save.battle.battle.skip_human_units);
+    sim::campaign_run(campaign, files, "fight-all", flags, 0);
+    CHECK(campaign.battle.battle.settings == flags);
+    CHECK(campaign.battle.tactical && campaign.battle.conflict.fight_ai_battles && campaign.battle.battle.skip_human_units);
+}
+
 int main(int argc, char** argv) {
-    bool globals_only = false;
-#ifdef ALAMO_SIM_HAVE_STORY
-    globals_only = argc == 2 && std::string_view(argv[1]) == "--replacement-globals";
-#else
-    (void)argv;
-#endif
+    const bool globals_only = argc == 2 && std::string_view(argv[1]) == "--replacement-globals";
     if (argc > 1 && !globals_only) return 2;
     if (!globals_only) presentation_tests();
     game::GameData data;
@@ -5917,11 +6056,10 @@ int main(int argc, char** argv) {
     if (!err.empty()) std::printf("data: %s\n", err.c_str());
     const auto map = space_map();
     const game::SessionSpec spec = spec_for(map);
-#ifdef ALAMO_SIM_HAVE_STORY
+    if (!g_fail && !globals_only) battle_recipe_test(*data.files);
     if (!g_fail) replacement_globals_test(data, spec);
 #if defined(ALAMO_GAME_HAVE_UI)
     if (!g_fail && !globals_only) story_text_immutable_test(dir);
-#endif
 #endif
     if (!g_fail && !globals_only) {
         presentation_merge_test(data, spec);  // #327 t04
@@ -5990,6 +6128,8 @@ int main(int argc, char** argv) {
         attract_demo_real_test();
         // N1 / t09: saved games and GameSession save / load.
         save_files_test();
+        cheat_test(data, spec, true);
+        cheat_test(data, spec, false);
         save_load_test(data, spec);
         save_crc_record_test(data, spec);     // #957
         cohesion_load_test(data, spec);       // #912
@@ -5997,9 +6137,7 @@ int main(int argc, char** argv) {
         linked_banner_save_real_test();       // #921
         game_options_load_test(data);         // #950
         game_options_load_real_test();        // #914
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
         ai_type_difficulty_row_test(dir, spec);  // gai1 t06
-#endif
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         controls_test();
         hud_feeds_test(data, spec);

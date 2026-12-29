@@ -124,6 +124,7 @@ pub struct Finished {
 /// Exactly what the game was last started with.
 #[derive(Clone, Debug)]
 pub struct RunInfo {
+    pub pid: u32,
     pub exe: PathBuf,
     /// The arguments as passed, one per element.
     pub args: Vec<String>,
@@ -169,6 +170,8 @@ pub struct Runner {
     pub last_run: Option<RunInfo>,
     /// How many times the game has been started this session; identifies a run.
     pub runs: u64,
+    /// The current or last session, even after the console is cleared or its lines roll off.
+    pub cheated: bool,
 }
 
 pub fn logs_dir() -> PathBuf {
@@ -205,6 +208,13 @@ impl Runner {
             };
             let _ = writeln!(log, "[{at:9.3}]{tag} {text}");
         }
+        if kind == LineKind::Out {
+            match text.as_str() {
+                "alamo: cheated session" => self.cheated = true,
+                "alamo: clean session" => self.cheated = false,
+                _ => {}
+            }
+        }
         self.lines.push_back(ConsoleLine { kind, text, at });
         if self.lines.len() > MAX_LINES {
             self.lines.pop_front();
@@ -240,6 +250,7 @@ impl Runner {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: output comes to us instead
         }
+        let started = SystemTime::now();
         let mut child = cmd.spawn().map_err(|e| format!("Couldn't start {}: {e}", exe.display()))?;
 
         let (tx, rx) = channel();
@@ -250,6 +261,7 @@ impl Runner {
         if let Some(err) = child.stderr.take() {
             readers.push(spawn_reader(err, LineKind::Err, tx.clone(), ctx.clone()));
         }
+        let pid = child.id();
         let child = Arc::new(Mutex::new(child));
         {
             let child = child.clone();
@@ -272,6 +284,7 @@ impl Runner {
         }
 
         self.lines.clear();
+        self.cheated = false;
         self.child = Some(child);
         self.rx = Some(rx);
         self.started = Some(Instant::now());
@@ -280,13 +293,14 @@ impl Runner {
         self.last_exit = None;
         self.runs += 1;
         self.last_run = Some(RunInfo {
+            pid,
             exe: exe.to_path_buf(),
             args: args.to_vec(),
             work_dir: work_dir.to_path_buf(),
             profile_id,
             profile_name: profile_name.to_owned(),
             mods: mods_from_args(args),
-            started: SystemTime::now(),
+            started,
         });
 
         let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
@@ -535,6 +549,7 @@ pub struct ReportExit {
     pub code: Option<i32>,
     pub ran_for: Duration,
     pub ended: String,
+    pub dump: Option<String>,
 }
 
 /// Everything a bug report is built from, already as plain values.
@@ -560,6 +575,7 @@ pub struct ReportInput {
     pub lines: Vec<ConsoleLine>,
     /// How many lines the run has printed in all.
     pub total_lines: usize,
+    pub cheated: bool,
 }
 
 fn minutes(d: Duration) -> String {
@@ -613,6 +629,9 @@ pub fn build_report(r: &ReportInput) -> String {
     line(String::new());
     line("Last run".into());
     line(format!("  Started: {}", r.started));
+    if r.cheated {
+        line("  Cheated session: yes".into());
+    }
     match (&r.exit, r.running_for) {
         (Some(e), _) => {
             line(format!("  Result: {}", e.summary));
@@ -622,6 +641,9 @@ pub fn build_report(r: &ReportInput) -> String {
             });
             line(format!("  Ran for: {}", minutes(e.ran_for)));
             line(format!("  Ended: {}", e.ended));
+            if let Some(name) = &e.dump {
+                line(format!("  Crash dump: {name}"));
+            }
         }
         (None, Some(d)) => line(format!("  Result: still running after {}", minutes(d))),
         (None, None) => line("  Result: unknown".into()),
@@ -734,6 +756,7 @@ mod tests {
                 .collect();
         assert_eq!(mods_from_args(&args), vec![PathBuf::from(r"C:\Mods\A B"), PathBuf::from("D:\\ws\\123")]);
         let run = RunInfo {
+            pid: 42,
             exe: PathBuf::from(r"C:\Program Files\alamo\alamo_game.exe"),
             args,
             work_dir: PathBuf::from(r"C:\Program Files\alamo"),
@@ -782,6 +805,7 @@ mod tests {
                 code: Some(0xC0000005u32 as i32),
                 ran_for: Duration::from_secs(75),
                 ended: "12 Nov 2026, 20:29".into(),
+                dump: Some("alamo_game_20261112-202915_42.dmp".into()),
             }),
             running_for: None,
             lines: vec![
@@ -790,7 +814,21 @@ mod tests {
                 l(LineKind::Err, 74.25, r"error: can't open C:\Users\gabriel\My Mods\Patch\Data\x.xml"),
             ],
             total_lines: 950,
+            cheated: false,
         }
+    }
+
+    #[test]
+    fn bug_report_keeps_cheat_mark_after_output_is_cleared() {
+        let mut runner = Runner::default();
+        runner.push(LineKind::Out, "alamo: cheated session".into());
+        runner.clear();
+        let mut report = sample_report();
+        report.cheated = runner.cheated;
+        assert!(build_report(&report).contains("Cheated session: yes"));
+        runner.push(LineKind::Out, "alamo: clean session".into());
+        report.cheated = runner.cheated;
+        assert!(!build_report(&report).contains("Cheated session: yes"));
     }
 
     #[test]
@@ -822,6 +860,7 @@ Last run
   Exit code: -1073741819 (0xC0000005)
   Ran for: 1:15
   Ended: 12 Nov 2026, 20:29
+  Crash dump: alamo_game_20261112-202915_42.dmp
 
 Output (last 3 of 950 lines; ! = error stream, # = launcher):
 [    0.000]# Started C:\Users\<user>\Games\alamo\alamo_game.exe
@@ -848,7 +887,7 @@ Output (last 3 of 950 lines; ! = error stream, # = launcher):
         assert!(text.contains("\n  File: not found\n"), "{text}");
         assert!(text.ends_with("Output: none\n"), "{text}");
 
-        r.exit = Some(ReportExit { summary: "Ended without an exit code.".into(), code: None, ran_for: Duration::ZERO, ended: "now".into() });
+        r.exit = Some(ReportExit { summary: "Ended without an exit code.".into(), code: None, ran_for: Duration::ZERO, ended: "now".into(), dump: None });
         r.lines = sample_report().lines;
         r.total_lines = 3;
         let text = build_report(&r);

@@ -179,15 +179,6 @@ void BattleOverlays::ground_tint(uint32_t id, const sim::BattleReadView::UnitHud
     }
 }
 
-void BattleOverlays::regions(const sim::BattleReadView* view, std::span<const render::SnapshotObject> objs, int32_t me,
-                             bool land, bool list_open, bool placing, double now) {
-    if (!view) {
-        region_blobs_.clear();
-        return;
-    }
-    regions([view, me](int32_t owner) { return view->is_enemy(me, owner); }, objs, me, land, list_open, placing, now);
-}
-
 void BattleOverlays::regions(const std::function<bool(int32_t)>& is_enemy, std::span<const render::SnapshotObject> objs,
                              int32_t me, bool land, bool list_open, bool placing, double now) {
     if (!is_enemy) {

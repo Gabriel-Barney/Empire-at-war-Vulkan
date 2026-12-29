@@ -288,9 +288,7 @@ void check_quirk_comments(const GameData& d, ModCheckReport& r) {
             const bool lua = has_extension(path, ".lua");
             if (!lua && !has_extension(path, ".xml")) continue;
             if (!seen.insert(path).second) continue;
-#ifdef ALAMO_GAME_HAVE_LUA_VM
             if (lua && !under_script_root(path)) continue;  // a script the game never loads: an editor's stub
-#endif
             const auto res = v.resolve(path);  // the copy the game reads; a base file that wins is not the mod's
             const vfs::Layer* winner = res ? v.layer_of(*res) : nullptr;
             if (!winner || !winner->from_mod() || !v.read(path, bytes)) continue;

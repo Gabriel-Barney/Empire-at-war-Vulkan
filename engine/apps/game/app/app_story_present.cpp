@@ -39,41 +39,33 @@ void App::story_present_setup() {
 }
 
 void App::sync_live_story_scripts() {
-#ifdef ALAMO_SIM_HAVE_STORY
     auto& loads = session_ui_.live_story.batch.dialog_loads;
     if (!loads.empty()) {
         sync_story_script_names(loads, data_, session_ui_.story_scripts);
         loads.clear();
     }
-#endif
 }
 
 std::vector<ui::StoryDialogInfo> App::take_live_story_dialogs(std::vector<StoryMovie>* movies,
                                                               std::vector<StoryDialogMeta>* meta) {
-#ifdef ALAMO_SIM_HAVE_STORY
     sync_live_story_scripts();
     auto& entries = session_ui_.live_story.batch.dialog_entries;
     if (entries.empty()) return {};
     std::vector<ui::StoryDialogInfo> out = build_story_dialogs(entries, session_ui_.story_scripts, ui_.text, movies, meta);
     entries.clear();
     return out;
-#else
-    (void)movies;
-    (void)meta;
-    return {};
-#endif
 }
 
 // Read the v2 presenter at this frame's clock. A v1 save has none.
 bool App::story_present_restore() {
     std::optional<std::vector<uint8_t>> saved;
     if (session_) saved = session_->take_loaded_presentation();
-    else if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) saved = live->take_loaded_presentation();
+    else if (auto* live = session_ui_.live_sim.get()) saved = live->take_loaded_presentation();
     if (!saved) return false;
     ByteReader r(*saved);
     if (session_ui_.presenter.read(r, now_s_) && ui_.galactic_hud.read_fleet_order(r)) {
         // #2286 (0x28fda0): the start of a battle clears the text column. [AutoSave] was written just before.
-        const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
+        const auto* live = session_ ? nullptr : session_ui_.live_sim.get();
         if (session_ ? session_->battle_at_start() : live->in_battle() && session_ui_.live_story.state.battle_frame == 0)
             session_ui_.presenter.remove_all_text();
         return true;
@@ -99,7 +91,7 @@ void App::story_present_lua(const lua::PresentationEvent& e) {
 // ticks after the mode starts, then every Advisor_Hint_Interval seconds; the hint sound per queue entry (6.6). Retail runs it per
 // sim tick of the mode: a battle uses its frame (a pause stops it), the galactic mode the render clock since it began [port].
 void App::story_advisor_frame() {
-    const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    const auto* live = session_ui_.live_sim.get();
     if ((!session_ && !live) || bench_active() || demo_session()) return;
     // #149: the clock (mode, tick, galactic seconds) is the presenter's (advisor_step), so a save carries it and a load
     // continues the schedule; the galactic seconds stop while the session is paused.
@@ -170,7 +162,7 @@ void App::story_present_frame() {
         if (sh && screen() == Screen::Galactic) {
             std::optional<int32_t> gal_day;
             if (const galactic::GalacticSim* g = galaxy()) gal_day = static_cast<int32_t>(g->galactic_day());
-            else if (game::live_session_host_ptr(session_ui_.live_sim))
+            else if (session_ui_.live_sim)
                 gal_day = static_cast<int32_t>(session_ui_.live_story.state.galactic_day);
             if (gal_day) {
                 const std::u16string* day = ui_.text.find("TEXT_LOG_CYCLE_01");
@@ -203,7 +195,7 @@ void App::light_loop_step(bool popup) {
             advisor_.light_loop = true;
         } else {
             advisor_.light_loop_failed = true;  // once per run: no retry every frame
-            std::fprintf(stderr, "advisor movie Light_Loop: %s\n", err.c_str());
+            log::warnf("video", "advisor movie Light_Loop: %s", err.c_str());
         }
     } else if (!want && advisor_.light_loop) {
         advisor_movie_.stop(audio_);
@@ -521,7 +513,6 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
             draw_highlight(dl, at, 22.0f, now_s_, kFlashColor);
     }
     // Planet highlights of the story (Add_Planet_Highlight): a bracket frame on the planet while listed.
-#ifdef ALAMO_SIM_HAVE_STORY
     if (gal)
         if (const sim::StorySession* story = session_ && !demo_session() ? session_->host().story() : nullptr)
             for (size_t set = 0; set < story->plot_set_count(); ++set) {
@@ -547,7 +538,6 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
             if (story_object_position(object, p) && story_project(canvas, p.x, p.y, p.z, at))
                 draw_highlight(dl, at, 30.0f, now_s_, kHighlightColor);
         }
-#endif
 }
 
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.Win_Lose_Message_Font", 0x365150): the banner text centred horizontally,

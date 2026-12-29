@@ -44,7 +44,7 @@
 #include "alamo/game/story_feedback.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_script.hpp"
-#ifdef ALAMO_UI_HAVE_LUA
+#ifdef ALAMO_GAME_HAVE_UI
 #include "alamo/ui/gui_script_lua.hpp"
 #endif
 #include "alamo/game/save_checkpoint.hpp"
@@ -1898,7 +1898,7 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
     bool saw_screen_text = false;
     std::vector<std::string> dialog_loads;
     std::vector<game::CopiedStoryDialogEntry> dialog_entries;
-#ifdef ALAMO_UI_HAVE_LUA
+#ifdef ALAMO_GAME_HAVE_UI
     std::vector<ui::GuiScriptCall> gui_calls;
 #endif
     for (const auto& b : batches) {
@@ -1906,7 +1906,6 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
             if (r.reward_type == "SCREEN_TEXT" && !r.params.empty() && r.params[0] == "TEXT_GC_WELCOME")
                 saw_screen_text = true;
         }
-#ifdef ALAMO_SIM_HAVE_STORY
         for (const auto& e : b.lua_events) {
             if (e.op == lua::PresentationOp::GuiComponentVisibility && !e.args.empty() &&
                 e.args[0].text == "gc_btn_start")
@@ -1921,27 +1920,24 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
                 e.args[0].text == "gc_btn_start")
                 saw_icon = true;
         }
-#ifdef ALAMO_UI_HAVE_LUA
+#ifdef ALAMO_GAME_HAVE_UI
         (void)ui::gui_script_calls(b.lua_events, gui_calls);
 #endif
         for (const auto& name : b.dialog_loads) dialog_loads.push_back(name);
         for (const auto& entry : b.dialog_entries) dialog_entries.push_back(entry);
-#endif
     }
     CHECK(saw_vis);
     CHECK(saw_en);
     CHECK(saw_txt);
     CHECK(saw_icon);
     CHECK(saw_screen_text);
-#ifdef ALAMO_SIM_HAVE_STORY
     // #2036: the owner's StorySession::lua_messages() reach the App through LiveStoryBatch, once each.
     size_t probe_msgs = 0;
     for (const auto& b : batches)
         for (const std::string& m : b.lua_messages)
             if (m.find("Story_Lua_Probe_2036") != std::string::npos) ++probe_msgs;
     CHECK(probe_msgs == 1);
-#endif
-#ifdef ALAMO_UI_HAVE_LUA
+#ifdef ALAMO_GAME_HAVE_UI
     CHECK(gui_calls.size() >= 4);
 #endif
     CHECK(!dialog_loads.empty());
@@ -1995,14 +1991,12 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
     for (int i = 0; i < 12; ++i) {
         drain_some(1);
         for (const auto& b : batches) {
-#ifdef ALAMO_SIM_HAVE_STORY
             for (const auto& e : b.lua_events) {
                 if (e.op == lua::PresentationOp::GuiComponentText && e.args.size() >= 2 &&
                     e.args[0].text == "gc_status" && e.args[1].text == "TEXT_GC_CLICKED") {
                     saw_clicked_status = true;
                 }
             }
-#endif
         }
         if (saw_clicked_status && host.campaign_end().has_value()) break;
     }

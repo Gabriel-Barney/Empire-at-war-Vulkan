@@ -58,10 +58,8 @@ void TacticalBattle::combat_sync(const objects::ObjectStore& store) {
             // order in progress or speed" (`air` is exactly those three).
             combat_->set_flag(u.id, tc::kUnitMoving, mvv.has_goal || (air && mvv.speed > 0.0f));
             bool attack_clip = false;
-#ifdef ALAMO_SIM_HAVE_ANIM
             if (const anim::AnimWorld* w = hooks_ ? hooks_->world() : nullptr)
                 if (const anim::AnimModel* m = w->contains(u.id) ? w->model(u.id) : nullptr) attack_clip = m->variant_count(anim::kAnimAttack) > 0;
-#endif
             combat_->set_flag(u.id, tc::kUnitAttackClip, attack_clip);
             // S8 t17 (FIGHTER_FLYING §4.10 A / B): a squadron member shares its squadron's team target; a fighter whose
             // formation record exists scans R + Rr (fighter_scan_range).

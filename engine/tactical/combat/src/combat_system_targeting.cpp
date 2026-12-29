@@ -1,5 +1,9 @@
 #include "combat_system_internal.hpp"
 
+#include <format>
+
+#include "alamo/core/visual_log.hpp"
+
 namespace alamo::tactical::combat {
 
 // ================================================================================================
@@ -375,6 +379,8 @@ bool CombatSystem::promote_goal(Unit& u) {
     if (u.goal_hp >= 0 && static_cast<uint32_t>(u.goal_hp) < t->hp_count && !hp_dead(hps_[t->hp_begin + static_cast<uint32_t>(u.goal_hp)]))
         hp = u.goal_hp;  // no goal hardpoint: none pushed (§2.9 Q3; the space formation step fills it in)
     u.ordered_target = t->id;
+    ALAMO_VISUAL_LOG(visual_log::line(u.id, "target", {up.x, up.y, up.z}, {t->pos.x, t->pos.y, t->pos.z},
+                                     std::format("Locked formation target #{} in range at distance {}", t->id, d)));
     u.ordered_hp = hp;
     u.locked = 1;
     u.auto_target = kNoObject;  // replaces any auto target
@@ -475,6 +481,16 @@ done:
         // §2.9 Q3: Set_Target fixes the target hardpoint (Choose_Target_Hardpoint); the same target is not re-set.
         if (best->id != u.auto_target) {
             const Unit* bt = unit(best->id);
+            ALAMO_VISUAL_LOG(
+                if (bt) {
+                    const auto count = std::count_if(cands.begin(), cands.end(), [&](const Candidate& c) {
+                        return c.player == best->player;
+                    });
+                    visual_log::line(u.id, "target", {u.pos.x, u.pos.y, u.pos.z}, {bt->pos.x, bt->pos.y, bt->pos.z},
+                                     std::format("Auto #{} {} for player {}, score {}, low health {}, dist^2 {}, scan start {}",
+                                                 best->id, count == 1 ? "only candidate" : "winner of " + std::to_string(count),
+                                                 best->player, best->score, best->fraction <= thr, best->dist2, start));
+                });
             u.auto_hp = bt ? choose_target_hardpoint(u, *bt) : -1;
         }
         u.auto_target = best->id;
@@ -484,6 +500,9 @@ done:
         u.acquired = 1;  // OI abilities: Issue_Auto_Target for the acquired target (the autofire driver, abilities)
         if (team_pick) share_target(u, best->id, best->score);
     } else {
+        ALAMO_VISUAL_LOG(
+            if (u.auto_target != kNoObject)
+                visual_log::note(u.id, "target", std::format("Dropped #{}: no valid target in scan", u.auto_target)));
         u.auto_target = kNoObject;
         u.auto_hp = -1;
         u.target_score = 0.0f;

@@ -72,18 +72,14 @@ void GalacticPanels::expire_renames(uint64_t frame) {
     std::erase_if(pending_renames_, [frame](const auto& entry) { return entry.second.scheduled && entry.second.tick <= frame; });
 }
 
-std::string_view GalacticPanels::displayed_object_name(const galactic::GalacticSim& g, objects::ObjectHandle object) const {
-    if (g.store().alive(object))
-        if (auto pending = pending_renames_.find(static_cast<uint32_t>(g.store().id(object))); pending != pending_renames_.end())
-            return pending->second.name;
-    return g.object_name(object);
+std::optional<std::string_view> GalacticPanels::pending_name(uint32_t object_id) const {
+    if (object_id != 0)
+        if (auto pending = pending_renames_.find(object_id); pending != pending_renames_.end()) return pending->second.name;
+    return std::nullopt;
 }
 
 std::string_view GalacticPanels::displayed_object_name(uint32_t object_id, std::string_view fallback_name) const {
-    if (object_id != 0)
-        if (auto pending = pending_renames_.find(object_id); pending != pending_renames_.end())
-            return pending->second.name;
-    return fallback_name;
+    return pending_name(object_id).value_or(fallback_name);
 }
 
 void GalacticPanels::build_special(const ui::PanelFrame& frame, uint32_t kind, uint32_t planet_id, const SpecialPanelData& pd) {

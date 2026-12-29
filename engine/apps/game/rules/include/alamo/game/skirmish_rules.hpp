@@ -24,11 +24,9 @@ struct FactionRules;
 namespace alamo::objects {
 class GameObjectTypes;
 }
-#ifdef ALAMO_GAME_RULES_HAVE_AI
 namespace alamo::ai {
 class AiDefinitions;
 }
-#endif
 
 namespace alamo::game {
 
@@ -41,7 +39,6 @@ struct SkirmishForces {
 using SkirmishForceTable = std::map<std::string, SkirmishForces>;
 SkirmishForceTable load_skirmish_forces(const std::vector<galactic::FactionRules>& factions);
 
-#ifdef ALAMO_GAME_RULES_HAVE_AI
 // The AIPlayerType a non-human player of `faction` gets ("" = no AI; AI_GALACTIC §1.2). `basic_ai`: upper-case faction
 // name -> Basic_AI (ai::load_faction_basic_ai).
 //   no Basic_AI                        "" (FoC: Pirates / Hostile / Hutts ...).
@@ -54,7 +51,6 @@ SkirmishForceTable load_skirmish_forces(const std::vector<galactic::FactionRules
 // checked.
 std::string resolve_ai_type(const std::string& faction, const std::map<std::string, std::string>& basic_ai,
                             const std::vector<std::string>* campaign_control, const ai::AiDefinitions* defs);
-#endif
 
 struct SkirmishForceData {
     const galactic::GalacticRules& rules;

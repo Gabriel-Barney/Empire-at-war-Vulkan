@@ -65,7 +65,7 @@ struct BattleScriptHookSource {
 struct BattleScriptHookSlots {
     lua::ObjectBridge& bridge;
     lua::ScriptHooks& hooks;  // #825: every domain struct's hooks
-    lua::FogScriptHooks* fog = nullptr;  // wired with the fog library only (ALAMO_LUA_HAVE_FOG)
+    lua::FogScriptHooks* fog = nullptr;
 };
 
 // Sets every hook the table gives `vm`; leaves the others as they are.

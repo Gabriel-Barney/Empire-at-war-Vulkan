@@ -48,7 +48,7 @@ bool SmaaPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::Pipelin
     ratios.sampled_images = 9;
     ratios.samplers = 6;
     ratios.max_pools = 1;
-    if (!pool_.init(ctx, ratios) ||
+    if (!pool_.init(ctx, ratios, "smaa") ||
         fn.vkCreateDescriptorSetLayout(ctx.device(), &ci, nullptr, &set_layout_) != VK_SUCCESS) {
         log::errorf("render", "smaa: layout creation failed");
         shutdown();

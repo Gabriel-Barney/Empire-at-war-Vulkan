@@ -1,5 +1,6 @@
 // #1905 (03): extracted battle snapshot producer (see battle_capture.hpp).
 #include "battle_capture.hpp"
+#include "session_start.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,9 +13,7 @@
 #include "alamo/render/map_scene.hpp"
 #include "alamo/render/reinforce_mask.hpp"
 #include "alamo/render/snapshot_fill.hpp"
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
 #include "alamo/render/anim/anim_pose_cache.hpp"
-#endif
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
@@ -23,9 +22,7 @@
 #include "alamo/sim/ship_names.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/sim_host.hpp"
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_UI_HAVE_LUA)
 #include "alamo/ui/gui_script_lua.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -143,33 +140,32 @@ void deterministic_transient_summary_from_events(uint64_t sim_tick, std::span<co
     hash_transient_vectors(sim_tick, {}, {}, {}, {}, count, digest);
 }
 
-BattleCapture::BattleCapture(BattleCaptureConfig cfg)
-    : table_(std::move(cfg.table)),
-      beam_styles_(std::move(cfg.beam_styles)),
-      types_(cfg.types),
-      local_player_(cfg.local_player),
-      space_(cfg.space),
-      standalone_(cfg.standalone),
-      fleet_groups_option_(cfg.fleet_groups_option),
-      faction_icon_(cfg.faction_icon),
-      generation_(cfg.generation),
-      mode_instance_(cfg.mode_instance),
-      status_bones_(std::move(cfg.status_bones)),
-      target_poses_(cfg.target_poses)
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-      ,
-      hud_types_(cfg.hud_types),
-      hud_consts_(cfg.hud_consts)
+BattleCapture::BattleCapture(const BattleStartInfo& start, BattleCaptureResources resources, const objects::GameObjectTypes& types,
+                             std::span<const ui::HudTypeInfo> hud_types,
+                             uint64_t generation, uint64_t mode_instance)
+    :
+#ifdef ALAMO_DEV_TOOLS
+      debug_(std::move(resources.debug)),
 #endif
-{
+      table_(std::move(resources.table)),
+      beam_styles_(std::move(resources.beam_styles)),
+      types_(&types),
+      local_player_(start.local_player),
+      space_(start.space),
+      standalone_(start.standalone),
+      fleet_groups_option_(start.fleet_groups_option),
+      faction_icon_(start.faction_icon),
+      generation_(generation),
+      mode_instance_(mode_instance),
+      status_bones_(std::move(resources.status_bones)),
+      target_poses_(resources.target_poses),
+      hud_types_(hud_types) {
 #ifdef ALAMO_GAME_HAVE_UI
-    if (types_) pick_spheres_ = mouse_spheres(*types_);
+    pick_spheres_ = mouse_spheres(types);
 #endif
-    if (types_) {
-        surface_fx_types_.resize(types_->size(), 0);
-        for (size_t t = 0; t < types_->size(); ++t) {
-            surface_fx_types_[t] = ascii_trim(types_->get_string(static_cast<objects::TypeIndex>(t), "SurfaceFX_Name")).empty() ? 0 : 1;
-        }
+    surface_fx_types_.resize(types.size(), 0);
+    for (size_t t = 0; t < types.size(); ++t) {
+        surface_fx_types_[t] = ascii_trim(types.get_string(static_cast<objects::TypeIndex>(t), "SurfaceFX_Name")).empty() ? 0 : 1;
     }
 }
 
@@ -201,6 +197,7 @@ void BattleCapture::reset(uint64_t generation, uint64_t mode_instance) {
     radar_gravity_held_.clear();
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     last_hud_.reset();
+    inline_focus_.reset();
 #endif
 }
 
@@ -209,7 +206,7 @@ std::vector<render::SnapshotEffect> BattleCapture::lob_chargeup_effects(const si
     // The order is gone (cancelled, unit dead) or charged: no particle.
     std::erase_if(lob_chargeups_, [&rv](const TswCue& c) { return rv.fire_at_position_state(c.object) != 1; });
     std::vector<render::SnapshotEffect> fx;
-    if (lob_chargeups_.empty() || types_ == nullptr) return fx;
+    if (lob_chargeups_.empty()) return fx;
     for (const TswCue& c : lob_chargeups_) {
         if (c.type == objects::kNone || c.type >= types_->size()) continue;
         const std::string_view particle = types_->get_string(c.type, "Lobbing_Superweapon_Chargeup_Particle");
@@ -246,22 +243,21 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
     std::vector<uint32_t> sel_ids;
     std::vector<HudObject> hud_objs;
     std::vector<ui::HudUnit> snap_drawn;
-    std::array<std::span<const objects::ObjectId>, 10> cgroups{};
-    std::vector<std::pair<int8_t, std::span<const objects::ObjectId>>> active_groups;
+    HudControlGroups groups;
     std::vector<ui::HudObjective> objectives;
     TacticalHudView owned_view;
+    const HudFocus* focus = input.hud_focus;
+    if (!focus && inline_focus_) focus = &*inline_focus_;
     const TacticalHudView* hv = input.hud_view;
     if (!hv) {
-        if (input.hud_focus) sel_ids = input.hud_focus->selection;
+        if (focus) sel_ids = focus->selection;
         if (local_player_ >= 0 && static_cast<uint32_t>(local_player_) < host.players()) {
-            if (!input.hud_focus)
+            if (!focus)
                 for (const objects::ObjectId oid : host.selection(static_cast<uint8_t>(local_player_)))
                     sel_ids.push_back(static_cast<uint32_t>(oid));
             std::sort(sel_ids.begin(), sel_ids.end());
             for (uint8_t key = 0; key < 10; ++key)
-                cgroups[key] = host.control_group(static_cast<uint8_t>(local_player_), key);
-            for (const uint8_t key : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0})
-                if (!cgroups[key].empty()) active_groups.emplace_back(static_cast<int8_t>(key), cgroups[key]);
+                groups.add(key, host.control_group(static_cast<uint8_t>(local_player_), key));
         }
         hud_objs.reserve(snap.objects.size());
         for (const render::SnapshotObject& o : snap.objects)
@@ -273,32 +269,22 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
         owned_view.objects = hud_objs;
         owned_view.selection = sel_ids;
         owned_view.fleet_groups_option = fleet_groups_option_;
-        owned_view.show_path_lines = input.show_path_lines;
+        owned_view.show_path_lines = focus ? focus->show_path_lines : input.show_path_lines;
         owned_view.ground = !space_ ? &view->map() : nullptr;
         owned_view.types = types_;
         owned_view.hud_types = hud_types_;
-        owned_view.consts = hud_consts_;
         owned_view.faction_icon = faction_icon_;
-        if (!active_groups.empty()) {
-            owned_view.control_group = [&active_groups](uint32_t id) -> int8_t {
-                for (const auto& [key, ids] : active_groups)
-                    if (std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id))) return key;
-                return -1;
-            };
-        }
+        if (!groups.empty()) owned_view.control_group = std::cref(groups);
         if (space_ && store) {
             const SpaceWeaponPick sw = pick_space_weapon(*view, *store, local_player_, false);
             owned_view.space_weapon_icon = sw.icon;
             owned_view.space_weapon_ready = sw.ready;
         }
-#ifdef ALAMO_SIM_HAVE_STORY
         if (const sim::StorySession* story = host.story()) {
             if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation())
                 owned_view.controls_locked = log->state().controls_locked;
         }
-#endif
-        // #2045: the campaign-only field the App fills from the live galaxy in inline play: a selected unit's galactic
-        // name (#157, the galaxy's name: the App's pending renames are not on this thread).
+        // The reader applies pending names on top of the confirmed campaign names.
         const galactic::GalacticSim* galaxy = session.galaxy();
         if (galaxy) {
             owned_view.unit_name = [view, galaxy](uint32_t id) -> std::u32string {
@@ -323,7 +309,7 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
             u.position = {o.position.x, o.position.y, o.position.z};
             u.health = o.health_fraction;
             u.selected = std::binary_search(hv->selection.begin(), hv->selection.end(), u.id);
-            u.hovered = input.hud_focus && u.id == input.hud_focus->hovered;
+            u.hovered = focus && u.id == focus->hovered;
             u.shield_on = view->base_shield_on(o.id);
             u.jammed = snap.jamming.is_jammed(o.id);
             u.stealthed = snap.jamming.is_stealthed(o.id);
@@ -337,25 +323,25 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
     }
 
     TacticalHudExtra extra;
-    if (input.hud_focus) extra.hovered = input.hud_focus->hovered;
+    if (focus) {
+        extra.bribe_target = focus->bribe_target;
+        extra.bribe_users = focus->bribe_users;
+        extra.reward_locked = focus->reward_locked;
+    }
     extra.galaxy = session.galaxy();
     extra.paused = session.pause_requested();
     extra.fast_forward = session.fast_forward_active();
     extra.end_hold_active = view->end_hold_active();
     extra.end_hold_frames_left = view->end_hold_frames_left();
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const sim::StorySession* story = host.story()) {
         const auto& marked = story->tutorial().marked_players;
         extra.tutorial_player = std::find(marked.begin(), marked.end(), local_player_) != marked.end();
         if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation()) {
-            const lua::PresentationState& ps = log->state();
-            extra.presentation_cinematic = ps.cinematic_mode || ps.camera == lua::CameraMode::Cinematic;
+            // The Lua camera alone, as App::presentation_cinematic: Start_Cinematic_Mode keeps the tactical camera's audio.
+            extra.presentation_cinematic = log->state().camera == lua::CameraMode::Cinematic;
         }
-#ifdef ALAMO_UI_HAVE_LUA
         if (const lua::StoryModel* m = story->tactical_model()) objectives = ui::hud_objectives(*m);
-#endif
     }
-#endif
     extra.objectives = objectives;
     if (space_ && store) {  // #2069
         extra.weapons.space = pick_space_weapon(*view, *store, local_player_, false);
@@ -374,6 +360,14 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
     out.hud_retained_bytes = last_hud_ ? last_hud_->retained_bytes() : 0;
     out.hud_digest = last_hud_ ? last_hud_->digest() : 0;
     return fresh;
+}
+
+std::shared_ptr<const TacticalHudCopy> BattleCapture::focus_hud(const GameSession& session, HudFocus focus) {
+    if (inline_focus_ == focus) return last_hud_;
+    inline_focus_ = std::move(focus);
+    BattleCaptureInput input;
+    input.capture_full_hud = true;
+    return refresh_hud(session, input);
 }
 
 std::shared_ptr<const TacticalHudCopy> BattleCapture::refresh_hud(const GameSession& session, const BattleCaptureInput& input) {
@@ -448,7 +442,6 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     std::vector<render::SnapshotEffect> lob_fx, lua_fx;
     if (view && tactical) lob_fx = lob_chargeup_effects(*view, *table);
     in.host_effects = lob_fx;
-#ifdef ALAMO_SIM_HAVE_STORY
     // binding-consumer: GameObjectWrapper.Attach_Particle_Effect (engine/lua/tools/gen_bindings.py effect ledger)
     if (view)
         if (const sim::StorySession* story = host.story())
@@ -460,13 +453,11 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                     const uint64_t since = host.frame() >= tm->frame() ? host.frame() - tm->frame() : 0;
                     lua_fx = render::snapshot_lua_effects(log->particle_effects(), *table, since);
                 }
-#endif
     in.lua_effects = lua_fx;
     std::vector<render::SnapshotCorpse> corpses;
     std::vector<render::SnapshotMuzzle> muzzles;
     std::vector<render::SnapshotFootPlant> foot_plants;
     bool animated = false;
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (const sim::SimAnimation* a = session.animation())
         if (const sim::GameMode* top = host.modes().top(); top && tactical) {
             animated = true;
@@ -474,7 +465,6 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
             muzzles = render::snapshot_muzzles(a->muzzles(*top), host.frame());
             foot_plants = render::snapshot_foot_plants(a->events(*top));
         }
-#endif
     in.corpses = corpses;
     in.muzzles = muzzles;
     in.foot_plants = foot_plants;
@@ -515,19 +505,15 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                 appearance->hidden_proxies.emplace(o.id, d->flame_emitter_model_name);
         }
     }
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
     const anim::AnimWorld* world = nullptr;
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (const sim::SimAnimation* a = session.animation())
         if (const sim::GameMode* top = host.modes().top()) world = a->find_world(*top);
-#endif
     if (world) {
         auto poses = std::make_shared<render::AnimPoseCache>();
         poses->update(world, pf);
         appearance->anim_pose_bytes = poses->byte_size();
         appearance->anim_poses = std::move(poses);
     }
-#endif
 
     size_t hud_bytes = 0;
     std::shared_ptr<const void> hud_payload;
@@ -548,7 +534,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     std::shared_ptr<const PublishedPickView> pick_view;
     size_t pick_view_bytes = 0;
 #endif
-    if (tactical && types_) {
+    if (tactical) {
         if (const sim::TacticalMode* tm = host.modes().top_tactical()) {
             std::span<const objects::ObjectId> sel;
             if (local_player_ >= 0 && static_cast<uint32_t>(local_player_) < host.players())
@@ -622,9 +608,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                 }
 #ifdef ALAMO_GAME_HAVE_CONTROLS
                 const lua::StoryModel* story_model = nullptr;
-#ifdef ALAMO_SIM_HAVE_STORY
                 if (const sim::StorySession* story = host.story()) story_model = story->tactical_model();
-#endif
                 orb->radar = capture_radar_tick(*view, tm->primary(), *types_, hud_types_, local_player_, story_model,
                                                 radar_gravity_synced_, radar_gravity_held_);
 #endif
@@ -634,6 +618,30 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
         }
     }
 
+    auto pub = std::make_shared<render::PublishedSnapshot>();
+#ifdef ALAMO_DEV_TOOLS
+    size_t debug_bytes = 0;
+    if (debug_ && view) {
+        const auto layers = debug_->layers.load(std::memory_order_relaxed);
+        const auto id = debug_->inspect_id.load(std::memory_order_relaxed);
+        if (layers.any() || id) {
+            auto frame = std::make_shared<BattleDebugFrame>();
+            if (layers.any()) frame->drawing = build_debug_draw(*view, local_player_, layers);
+            if (id) {
+                InspectorDetails details;
+                details.picks = pick_view.get();
+                if (const auto* battles = session.battles()) {
+                    auto info = battles->unit_diagnostics(id);
+                    details.ai = std::move(info.ai);
+                    details.script = std::move(info.script);
+                }
+                frame->inspector = capture_inspector(*view, *snap, *table, id, details);
+            }
+            debug_bytes = frame->retained_bytes();
+            pub->debug_payload = std::move(frame);
+        }
+    }
+#endif
     const uint64_t completed_ns = input.completed_ns ? input.completed_ns : steady_now_ns();
     const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes +
@@ -641,8 +649,10 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
 #ifdef ALAMO_GAME_HAVE_UI
     copy_bytes += pick_view_bytes;
 #endif
+#ifdef ALAMO_DEV_TOOLS
+    copy_bytes += debug_bytes;
+#endif
 
-    auto pub = std::make_shared<render::PublishedSnapshot>();
     pub->snapshot = snap;
     pub->table = std::move(table);
     pub->beam_styles = std::move(beam_styles);
@@ -696,7 +706,6 @@ BattleAudioTickBatch capture_battle_audio_for_session(const GameSession& session
     if (!tm || !view) return {};
     std::vector<GameAudioHost::AnimSound> anim_sounds;
     std::vector<GameAudioHost::SpinDeath> spin_deaths;
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (const sim::SimAnimation* an = session.animation()) {
         if (const sim::GameMode* top = host.modes().top()) {
             for (const sim::SimAnimation::FrameEvent& e : an->events(*top)) {
@@ -712,7 +721,6 @@ BattleAudioTickBatch capture_battle_audio_for_session(const GameSession& session
             }
         }
     }
-#endif
     BattleAudioCaptureInput ain;
     ain.local_player = local_player;
     ain.corruption_mission = session.battles() && session.battles()->active_corruption_player() >= 0;

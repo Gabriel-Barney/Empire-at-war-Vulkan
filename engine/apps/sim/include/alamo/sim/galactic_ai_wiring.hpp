@@ -77,9 +77,7 @@ public:
 
 private:
     std::unique_ptr<ai::GalacticAiWorld> world_;
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     std::vector<std::vector<ai::tactical::TacticalBudgetCategory>> budget_rows_;  // A1 land-battle credit transfer
-#endif
 };
 
 }  // namespace alamo::sim

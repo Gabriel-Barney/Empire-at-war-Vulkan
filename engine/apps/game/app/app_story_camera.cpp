@@ -6,7 +6,7 @@ namespace alamo_game_app {
 
 uint32_t App::story_frame() const {
     if (!session_) {
-        const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        const auto* live = session_ui_.live_sim.get();
         return (live && live->in_battle() && bview_.active())
                    ? static_cast<uint32_t>(session_ui_.live_story.state.battle_frame)
                    : 0u;
@@ -19,7 +19,7 @@ uint32_t App::story_frame() const {
 // else the host's.
 double App::story_game_seconds() const {
     if (!session_) {
-        const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        const auto* live = session_ui_.live_sim.get();
         if (!live) return 0.0;
         const uint64_t f = (live->in_battle() && bview_.active()) ? session_ui_.live_story.state.battle_frame
                                                                   : session_ui_.live_story.state.host_frame;
@@ -80,7 +80,7 @@ game::StoryOverlay::Scene App::story_scene() {
     game::StoryOverlay::Scene scene;
     scene.tactical = screen() == Screen::Battle && bview_.active();
     scene.galactic = screen() == Screen::Galactic;
-    const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    const auto* live = session_ui_.live_sim.get();
     scene.battle = battle() != nullptr || (!session_ && live && live->in_battle() && bview_.active());
     scene.frame = story_frame();
     scene.seconds = story_game_seconds();
@@ -137,11 +137,9 @@ void App::story_camera_commands(const game::StoryOverlay::Scene& scene) {
         ui::Vec3 p;
         // 5.13: ZOOM_IN / ZOOM_OUT act only when the story's TUTORIAL_ZOOM gate (DISABLE_EVENT / ENABLE_EVENT, kind 4) permits.
         bool zoom_gate = true;
-#ifdef ALAMO_SIM_HAVE_STORY
         if (const sim::StorySession* st = session_ ? session_->host().story() : nullptr) zoom_gate = st->gui_event_allowed(4);
-        else if (!session_ && game::live_session_host_ptr(session_ui_.live_sim))
+        else if (session_ui_.live_sim)
             zoom_gate = session_ui_.live_story.state.zoom_gate_allowed;
-#endif
         if ((c.kind == K::ZoomIn || c.kind == K::ZoomOut) && !zoom_gate) continue;
         switch (c.kind) {
             case K::Position:
@@ -202,7 +200,7 @@ void App::story_camera_commands(const game::StoryOverlay::Scene& scene) {
                 break;
             case K::PauseGalactic:
                 if (session_ ? session_->pause_for_story()
-                             : game::live_session_host_ptr(session_ui_.live_sim) &&
+                             : session_ui_.live_sim &&
                                    admitted(submit_control({game::ControlOpKind::PauseForStory, true, game::SimHold::None}))) {
                     controls_.hotkeys.set_paused(true);
                     if (!session_) session_ui_.live_story.state.pause_requested = true;

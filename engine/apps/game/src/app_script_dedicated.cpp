@@ -17,6 +17,7 @@
 //   7. the run ends with the dedicated session still running, so App::shutdown stops it (no end_session first).
 // There is no presentation-on/off check: the dedicated sim thread records no command stream (App::crc_check).
 // PNGs (--png-dir): game_smoke_dedicated_*.png. Saves: --saves-dir (default <png-dir>/saves).
+#include "alamo/core/log.hpp"
 #include <windows.h>
 // after windows.h
 #include <psapi.h>
@@ -40,7 +41,7 @@ constexpr const char* kSkirmishSaveName = "smoke_dedicated_skirmish";
 constexpr uint64_t kTicksToRun = 30;  // frames the galaxy or battle must advance to count as running
 
 void fail(AppProbe& a, const std::string& step, const std::string& why) {
-    std::fprintf(stderr, "dedicated: %s: FAILED: %s\n", step.c_str(), why.c_str());
+    alamo::log::errorf("dedicated", "%s: FAILED: %s", step.c_str(), why.c_str());
     a.control().notes.push_back("dedicated " + step + ": " + why);
     a.control().smoke_ok = false;
 }

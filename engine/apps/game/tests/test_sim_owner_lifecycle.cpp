@@ -45,10 +45,8 @@
 #include "alamo/test/galactic_dummies.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/vfs.hpp"
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/ai/tactical/tactical_ai.hpp"
 #include "alamo/sim/battle_ai.hpp"
-#endif
 #ifdef ALAMO_GAME_HAVE_UI
 #include "alamo/ui/hud_components.hpp"
 #endif
@@ -564,7 +562,6 @@ struct Fixture {
 };
 
 void populate_synthetic_ai_data(game::GameData& data) {
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
     auto a = std::make_shared<game::AiData>();
     ai::AiDataPaths paths;
     paths.goals = {"Data\\XML\\AI\\Goals\\SpaceGoals10a.xml"};
@@ -587,9 +584,6 @@ void populate_synthetic_ai_data(game::GameData& data) {
     ts->constants.load(data.db.constants());
     a->tactical = std::move(ts);
     data.ai = std::move(a);
-#else
-    (void)data;
-#endif
 }
 
 bool build_fixture(Fixture& f) {
@@ -728,7 +722,6 @@ bool build_fixture(Fixture& f) {
     return true;
 }
 
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
 game::SessionSpec make_space_skirmish_spec(const Fixture& f, uint32_t battle_max_frames = 900) {
     game::SessionSpec s;
     s.kind = game::SessionKind::Skirmish;
@@ -771,7 +764,6 @@ struct ScopedAiLane {
     ScopedAiLane(const ScopedAiLane&) = delete;
     ScopedAiLane& operator=(const ScopedAiLane&) = delete;
 };
-#endif
 
 // ------------------------------------------------------------------ 10a.0: Trace validator regression self-test
 void test_trace_validator_detects_regressions() {
@@ -996,7 +988,6 @@ void test_successful_lifecycle_text_and_profiler(const Fixture& f) {
 
 // ------------------------------------------------------------------ 10a.2: Real tactical space AI with ai_lane OFF & ON
 void test_tactical_space_ai_lane_matrix(Fixture& f) {
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
     CHECK(f.data.ai && f.data.ai->tactical);
     if (!f.data.ai || !f.data.ai->tactical) return;
 
@@ -1145,9 +1136,6 @@ void test_tactical_space_ai_lane_matrix(Fixture& f) {
         CHECK(rep.ai_lane_roundtrips > 0);
         CHECK(rep.finalized > 0);
     }
-#else
-    (void)f;
-#endif
 }
 
 // ------------------------------------------------------------------ 10a.3: Partial init, failed restore, 09g isolation
@@ -1343,7 +1331,6 @@ void test_failed_initialization_and_failed_restore(Fixture& f) {
         remove_all_long(alt_root, ec);
     }
 
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
     // 7. Failed restore of a mid-battle tactical space save with ai_lane = true (corrupt "battle.ai" chunk).
     if (f.data.ai && f.data.ai->tactical) {
         const ScopedAiLane lane_guard(f.data, true);
@@ -1382,7 +1369,6 @@ void test_failed_initialization_and_failed_restore(Fixture& f) {
             verify_vm_trace(g_trace.snapshot(), {owner_tid, true, true, true, true});
         }
     }
-#endif
 
     // Verify 09g fallback-global isolation: live_session's fallback value is untouched, and a fresh session starts empty.
     const lua::AiGlobalValue kept = live_session->host().fallback_values()->get("sentinel_09g");
@@ -1455,7 +1441,6 @@ void test_restore_and_zero_worker_determinism(Fixture& f) {
         verify_vm_trace(g_trace.snapshot(), {owner_tid, true, false, false, false});
     }
 
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
     // Successful mid-battle tactical space save & restore with ai_lane = true on a dedicated owner thread.
     if (f.data.ai && f.data.ai->tactical) {
         const ScopedAiLane lane_guard(f.data, true);
@@ -1515,7 +1500,6 @@ void test_restore_and_zero_worker_determinism(Fixture& f) {
             verify_vm_trace(g_trace.snapshot(), {worker_owner_tid, true, true, true, true});
         CHECK(rep.ai_lane_roundtrips > 0);
     }
-#endif
 }
 
 // ------------------------------------------------------------------ 10a.5: Mid-tick cancellation, AI lane + detached GC, exceptional joins
@@ -1551,7 +1535,6 @@ void test_cancel_ai_handoff_and_detached_gc(Fixture& f) {
         verify_vm_trace(g_trace.snapshot(), {owner_tid, true, false, false, false});
     }
 
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
     // (b) Mid-tick cancellation of a live tactical space skirmish (ai_lane = true) while AI scripts & LaneThread are active.
     if (f.data.ai && f.data.ai->tactical) {
         const ScopedAiLane lane_guard(f.data, true);
@@ -1639,7 +1622,6 @@ void test_cancel_ai_handoff_and_detached_gc(Fixture& f) {
             }
         }
     }
-#endif
 
     // (d) Exceptional AI worker join + detached scheduled GC + detached close joined before SimOwner exits:
     //     proves transferred VMs are reclaimed on exceptional join BEFORE finalizers and close, zero foreign closes, zero leaks.
@@ -2047,19 +2029,8 @@ void test_consistent_save_checkpoint_and_continuation_1929(Fixture& f) {
     constexpr uint64_t kRestoredTicks = kTotalTicks - kSaveTick;
 
     auto run_case = [&](bool ai_lane, const game::SessionSpec& spec, const char* tag) {
-        const bool expect_ai_lane =
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
-            (f.data.ai && f.data.ai->tactical && spec.tactical_ai && ai_lane);
-#else
-            false;
-#endif
-        const bool allow_worker_create =
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
-            (f.data.ai && f.data.ai->tactical && spec.tactical_ai);
-#else
-            false;
-#endif
-        (void)ai_lane;
+        const bool expect_ai_lane = f.data.ai && f.data.ai->tactical && spec.tactical_ai && ai_lane;
+        const bool allow_worker_create = f.data.ai && f.data.ai->tactical && spec.tactical_ai;
 
         // 1. Uninterrupted reference run (ticks 0..kTotalTicks, crc_cadence=5).
         CrcLog uninterrupted_crc;
@@ -2267,16 +2238,13 @@ void test_consistent_save_checkpoint_and_continuation_1929(Fixture& f) {
         }
     };
 
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
     if (f.data.ai && f.data.ai->tactical) {
         const game::SessionSpec space_spec = make_space_skirmish_spec(f, 900);
         for (bool ai_lane : {false, true}) {
             const ScopedAiLane lane_guard(f.data, ai_lane);
             run_case(ai_lane, space_spec, ai_lane ? "space_lane_on" : "space_lane_off");
         }
-    } else
-#endif
-    {
+    } else {
         run_case(false, f.campaign_spec, "campaign");
     }
 }

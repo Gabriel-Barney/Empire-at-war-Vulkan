@@ -59,7 +59,7 @@ struct SessionSpec {
     uint32_t battle_end_hold_frames = 0;  // BattleConfig::end_hold_frames (alamo_game sets it; 0 for tests and the attract demo)
     uint32_t battle_order_interval = 60; // S10 stand-in cadence for AI sides without a tactical AI (human units skipped)
     bool tactical_ai = true;             // A1 BattleAi for the AI players of human battles (needs AI data)
-    bool animation = true;               // SimAnimation (needs engine/anim)
+    bool animation = true;               // SimAnimation
     bool galactic_ai = true;             // A2 GalacticAiWorld for the AI players (else / without AI data: CampaignAggressor)
     bool ai_decision_log = false;        // keep the galactic AI's decision texts (galactic_decisions()): they grow all session
     bool story = true;                   // S4 StorySession for campaigns with story plots (attached to the galactic AI)

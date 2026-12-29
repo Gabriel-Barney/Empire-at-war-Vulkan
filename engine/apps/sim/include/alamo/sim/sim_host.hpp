@@ -74,10 +74,8 @@
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/ship_names.hpp"
 #include "alamo/sim/story_session.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/lua_vm.hpp"           // the GameScoring script VM
 #include "alamo/lua/script_remaining.hpp"  // Int-final: GlobalValueStore
-#endif
 
 namespace alamo {
 class FileProvider;
@@ -136,16 +134,15 @@ public:
                                           std::vector<std::string>* diagnostics = nullptr);
     GalacticMode* galactic_mode();  // the galactic mode in the stack (bottom), or nullptr
     // S4: story plots + scripts for the running galactic campaign (after start_galactic). Turns on the
-    // GalacticSim event stream. False (no session) without a galactic sim, when engine/lua is not built,
-    // or when a plots file cannot be loaded. The session ends with the galactic mode / game session.
+    // GalacticSim event stream. False (no session) without a galactic sim or when a plots
+    // file cannot be loaded. The session ends with the galactic mode / game session.
     bool start_story(const StoryStart& start, std::vector<std::string>* diagnostics = nullptr);
     StorySession* story() { return story_.get(); }
     const StorySession* story() const { return story_.get(); }
-    static bool story_supported();  // built with engine/lua
     // Int-final: the session-wide GlobalValue table (L1_S4_REMAINING §1.5: one map shared by every script and mode,
     // cleared for a new game). Attached to the story VMs (StorySession), the tactical AI VMs (BattleAi) and, by the
     // hosts, the galactic AI (GalacticAiWorld::set_global_values). Hashed at the end of the "frame" CRC section only
-    // while it is non-empty (sessions that never set a GlobalValue keep their CRC stream). Null without engine/lua.
+    // while it is non-empty (sessions that never set a GlobalValue keep their CRC stream).
     lua::GlobalValueStore* global_values();
     lua::GlobalValueStore* fallback_values();  // second globals section, separate from the frame hash
     // q6 t06 (legacy docs/re/GAME_SCORING.md): the GameScoring script (GameConstants Game_Scoring_Script_Name), re-created at
@@ -238,7 +235,7 @@ public:
         return ship_names_ && store.exists(h) ? ship_names_->name(store.id(h)) : std::string_view();
     }
     // The player world object scripts of a tactical store without a story session use (the galactic sim's players);
-    // null before start_galactic, without object scripts or without the players family.
+    // null before start_galactic and without object scripts.
     lua::LuaPlayerWorld* object_script_players() { return object_players_.get(); }
     GameModeManager& modes() { return modes_; }
     const GameModeManager& modes() const { return modes_; }
@@ -484,13 +481,11 @@ private:
     ModeUpdateHook after_story_;                                             // OI host
     std::function<void(const StorySwitchControl&)> switch_control_;          // q6: SWITCH_CONTROL reward -> host AI
     std::function<bool(std::string_view, std::string&)> story_text_lookup_;  // set_story_text_lookup
-#ifdef ALAMO_SIM_HAVE_STORY
     struct SessionGlobals {
         lua::GlobalValueStore attached;
         lua::GlobalValueStore fallback;
     };
     SessionGlobals globals_;
-#endif
     // the GameScoring script
     const FileProvider* scoring_files_ = nullptr;
     std::string scoring_name_;
@@ -542,14 +537,12 @@ private:
     uint32_t load_base_depth_ = 0;
     struct BuiltinChunk;
     void read_chunks(const SaveFile& in, LoadReport& rep);
-#ifdef ALAMO_SIM_HAVE_STORY
     // the scoring VM's own player world while no story session runs (start_galactic; legacy docs/re/GAME_SCORING.md: the
     // script reaches the session's players in every session). Replaced by the story's world in start_story, dropped
-    // with the VM. Before scoring_vm_, so destroyed after it. Null without the players family.
+    // with the VM. Before scoring_vm_, so destroyed after it.
     std::shared_ptr<lua::LuaPlayerWorld> scoring_players_;
     // last member, so it is destroyed before the stores, the RNG and the GlobalValue table it points to.
     std::unique_ptr<lua::LuaVm> scoring_vm_;
-#endif
     // q6 object scripts: after the stores, the RNG and the GlobalValue table (destroyed before them); the player world
     // before the host whose VMs point to it.
     std::shared_ptr<lua::LuaPlayerWorld> object_players_;

@@ -2,6 +2,7 @@
 // Runs strictly on the simulation owner's JobSystem (never GpuCore::js) and pins immutable versions of
 // SnapshotTypeTable and BeamStyleTable into every PublishedSnapshot.
 #pragma once
+#include <optional>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -29,25 +30,21 @@
 #include "alamo/render/transient_effects.hpp"
 #include "alamo/render/weather_fx.hpp"
 #include "battle_overlays.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "battle_debug.hpp"
+#endif
 
 namespace alamo::game {
 
-struct BattleCaptureConfig {
+struct BattleStartInfo;
+
+struct BattleCaptureResources {
     std::shared_ptr<const render::SnapshotTypeTable> table;
     std::shared_ptr<const render::BeamStyleTable> beam_styles;
-    const objects::GameObjectTypes* types = nullptr;
-    int32_t local_player = 0;
-    bool space = true;
-    bool standalone = false;
-    bool fleet_groups_option = false;
-    int32_t faction_icon = 3;
-    uint64_t generation = 1;
-    uint64_t mode_instance = 1;
     std::string status_bones = "B_HEAD, Turret_00, B_Turret_00, B_Turret, B_Turret_Base, ROOT";
     render::TargetPoseConstants target_poses;
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-    std::span<const ui::HudTypeInfo> hud_types;
-    const ui::HudConstants* hud_consts = nullptr;
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<const BattleDebugRequest> debug;
 #endif
 };
 
@@ -92,7 +89,9 @@ struct BattleCaptureOutput {
 
 class BattleCapture {
 public:
-    explicit BattleCapture(BattleCaptureConfig cfg);
+    BattleCapture(const BattleStartInfo& start, BattleCaptureResources resources, const objects::GameObjectTypes& types,
+                  std::span<const ui::HudTypeInfo> hud_types,
+                  uint64_t generation = 1, uint64_t mode_instance = 1);
 
     // Replaces the pinned immutable table for subsequent captures (never mutates any previously published table).
     void set_table(std::shared_ptr<const render::SnapshotTypeTable> table);
@@ -109,6 +108,8 @@ public:
                                          const BattleCaptureInput& input);
 
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+    // Inline play can refresh immediately and use the same focus on later ticks.
+    std::shared_ptr<const TacticalHudCopy> focus_hud(const GameSession& session, HudFocus focus);
     // The HUD copy alone, for the tick captured last and a new focus. Null before the first capture.
     std::shared_ptr<const TacticalHudCopy> refresh_hud(const GameSession& session, const BattleCaptureInput& input);
 #endif
@@ -122,6 +123,9 @@ private:
                                                              const render::SnapshotTypeTable& table);
 
     mutable std::mutex cfg_mutex_;
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<const BattleDebugRequest> debug_;
+#endif
     std::shared_ptr<const render::SnapshotTypeTable> table_;
     std::shared_ptr<const render::BeamStyleTable> beam_styles_;
     const objects::GameObjectTypes* types_ = nullptr;
@@ -137,7 +141,6 @@ private:
     render::TargetPoseConstants target_poses_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     std::span<const ui::HudTypeInfo> hud_types_;
-    const ui::HudConstants* hud_consts_ = nullptr;
 #endif
 
     // Producer-owned incremental state (never read directly by presentation).
@@ -152,6 +155,7 @@ private:
     bool radar_gravity_synced_ = false;
     std::vector<objects::ObjectId> radar_gravity_held_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::optional<HudFocus> inline_focus_;
     TacticalHudCopy hud_scratch_;
     std::shared_ptr<const TacticalHudCopy> last_hud_;
     std::vector<AutofireCandidate> autofire_seen_;  // #2069: by id, each unit's abilities from its first sight

@@ -62,14 +62,13 @@
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/presentation_events.hpp"
 #include "alamo/sim/sim_host.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 #include "alamo/sim/galactic_ai_wiring.hpp"
-#endif
 
 namespace alamo::game {
+
+// Developer mode gates new requests only. Replay and saved commands must work without it.
+std::optional<commands::EventData> cheat_event(bool developer, std::string_view name, std::string_view args);
 
 // The human's answer to a pending conflict as a port-only command (PortExtension subtype kBattleChoiceSubtype, one byte
 // = galactic::BattleChoice); GameSession's port hook hands it to ConflictManager::choose at the command phase.
@@ -103,6 +102,7 @@ struct PortEventStats {
     uint64_t story_esc = 0;  // story Esc commands applied (Story_Handle_Esc offered to the plots)
     uint64_t story_ui = 0, story_ui_dropped = 0;  // L1/S4 wave 1: story UI events applied / dropped (no story, bad payload)
     uint64_t ai_difficulty = 0;  // kAiDifficultySubtype commands applied
+    bool cheated = false;  // sticky across save/load, unlike the diagnostic counts
 };
 
 // P4 host: the FoC galactic special dialogs (legacy docs/re/P4_SIM_SYSTEMS.md §1-§5). A human's Ground_Activated hero ability
@@ -158,6 +158,10 @@ public:
     void set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn);
 
     bool tick();
+#ifdef ALAMO_DEV_TOOLS
+    // The visual log viewer rebuilds from the starting save for backwards seeks.
+    bool advance_replay_to(uint64_t target);
+#endif
     // #1915 (06): advances exactly one tick while stopped() (it stays stopped). False otherwise and in a replay.
     bool single_step_tick();
     bool loop_iteration(uint32_t now_ms);
@@ -346,17 +350,13 @@ public:
     bool galactic_ai_running() const;
     bool story_running() const { return host_ && host_->story() != nullptr; }
     uint64_t galactic_ai_orders() const;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     std::span<const ai::AiDecision> galactic_decisions() const {
         if (const auto* world = galactic_ai_.world()) return world->decision_log();
         return {};
     }
-#endif
     // per player the galactic AI type the session gave it ("" = none; empty before start / without the galactic AI).
     const std::vector<std::string>& ai_types() const { return ai_types_; }
-#ifdef ALAMO_SIM_HAVE_ANIM
     const sim::SimAnimation* animation() const { check_live_read(); return anim_.get(); }
-#endif
     const GameData& data() const { return *data_; }
 
     // ---- N1 / t09 save / load (see the file comment) ----
@@ -427,12 +427,8 @@ private:
     const GameData* data_;
     jobs::JobSystem* js_;
     SessionSpec spec_;
-#ifdef ALAMO_SIM_HAVE_ANIM
     std::unique_ptr<sim::SimAnimation> anim_;  // before host_: outlives the host's hooks / CRC hashers
-#endif
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     sim::GalacticAiWiring galactic_ai_;  // before host_: its "ai.goals" CRC hasher is in the host's registry
-#endif
     std::unique_ptr<sim::SimHost> host_;
     std::unique_ptr<sim::CampaignBattles> battles_;  // after host_: destroyed first (clears its hooks)
     sim::PresentationEvents presentation_;  // the last tick's (presentation_events)
@@ -458,12 +454,14 @@ private:
     bool choice_sent_ = false;  // a battle choice is in flight for the pending conflict
     bool banner_sent_ = false;  // the linked banner's Begin is in flight (cleared once the banner is down)
     PortEventStats port_stats_;
+    bool apply_cheat(std::span<const uint8_t> payload);
     commands::RejectReason port_event(uint8_t player, const commands::EventData& ev);
     void land_skirmish_invade();
     // P4 host: galactic special events (presentation tap) and the open dialog.
     void tap_events(bool story_drains);
     void tap_event(const galactic::GalacticSim& gs, const galactic::GalacticEvent& e);
-    void after_tick();
+    void publish_diagnostics(uint64_t previous_mode = 0) const;
+    void after_tick(uint64_t previous_mode);
     void collect_presentation();  // ref2 t02
     // OI host: after-T9 hook (rate lock -> pacing + parity) and its state.
     void after_story(sim::SimHost& h);
@@ -499,10 +497,8 @@ private:
     // gai1 t06: per player, the AIPlayerType start() took the difficulty row from ("" = the fixed names; difficulty_row).
     // Unlike ai_types_ it stays when the galactic AI world does not start: the rows were set before it.
     std::vector<std::string> difficulty_types_;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     // the battles' tactical AI setup (shared with CampaignBattleOptions::tactical_ai; null without a tactical AI)
     std::shared_ptr<sim::TacticalAiSetup> tactical_setup_;
-#endif
     void apply_ai_difficulty(int32_t difficulty);  // the kAiDifficultySubtype command's effect
     uint64_t submits_ = 0;               // commands submitted (check_save's cache key with the host frame)
     std::optional<SaveFile> save_cache_;

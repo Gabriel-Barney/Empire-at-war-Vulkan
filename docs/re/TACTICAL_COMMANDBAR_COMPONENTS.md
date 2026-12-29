@@ -98,7 +98,7 @@ bars / brackets / control group of selected-or-hovered units) fed by HudUnit (hu
   - **Port (#296).** `SurfaceSettings::status_icon` parses Status_Icon_Name and `surface_status_icon` is the rule.
     `CombatSystem::surface_icon_step` folds a unit's SurfaceFX_Name entries (`UnitDesc::surface_fx_icons`: all of them,
     also those without a sim term) for its current surface, and `TacticalBattle::unit_hud_status` passes it on.
-    [port] The sim keeps no string: `TacticalHudFeed` holds it per unit and applies the step when the surface under the
+    [port] The sim keeps no string: `TacticalHudReader` holds it per unit and applies the step when the surface under the
     unit changes. A unit is followed only while it has the status record (selected or hovered), so a change in between
     is applied when it is next shown. The first sight applies the step too (retail's first update makes the instances
     and does not evaluate).

@@ -5,17 +5,12 @@
 
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/sim/save_session.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/story_session.hpp"
-#if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"  // q6: the story player world's perception source
-#endif
-#endif
 
 namespace alamo::sim {
 
 void GalacticAiWiring::wire_battle_options(CampaignBattleOptions& bo, size_t players, bool galactic_resolver) {
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A2 -> A1: the AI players' galactic budget categories for the land-battle credit transfer.
     budget_rows_.assign(players, {});
     bo.tactical_budget = [this](int32_t p) -> std::span<ai::tactical::TacticalBudgetCategory> {
@@ -25,9 +20,6 @@ void GalacticAiWiring::wire_battle_options(CampaignBattleOptions& bo, size_t pla
         for (const auto& r : world_->tactical_budget_rows(p)) rows.push_back({r.allowance, r.available, r.pool});
         return rows;
     };
-#else
-    (void)players;
-#endif
     // battle host: battle objects leaving the mode -> the galactic AI's survival learning (0x3a8380). No world yet (or
     // none at all): nothing is recorded.
     bo.object_removed = [this](int32_t owner, uint32_t type, uint32_t original, bool survived) {
@@ -63,25 +55,19 @@ bool GalacticAiWiring::start(const GalacticAiStart& s, std::vector<std::string>*
     // Int-final: the session-wide GlobalValue table, before load_plans and start (#2037): the plan chunks and the
     // FreeStore scripts read and write it from their first line.
     world.set_global_values(host.global_values());
-#ifdef ALAMO_SIM_HAVE_STORY
     // the plan scripts see the story (Get_Story_Plot, Check_Story_Flag); before load_plans builds their VMs.
     if (host.story()) world.attach_story(host.story()->galactic_story_table(), host.story()->first_story_model());
-#endif
     if (!world.load_plans(*s.plan_files, diagnostics) || !world.start(diagnostics)) return false;
     world.register_crc(host.crc_registry());
-#ifdef ALAMO_SIM_HAVE_STORY
     if (host.story()) {
         if (s.attach_story_world) world.attach_story_world(host.story()->player_world());  // story Find_Path
-#if defined(ALAMO_LUA_PLAYERS)
         // q6: the plot scripts' EvaluatePerception (STORY_LUA: the player's galactic perception) answers from the
         // galactic AI's equations and token resolver, as the AI's own scripts do (Thrawn's Revenge's VictoryHandler /
         // StoryUtil read Max_Shipyard_Level etc. every service).
         if (s.story_perception)
             if (lua::LuaPlayerWorld* sw = host.story()->player_world())
                 sw->set_perception({s.equations, &world.resolver()}, {s.equations, &world.resolver()});
-#endif
     }
-#endif
     // T7: the AI players' updates, player index order (SimHost calls controllers in index order).
     ai::GalacticAiWorld* w = &world;
     CampaignBattles* b = s.battles;

@@ -109,7 +109,7 @@ void App::cinematic_step() {
 // (Lock_Controls on, cinematic camera or mode on) for the P11 block. No battle: nothing held.
 std::optional<game::StoryOverlay::Link> App::story_link() {
     if (!session_) {
-        const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        const auto* live = session_ui_.live_sim.get();
         if (!live || !live->in_battle() || !bview_.active()) return std::nullopt;
         const auto& st = session_ui_.live_story.state;
         return game::StoryOverlay::Link{static_cast<uint32_t>(st.battle_frame),
@@ -118,13 +118,11 @@ std::optional<game::StoryOverlay::Link> App::story_link() {
     const auto b = sim::live_battle_view(battle());
     if (!b) return std::nullopt;
     bool locked = false;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (sim::StorySession* story = session_->host().story())
         if (const lua::PresentationLog* log = story->presentation()) {
             const lua::PresentationState& ps = log->state();
             locked = ps.controls_locked || ps.cinematic_mode || ps.camera == lua::CameraMode::Cinematic;
         }
-#endif
     return game::StoryOverlay::Link{b->frame(), locked};
 }
 
@@ -843,7 +841,7 @@ bool App::start_attract_map() {
         for (const std::string& n : names)
             if (!read && data_.files->read(n, bytes)) read = true;
         const std::string m = read ? attract_rec_map(bytes) : std::string();
-        if (m.empty()) std::fprintf(stderr, "[warn] attract: %s: %s - entry skipped\n", entry.c_str(), read ? "no map path in the header" : "not found");
+        if (m.empty()) log::warnf("attract", "%s: %s - entry skipped", entry.c_str(), read ? "no map path in the header" : "not found");
         entry = m;
     }
     if (!entry.empty()) maps.push_back(entry);

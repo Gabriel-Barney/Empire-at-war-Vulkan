@@ -34,7 +34,22 @@ Gabriel, 2026-10-27 to 2026-10-29.
 - **Parity target: base Forces of Corruption** is the content the port is measured against (Gabriel, 2026-10-28). How
   parity is judged (by behaviour within tolerance, not by matching retail's CRCs) is in `docs/SIMULATION.md`; the mod
   compatibility goal is in `docs/MODS.md`.
-- RenderDoc is out of scope (its failed runs are not fixed); GPU captures use apitrace.
+- RenderDoc is out of scope (its failed runs are not fixed). GPU captures of the original game use apitrace, which does
+  not trace Vulkan. For the port's frames see "Vulkan frame captures".
+
+## Vulkan frame captures
+
+Gabriel, 2026-12-28 (#2200).
+
+GFXReconstruct (MIT) captures and replays the port's Vulkan frames. `tools\gfxreconstruct.cmd` builds one pinned commit
+from source into `toolchain\gfxreconstruct`. It is an optional development tool: no build or test needs it and it never
+ships. The steps are in `docs/DEVELOPMENT.md` "Capture a Vulkan frame".
+
+- **Nsight Graphics** was the first choice, but its release notes require an NVIDIA driver and the development machine
+  has an AMD card.
+- **RenderDoc** stays out of scope.
+- GFXReconstruct has no window for browsing a frame. Its replay writes the frame as an image, lists every call and dumps
+  the render targets, buffers and descriptors of the draws you name.
 
 ## Live play and battle saves
 
@@ -167,6 +182,9 @@ Gabriel, 2026-10-27 onward. `engine/` takes no third-party dependency without Ga
 by exact version and SHA-256 with a setup step under `toolchain\` (`toolchain\2_setup.cmd`), or vendored in the tree
 where its row says so.
 
+- **Development UI:** Codex, under Gabriel's delegated decision for #2205, 2026-12-27. Use the existing HUD text
+  and quads for the console, inspector and visual log. These tools need only a few controls and can share the game's
+  font, input and render paths. Dear ImGui is not approved as a dependency.
 - **Lua VM:** Lua 5.0.2 (see the scope section).
 - **Renderer:** Vulkan-Headers 1.3.296.0, Vulkan Memory Allocator 3.3.0 (MIT, approved 2026-10-26) and DXC 1.8.2407
   (`dxc.exe` at build time; `dxcompiler.dll` and `dxil.dll` loaded at run time, approved 2026-10-26), pinned in
@@ -711,6 +729,13 @@ Amended again on 2026-12-12 (Gabriel, #1680): narrowing who includes the `Tactic
 header (`game_app.hpp`) is in scope, by moving value types to their own headers, forward declarations, and the battle
 read view (#1684, #1691, #1697). Each pull request records the Ninja dependency count before and after. Other header
 refactoring stays out of scope.
+
+Reopened 2026-12-28 (Gabriel, #2331): story, animation, Lua and AI are plain dependencies of the simulation. A module
+list that selects everything `alamo_sim` is built from gets `anim`, `lua` and `ai` as well, and `engine/apps` has no
+branch for a build without them. The 2026-11 rejection was about configure time and still stands. The cost that decided
+this is reading and changing the simulation's busiest files, whose fallback paths no preset builds and no test covers.
+`ALAMO_ENGINE_MODULES` stays for builds that do not select the simulation, and so do the toolchain switches (audio,
+FFmpeg, upscalers).
 
 ## One development entry point
 

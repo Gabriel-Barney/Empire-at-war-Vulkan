@@ -19,10 +19,8 @@
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/anim/anim_types.hpp"
 #include "alamo/sim/sim_anim.hpp"
-#endif
 
 namespace alamo::sim {
 
@@ -198,7 +196,6 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         if (r > 0) pos = tactical::Vec3{p.x, p.y, p.z};
         return r;
     };
-#ifdef ALAMO_SIM_HAVE_ANIM
     // OI t03 (Â§4.13): clip frame count / fps from the sim model (an XML animation name resolved to its type id).
     h.anim_clip = [this, m = &mode](tc::ObjectId id, int32_t type, std::string_view name, uint32_t variant, uint32_t& frames,
                                     float& fps) {
@@ -219,7 +216,6 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         const objects::ObjectHandle oh = st.find(id);
         return st.exists(oh) && anim_->params_for(st.type(oh), m->kind()).attack_overlay;
     };
-#endif
     // OI follow-up t03 (A1_READINGS Â§28.9): the script's shares of the movement lock (Lock_Current_Orders, a Divert).
     // + the unload exit path of a landing object's unloaded units (Â§35.2, the locomotor's forced-move term).
     // s78n t06 review: + the hero clash's share (0x39ad40 reads the one counter the clash Begin 0x6abde0 raises), so
@@ -257,10 +253,7 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         (void)movement_->teleport(id, mv::V2{p.x, p.y}, p.z, movement_->view(id).yaw, frame_);
     };
     h.primary_clip = [this](tc::ObjectId id) -> int32_t {
-#ifdef ALAMO_SIM_HAVE_ANIM
         if (anim::AnimWorld* w = anim_world_now(); w && w->contains(id)) return w->current_type(id);
-#endif
-        (void)this, (void)id;
         return -1;
     };
     // s78l t05 (TACTICAL_COMBAT §5.4.1): Tactical_Bribe pays from the player's credits (the battle's credit hooks: the
@@ -395,7 +388,6 @@ void TacticalBattle::script_add_types(std::span<const uint32_t> add) {
     if (tables_state_.types_used.size() == before) return;
     tables_extend();
     hg_add_script_types(before);
-#if defined(ALAMO_SIM_HAVE_ASSETS) || defined(ALAMO_SIM_HAVE_ANIM)
     std::vector<uint32_t> preload_types, survivor_members;
     collect_preload_types(before, proj_before, preload_types, &survivor_members);
     const ParallelFor& pf = tables_state_.build ? tables_state_.build->pf : serial_for;
@@ -409,7 +401,6 @@ void TacticalBattle::script_add_types(std::span<const uint32_t> add) {
                               pf);
     }
 #endif
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (SimAnimation* const map_models = bt_map_models()) {
         std::vector<objects::TypeIndex> anim_types;
         anim_types.reserve(preload_types.size() + survivor_members.size());
@@ -418,10 +409,6 @@ void TacticalBattle::script_add_types(std::span<const uint32_t> add) {
         if (!anim_types.empty())
             map_models->preload(anim_types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, pf);
     }
-#endif
-#else
-    (void)proj_before;
-#endif
 }
 
 objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const objects::SpawnParams& p, bool find_space) {
@@ -1095,7 +1082,6 @@ void TacticalBattle::oi_ability_anims(uint64_t gframe) {
     // the same path (its owners hold no lock and no Berserker).
     if (!abilities_) return;
     abilities_->take_anim_plays(events_.oi_anim_plays);
-#ifdef ALAMO_SIM_HAVE_ANIM
     anim::AnimWorld* w = anim_world_now();
     const GameMode* gm = anim_mode_now();
     if (!anim_ || !w || !gm || events_.oi_anim_plays.empty()) return;
@@ -1127,14 +1113,10 @@ void TacticalBattle::oi_ability_anims(uint64_t gframe) {
         r.speed = p.speed;
         if (w->play(p.id, r, nullptr, at) == anim::PlayResult::Played) ++stats_.anim_plays;
     }
-#else
-    (void)gframe;
-#endif
     events_.oi_anim_plays.clear();
 }
 
 void TacticalBattle::play_battle_clip(objects::ObjectId id, int32_t type, bool loop, float speed, float blend) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     anim::AnimWorld* w = anim_world_now();
     const GameMode* gm = anim_mode_now();
     if (!anim_ || !w || !gm || !w->contains(id)) return;
@@ -1147,14 +1129,10 @@ void TacticalBattle::play_battle_clip(objects::ObjectId id, int32_t type, bool l
     r.speed = speed;
     r.blend_seconds = blend;
     if (w->play(id, r, nullptr, events_.oi_global_frame) == anim::PlayResult::Played) ++stats_.anim_plays;
-#else
-    (void)id, (void)type, (void)loop, (void)speed, (void)blend;
-#endif
 }
 
 void TacticalBattle::bt_base_shield_anims(uint64_t gframe, SimRng& rng) {
     if (!combat_) return;
-#ifdef ALAMO_SIM_HAVE_ANIM
     anim::AnimWorld* w = anim_world_now();
     const GameMode* gm = anim_mode_now();
     if (!anim_ || !w || !gm) return;
@@ -1183,9 +1161,6 @@ void TacticalBattle::bt_base_shield_anims(uint64_t gframe, SimRng& rng) {
         if (m && m->variant_count(r.type) < 2) r.index = 0;  // one variant: no draw (0x1ffb40 returns at once)
         if (w->play(e.id, r, &rng, gframe) == anim::PlayResult::Played) ++stats_.anim_plays;
     }
-#else
-    (void)gframe, (void)rng;
-#endif
 }
 
 void TacticalBattle::oi_hash(StateHasher& h) const {
@@ -1214,12 +1189,10 @@ void TacticalBattle::ab_face_direction(objects::ObjectId id, tactical::Vec3 dir)
         const Unit* u = unit_by_id(id);
         if (!u || !ascii_iequals(locomotor_token(u->type), "WALK_LOCOMOTOR")) return;
     }
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (anim::AnimWorld* w = anim_world_now(); w && w->contains(id)) {
         const int32_t cur = w->current_type(id);
         if (cur != anim::kNoAnimType && !anim::is_idle_like(cur)) return;
     }
-#endif
     (void)movement_->turn_in_place(id, dmath::atan2(dir.y, dir.x) * (180.0f / dmath::kPiF), frame_);
 }
 

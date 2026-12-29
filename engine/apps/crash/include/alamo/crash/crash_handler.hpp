@@ -7,6 +7,7 @@
 // advice for MiniDumpWriteDump when no separate process is available) and waits; the dump thread writes
 //   <dir>\<app>_<YYYYMMDD-HHMMSS>_<pid>.dmp   (MiniDumpWithThreadInfo | IndirectlyReferencedMemory | UnloadedModules)
 //   <dir>\<app>_<YYYYMMDD-HHMMSS>_<pid>.txt   (reason, exception code, faulting module + offset, thread id)
+// The .txt is also a CommentStreamA in the dump. It includes the build, published session context and log tail.
 // An uncaught C++ exception is passed on to the CRT's filter (std::terminate, so a terminate handler set after install() still
 // runs) and dumped from the terminate / abort handler.
 // The dump thread prints one "crash: ..." line to stderr; the process then exits with the exception code (3 for abort / terminate).
