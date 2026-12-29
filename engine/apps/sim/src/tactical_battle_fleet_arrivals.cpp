@@ -11,8 +11,7 @@ mv::fleet::HalfBox TacticalBattle::fleet_box(uint32_t type) const {
     mv::fleet::HalfBox b;
     const objects::GameObjectTypes& types = catalog_->types();
     if (type >= types.size()) return b;
-    float sf = types.columns().scale_factor[type];
-    if (!(sf > 0.0f)) sf = 1.0f;
+    const float sf = types.scale_factor(type);
     if (const BattleCatalog::ModelInfo* mi = catalog_->model_info(type, true, true); mi && mi->has_bounds) {
         b.hx = 0.5f * (mi->max[1] - mi->min[1]) * sf;
         b.hy = 0.5f * (mi->max[0] - mi->min[0]) * sf;

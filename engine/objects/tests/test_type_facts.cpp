@@ -58,6 +58,9 @@ constexpr const char* kTypes = R"(<R>
   <LandBehavior>SELECTABLE</LandBehavior><SpaceBehavior>WEAPON, SELECTABLE</SpaceBehavior></SpaceUnit>
  <SpaceUnit Name="Space_Model"><Space_Model_Name> a.alo </Space_Model_Name><Land_Model_Name>  </Land_Model_Name></SpaceUnit>
  <SpaceUnit Name="Other_Models"><Land_Model_Name>b.alo</Land_Model_Name><Galactic_Model_Name>c.alo</Galactic_Model_Name></SpaceUnit>
+ <SpaceUnit Name="Half_Scale"><Scale_Factor>0.5</Scale_Factor></SpaceUnit>
+ <SpaceUnit Name="Zero_Scale"><Scale_Factor>0</Scale_Factor></SpaceUnit>
+ <SpaceUnit Name="Negative_Scale"><Scale_Factor>-2</Scale_Factor></SpaceUnit>
 </R>)";
 
 void test_members(const World& w) {
@@ -152,6 +155,14 @@ void test_models(const World& w) {
     }
 }
 
+void test_scale(const World& w) {
+    static constexpr struct {
+        const char* type;
+        float scale;
+    } kRows[] = {{"Plain", 1.0f}, {"Half_Scale", 0.5f}, {"Zero_Scale", 1.0f}, {"Negative_Scale", 1.0f}};
+    for (const auto& r : kRows) CHECK(w.types.scale_factor(w[r.type]) == r.scale);
+}
+
 }  // namespace
 
 int main() {
@@ -171,6 +182,7 @@ int main() {
     test_type_counts(w);
     test_object_behaviors(w);
     test_models(w);
+    test_scale(w);
     fs::remove_all(root, ec);
     std::printf(g_fail ? "FAILED\n" : "ok\n");
     return g_fail ? 1 : 0;

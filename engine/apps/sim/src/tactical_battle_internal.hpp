@@ -310,8 +310,7 @@ private:
         // Position, yaw facing (the model's nose -Y along it, z up) and Scale_Factor [port: no pitch / roll].
         const tc::CombatSystem& c = *b_->combat_;
         const tactical::Vec3 p = c.position(id), f = c.facing(id);
-        float s = type < b_->catalog_->types().size() ? b_->catalog_->types().columns().scale_factor[type] : 1.0f;
-        if (!(s > 0.0f)) s = 1.0f;
+        const float s = type < b_->catalog_->types().size() ? b_->catalog_->types().scale_factor(type) : 1.0f;
         float fx = f.x, fy = f.y;
         const float len2 = fx * fx + fy * fy;
         if (!(len2 > 0.0f)) {

@@ -1433,8 +1433,7 @@ bool BattleCatalog::muzzle_bones(uint32_t type, bool space, std::vector<tactical
     if (!m) return false;
     std::string base = ascii_upper(ascii_trim(types_->get(type, objects::tags::Muzzle_Bone_Name)));
     if (base.empty()) base = "MUZZLEA";  // type +0x580 default
-    float scale = types_->columns().scale_factor[type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(type);
     for (uint32_t i = 0; i < 100; ++i) {
         const char nn[3] = {static_cast<char>('0' + i / 10), static_cast<char>('0' + i % 10), 0};
         const int32_t b = m->find(base + "_" + nn);
@@ -1453,8 +1452,7 @@ bool BattleCatalog::target_bones(uint32_t type, bool space, std::vector<tactical
     if (names.empty()) return true;
     const ModelInfo* m = model_info(type, space, false);
     if (!m) return false;
-    float scale = types_->columns().scale_factor[type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(type);
     for (const std::string_view n : names) {
         const std::string name = ascii_upper(ascii_trim(n));
         if (name.empty()) continue;
@@ -1473,8 +1471,7 @@ bool BattleCatalog::entry_bones(uint32_t type, bool space, std::vector<tactical:
     if (names.empty()) return true;
     const ModelInfo* m = model_info(type, space, false);
     if (!m) return false;
-    float scale = types_->columns().scale_factor[type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(type);
     for (const std::string_view n : names) {
         const std::string name = ascii_upper(ascii_trim(n));
         if (name.empty()) continue;
@@ -1505,8 +1502,7 @@ bool BattleCatalog::garrison_bones(uint32_t type, bool space, int32_t guns,
     const ModelInfo* m = model_info(type, space, false);
     if (!m) return false;
     if (guns <= 0) return true;
-    float scale = types_->columns().scale_factor[type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(type);
     constexpr float kRadToDeg = 57.295779513082320876f;
     for (int32_t a = 0; a < m->max_alt; ++a) {  // M = the highest _ALT index: ALT M itself has no entry
         std::vector<tactical::combat::GarrisonBone> entry(static_cast<size_t>(guns));
@@ -1553,8 +1549,7 @@ int32_t BattleCatalog::hardpoint_on_model(int32_t base, uint32_t unit_type, Buil
     }
     if (ba < 0) ba = at;  // [port] fire bone not in the unit model: the attachment bone
     if (bb < 0) bb = ba;
-    float scale = types_->columns().scale_factor[unit_type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(unit_type);
     tc::HardpointDesc h = s.d->hardpoints[static_cast<size_t>(base)];
     auto pos = [&](int32_t b, decltype(h.attach_offset) fallback) {
         if (b < 0) return fallback;
