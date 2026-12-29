@@ -407,7 +407,7 @@ void test_anim_hack_drag() {
             if (h.component == c) return hud.canvas().canvas_to_pixel(0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y));
         return Vec2f{-1, -1};
     };
-    // GalacticHud::drag_update takes drag().valid from a dry run of drop(), so the highlight (valid) and the drop
+    // GalacticFleetOrganiser::update takes drag().valid from a dry run of drop(), so the highlight (valid) and the drop
     // (commands emitted) cannot disagree; every drag below is checked against that.
     bool drag_valid = false;
     auto drag = [&](std::string_view from, Vec2f to, int32_t to_component) {
@@ -642,6 +642,16 @@ void test_anim_hack_drag() {
                                 orange = orange || (q.color.r == 0xf7 && q.color.g == 0xaa && q.color.b == 0x46);
                         CHECK(orange);
                     }
+                    const auto saved = planets[1].position;
+                    if (pi == 1) {  // Both rows overlap. Only the front one lights up and receives the release.
+                        planets[1].position = planets[0].position;
+                        gf.cursor_px = row_px(0);
+                        hud.build(gf);
+                        int orange_quads = 0;
+                        for (const HudQuad& q : hud.draw_list().items(0, HudList::Alpha))
+                            if (q.color.r == 0xf7 && q.color.g == 0xaa && q.color.b == 0x46) ++orange_quads;
+                        CHECK(orange_quads == 3);
+                    }
                     const Vec2f p = row_px(pi);
                     const auto x = static_cast<int32_t>(p.x), y = static_cast<int32_t>(p.y);
                     CHECK(hud.hit_test(x, y) == sc);
@@ -653,6 +663,8 @@ void test_anim_hack_drag() {
                     rr.owner = {};
                     rr.hud = {{HudPointerEvent::Kind::Release, Button::Left, sc, x, y}, {HudPointerEvent::Kind::Click, Button::Left, sc, x, y}};
                     hud.update_input(rr, false, false, 5.3, out, &acts);
+                    planets[1].position = saved;
+                    gf.cursor_px = {};
                     hud.build(gf);
                     CHECK(hud.stats().ability_rows == 0);  // the drag ended
                     return out;
@@ -674,7 +686,7 @@ void test_anim_hack_drag() {
     }
 
     // Playtest 3 fleet slots (base 40.jpg): the free slots of every planet show as fleet_empty ovals while a fleet is
-    // dragged; drops on a slot issue FleetManagement / MoveObjectToObject (galactic_hud.hpp "Fleet-slot drops").
+    // dragged; drops on a slot issue FleetManagement / MoveObjectToObject (galactic_organiser.hpp "Fleet-slot drops").
     {
         constexpr uint32_t kNone = commands::kNoObject;
         const int32_t gpf = ft.find("g_planet_fleet");
@@ -730,6 +742,17 @@ void test_anim_hack_drag() {
             gf.cursor_px = slot_px(1, 1);  // the free slot under the cursor is highlighted
             hud.build(gf);
             CHECK(hud.stats().slot_highlights == 1);
+            // Two slots use the same component and screen rectangle. Only the front one can receive the release.
+            const auto saved_position = planets[1].position;
+            planets[1].position = planets[0].position;
+            gf.cursor_px = slot_px(1, 2);
+            hud.build(gf);
+            CHECK(hud.stats().slot_highlights == 1);
+            rr.world.mouse_x = static_cast<int32_t>(gf.cursor_px.x);
+            rr.world.mouse_y = static_cast<int32_t>(gf.cursor_px.y);
+            hud.update_input(rr, false, false, 4.15, out);
+            CHECK(hud.drag().valid && hud.drag().over_slot_planet == 101 && hud.drag().over_slot == 2);
+            planets[1].position = saved_position;
             gf.cursor_px = {};
             gf.providers.fleet_destination = [](std::span<const uint32_t>, uint32_t planet) { return planet == 100; };
             hud.build(gf);
