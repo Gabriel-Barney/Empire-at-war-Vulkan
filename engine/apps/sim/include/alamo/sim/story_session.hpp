@@ -178,7 +178,7 @@ class GlobalValueStore;  // Int-final
 class ObjectBridge;
 class PresentationLog;
 struct StoryEvent;
-struct StoryNotification;
+struct StoryFleet;
 }  // namespace alamo::lua
 namespace alamo::commands {
 class CommandPipeline;
@@ -704,8 +704,14 @@ private:
     struct Script;
     struct Set;
     void route(const StoryTrigger& t);
-    std::vector<std::pair<std::string, lua::StoryNotification>> notifications(const StoryTrigger& t) const;
     std::vector<lua::StoryEvent> trigger_events(const StoryTrigger& t) const;  // the story events a trigger raises, in order
+    // the facts trigger_events() gathers
+    bool neutral_owner(int32_t player) const;
+    std::vector<std::string> unit_type_names(std::string_view type) const;
+    std::vector<std::string> dead_heroes(uint32_t type) const;
+    std::vector<objects::ObjectHandle> landed_units(const galactic::GalacticEvent& e) const;
+    lua::StoryFleet arrived_fleet(const galactic::GalacticEvent& e) const;
+    std::vector<std::string> orbit_names(PlanetIndex planet) const;  // the units of every fleet in orbit
     void raise(const std::vector<lua::StoryEvent>& events, std::string_view via);  // to the galactic sets that hear them, set by set
     std::string planet_type_name(uint32_t planet) const;
     void poll(size_t set);
@@ -722,8 +728,7 @@ private:
     void load_pass(const std::vector<LoadConstruct>& forces);
     // STORY_CONSTRUCT (+ STORY_CONSTRUCT_LEVEL for a starbase type) for `type` created at `planet`, judged by the planet
     // owner `owner` (legacy docs/re/STORY.md §5, 0x326cd0; legacy docs/re/A2K_T07_STORY_LOAD_RE.md §3, §5).
-    void construct_notifications(int32_t owner, PlanetIndex planet, uint32_t type,
-                                 std::vector<std::pair<std::string, lua::StoryNotification>>& out) const;
+    std::vector<lua::StoryEvent> construct_events(int32_t owner, PlanetIndex planet, uint32_t type) const;
     void dispatch_construct(PlanetIndex planet, uint32_t type, int32_t owner);  // every plot set, no log
     void route_load_events();               // drain + route the galactic stream inside the load pass
     void collect_all(std::string_view via);  // collect() for every galactic plot set, set order
@@ -900,10 +905,6 @@ private:
     std::vector<PlanetIndex> autoresolve_planets_;   // OI galactic: story lock planet list (+0x308), insertion order
     std::vector<int32_t> comp_local_, comp_other_;   // the orbit record (+0x90 / +0xa8), Ship_Class values
     std::function<bool(int32_t, const std::vector<objects::ObjectHandle>&)> raid_test_;  // Enter Param7
-    // the Enter-family fleet fields of a notification (legacy docs/re/STORY.md §5 "Enter family match") for `fleets` (the
-    // dispatched fleet, or the owner's fleets in orbit when it merged on arrival) and the P4 orbit names of `planet`.
-    void enter_fleet(lua::StoryNotification& n, const std::vector<uint32_t>& fleets, int32_t owner) const;
-    void orbit_names(PlanetIndex planet, std::vector<std::string>& out) const;
     void route_corruption_mission(int32_t winner, uint64_t frame);
     void collect_set(Set& s, uint32_t number, std::string_view via);  // + the other galactic sets
     void collect_one(Set& s, uint32_t number, std::string_view via);

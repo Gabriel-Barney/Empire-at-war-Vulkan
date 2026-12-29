@@ -11,6 +11,7 @@
 #include "alamo/commands/pipeline.hpp"  // INVADE_PLANET
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/galactic/conflicts.hpp"
+#include "alamo/lua/story_events.hpp"
 
 namespace alamo::sim {
 
@@ -796,23 +797,47 @@ void StorySession::record_battle_composition(PlanetIndex planet) {
     }
 }
 
-void StorySession::enter_fleet(lua::StoryNotification& n, const std::vector<uint32_t>& fleets, int32_t owner) const {
+// The fleet of a FleetArrived / FleetBounced event, without its unit names: the dispatched one, or the owner's fleets in orbit
+// when it merged on arrival (the same T9: the stream is routed as it is drained).
+lua::StoryFleet StorySession::arrived_fleet(const galactic::GalacticEvent& e) const {
+    std::vector<uint32_t> fleets;
+    if (e.fleet < sim_->fleets().size() && sim_->fleets()[e.fleet].alive) fleets.push_back(e.fleet);
+    else if (e.planet < sim_->planets().size()) fleets = sim_->fleets_at(e.planet, e.player);
     std::vector<objects::ObjectHandle> contents;
     for (const uint32_t f : fleets)
         for (const objects::ObjectHandle h : sim_->fleets()[f].contents) contents.push_back(h);
-    n.fleet_direct = static_cast<int32_t>(contents.size());
-    // 0x3a9760 on the fleet: it has contents and every one of them is hidden (galactic stealth).
-    n.fleet_hidden = !contents.empty() && std::all_of(contents.begin(), contents.end(), [this](objects::ObjectHandle h) {
-        return sim_->hidden(h);
+    lua::StoryFleet out;
+    out.planet = planet_type_name(e.planet);
+    out.owner = e.player;
+    out.owner_neutral = neutral_owner(e.player);
+    out.orbit_units = orbit_names(e.planet);
+    out.direct = static_cast<int32_t>(contents.size());
+    out.hidden = !contents.empty() && std::all_of(contents.begin(), contents.end(), [this](objects::ObjectHandle h) {
+        return sim_->hidden(h);  // galactic stealth
     });
-    n.fleet_raid = raid_test_ && !contents.empty() && raid_test_(owner, contents);
+    out.raid = raid_test_ && !contents.empty() && raid_test_(e.player, contents);
+    return out;
 }
 
-void StorySession::orbit_names(PlanetIndex planet, std::vector<std::string>& out) const {
-    if (planet >= sim_->planets().size()) return;
+// The units of an UnitsLanded event: the last `value` surface units of the player at the planet [port] (invade appends them in
+// landing order; the stream is routed at the start of the next T9).
+std::vector<objects::ObjectHandle> StorySession::landed_units(const galactic::GalacticEvent& e) const {
+    std::vector<objects::ObjectHandle> mine;
+    if (e.planet >= sim_->planets().size() || e.value <= 0) return mine;
+    for (const objects::ObjectHandle u : sim_->planets()[e.planet].surface)
+        if (sim_->store().alive(u) && sim_->store().owner(u) == e.player) mine.push_back(u);
+    const size_t landed = std::min(mine.size(), static_cast<size_t>(e.value));
+    mine.erase(mine.begin(), mine.end() - static_cast<std::ptrdiff_t>(landed));
+    return mine;
+}
+
+std::vector<std::string> StorySession::orbit_names(PlanetIndex planet) const {
+    std::vector<std::string> out;
+    if (planet >= sim_->planets().size()) return out;
     for (const uint32_t f : sim_->planets()[planet].orbit)
         if (f < sim_->fleets().size() && sim_->fleets()[f].alive)
             for (const objects::ObjectHandle h : sim_->fleets()[f].contents) add_unit_names(h, out);
+    return out;
 }
 // --- end mcx6 t03 ---
 
@@ -830,33 +855,26 @@ void StorySession::load_tactical_map(PlanetIndex planet, bool space, uint64_t fr
     if (planet < names.size()) t.planet = names[planet];
     lines_.push_back(t.text());
     triggers_.push_back(t);
-    lua::StoryNotification n;
-    n.planet = planet_type_name(planet);
-    n.value = space ? 1.0 : 0.0;
-    const std::string via = "trigger:LoadTacticalMap#" + std::to_string(t.index);
-    for (size_t si = 0; si < sets_.size(); ++si) {  // the current (galactic) story, all plots, synchronously
-        Set& s = *sets_[si];
-        s.model.load_map_hero = [this, planet](std::string_view type, size_t index) {
-            // Param2 hero entry i: the i-th object of that type in the galactic store (newest first [port]), its first
-            // container ancestor that is a planet must be the battle planet.
-            const objects::TypeIndex ti = types_->resolve_name(type);
-            if (ti == objects::kNone) return false;
-            const std::vector<objects::ObjectHandle> all = store_->find_all_of_type(ti);
-            if (index >= all.size()) return false;
-            objects::ObjectHandle h = all[index];
-            for (int depth = 0; depth < 8 && h; ++depth) {
-                const objects::ObjectHandle c = sim_->container_of(h);
-                if (!c) break;
-                for (PlanetIndex p = 0; p < sim_->planets().size(); ++p)
-                    if (sim_->planets()[p].object == c) return p == planet;
-                h = c;
-            }
-            return false;
-        };
-        s.model.dispatch("STORY_LOAD_TACTICAL_MAP", n);
-        s.model.load_map_hero = {};
-        collect(si, via);
-    }
+    // The index-th object of that type in the galactic store (newest first [port]): its first container ancestor that is a
+    // planet must be the battle planet.
+    const auto hero_at_planet = [this, planet](std::string_view type, size_t index) {
+        const objects::TypeIndex ti = types_->resolve_name(type);
+        if (ti == objects::kNone) return false;
+        const std::vector<objects::ObjectHandle> all = store_->find_all_of_type(ti);
+        if (index >= all.size()) return false;
+        objects::ObjectHandle h = all[index];
+        for (int depth = 0; depth < 8 && h; ++depth) {
+            const objects::ObjectHandle c = sim_->container_of(h);
+            if (!c) break;
+            for (PlanetIndex p = 0; p < sim_->planets().size(); ++p)
+                if (sim_->planets()[p].object == c) return p == planet;
+            h = c;
+        }
+        return false;
+    };
+    // the current (galactic) story, all plots, synchronously
+    raise({{lua::story_type::kLoadTacticalMap, {planet_type_name(planet), space, hero_at_planet}}},
+          "trigger:LoadTacticalMap#" + std::to_string(t.index));
 }
 
 std::string StorySession::take_tactical_map(bool space) { return std::exchange(tactical_map_[space ? 1 : 0], std::string()); }

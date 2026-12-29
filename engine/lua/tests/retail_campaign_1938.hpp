@@ -578,12 +578,8 @@ inline RetailRunOutput run_tr_campaign_track(const FileProvider& files, bool wit
 
     CHECK(drv.check_and_record(drv.active_gen, 4, 4201, 20, "STORY_CONQUER", "Pantolomin", out.commands) ==
           EpochReject::Accepted);
-    StoryNotification conq_p;
-    conq_p.name = "Pantolomin";
-    conq_p.has_object = true;
-    conq_p.owner = 0;
     emp->set_clock(20, StoryModel::t9_seconds(20, 1.0f / 30.0f));
-    CHECK(emp->dispatch("STORY_CONQUER", conq_p) >= 1);
+    CHECK(emp->dispatch({story_type::kConquer, {.name = "Pantolomin", .owner = 0}}) >= 1);
     emp->update(920, StoryModel::t9_seconds(920, 1.0f / 30.0f));  // > 30s -> Obroa_Start cascade
     collect_model_notices(*emp, emp_seen, 4, out.notices);
     out.crcs.push_back({++step, 4, combined_digest(*emp, ctr.get(), plog.state().cinematic_rate_lock())});
@@ -597,12 +593,8 @@ inline RetailRunOutput run_tr_campaign_track(const FileProvider& files, bool wit
     }
     CHECK(drv.check_and_record(drv.active_gen, 5, 4301, 930, "STORY_CONQUER", "Obroa_Skai", out.commands) ==
           EpochReject::Accepted);
-    StoryNotification conq_o;
-    conq_o.name = "Obroa_Skai";
-    conq_o.has_object = true;
-    conq_o.owner = 0;
     emp->set_clock(930, StoryModel::t9_seconds(930, 1.0f / 30.0f));
-    CHECK(emp->dispatch("STORY_CONQUER", conq_o) >= 1);
+    CHECK(emp->dispatch({story_type::kConquer, {.name = "Obroa_Skai", .owner = 0}}) >= 1);
     collect_model_notices(*emp, emp_seen, 5, out.notices);
     out.crcs.push_back({++step, 5, combined_digest(*emp, ctr.get(), plog.state().cinematic_rate_lock())});
 
@@ -631,12 +623,8 @@ inline RetailRunOutput run_tr_campaign_track(const FileProvider& files, bool wit
         CHECK(drv.check_and_record(drv.active_gen, 6, 4402, 125, "STORY_FLEET_BOUNCED", "Byss", out.commands) ==
               EpochReject::Duplicate);
     }
-    StoryNotification bounce;
-    bounce.planet = "Byss";
-    bounce.name = "Byss";
-    bounce.owner = 0;
     sh->set_clock(125, StoryModel::t9_seconds(125, 1.0f / 30.0f));
-    (void)sh->dispatch("STORY_FLEET_BOUNCED", bounce);
+    (void)sh->dispatch({story_type::kFleetBounced, {.planet = "Byss", .owner = 0}});
     collect_model_notices(*sh, sh_seen, 6, out.notices);
     out.crcs.push_back({++step, 6, combined_digest(*emp, sh.get(), plog.state().cinematic_rate_lock())});
 

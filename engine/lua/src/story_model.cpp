@@ -118,19 +118,6 @@ bool compare(double a, int32_t op, double b) {
     }
 }
 
-// Corruption type keyword (the CRC-keyed story keyword map 0x140b30728, legacy docs/re/SCRIPT_GAPS.md §4.7; exact, not upper-cased):
-// CORRUPTION_NONE -1, INTIMIDATION 0 .. BONDED_CITIZENS 7, CORRUPTION_ANY 8; unknown -> 0. Empty -> the ctor default 8.
-int32_t corruption_keyword(std::string_view s) {
-    static constexpr std::string_view kNames[] = {"INTIMIDATION",    "PIRACY",  "KIDNAPPING",   "RACKETEERING",
-                                                  "CORRUPT_MILITIA", "BRIBERY", "BLACK_MARKET", "BONDED_CITIZENS"};
-    s = ascii_trim(s);
-    if (s.empty() || s == "CORRUPTION_ANY") return 8;
-    if (s == "CORRUPTION_NONE") return -1;
-    for (int32_t i = 0; i < 8; ++i)
-        if (s == kNames[i]) return i;
-    return 0;
-}
-
 bool in(std::string_view t, std::initializer_list<std::string_view> set) {
     for (const std::string_view s : set)
         if (t == s) return true;
@@ -141,70 +128,6 @@ bool is_single_object_name(std::string_view t) {
     return in(t, {"STORY_CONQUER", "STORY_CONSTRUCT", "STORY_CAPTURE_HERO", "STORY_DEFEAT_HERO", "STORY_REINFORCE",
                   "STORY_SELECT_UNIT", "STORY_UNIT_ARRIVED", "STORY_FULL_STOP", "STORY_ATTACK_HARDPOINT",
                   "STORY_GARRISON_UNIT"});
-}
-bool is_enter_family(std::string_view t) {
-    return in(t, {"STORY_ENTER", "STORY_LAND_ON", "STORY_PLANET_DESTROYED", "STORY_FLEET_BOUNCED", "STORY_INVASION_BOUNCED"});
-}
-// A list parameter as written (the generic list parser, not upper-cased): the story keyword values compare exactly.
-std::vector<std::string> raw_list(std::string_view s) {
-    std::vector<std::string> out;
-    any_entry(s, [&](std::string_view entry) {
-        out.emplace_back(entry);
-        return false;
-    });
-    return out;
-}
-
-// the story keyword map (0x140b30728; 0x45c3f0, and inline in the WIN/LOSE_BATTLES parse 0x466f40) for the
-// battle words, exact names (the map is keyed by the CRC of the text as written): location GROUND 0, SPACE 1, EITHER 2;
-// composition FRIENDLY_CONTAINS 1, FRIENDLY_ONLY_CONTAINS 2, ENEMY_CONTAINS 3, ENEMY_ONLY_CONTAINS 4; CLASS_FIGHTER 0 ..
-// CLASS_SUPER 6 (legacy docs/re/STORY.md §5). Any other word goes through enum_value (the map's other names; numbers as themselves
-// [port]); unknown -> 0.
-int32_t battle_keyword(std::string_view s) {
-    static constexpr std::pair<std::string_view, int32_t> kNames[] = {
-        {"GROUND", 0}, {"SPACE", 1}, {"EITHER", 2},
-        {"FRIENDLY_CONTAINS", 1}, {"FRIENDLY_ONLY_CONTAINS", 2}, {"ENEMY_CONTAINS", 3}, {"ENEMY_ONLY_CONTAINS", 4},
-        {"CLASS_FIGHTER", 0}, {"CLASS_BOMBER", 1}, {"CLASS_TRANSPORT", 2}, {"CLASS_CORVETTE", 3},
-        {"CLASS_FRIGATE", 4}, {"CLASS_CAPITAL", 5}, {"CLASS_SUPER", 6}};
-    s = ascii_trim(s);
-    for (const auto& [n, v] : kNames)
-        if (s == n) return v;
-    return enum_value(s);
-}
-
-// WIN/LOSE_BATTLES (legacy docs/re/STORY.md §5 row and its note "Battle composition", mcx6 Q14; match 0x455a50, parse 0x466f40): true =
-// the battle counts. Param2 = the location (absent: EITHER, the ctor default; an unknown word reads 0 = GROUND, so the
-// shipped "Land" means land and "BASE_SPACE" reads GROUND). Param3 = the composition test, on only with 2 or more values:
-// the first is the test (keyword), the rest Ship_Class values. Only a SPACE battle tests it: with the test on and no
-// planet the battle does not count; FRIENDLY_* reads the local list when the plot's player is the local player, else the
-// other list (ENEMY_* the opposite); CONTAINS = every listed class is in the side's list (an empty side fails),
-// ONLY_CONTAINS = every entry of the side's list is listed (an empty side passes; a -1 entry never is). A test value
-// outside 1..4 tests nothing. Then the battle counts when its location is Param2 or Param2 is EITHER.
-bool battle_counts(const std::vector<StoryParam>& ep, const StoryNotification& n, int32_t plot_player) {
-    const int32_t where = n.location == 1 ? 0 : n.location == 2 ? 1 : -1;  // the dispatched location: land 0, space 1
-    const std::vector<std::string> p3 = raw_list(text_at(ep, 2));
-    const int32_t op = p3.size() >= 2 ? battle_keyword(p3[0]) : 0;
-    if (where == 1 && op != 0) {
-        if (n.planet.empty()) return false;
-        if (op >= 1 && op <= 4) {
-            const bool friendly_test = op <= 2;
-            const bool plot_is_local = plot_player == n.local_player;
-            const std::vector<int32_t>& side = friendly_test == plot_is_local ? n.local_classes : n.other_classes;
-            std::vector<int32_t> classes;
-            for (size_t i = 1; i < p3.size(); ++i) classes.push_back(battle_keyword(p3[i]));
-            const auto has = [](const std::vector<int32_t>& v, int32_t c) { return std::find(v.begin(), v.end(), c) != v.end(); };
-            if (op == 1 || op == 3) {
-                for (const int32_t c : classes)
-                    if (!has(side, c)) return false;
-            } else {
-                for (const int32_t c : side)
-                    if (!has(classes, c)) return false;
-            }
-        }
-    }
-    const std::string_view p2 = ascii_trim(text_at(ep, 1));
-    const int32_t want = p2.empty() ? 2 : battle_keyword(p2);
-    return want == where || want == 2;
 }
 
 }  // namespace
@@ -845,72 +768,9 @@ bool StoryModel::evaluate(uint32_t p, uint32_t e, std::string_view type, const S
         }
         return --st.countdowns[idx] <= 0;
     }
-    if (type == "STORY_CONQUER_COUNT") return ++st.count >= parse_int(text_at(ep, 0), 1);
-    if (type == "STORY_CONSTRUCT_LEVEL") {
-        // A2k t12 (legacy docs/re/A2K_T07_STORY_LOAD_RE.md §3.1, 0x4543b0 / 0x455db0): Param1 planets; Param3 story enum GROUND = 0 (ground
-        // base), SPACE = 1 (starbase), anything else no category test (absent / unknown value [L]); fires when Param2 <=
-        // the constructed type's Base_Level (unsigned compare). No owner filter; Param4+ ignored.
-        if (!list_has(name_list(text_at(ep, 0)), n.planet)) return false;
-        const std::string_view cat = ascii_trim(text_at(ep, 2));
-        if (ascii_iequals(cat, "GROUND") && n.category != 0) return false;
-        if (ascii_iequals(cat, "SPACE") && n.category != 1) return false;
-        return static_cast<uint32_t>(parse_int(text_at(ep, 1), 0)) <= static_cast<uint32_t>(static_cast<int32_t>(n.value));
-    }
-    if (is_enter_family(type)) {
-        // mcx6 t03 (legacy docs/re/STORY.md §5 "Enter family match", 0x454a90 / 0x465380 / 0x451e20 / 0x452170). P5 / P6 / P7 are
-        // atoi(value) != 0 ("True" reads 0): P5 only when it has exactly one value, P6 / P7 from the first value.
-        if (n.planet.empty()) return false;  // no planet in the dispatch
-        const std::vector<std::string> p5 = raw_list(text_at(ep, 4)), p6 = raw_list(text_at(ep, 5)), p7 = raw_list(text_at(ep, 6));
-        const bool hidden_ok = p5.size() == 1 && parse_int(p5[0], 0) != 0;
-        const bool exact = !p6.empty() && parse_int(p6[0], 0) != 0;
-        const bool raid_only = !p7.empty() && parse_int(p7[0], 0) != 0;
-        const bool visible = hidden_ok || n.no_fleet || !n.fleet_hidden;
-        const std::vector<std::string> planets = name_list(text_at(ep, 0));
-        if (planets.empty()) return visible;  // "any planet": P2, P3, P4, P6 and P7 are not tested
-        if (!list_has(planets, n.planet)) return false;
-        if (!n.no_fleet) {
-            const std::string_view f = text_at(ep, 1);
-            if (!filter_ok(f.empty() ? 0 : enum_value(f), same_side(p, n.owner), n.owner_neutral)) return false;  // default NONE
-            const std::vector<std::string> all = name_list(text_at(ep, 2));
-            if (raid_only) {
-                if (!n.fleet_raid) return false;  // raid fleets only: P3, P5, P6 ignored
-            } else if (all.empty()) {
-                if (!visible) return false;
-            } else {
-                for (const std::string& u : all)
-                    if (!list_has(n.units, u)) return false;  // every P3 type in the fleet (hidden fleets pass)
-                if (exact && static_cast<size_t>(std::max(n.fleet_direct, 0)) != all.size()) return false;
-            }
-        }
-        const std::vector<std::string> any = name_list(text_at(ep, 3));  // P4: any one in orbit (any fleet, any owner)
-        if (!any.empty()) {
-            bool hit = false;
-            for (const std::string& u : any) hit = hit || list_has(n.orbit_units, u);
-            if (!hit) return false;
-        }
-        return true;
-    }
-    if (type == "STORY_ACCUMULATE") {
-        const int32_t op = enum_value(text_at(ep, 1));
-        return compare(n.value, op == 0 ? 1 : op, parse_float(text_at(ep, 0), 0.0));
-    }
-    if (type == "STORY_WIN_BATTLES" || type == "STORY_LOSE_BATTLES") {
-        // A battle that passes Param3 (space composition) and Param2 (location) counts even when the planet (Param4) does
-        // not match.
-        if (!battle_counts(ep, n, player_of(p))) return false;
-        ++st.count;
-        const std::vector<std::string> planets = name_list(text_at(ep, 3));
-        return st.count >= parse_int(text_at(ep, 0), 1) && (planets.empty() || list_has(planets, n.planet));
-    }
-    // L1/S4 wave 2b: the original vf3 bodies (legacy docs/re/SCRIPT_GAPS.md §4; replaces the wave-2a [inferred] rules).
+    // L1/S4 wave 2b: the original vf3 bodies (legacy docs/re/SCRIPT_GAPS.md §4).
     // [port] every evaluation fires at most once (the original calls Fire inside its loops, so a list that matches
     // twice fires twice; no shipped event has such a list).
-    //   SPACE/LAND_TACTICAL (§4.1, 0x455710): Param1 = Story_Plots file loaded by the host for the plot's player;
-    //     Param2 = planet names: empty, or no battle planet (n.planet "") -> fire; else fire when one names it.
-    if (type == "STORY_SPACE_TACTICAL" || type == "STORY_LAND_TACTICAL") {
-        const std::vector<std::string> planets = name_list(text_at(ep, 1));
-        return planets.empty() || n.planet.empty() || list_has(planets, n.planet);
-    }
     //   COMMAND_UNIT (§4.3, 0x454190): Param1 = unit type names (one must equal n.name), then Param2 empty or
     //     Param3 == 0 -> fire; else fire when some object of a Param2 type is within (3D, strictly) Param3 of the
     //     order's destination (n.has_position; objects_within, the mode's objects). Without a destination / hook:
@@ -942,37 +802,13 @@ bool StoryModel::evaluate(uint32_t p, uint32_t e, std::string_view type, const S
         const std::string_view faction = text_at(ep, 1);
         return !faction.empty() && ascii_iequals(faction, n.faction) && list_has(name_list(text_at(ep, 0)), n.name);
     }
-    //   LOAD_TACTICAL_MAP (§4.4, 0x455130): data2 (n.value: 0 land, 1 space) == the Param3 keyword (GROUND / LAND 0, SPACE
-    //   1, EITHER 2 [M: never equal], numbers as themselves, unknown / absent 0) and the battle planet's type name in
-    //   Param1; then Param2 empty -> fire, else entry i fires when load_map_hero(type, i) (the original indexes the
-    //   instance list by the Param2 position; i past the instances never matches).
-    if (type == "STORY_LOAD_TACTICAL_MAP") {
-        const std::string_view k = ascii_trim(text_at(ep, 2));
-        const int32_t kind = ascii_iequals(k, "SPACE") ? 1 : ascii_iequals(k, "EITHER") ? 2 : (ascii_iequals(k, "GROUND") || ascii_iequals(k, "LAND")) ? 0 : parse_int(k, 0);
-        if (kind != static_cast<int32_t>(n.value) || !list_has(name_list(text_at(ep, 0)), n.planet)) return false;
-        const std::vector<std::string> heroes = name_list(text_at(ep, 1));
-        if (heroes.empty()) return true;
-        for (size_t i = 0; i < heroes.size(); ++i)
-            if (load_map_hero && load_map_hero(heroes[i], i)) return true;
-        return false;
-    }
-    if (type == "STORY_TECH_LEVEL" || type == "STORY_BEGIN_ERA") {
-        const int32_t want = parse_int(text_at(ep, 0), 0);
-        const auto level = static_cast<int32_t>(n.value);
-        if (want != -1) return level >= want;
-        if (st.seen_level < 0) {
-            st.seen_level = level;  // first observation [M]
-            return false;
-        }
-        return level != st.seen_level;
-    }
     if (type == "STORY_AI_NOTIFICATION") {
         if (!text_list_has(text_at(ep, 1), n.name)) return false;  // Story_Event runs this for every event: no lists built
         const std::string_view objects = text_at(ep, 0);
         return n.has_object ? text_list_has(objects, n.params.empty() ? std::string_view() : std::string_view(n.params[0].text))
                             : text_list_empty(objects);
     }
-    if (type == "STORY_DESTROY" || type == "STORY_TACTICAL_DESTROY") {
+    if (type == "STORY_TACTICAL_DESTROY") {
         // Wave 2b, StoryEventDestroyClass (§4.5, 0x454780): Param1 = destroyed type names, each with a counter (1, or
         // Param3[i] - atoi per entry; the counters grow to Param3's length); Param2 = a second name list; Param4 =
         // Event_Filter (default FILTER_NONE). i = the first Param1 entry equal to the dead type (none: nothing).
@@ -990,34 +826,7 @@ bool StoryModel::evaluate(uint32_t p, uint32_t e, std::string_view type, const S
             st.countdowns.assign(std::max(names.size(), counts.size()), 1);
             for (size_t k = 0; k < counts.size(); ++k) st.countdowns[k] = parse_int(counts[k], 0);
         }
-        const std::vector<std::string> second = name_list(text_at(ep, 1));
-        if (second.empty()) return --st.countdowns[i] <= 0;
-        const bool data2 = type == "STORY_DESTROY" && n.has_planet;
-        if (!data2) return false;
-        const std::string_view f = text_at(ep, 3);
-        const int32_t filter = f.empty() ? 0 : enum_value(f);
-        for (size_t j = 0; j < second.size(); ++j) {
-            if (!ascii_iequals(second[j], n.planet) || !filter_ok(filter, same_side(p, n.planet_owner), n.planet_owner_neutral)) continue;
-            if (j >= st.countdowns.size()) return false;  // past the counters (undefined in the original)
-            return --st.countdowns[j] <= 0;
-        }
-        return false;
-    }
-    if (type == "STORY_MOVE" || type == "STORY_DEPLOY") {  // [port] Param1 unit in the fleet, Param2 planet
-        const std::vector<std::string> units = name_list(text_at(ep, 0));
-        bool hit = units.empty();
-        for (const std::string& u : units) hit = hit || list_has(n.units, u) || ascii_iequals(u, n.name);
-        const std::vector<std::string> planets = name_list(text_at(ep, 1));
-        return hit && (planets.empty() || list_has(planets, n.planet));
-    }
-    if (type == "STORY_CORRUPTION_CHANGED" || type == "STORY_CORRUPTION_TACTICAL_COMPLETE" ||
-        type == "STORY_CORRUPTION_TACTICAL_FAILED") {
-        // Wave 2b, StoryEventCorruptionLevelClass (§4.7, 0x4544e0): Param1 planet names (empty never fires), Param2
-        // the corruption keyword (default 8 = any). n.value = the corruption type (-1 none).
-        const int32_t want = corruption_keyword(text_at(ep, 1));
-        const auto got = static_cast<int32_t>(n.value);
-        if (!(got == want || (want == 8 && got != -1))) return false;
-        return list_has(name_list(text_at(ep, 0)), n.planet);
+        return text_list_empty(text_at(ep, 1)) && --st.countdowns[i] <= 0;
     }
     // Generic rule: every non-empty event parameter equals the pushed one at the same index.
     for (size_t i = 0; i < ep.size(); ++i) {
@@ -1115,7 +924,7 @@ void StoryModel::dispatch_in(uint32_t p, const std::string& type, const StoryNot
 void StoryModel::dispatch_in(uint32_t p, const StoryEvent& ev) {
     if (p >= plots_.size() || !plots_[p].active || !plots_[p].in_table || !ev.heard_by(player_of(p))) return;
     fire_matching(p, ev.type->name, walk_of(p, ev.type->name), ev.planet,
-                  [&](uint32_t e) { return ev.matches({plots_[p].events[e].event_params}); });
+                  [&](uint32_t e) { return ev.matches({plots_[p].events[e].event_params, plots_[p].state[e], player_of(p), faction_of}); });
 }
 
 uint32_t StoryModel::replace_placeholder(std::string_view placeholder_upper, std::string_view planet, std::vector<std::string>* log,
@@ -1297,13 +1106,11 @@ size_t StoryTable::fired_total() const {
     return n;
 }
 
-void StoryTable::dispatch(std::string_view type_in, const StoryNotification& n, const Served& served) {
-    const std::string type = dispatched_type(type_in);
-    if (type.empty()) return;
+void StoryTable::dispatch(const StoryEvent& e, const Served& served) {
     for_each_plot([&](const PlotRef& r) {
         StoryModel& m = *models_[r.set];
         const size_t before = m.fired().size();
-        m.dispatch_in(r.plot, type, n);
+        m.dispatch_in(r.plot, e);
         served(r, std::span<const StoryFired>(m.fired()).subspan(before));
     });
 }

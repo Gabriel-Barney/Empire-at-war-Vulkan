@@ -119,11 +119,9 @@ static void run_synthetic(StoryModel& m, std::string* trace) {
     m.update(2, 5.0);  // Later (5 s after Begin armed at 0), then And_Or (Notify Later)
     *trace += "u2:" + fired_names(m, mark) + "\n";
     mark = m.fired().size();
-    const StoryParam wrong[] = {StoryParam::of_text("Kuat")};
-    CHECK(m.push_trigger("STORY_ENTER", wrong) == 0);
-    const StoryParam right[] = {StoryParam::of_text("THYFERRA")};
-    CHECK(m.push_trigger("story_enter", right) >= 1);
-    CHECK(m.push_trigger("STORY_ENTER", right) == 0);  // not perpetual: already fired
+    CHECK(m.dispatch({story_type::kEnter, {"Kuat"}}) == 0);
+    CHECK(m.dispatch({story_type::kEnter, {"THYFERRA"}}) >= 1);
+    CHECK(m.dispatch({story_type::kEnter, {"THYFERRA"}}) == 0);  // not perpetual: already fired
     *trace += "enter:" + fired_names(m, mark) + "\n";
     mark = m.fired().size();
     m.dispatch({story_type::kGeneric, {"retry"}});  // RESET_BRANCH B1: Obj_Add re-fires, Notify re-arms
@@ -403,26 +401,17 @@ static void test_story_rules() {
         return n;
     };
     // CONQUER: per-name countdowns (Param2), default FILTER_FRIENDLY_ONLY; Take_Any FILTER_NONE.
-    StoryNotification kuat;
-    kuat.name = "KUAT";
-    kuat.has_object = true;
-    kuat.owner = 0;
-    CHECK(m.dispatch("STORY_CONQUER", kuat) == 0);
-    StoryNotification enemy = kuat;
-    enemy.owner = 1;
-    CHECK(m.dispatch("STORY_CONQUER", enemy) == 0);  // filter: not friendly, counter untouched
-    CHECK(m.dispatch("STORY_CONQUER", kuat) == 1 && fired("Take_Kuat") == 1);
-    StoryNotification fondor = enemy;
-    fondor.name = "Fondor";
-    CHECK(m.dispatch("STORY_CONQUER", fondor) == 1 && fired("Take_Any") == 1);
+    const auto conquer = [&m](const char* planet, int32_t owner) {
+        return m.dispatch({story_type::kConquer, {.name = planet, .owner = owner}});
+    };
+    CHECK(conquer("KUAT", 0) == 0);
+    CHECK(conquer("KUAT", 1) == 0);  // filter: not friendly, counter untouched
+    CHECK(conquer("KUAT", 0) == 1 && fired("Take_Kuat") == 1);
+    CHECK(conquer("Fondor", 1) == 1 && fired("Take_Any") == 1);
     // ENTER: every Param3 type must be in the fleet; default FILTER_NONE.
-    StoryNotification fleet;
-    fleet.planet = "Kuat";
-    fleet.owner = 1;
-    fleet.units = {"TIE"};
-    CHECK(m.dispatch("STORY_ENTER", fleet) == 0);
-    fleet.units = {"TIE", "X", "ISD"};
-    CHECK(m.dispatch("STORY_ENTER", fleet) == 1 && fired("Enter_All") == 1);
+    CHECK(m.dispatch({story_type::kEnter, {.planet = "Kuat", .owner = 1, .units = {"TIE"}}}) == 0);
+    CHECK(m.dispatch({story_type::kEnter, {.planet = "Kuat", .owner = 1, .units = {"TIE", "X", "ISD"}}}) == 1);
+    CHECK(fired("Enter_All") == 1);
     // AI_NOTIFICATION: with an object its type must be in Param1; without, Param1 must be empty.
     CHECK(m.story_event("hello") == 1 && fired("Ai_Plain") == 1 && fired("Ai_Obj") == 0);
     CHECK(m.story_event("HELLO", "Vader", true) == 1 && fired("Ai_Obj") == 1);
@@ -612,10 +601,8 @@ static void test_bindings() {
     CHECK(lua_obj);
 
     // The Lua-set planet goes through the ENTER rule (planet name list): the old Param1 no longer matches, the planet does.
-    const StoryParam by_name[] = {StoryParam::of_text("Thyferra")};
-    CHECK(m.push_trigger("STORY_ENTER", by_name) == 0);
-    const StoryParam by_planet[] = {StoryParam::of_text("KUAT")};
-    m.push_trigger("STORY_ENTER", by_planet);
+    CHECK(m.dispatch({story_type::kEnter, {"Thyferra"}}) == 0);
+    m.dispatch({story_type::kEnter, {"KUAT"}});
     bool entered = false;
     for (const StoryFired& f : m.fired()) entered = entered || f.event_name == "Enter";
     CHECK(entered);
@@ -708,19 +695,13 @@ static void test_bindings() {
         };
         const StoryEventDef& build = m.plot(1).events[m.find_event(1, "Build")];
         CHECK(build.event_params.size() == 2 && build.event_params[0].text == "ROCK" && build.event_params[1].text == "3");
-        StoryNotification rock;
-        rock.name = "ROCK";
-        rock.has_object = true;
-        rock.owner = 0;
-        CHECK(m.dispatch("STORY_CONSTRUCT", rock) == 0 && m.dispatch("STORY_CONSTRUCT", rock) == 0);
-        CHECK(m.dispatch("STORY_CONSTRUCT", rock) == 2 && count("Build") == 1 && count("Pay") == 1);  // 3rd: Build + Pay
+        const StoryEvent rock(story_type::kConstruct, {.name = "ROCK", .owner = 0});
+        CHECK(m.dispatch(rock) == 0 && m.dispatch(rock) == 0);
+        CHECK(m.dispatch(rock) == 2 && count("Build") == 1 && count("Pay") == 1);  // 3rd: Build + Pay
         CHECK(m.fired().back().event_name == "Pay" && m.fired().back().reward_params.size() == 1 &&
               m.fired().back().reward_params[0].text == "1500");
-        StoryNotification battle;
-        battle.planet = "Thyferra";
-        CHECK(m.dispatch("STORY_SPACE_TACTICAL", battle) == 0);
-        battle.planet = "KUAT";
-        CHECK(m.dispatch("STORY_SPACE_TACTICAL", battle) == 1 && count("Raid") == 1);
+        CHECK(m.dispatch({story_type::kSpaceTactical, {"Thyferra"}}) == 0);
+        CHECK(m.dispatch({story_type::kSpaceTactical, {"KUAT"}}) == 1 && count("Raid") == 1);
     }
     // Activate / Suspend return no values (STRATEGIC_GAPS 4 [H]).
     CHECK(run(vm, "function nvals(...) return arg.n end\n"
@@ -1300,14 +1281,8 @@ static void test_conquer_count_plots_flags() {
     CHECK(m.add_plot("Story_Second.xml", "<Story><Event Name=\"S\"><Event_Type>STORY_TRIGGER</Event_Type></Event></Story>",
                      false, {}, &err) == 1);
     m.set_player(0);
-    StoryNotification enemy;
-    enemy.name = "Kuat";
-    enemy.has_object = true;
-    enemy.owner = 3;
-    CHECK(m.dispatch("STORY_CONQUER_COUNT", enemy) == 0);
-    enemy.name = "Fondor";
-    enemy.owner = 0;
-    CHECK(m.dispatch("STORY_CONQUER_COUNT", enemy) == 1);
+    CHECK(m.dispatch({story_type::kConquerCount, {"Kuat"}}) == 0);
+    CHECK(m.dispatch({story_type::kConquerCount, {"Fondor"}}) == 1);
     CHECK(m.find_plot("Story_Second.xml") == 1 && m.find_plot("STORY_SECOND.xml") == 0xFFFFFFFFu &&
           m.find_plot("Data\\XML\\Story_Second.xml") == 0xFFFFFFFFu);
     CHECK(m.trigger_event_by_name("Open") == 1 && m.plot(1).active);
@@ -1542,10 +1517,11 @@ static void test_tr_campaign_plots() {
 }
 
 // one event of `type` with Event_Param1.. (nullptr = absent) in a fresh model whose plot player is `player`;
-// the number of events one dispatch of `n` fires.
-static uint32_t one_event_fires(const char* type, std::initializer_list<const char*> params, const StoryNotification& n,
+// the number of events one dispatch of `facts` fires.
+template <class Facts>
+static uint32_t one_event_fires(const StoryEventType<Facts>& type, std::initializer_list<const char*> params, const Facts& facts,
                                 int32_t player = 0) {
-    std::string xml = std::string("<Story><Event Name=\"E\"><Event_Type>") + type + "</Event_Type>";
+    std::string xml = "<Story><Event Name=\"E\"><Event_Type>" + std::string(type.name) + "</Event_Type>";
     int i = 1;
     for (const char* p : params) {
         if (p) xml += "<Event_Param" + std::to_string(i) + ">" + p + "</Event_Param" + std::to_string(i) + ">";
@@ -1557,24 +1533,23 @@ static uint32_t one_event_fires(const char* type, std::initializer_list<const ch
     CHECK(m.add_plot("One.xml", xml, true, {}, &err) == 0);
     m.set_player(player);
     m.update(0, 0.0);
-    return m.dispatch(type, n);
+    return m.dispatch({type, facts});
 }
 
 // mcx6 t03 (legacy docs/re/STORY.md §5 WIN/LOSE_BATTLES row and the note "Battle composition", mcx6 Q14): the location parse
 // and the space-only Ship_Class composition test of the retail match 0x455a50.
 static void test_battle_composition_rules() {
-    StoryNotification space;
+    StoryBattleResult space;
     space.planet = "KUAT";
     space.location = 2;
     space.local_player = 0;
     space.local_classes = {3, 4, 0};  // corvette, frigate, fighter
     space.other_classes = {5, -1};    // capital, a type without Ship_Class
-    StoryNotification land = space;
+    StoryBattleResult land = space;
     land.location = 1;
-    const char* W = "STORY_WIN_BATTLES";
-    const auto one = [](const char* type, std::initializer_list<const char*> p, const StoryNotification& n, int32_t player = 0) {
-        return one_event_fires(type, p, n, player);
-    };
+    const auto& W = story_type::kWinBattles;
+    const auto one = [](const StoryEventType<StoryBattleResult>& type, std::initializer_list<const char*> p,
+                        const StoryBattleResult& result, int32_t player = 0) { return one_event_fires(type, p, result, player); };
     // Param2: absent = EITHER; SPACE; EITHER; an unknown word reads GROUND ("Land" means land, BASE_SPACE reads GROUND).
     CHECK(one(W, {"1"}, space) == 1 && one(W, {"1"}, land) == 1);
     CHECK(one(W, {"1", "SPACE"}, space) == 1 && one(W, {"1", "SPACE"}, land) == 0);
@@ -1587,7 +1562,7 @@ static void test_battle_composition_rules() {
     CHECK(one(W, {"1", nullptr, "FRIENDLY_CONTAINS CLASS_CORVETTE CLASS_FRIGATE"}, space) == 1);
     CHECK(one(W, {"1", nullptr, "FRIENDLY_CONTAINS CLASS_CORVETTE CLASS_CAPITAL"}, space) == 0);
     CHECK(one(W, {"1", nullptr, "ENEMY_CONTAINS CLASS_CAPITAL"}, space) == 1);
-    CHECK(one("STORY_LOSE_BATTLES", {"1", nullptr, "ENEMY_CONTAINS CLASS_SUPER"}, space) == 0);
+    CHECK(one(story_type::kLoseBattles, {"1", nullptr, "ENEMY_CONTAINS CLASS_SUPER"}, space) == 0);
     // The keywords are exact: CLASS_Corvette is unknown and reads 0 (CLASS_FIGHTER); FILTER_FRIENDLY_ONLY (1) with a
     // second value is FRIENDLY_CONTAINS.
     CHECK(one(W, {"1", nullptr, "FRIENDLY_CONTAINS CLASS_Corvette"}, space) == 1);
@@ -1597,7 +1572,7 @@ static void test_battle_composition_rules() {
     CHECK(one(W, {"1", nullptr, "FRIENDLY_ONLY_CONTAINS CLASS_CORVETTE CLASS_FRIGATE CLASS_FIGHTER"}, space) == 1);
     CHECK(one(W, {"1", nullptr, "FRIENDLY_ONLY_CONTAINS CLASS_CORVETTE CLASS_FRIGATE"}, space) == 0);
     CHECK(one(W, {"1", nullptr, "ENEMY_ONLY_CONTAINS CLASS_CAPITAL CLASS_SUPER"}, space) == 0);
-    StoryNotification empty = space;
+    StoryBattleResult empty = space;
     empty.local_classes.clear();
     CHECK(one(W, {"1", nullptr, "FRIENDLY_ONLY_CONTAINS CLASS_FIGHTER"}, empty) == 1);
     CHECK(one(W, {"1", nullptr, "FRIENDLY_CONTAINS CLASS_FIGHTER"}, empty) == 0);
@@ -1608,7 +1583,7 @@ static void test_battle_composition_rules() {
     // Land battles never test the composition.
     CHECK(one(W, {"1", nullptr, "FRIENDLY_CONTAINS CLASS_SUPER"}, land) == 1);
     // The test on and no planet: a space battle does not count; a test value outside 1..4 tests nothing else.
-    StoryNotification nowhere = space;
+    StoryBattleResult nowhere = space;
     nowhere.planet.clear();
     CHECK(one(W, {"1", nullptr, "FRIENDLY_CONTAINS CLASS_CORVETTE"}, nowhere) == 0 && one(W, {"1"}, nowhere) == 1);
     CHECK(one(W, {"1", nullptr, "FILTER_FRIENDLY_AND_ENEMY CLASS_SUPER"}, space) == 1);
@@ -1618,23 +1593,23 @@ static void test_battle_composition_rules() {
 // mcx6 t03 (legacy docs/re/STORY.md §5 Enter family row and the note "Enter family match"): P5 hidden fleets count too, P6
 // exact composition, P7 raid fleets only, P4 any unit in orbit, no planet = nothing, no P1 = only the hidden test.
 static void test_enter_family_rules() {
-    StoryNotification f;
+    StoryFleet f;
     f.planet = "KUAT";
     f.owner = 0;
     f.units = {"TIE", "ISD"};
-    f.fleet_direct = 2;
+    f.direct = 2;
     f.orbit_units = {"TIE", "ISD", "XWING"};
-    StoryNotification hid = f;
-    hid.fleet_hidden = true;
-    StoryNotification nf = hid;
+    StoryFleet hid = f;
+    hid.hidden = true;
+    StoryFleet nf = hid;
     nf.no_fleet = true;
-    StoryNotification raid = f;
-    raid.fleet_raid = true;
-    StoryNotification np = f;
+    StoryFleet raid = f;
+    raid.raid = true;
+    StoryFleet np = f;
     np.planet.clear();
-    const char* E = "STORY_ENTER";
-    const auto one = [](const char* type, std::initializer_list<const char*> p, const StoryNotification& n) {
-        return one_event_fires(type, p, n);
+    const auto& E = story_type::kEnter;
+    const auto one = [](const StoryEventType<StoryFleet>& type, std::initializer_list<const char*> p, const StoryFleet& fleet) {
+        return one_event_fires(type, p, fleet);
     };
     CHECK(one(E, {}, np) == 0);  // no planet in the dispatch
     // No P1 names: P2 / P3 / P4 are not tested, only "hidden fleets need P5".

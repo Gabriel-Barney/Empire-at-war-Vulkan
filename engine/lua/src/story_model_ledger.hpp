@@ -15,7 +15,6 @@
     REBUILT(on_reward, "host callback") \
     REBUILT(faction_of, "host callback") \
     REBUILT(objects_within, "host callback") \
-    REBUILT(load_map_hero, "host callback") \
     REBUILT(text_lookup, "host callback") \
     SAVED(plots_, hashed) \
     REBUILT(plot_walk_, "the plot table order, built when the plot files load") \

@@ -278,42 +278,18 @@ struct StoryPlot {
 
 // A game-side notification (dispatch). Fields a type does not use are ignored.
 struct StoryNotification {
-    std::string name;                // dispatched name: object / planet / built type name, notification ...
+    std::string name;                // dispatched name: object type name, notification ...
     bool has_object = false;         // an object came with it (filters / AI_NOTIFICATION Param1)
     int32_t owner = -1;              // owner of that object (FILTER_*)
     bool owner_neutral = false;      // that owner is the neutral player
-    std::string planet;              // planet (Enter family, CONSTRUCT_LEVEL, battles); "" = no planet
-    std::vector<std::string> units;  // fleet contents, unit type names (Enter family, MOVE)
-    // mcx6 t03, Enter family (legacy docs/re/STORY.md §5 "Enter family match"): the dispatched fleet. no_fleet = the dispatch carried none
-    // (P2 filter, P3 / P6 / P7 then not tested). fleet_hidden = 0x3a9760 (it has contents and all of them are hidden);
-    // fleet_raid = the Raid_Force_* test 0x432e20; fleet_direct = its direct content count (P6). orbit_units = the type
-    // names of every content of every fleet in orbit of the planet, any owner (P4).
-    bool no_fleet = false;
-    bool fleet_hidden = false;
-    bool fleet_raid = false;
-    int32_t fleet_direct = 0;
-    std::vector<std::string> orbit_units;
-    double value = 0.0;              // level / credits / count
-    int32_t category = -1;           // CONSTRUCT_LEVEL: 0 ground base (GROUND), 1 starbase (SPACE); value = its Base_Level
+    std::string planet;              // planet; "" = no planet
     std::vector<StoryParam> params;  // generic rule for types without a modelled evaluator
-    // Battles (WIN/LOSE_BATTLES Param2 / Param3, legacy docs/re/STORY.md §5 and its note "Battle composition"):
-    int32_t location = 0;            // 1 land, 2 space (the S10 battle event's value); 0 unknown
-    // The two Ship_Class lists the story manager recorded at the last space conflict decision (-1 = a type without
-    // Ship_Class): the local player's side and everything else; local_player = the machine's local player (FRIENDLY_*
-    // tests local_classes when the plot's player is that player, else other_classes; ENEMY_* the opposite).
-    std::vector<int32_t> local_classes;
-    std::vector<int32_t> other_classes;
-    int32_t local_player = -1;
     // Tactical notifications (COMMAND_UNIT / GUARD_UNIT): the target / guarded object's type name, distance.
     std::string target;
     double distance = -1.0;          // < 0 unknown
-    // L1/S4 wave 2b (legacy docs/re/SCRIPT_GAPS.md §4): COMMAND_UNIT data2 = the order's destination; DESTROY data2 = the planet the
-    // dead object was in (filter on the planet's owner); CORRUPTION_* use `value` = the corruption type (-1 none).
+    // L1/S4 wave 2b (legacy docs/re/SCRIPT_GAPS.md §4): COMMAND_UNIT data2 = the order's destination.
     bool has_position = false;
     double x = 0.0, y = 0.0, z = 0.0;
-    bool has_planet = false;         // DESTROY: the object was inside a container chain reaching `planet`
-    int32_t planet_owner = -1;
-    bool planet_owner_neutral = false;
     // S4 (legacy docs/re/L1_S4_REMAINING.md §4.2): CAPTURE_STRUCTURE data2 = the new owner's faction name.
     std::string faction;
 };
@@ -448,9 +424,6 @@ public:
     // within `range` (3D) of the point (COMMAND_UNIT §4.3); unset = the notification's target / distance stand in.
     std::function<int32_t(int32_t player)> faction_of;
     std::function<bool(std::string_view type, double x, double y, double z, double range)> objects_within;
-    // S4 (legacy docs/re/L1_S4_REMAINING.md §4.4, LOAD_TACTICAL_MAP Param2 entry i): the i-th object of that type in the current store
-    // has the battle planet as its first planet ancestor. Unset: no Param2 entry matches.
-    std::function<bool(std::string_view type, size_t index)> load_map_hero;
     // the game text table (MasterTextFile, 0x140a7bc58) for Add_Dialog_Text: true + the text of `id`, false when
     // the id has no entry (it then shows as itself). Unset [port: the headless sim has no text table]: every id shows as
     // itself. Its results land in the hashed dialog lines, so a host that sets it must give every peer the same table.
@@ -640,10 +613,10 @@ public:
     uint32_t set_of(const StoryModel* m) const;  // UINT32_MAX when not in the table
     const std::vector<PlotRef>& order() const { return order_; }  // the table's plots, table order
     PlotRef find_plot(std::string_view name) const;
-    // Dispatches a game notification of `type` to every active plot; served(plot, fired) gets what each one's dispatch fired
-    // in its own model (cascades included).
+    // Dispatches `e` to every active plot that hears it; served(plot, fired) gets what each one's dispatch fired in its own
+    // model (cascades included).
     using Served = std::function<void(const PlotRef&, std::span<const StoryFired>)>;
-    void dispatch(std::string_view type, const StoryNotification& n, const Served& served);
+    void dispatch(const StoryEvent& e, const Served& served);
     // Return the number of events fired (cascades included, every model).
     uint32_t trigger_event_by_name(std::string_view name);
     uint32_t story_event(std::string_view name, std::string_view object_type = {}, bool has_object = false);
