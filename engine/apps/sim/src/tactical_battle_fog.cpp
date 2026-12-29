@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "alamo/core/ascii.hpp"
 #include "alamo/core/dmath.hpp"
 
 #include "alamo/objects/behaviors.hpp"
@@ -184,7 +183,7 @@ void TacticalBattle::fog_footprint_samples(const objects::ObjectStore& store, ob
         if (!squad.empty()) tactical::abilities::squad_joint_half_extents(squad, jiggle, hx, hy);
     } else {
         if (!(ex > 0.0f) || !(ey > 0.0f)) {
-            if (catalog_->files() && ascii_trim(types.get(t, space_ ? objects::tags::Space_Model_Name : objects::tags::Land_Model_Name)).empty()) {
+            if (catalog_->files() && !types.has_model(t, space_ ? objects::ModeKind::Space : objects::ModeKind::Land)) {
                 hx = hy = 0.0f;  // no model for the mode (0x3729f0 null)
             } else {
                 float mx = 0.0f, my = 0.0f;

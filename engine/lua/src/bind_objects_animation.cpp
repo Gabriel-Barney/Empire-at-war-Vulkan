@@ -21,12 +21,8 @@ anim::Mat34 default_object_to_world(Call& c, ObjectHandle h) {
         cs = f.x / len;
         sn = f.y / len;
     }
-    float k = 1.0f;
     const objects::GameObjectTypes* ty = types(c);
-    if (ty && st->type(h) < ty->size()) {
-        const float sf = ty->get(st->type(h), objects::tags::Scale_Factor);
-        if (sf > 0.0f) k = sf;
-    }
+    const float k = ty && st->type(h) < ty->size() ? ty->scale_factor(st->type(h)) : 1.0f;
     anim::Mat34 m;
     m.m[0][0] = -sn * k;
     m.m[0][1] = -cs * k;

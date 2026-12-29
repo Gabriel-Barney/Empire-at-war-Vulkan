@@ -162,8 +162,7 @@ std::vector<ui::HeroEntry> galactic_hero_entries(const galactic::GalacticSim& g,
     const objects::ObjectStore& st = g.store();
     auto selected = [&selection](uint32_t id) { return std::binary_search(selection.begin(), selection.end(), id); };
     std::vector<uint32_t> seen;  // one entry per hero type (§3.2 step 1)
-    // Is_Named_Hero of the type, or of a company's first member (heroes travel as *_Team companies).
-    auto named = [&](uint32_t t) { return is_named_hero(g, t); };
+    auto named = [&](uint32_t t) { return g.rules().is_named_hero(t); };
     auto keys = [&](ui::HeroEntry& e, uint32_t t) {  // §4 sort keys
         const uint32_t bar = hero_bar_type(g.rules(), t);
         e.ranking = ranking ? ranking(bar) : 0;
@@ -281,10 +280,6 @@ std::vector<ui::HeroEntry> battle_hero_entries(std::span<const HudHero> heroes, 
     return out;
 }
 
-bool is_named_hero(const galactic::GalacticSim& g, uint32_t type) {
-    return type < g.rules().types.size() && (g.rules().types[type].named_hero || g.rules().special.type(type).named_hero);
-}
-
 uint32_t hero_bar_type(const galactic::GalacticRules& rules, uint32_t type) {
     if (type >= rules.types.size()) return type;
     const auto named = [&rules](uint32_t t) { return t < rules.types.size() && rules.types[t].named_hero; };
@@ -306,7 +301,7 @@ BattleForceSummary battle_force_summary(const galactic::GalacticSim& g, std::spa
         if (out.hero) continue;
         std::string ic = icon ? icon(t) : std::string();
         if (ic.empty()) continue;
-        if (is_named_hero(g, t)) {
+        if (g.rules().is_named_hero(t)) {
             out.icon = std::move(ic);
             out.hero = true;
         } else if (lead.empty()) {

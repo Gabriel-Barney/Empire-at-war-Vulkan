@@ -55,8 +55,7 @@ bool BattleCatalog::turret_mount(uint32_t type, bool space, tactical::combat::Tu
     out.missing = m && b < 0;
     if (b < 0) return false;
     // ALO model space (nose -Y, left +X, up +Z) -> the combat unit-local frame, as target_bones.
-    float scale = types_->columns().scale_factor[type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(type);
     const auto& p = m->bone_pos[static_cast<size_t>(b)];
     const auto& r = m->bone_rot[static_cast<size_t>(b)];
     out.pivot = tactical::Vec3{-p[1] * scale, p[0] * scale, p[2] * scale};

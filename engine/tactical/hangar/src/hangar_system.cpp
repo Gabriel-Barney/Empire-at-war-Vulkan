@@ -3,7 +3,6 @@
 
 #include <algorithm>
 
-#include "alamo/core/ascii.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
@@ -12,26 +11,6 @@
 namespace alamo::tactical::hangar {
 
 namespace {
-
-bool parse_int(std::string_view s, int32_t& out) {
-    s = ascii_trim(s);
-    if (s.empty()) return false;
-    bool neg = false;
-    size_t i = 0;
-    if (s[0] == '-' || s[0] == '+') {
-        neg = s[0] == '-';
-        i = 1;
-    }
-    if (i >= s.size()) return false;
-    int64_t v = 0;
-    for (; i < s.size(); ++i) {
-        if (s[i] < '0' || s[i] > '9') return false;
-        v = v * 10 + (s[i] - '0');
-        if (v > 0x7fffffff) return false;
-    }
-    out = static_cast<int32_t>(neg ? -v : v);
-    return true;
-}
 
 // XY-normalised facing (the convention of CombatSystem::local_to_world); (1, 0) when degenerate.
 void unit_xy(Vec3 f, float& fx, float& fy) {
@@ -54,37 +33,6 @@ uint32_t to_frame(int64_t f) { return f < 0 ? 0u : static_cast<uint32_t>(f); }
 constexpr int32_t kAnimStructureOpen = 68, kAnimStructureHold = 69, kAnimStructureClose = 70;  // r3g t03
 
 }  // namespace
-
-bool parse_type_count(std::string_view text, std::string& type, int32_t& count) {
-    text = ascii_trim(text);
-    size_t cut = text.find(',');
-    if (cut == std::string_view::npos) cut = text.find_last_of(" \t");
-    if (cut == std::string_view::npos) return false;
-    const std::string_view t = ascii_trim(text.substr(0, cut));
-    if (t.empty() || !parse_int(text.substr(cut + 1), count)) return false;
-    type.assign(t);
-    return true;
-}
-
-SpawnList parse_spawn_list(std::span<const std::string_view> tokens, const std::function<int32_t(std::string_view)>& resolve) {
-    SpawnList out;
-    for (size_t i = 0; i < tokens.size(); ++i) {
-        std::string t;
-        int32_t n = 0;
-        if (parse_type_count(tokens[i], t, n)) {
-        } else if (i + 1 < tokens.size() && parse_int(tokens[i + 1], n)) {
-            t.assign(ascii_trim(tokens[i]));
-            ++i;
-        } else {
-            continue;
-        }
-        SpawnEntry e;
-        e.type = resolve ? resolve(t) : -1;
-        e.count = n;
-        out.push_back(e);
-    }
-    return out;
-}
 
 int32_t tech_slot(const std::array<SpawnList, kTechSlots>& lists, int32_t tech) {
     if (tech < 0 || tech >= static_cast<int32_t>(kTechSlots)) return -1;  // tech > 5 gives no entries

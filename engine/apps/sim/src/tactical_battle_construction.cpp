@@ -342,8 +342,7 @@ int TacticalBattle::model_bone_point(const objects::ObjectStore& st, objects::Ob
     const int32_t b = mi->find(ascii_upper(ascii_trim(bone)));
     if (b < 0 || static_cast<size_t>(b) >= mi->bone_pos.size()) return 0;
     const Vec3 p = st.position(h);
-    float s = types.columns().scale_factor[t];
-    if (!(s > 0.0f)) s = 1.0f;
+    const float s = types.scale_factor(t);
     const Vec3 f = st.facing(h);
     float fx = f.x, fy = f.y;
     const float len2 = fx * fx + fy * fy;

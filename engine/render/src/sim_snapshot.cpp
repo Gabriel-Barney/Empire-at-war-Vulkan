@@ -221,8 +221,7 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             ti.occlusion_silhouette =
                 types.get_bool(t, "Occlusion_Silhouette_Enabled") || yes_text(type_text(types, t, "Occlusion_Silhouette_Enabled"));
             const objects::BehaviorSet mode_set = space ? objects::BehaviorSet::Space : objects::BehaviorSet::Land;
-            ti.selectable = types.has_behavior(t, objects::BehaviorSet::Generic, objects::beh::Selectable) ||
-                            types.has_behavior(t, mode_set, objects::beh::Selectable);
+            ti.selectable = types.object_has_behavior(t, mode_set, objects::beh::Selectable);
             // #733 WIND_DISTURBANCE (0x6247e0 [H]): the behaviour in this mode's list and its three fields (wind_disturbances).
             static const objects::BehaviorTypeId kWind = objects::behavior_type_id("WIND_DISTURBANCE");
             ti.wind.on = kWind != objects::kNoBehavior && types.has_behavior(t, mode_set, kWind);

@@ -124,29 +124,7 @@ void TacticalBattle::combat_team_positions(const objects::ObjectStore& store) {
 }
 
 void TacticalBattle::type_half_extents(uint32_t type, float& hx, float& hy) const {
-    // s78n t09 (TACTICAL_COMBAT §5.4.6 item 1, 0x371be0): both Custom_Hard extents > 0 -> Scale_Factor x (X, Y), no model
-    // read; else the mode's model (no fallback to another mode's): none -> (0, 0); else per axis the custom value when > 0,
-    // else the collision-bound half x / y (ModelClass vf +0x58: avoid_model's bound_h) x Scale_Factor. [port] A named model
-    // whose file does not load (no art data) takes per axis the custom value, else 0 (as drop_half_extents).
-    hx = hy = 0.0f;
-    const objects::GameObjectTypes& types = catalog_->types();
-    if (type >= types.size()) return;
-    const float sc = types.scale_factor(type);
-    const float cx = types.get(type, objects::tags::Custom_Hard_XExtent), cy = types.get(type, objects::tags::Custom_Hard_YExtent);
-    if (cx > 0.0f && cy > 0.0f) {
-        hx = sc * cx;
-        hy = sc * cy;
-        return;
-    }
-    if (ascii_trim(types.get(type, space_ ? objects::tags::Space_Model_Name : objects::tags::Land_Model_Name)).empty()) return;
-    const tactical::movement::AvoidModel* am = catalog_->avoid_model(type, space_);
-    if (!am) {
-        hx = cx > 0.0f ? sc * cx : 0.0f;
-        hy = cy > 0.0f ? sc * cy : 0.0f;
-        return;
-    }
-    hx = cx > 0.0f ? sc * cx : sc * std::fabs(am->bound_h.x);
-    hy = cy > 0.0f ? sc * cy : sc * std::fabs(am->bound_h.y);
+    sim::type_half_extents(catalog_->types(), catalog_, type, space_, hx, hy);
 }
 
 void TacticalBattle::mv_type_extents(tactical::movement::UnitDesc& d, uint32_t type) const {
@@ -189,13 +167,7 @@ void TacticalBattle::deployed_half_extents(uint32_t type, objects::ObjectId id, 
     if (type >= types.size() || !types.get(type, objects::tags::Deploys) || !movement_ || !movement_->has_unit(id)) return;
     const mv::LocoState ds = movement_->deploy_state(id);
     if (ds != mv::LocoState::WalkDeploying && ds != mv::LocoState::WalkDeployed) return;
-    const float sc = types.scale_factor(type);
-    const float dx = types.get(type, objects::tags::Custom_Hard_XExtent_Deployed);
-    const float dy = types.get(type, objects::tags::Custom_Hard_YExtent_Deployed);
-    if (dx > 0.0f) {
-        hx = sc * dx;
-        hy = sc * dy;  // with dy <= 0: 0 (the deployed y is used only together with the deployed x)
-    }
+    replace_deployed_extents(types, type, hx, hy);
 }
 
 bool TacticalBattle::squad_joint_slots(const objects::ObjectStore& st, objects::ObjectId container,

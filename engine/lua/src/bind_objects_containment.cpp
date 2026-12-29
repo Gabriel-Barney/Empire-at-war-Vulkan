@@ -25,11 +25,7 @@ bool garrison_holder(Call& c, ObjectHandle h) {
 // or anything it contains.
 bool type_is_hero(Call& c, TypeIndex t) {
     const objects::GameObjectTypes* ty = types(c);
-    if (!ty || t >= ty->raw().type_count()) return false;
-    if (ty->get(t, objects::tags::Is_Named_Hero)) return true;
-    for (const TypeIndex m : ty->get_type_refs(t, objects::tags::Company_Units))
-        if (m != objects::kNone && m < ty->raw().type_count() && ty->get(m, objects::tags::Is_Named_Hero)) return true;
-    return false;
+    return ty && !ty->named_heroes(t).empty();
 }
 void collect_heroes(Call& c, ObjectHandle h, std::vector<ObjectHandle>& out, uint32_t depth) {
     if (depth > 8) return;

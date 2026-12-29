@@ -81,7 +81,6 @@ private:
     ObjectId next_ = 1;
 };
 
-enum class ModeKind : uint8_t { Galactic = 0, Land = 1, Space = 2 };
 enum class StoreKind : uint8_t { Primary, Secondary };
 
 struct SpawnParams {

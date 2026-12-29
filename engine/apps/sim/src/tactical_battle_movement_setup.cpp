@@ -167,7 +167,7 @@ bool TacticalBattle::clearance_info(objects::ObjectId id, mv::ClearanceInfo& out
         ci.stationary_space_layer = static_cast<uint32_t>(types.get(t, objects::tags::Stationary_Space_Layer));
         ci.scale_factor = types.columns().scale_factor[t];
         const mv::AvoidModel* am = catalog_->avoid_model(t, false);
-        const bool named = !ascii_trim(types.get(t, objects::tags::Land_Model_Name)).empty();
+        const bool named = types.has_model(t, objects::ModeKind::Land);
         ci.has_box = am != nullptr;
         if (am) {
             ci.box_lo_z = am->bound_c.z;

@@ -541,10 +541,8 @@ std::vector<std::string> StorySession::dead_heroes(uint32_t type) const {
     std::vector<std::string> out;
     if (!same_type(*types_, sim_->rules(), type)) return out;
     const auto& types = sim_->rules().types;
-    const auto ty = static_cast<objects::TypeIndex>(type);
-    if (types_->get(ty, objects::tags::Is_Named_Hero)) out.push_back(types[type].name);
-    for (const objects::TypeIndex m : types_->get_type_refs(ty, objects::tags::Company_Units))
-        if (m != objects::kNone && m < types.size() && types_->get(m, objects::tags::Is_Named_Hero)) out.push_back(types[m].name);
+    for (const objects::TypeIndex h : types_->named_heroes(type))
+        if (h < types.size()) out.push_back(types[h].name);
     return out;
 }
 
