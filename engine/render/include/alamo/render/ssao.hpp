@@ -47,12 +47,12 @@ public:
     bool warm(VkFormat color_format, VkSampleCountFlagBits samples) { return apply_pipeline(color_format, samples) != VK_NULL_HANDLE; }
     // Records outside rendering: `depth_src` depth -> DepthRead (left there; the next scene pass transitions it back),
     // AO + blur into the half-res targets (recreated on a size change), then the multiply into the colour of `scene`
-    // (color_format = its format, `samples` its sample count; [port] MSAA: a multisampled scene with its resolved depth in
-    // `depth_src`, else both the same target). `depth_empty` = the depth clear value (sky / nothing drawn: no AO).
+    // (attached with `ops`; color_format = its format, `samples` its sample count; [port] MSAA: a multisampled scene with its
+    // resolved depth in `depth_src`, else both the same target). `depth_empty` = the depth clear value (sky / nothing drawn: no AO).
     // strength 0..1 (0 = off), radius in world units. False (nothing applied) on a failed pipeline / allocation.
     bool record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
-                VkFormat color_format, VkSampleCountFlagBits samples, const ViewMatrices& view, float strength, float radius,
-                float depth_empty, const rhi::PassMarks& marks);
+                const rhi::RenderingOps& ops, VkFormat color_format, VkSampleCountFlagBits samples,
+                const ViewMatrices& view, float strength, float radius, float depth_empty, const rhi::PassMarks& marks);
 
 private:
     struct Push;
@@ -72,7 +72,6 @@ private:
     };
     std::vector<Apply> apply_;  // per scene colour format + sample count (kept until shutdown: frames in flight may use them)
     rhi::RenderTarget ao_a_, ao_b_;  // half res, RG16F (visibility, view distance)
-    bool targets_ = false;
 };
 
 }  // namespace alamo::render
