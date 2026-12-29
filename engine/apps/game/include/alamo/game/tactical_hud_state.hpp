@@ -49,9 +49,7 @@ ui::TacticalHudFrame begin_hud_frame(const ui::TacticalCameraController& camera,
 class TacticalHudState {
 public:
     // The cursor hits a reticle from the previous frame, before this frame rebuilds the list and draws it. The ship's hard
-    // points come from the battle, or from the tick on screen when the simulation has its own thread.
-    void hover(const sim::BattleReadView* space_battle, int32_t local_player, uint32_t ship, int32_t reticle,
-               const BattleObservers& observers, ui::TacticalHudFrame& frame);
+    // points come from the tick on screen.
     void hover(const PublishedPickView& published, uint32_t ship, int32_t reticle, const BattleObservers& observers,
                ui::TacticalHudFrame& frame);
     uint32_t hover_ship() const { return hover_ship_; }
@@ -83,15 +81,12 @@ public:
     std::vector<HudHero> heroes;  // of both hero bars, drawn by the panels after this HUD (#2282)
 
 private:
-    void show_reticles(std::span<const ReticleHardpoint> points, ui::Vec3 position, ui::Vec3 facing, bool enemy, uint32_t ship,
-                       int32_t reticle, const BattleObservers& observers, ui::TacticalHudFrame& frame);
     std::vector<HudObject> objects_;
     uint32_t drag_flicker_seed_ = 1;
     double beacon_last_s_ = -1.0e30;
     uint32_t hover_ship_ = 0;
     std::vector<ui::HudHardPoint> hardpoints_;
     std::vector<HardPointRef> refs_;
-    std::vector<ReticleHardpoint> live_points_;
     TacticalHudReader reader_;
     bool objectives_hidden_ = false;
 };

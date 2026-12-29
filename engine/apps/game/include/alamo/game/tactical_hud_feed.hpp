@@ -60,7 +60,6 @@ std::vector<ui::HudQueueEntry> tactical_build_queue(const sim::BattleReadView& b
 // Puts `list`, which must outlive the frame, into `frame`. False: a build pad behind the camera, whose ring is not shown.
 bool show_build_list(const TacticalBuildList& list, ui::TacticalHudFrame& frame);
 
-// The host's view state for one frame.
 // #1058: the first matching Ctrl+N wins, with 0 after 9.
 class HudControlGroups {
 public:
@@ -74,6 +73,7 @@ private:
     std::array<std::span<const objects::ObjectId>, 10> groups_{};
 };
 
+// The state one capture reads beside the battle.
 struct TacticalHudView {
     int32_t local_player = -1;
     bool space = true;                 // a space battle (else land)

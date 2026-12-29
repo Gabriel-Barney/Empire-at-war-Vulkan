@@ -164,20 +164,26 @@ void hud_hover() {
     ship.hardpoints[0].disabled = true;
     ship.hardpoints[1].max = 40;
     ship.hardpoints[1].health = 10;
+    const auto publish = [&s] {
+        game::PublishedPickView view;
+        view.objects.emplace_back().id = 20;
+        game::read_reticle_hardpoints(s.view, 20, kMe, view.hardpoints);
+        return view;
+    };
     game::TacticalHudState hud;
     game::BattleObservers observers;
     ui::TacticalHudFrame frame;
-    hud.hover(&s.view, kMe, 20, -1, observers, frame);
+    hud.hover(publish(), 20, -1, observers, frame);
     s.assemble(hud, frame);
     CHECK(frame.hardpoints.size() == 1);
     if (frame.hardpoints.empty()) return;
     CHECK(frame.hardpoints.front().health == 0.25f && !frame.hardpoints.front().tracked);
     // The first point reappears while the mouse is still on the second point's reticle.
     ship.hardpoints[0].disabled = false;
-    hud.hover(&s.view, kMe, 20, 0, observers, frame);
+    hud.hover(publish(), 20, 0, observers, frame);
     s.assemble(hud, frame);
     CHECK(frame.hardpoints.size() == 2 && !frame.hardpoints[0].tracked && frame.hardpoints[1].tracked);
-    hud.hover(&s.view, kMe, 0, -1, observers, frame);
+    hud.hover(publish(), 0, -1, observers, frame);
     s.assemble(hud, frame);
     CHECK(frame.hardpoints.empty());
 }
@@ -326,20 +332,21 @@ void battle_observers() {
     Scene s;
     game::BattleObservers state;
     ui::RadarSettings settings;
-    s.view.captures_on = true;
-    s.view.capture_points.push_back({.id = 11, .owner = kEnemy});
+    game::PublishedRadarTickBatch radar;
+    radar.capture_points_enabled = true;
+    radar.capture_owners.push_back({11, kEnemy, 100.0f, 0.0f, "Test_Capture"});
     const auto draw = [&](float elapsed) {
         state.age_radar(elapsed);
-        state.capture_changes(s.view, s.objects, kMe, settings, [](uint32_t) { return "Test_Capture"; });
+        state.capture_changes(radar, [](int32_t owner) { return owner == kEnemy; }, kMe, settings);
     };
     draw(0.0f);
     CHECK(state.radar_events.items().empty());
-    s.view.capture_points.front().owner = kAlly;
+    radar.capture_owners.front().owner = kAlly;
     draw(0.1f);
     draw(0.1f);
     CHECK(state.radar_events.items().size() == 1);
     ui::TacticalHudFrame frame;
-    state.fill(&s.view, nullptr, 50, kMe, {}, frame);
+    state.fill_published(nullptr, 50, kMe, {}, frame);
     CHECK(frame.radar_events == &state.radar_events);
     CHECK(frame.radar_events->items().front().x == 100.0f);
     state.age_radar(2.0f);  // no HUD assembly
@@ -391,7 +398,7 @@ void battle_observers() {
     CHECK(state.flash_start(11, 2) == 1.5 && state.flash_start(11, 3) < 0.0);
     state = {};
     CHECK(state.flash_start(11, 2) < 0.0);
-    s.view.capture_points.front().owner = kEnemy;
+    radar.capture_owners.front().owner = kEnemy;
     draw(0.0f);
     CHECK(state.radar_events.items().empty());
 }
@@ -487,6 +494,17 @@ void queues_and_path_lines() {
         const std::vector<ui::Vec3>& p = hf.waypoints[0].points;
         CHECK(p.size() == 3 && p[0].x == 100.0f && p[1].x == 400.0f && p[2].x == 600.0f && p[2].y == 80.0f && p[2].z == 5.0f);
     }
+    // Between ticks the lines meet the ships where the frame draws them, not where the tick left them.
+    s.units.resize(2);
+    s.units[0].id = 11;
+    s.units[0].position = {104.0f, 1.0f, 5.0f};
+    s.units[1].id = 20;
+    s.units[1].position = {890.0f, 2.0f, 0.0f};
+    hf = s.frame();
+    CHECK(hf.waypoints.size() == 1 && hf.waypoints[0].points.front().x == 104.0f && hf.waypoints[0].points[1].x == 400.0f);
+    CHECK(hf.order_queues.size() == 1 && hf.order_queues[0].position.x == 104.0f);
+    CHECK(hf.order_queues[0].steps[0].point.x == 600.0f && hf.order_queues[0].steps[1].point.x == 890.0f);
+    s.units.clear();
     u.movement.arrived = true;  // arrived: no line, the markers stay
     hf = s.frame();
     CHECK(hf.waypoints.empty() && hf.order_queues.size() == 1);

@@ -36,42 +36,28 @@ ui::DragBoxColors TacticalHudState::drag_colors(ui::Rgba8 color) {
     return ui::drag_box_colors(color, flicker);
 }
 
-void TacticalHudState::hover(const sim::BattleReadView* space_battle, int32_t local_player, uint32_t ship, int32_t reticle,
-                             const BattleObservers& observers, ui::TacticalHudFrame& frame) {
-    live_points_.clear();
-    if (!space_battle || ship == 0) return show_reticles({}, {}, {}, false, ship, reticle, observers, frame);
-    read_reticle_hardpoints(*space_battle, ship, local_player, live_points_);
-    const auto id = static_cast<sim::BattleReadView::ObjectId>(ship);
-    const int32_t owner = space_battle->combat_owner(id);
-    show_reticles(live_points_, space_battle->combat_position(id), space_battle->combat_facing(id),
-                  owner != local_player && space_battle->is_enemy(local_player, owner), ship, reticle, observers, frame);
-}
-
 void TacticalHudState::hover(const PublishedPickView& published, uint32_t ship, int32_t reticle, const BattleObservers& observers,
                              ui::TacticalHudFrame& frame) {
-    const PublishedPickObject* o = published.find(ship);
-    if (!o) return show_reticles({}, {}, {}, false, ship, reticle, observers, frame);
-    show_reticles(published.hardpoints_of(ship), {o->position.x, o->position.y, o->position.z}, {o->facing.x, o->facing.y, o->facing.z},
-                  o->enemy_to_local, ship, reticle, observers, frame);
-}
-
-void TacticalHudState::show_reticles(std::span<const ReticleHardpoint> points, ui::Vec3 position, ui::Vec3 facing, bool enemy,
-                                     uint32_t ship, int32_t reticle, const BattleObservers& observers,
-                                     ui::TacticalHudFrame& frame) {
     const auto index = static_cast<size_t>(reticle);
     const HardPointRef hovered_ref = index < refs_.size() ? refs_[index] : HardPointRef{};
     hover_ship_ = ship;
     hardpoints_.clear();
     refs_.clear();
+    const ui::HudUnit* drawn = nullptr;
     for (ui::HudUnit& u : units) {
         u.hovered = ship != 0 && u.id == ship;
-        if (u.hovered) position = u.position;  // the interpolated draw position
+        if (u.hovered) drawn = &u;
     }
-    for (const ReticleHardpoint& from : points) {
+    frame.hardpoints = {};
+    const PublishedPickObject* o = published.find(ship);
+    if (!o) return;
+    const ui::Vec3 position = drawn ? drawn->position : ui::Vec3{o->position.x, o->position.y, o->position.z};  // as interpolated
+    const ui::Vec3 facing{o->facing.x, o->facing.y, o->facing.z};
+    for (const ReticleHardpoint& from : published.hardpoints_of(ship)) {
         ui::HudHardPoint p;
         p.position = hardpoint_world(position, facing, from.offset);
         p.type = hardpoint_type_name(from.kind);
-        p.enemy = enemy;
+        p.enemy = o->enemy_to_local;
         p.parent = ship;
         p.health = from.health;
         p.disabled = from.disabled;

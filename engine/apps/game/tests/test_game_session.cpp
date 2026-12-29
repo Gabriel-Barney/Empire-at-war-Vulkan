@@ -451,7 +451,7 @@ void test_presentation_lifetime() {
     campaign.selected_planet = 9;
     battle.intro_movie_line = "INTRO";
     ui::TacticalHudFrame frame;
-    battle.hud.hover(nullptr, 0, 7, -1, battle.observers, frame);
+    battle.hud.hover(game::PublishedPickView{}, 7, -1, battle.observers, frame);
     battle.observers.flash(7, 0, 1.0);
     CHECK(!battle.camera.select_wing(3, 1.0));
     battle.interface_hidden = true;

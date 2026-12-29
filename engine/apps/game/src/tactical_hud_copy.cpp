@@ -54,7 +54,7 @@ struct Unit {
 };
 
 struct Order {
-    uint32_t unit;
+    uint32_t unit, target;  // target 0: none
     ui::Vec3 start;
     ui::HudQueuedStep step;
 };
@@ -94,6 +94,7 @@ struct FullData {
     std::vector<ui::HudReinforcement> reinforcements;
     std::vector<ui::HudObjective> objectives;
     std::vector<ui::HudWaypointLine> waypoints;
+    std::vector<uint32_t> waypoint_units;  // the unit each line starts at
     TacticalBuildList build_list;
     std::vector<ui::HudQueueEntry> build_queue;
     std::shared_ptr<const std::vector<UnitAbility>> abilities;  // by unit, then type
@@ -123,6 +124,8 @@ bool same_position(ui::Vec3 a, ui::Vec3 b) { return a.x == b.x && a.y == b.y && 
 
 int8_t group_for(const TacticalHudView& view, const Unit& unit) {
     if (!view.control_group) return -1;
+    // #1058: a team member reads its parent's group (obj +0x331 [H]); [port] its own when only the soldiers were grouped
+    // (the port's selection holds the members).
     if (unit.team) {
         const int8_t group = view.control_group(unit.team);
         if (group >= 0) return group;
@@ -136,6 +139,9 @@ std::u32string name_for(const TacticalHudView& view, const Unit& unit) {
     return {};
 }
 
+// HUD_GAPS §9.2 / §9.3 (cu9g): the land b_special_weapon. Ready = !controls_locked && available; not ready: dial = the
+// 0x495250 cooldown fraction, a 0 shown as a full dial (§9.3 rule 4: a skirmish before its first run); ready: no dial
+// [port, §9.9 item 1].
 ui::HudBombingRunButton make_bombing_run_button(bool controls_locked, bool available, float fraction) {
     ui::HudBombingRunButton b;
     b.present = true;
@@ -145,6 +151,11 @@ ui::HudBombingRunButton make_bombing_run_button(bool controls_locked, bool avail
     return b;
 }
 
+// ui1 t04 (HUD_GAPS §9.1) / #431 (docs/re/SPACE_SPECIAL_WEAPON_UI.md, 0x317d00 [H]): the space b_special_weapon. `icon` =
+// the local player's weapon (its Special_Weapon_Index, a station 2), < 0 = none, which draws `faction_icon`. Never
+// hidden; ready = readiness >= 1, allowed and controls not locked. With no weapon, not allowed or locked it is disabled
+// with a full dial; a weapon at readiness 0 also shows a full dial. [L] the tooltip: the icon, or 4 when not allowed
+// (retail's rule, in 0x2e32f0, is not traced for this button).
 ui::HudBombingRunButton make_space_weapon_button(int32_t icon, int32_t faction_icon, bool allowed, bool controls_locked, float readiness) {
     ui::HudBombingRunButton b;
     b.present = true;
@@ -157,6 +168,7 @@ ui::HudBombingRunButton make_space_weapon_button(int32_t icon, int32_t faction_i
     return b;
 }
 
+// [port: Gabriel] The squadron wing buttons.
 void capture_wings(const sim::BattleReadView& b, const TacticalHudView& v, std::vector<ui::HudWing>& wings) {
     wings.assign(2, ui::HudWing{});
     wings[0].label = U"FIGHTERS";
@@ -220,6 +232,7 @@ size_t full_data_bytes(const FullData& f) {
     for (const ui::HudReinforcement& r : f.reinforcements) n += sizeof(ui::HudReinforcement) + r.icon.size();
     for (const ui::HudObjective& o : f.objectives) n += sizeof(ui::HudObjective) + o.text_key.size();
     for (const ui::HudWaypointLine& w : f.waypoints) n += sizeof(ui::HudWaypointLine) + w.points.size() * sizeof(ui::Vec3);
+    n += f.waypoint_units.size() * sizeof(uint32_t);
     for (const ui::HudBuildOption& o : f.build_list.options) n += sizeof(ui::HudBuildOption) + o.icon.size();
     for (const ui::HudQueueEntry& q : f.build_queue) n += sizeof(ui::HudQueueEntry) + q.icon.size();
     if (f.abilities) n += f.abilities->size() * sizeof(UnitAbility);
@@ -529,6 +542,8 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     d.land = !view.space;
     d.me = view.local_player;
     d.selection.assign(view.selection.begin(), view.selection.end());
+    // #536: hostile by the battle's diplomacy (CombatSystem::is_enemy), as retail's allied test for the overhead record
+    // (0x39a2c0 -> 0x2823e0, relation 0): an ally's units are not hostile, nor is a neutral owner (< 0).
     for (size_t i = 0; i < d.enemies.size(); ++i)
         d.enemies[i] = d.me >= 0 && static_cast<int32_t>(i) != d.me && b.is_enemy(d.me, static_cast<int32_t>(i));
     d.icons.clear();
@@ -567,6 +582,9 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         }
         x.name = name_for(view, x);
         x.galactic_unit = x.selected && x.owner == d.me && view.unit_name ? b.galactic_unit(id) : objects::kNoObjectId;
+        // #1081: a member's TEAM container, from the store (it has no model, so no snapshot record): WorldHud draws the
+        // squad's one selection blob from it. #1057: every member, selected or not, so the squad's one status record has
+        // all its members' health.
         x.team = x.team_type = 0;
         x.team_position = {};
         if (store && !u.contained) {
@@ -585,6 +603,8 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         const bool status_shown = x.selected || x.hovered;
         // Another thread draws the full copy, and only that one knows the hovered object: its shield bar needs every value.
         if (!status_shown && !extra) continue;
+        // #1121 (the record's shield slot, 0x2ddac0 / 0x3976f0 [H]): shield / max shield over the health bar; an object
+        // without shields keeps no shield bar. [port] Shielded_Only_When_Deployed not read.
         x.shield = -1;
         if (b.has_combat_unit(id)) {
             const auto di = b.combat_desc_index(id);
@@ -592,6 +612,7 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
             if (di < desc.size() && desc[di].shield_points > 0) x.shield = b.shield_fraction(id);
         }
         if (!status_shown) continue;
+        // #475: the overhead status icons; #476: st_ability_icon, the active abilities of slots 0 / 1.
         const auto status = b.unit_hud_status(id);
         x.bribed = status.bribed;
         x.bomb = status.bombs > 0;
@@ -627,7 +648,7 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         for (const auto& order : b.queued_orders(oid)) {
             using Kind = sim::BattleReadView::QueuedOrder::Kind;
             using Step = ui::HudQueuedStep;
-            Order entry{id, {o->position.x, o->position.y, o->position.z}, {}};
+            Order entry{id, 0, {o->position.x, o->position.y, o->position.z}, {}};
             auto& step = entry.step;
             if (order.kind == Kind::Move) step.point = {order.x, order.y, o->position.z};
             else {
@@ -635,7 +656,10 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
                             order.kind == Kind::Ability ? Step::Kind::Ability : Step::Kind::Other;
                 const auto* target = find_object(view.objects, static_cast<uint32_t>(order.target));
                 step.has_point = target != nullptr;
-                if (target) step.point = {target->position.x, target->position.y, target->position.z};
+                if (target) {
+                    entry.target = target->id;
+                    step.point = {target->position.x, target->position.y, target->position.z};
+                }
             }
             d.orders.push_back(entry);
         }
@@ -691,12 +715,14 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
                                                  b.special_weapons_allowed(d.me), view.controls_locked,
                                                  view.space_weapon_ready);
     }
+    // #717 (0x314360): pb_switch is always driven in a battle; space hides it; ready needs it shown.
     f.bombard = {};
     f.bombard.present = true;
     f.bombard.shown = !view.space && b.bombardment_shown(d.me);
     f.bombard.ready = f.bombard.shown && b.bombardment_available(d.me);
     f.bombard.recharge = b.bombardment_recharge(d.me);
 
+    // #718 (0x31acd0): deathstar_switch - space, the HUD's Empire, the battle's first TSW (any owner); ready = state 4.
     const objects::ObjectId tsw = b.first_tsw();
     f.tsw = {};
     f.tsw.present = true;
@@ -738,8 +764,19 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     f.reinforcements = reinforcement_pad(b, view, view.hud_types);
     f.objectives.assign(extra->objectives.begin(), extra->objectives.end());
 
-    // Waypoints for local moving units when path lines are enabled or orders are queued.
+    // [port] A plain move draws no line (playtest video R1: with a whole fleet selected, one 3 px dotted line per fighter
+    // covered the battle and read as laser fire); the original's waypoint line belongs to the Alt-queued path
+    // (legacy docs/re/UI.md 1.5): the unit, its goal, then the queued move points, at the unit's height.
+    // [port: Gabriel, 2026-11-13] With Camera and Controls > Show Unit Path Lines on, every moving unit of the local
+    // player, selected or not, gets a thin solid line along its planned path (land: at terrain height; space: the flown
+    // curve; no path yet: straight to the goal), then its queued move points. One line per squadron / company: only the
+    // unit standing for its marker (icon_links, unit == squad).
     f.waypoints.clear();
+    f.waypoint_units.clear();
+    const auto add_line = [&f](uint32_t unit, ui::HudWaypointLine line) {
+        f.waypoints.push_back(std::move(line));
+        f.waypoint_units.push_back(unit);
+    };
     std::vector<uint32_t> line_units;
     if (view.show_path_lines) {
         for (const sim::BattleReadView::IconLink& k : links)
@@ -774,9 +811,10 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
                 const ui::Vec3 p = at(e.x, e.y);
                 if (p.x != l.points.back().x || p.y != l.points.back().y) l.points.push_back(p);
             }
-            if (l.points.size() > 1) f.waypoints.push_back(std::move(l));
+            if (l.points.size() > 1) add_line(id, std::move(l));
             continue;
         }
+        // #727 0x3e240 [H]: on land the reader dashes this line.
         l.points.push_back(here);
         l.points.push_back({mv.goal.x, mv.goal.y, o->position.z});
         for (const sim::BattleReadView::QueuedOrder& e : b.queued_orders(oid)) {
@@ -784,7 +822,7 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
             const ui::Vec3 p{e.x, e.y, o->position.z};
             if (p.x != l.points.back().x || p.y != l.points.back().y) l.points.push_back(p);
         }
-        if (l.points.size() > 2) f.waypoints.push_back(std::move(l));
+        if (l.points.size() > 2) add_line(id, std::move(l));
     }
 
     f.build_list = {};
@@ -838,6 +876,8 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
             return owner >= 0 && static_cast<size_t>(owner) < enemies.size() && enemies[static_cast<size_t>(owner)];
         };
     }
+    // #731 0x3c1f90 / 0x3c19c0 [H]: the selection and highlight blobs take the owner faction's Selection_Blob_RGBA (FoC
+    // 0,255,0,255; Hutts 255,128,0,255). Retail's network-game player colour branch (0x28af60) does not apply here.
     if (!info.selection_colors.empty()) {
         selection_colors_.assign(info.selection_colors.begin(), info.selection_colors.end());
         frame.world.selection_color = [colors = &selection_colors_](int32_t owner) {
@@ -852,6 +892,8 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
         frame.world.selection_material = [this](int32_t owner, bool land, bool, bool garrison) -> std::string {
             if (owner < 0) return {};
             const auto idx = static_cast<size_t>(owner);
+            // #1081 0x33e4d0 [H]: a flagged land object takes the garrison material (FoC Selection_Garrison_Land: the band
+            // without the outer arcs); space ignores the flag (0x33e6f0).
             if (land && garrison) return idx < land_garrison_blobs_.size() ? land_garrison_blobs_[idx] : std::string();
             const auto& table = land ? land_blobs_ : space_blobs_;
             return idx < table.size() ? table[idx] : std::string();
@@ -881,6 +923,9 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
         u.garrison_used = x.used;
         u.weather_icon = ui::weather_status_icon(d.weather, x.accuracy, x.sight, constants.min_accuracy_for_icon,
                                                  constants.min_sight_range_for_icon);
+        // #296 surface_mod_icon (0x5ee820 writes the string on a surface change, 0x31de70 shows it [H]): the step applies
+        // when the surface under the unit differs from the one last seen; first seen, the previous string is "". [port] a
+        // unit is followed only while it has the status record; a change in between is applied when it is next shown.
         if (!x.surface) surfaces_.erase(u.id);
         else {
             auto& [surface, icon] = surfaces_[u.id];
@@ -893,11 +938,19 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
     ui::assign_unit_icons(live_units, d.icons);
 
     frame.order_buttons = d.buttons;
+    // The copy has its tick's positions; markers and lines meet the objects where this frame draws them.
+    const auto drawn_at = [live_units](uint32_t id) -> const ui::Vec3* {
+        const auto it = std::ranges::lower_bound(live_units, id, {}, &ui::HudUnit::id);
+        return id != 0 && it != live_units.end() && it->id == id ? &it->position : nullptr;
+    };
     queues_.clear();
     for (const auto& entry : d.orders) {
         if (queues_.empty() || queues_.back().unit != entry.unit) queues_.push_back({entry.unit, entry.start, {}});
         queues_.back().steps.push_back(entry.step);
+        if (const ui::Vec3* p = drawn_at(entry.target)) queues_.back().steps.back().point = *p;
     }
+    for (ui::HudOrderQueue& q : queues_)
+        if (const ui::Vec3* p = drawn_at(q.unit)) q.position = *p;
     frame.order_queues = queues_;
     frame.icons_per_column = constants.icons_per_column;
 
@@ -936,9 +989,13 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
     frame.sidebar = &sidebar_;
 
     waypoints_ = f.waypoints;
+    for (size_t i = 0; i < waypoints_.size(); ++i)
+        if (const ui::Vec3* p = drawn_at(f.waypoint_units[i])) waypoints_[i].points.front() = *p;
     if (d.land) {
         for (ui::HudWaypointLine& l : waypoints_) {
             if (l.width_px > 0.0f) continue;
+            // #727 0x3e240 [H]: dashes in world units, scrolling by DashVelocity a frame. [port] (tier 1, presentation:
+            // docs/SIMULATION.md "Parity tiers"): a frame is 1/30 s of wall time.
             l.dash_world = constants.waypoint_dash_length;
             l.gap_world = constants.waypoint_gap_length;
             if (const double period = ui::waypoint_dash_period(l.dash_world, l.gap_world); period > 0.0)
@@ -954,7 +1011,7 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
     frame.tsw.pressed = info.tsw_pressed;
     frame.command_buttons = f.command_buttons;
     frame.command_buttons.reinforce_selected = info.reinforce_selected;
-    frame.command_buttons.beacon_enabled = info.beacon_ready && info.standalone;  // #2180: only in skirmish
+    frame.command_buttons.beacon_enabled = info.beacon_ready && info.standalone;  // #2180 (0x312570, 0x28afb0 [H]): only in skirmish
     frame.command_buttons.beacon_selected = info.beacon_selected;
     frame.command_buttons.movie_mode = info.movie_mode;
     frame.command_buttons.story_enabled = !f.objectives.empty();

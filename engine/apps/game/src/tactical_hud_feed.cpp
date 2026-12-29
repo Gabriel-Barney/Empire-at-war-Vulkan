@@ -1,27 +1,17 @@
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
-#include "alamo/game/hud_feeds.hpp"
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <algorithm>
-#include <unordered_map>
-#include <cmath>
 
-#include "alamo/core/ascii.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/game/hud_feeds.hpp"  // special_weapon_pointer_index
 #include "alamo/objects/object_store.hpp"
-#include "alamo/terrain/ted.hpp"
-#include "alamo/ui/hud_buttons.hpp"
-#include "alamo/ui/orders.hpp"
-#ifdef ALAMO_UI_HAVE_ABILITIES
-#include "alamo/ui/hud_abilities.hpp"
-#endif
 
 namespace alamo::game {
 namespace {
 
-bool reinforce_available(const sim::BattleReadView* b, const TacticalHudView& v, objects::ObjectId galactic_id) {
-    return b && !v.controls_locked && b->reinforce_block(v.local_player, galactic_id) == commands::RejectReason::None;
+bool reinforce_available(const sim::BattleReadView& b, const TacticalHudView& v, objects::ObjectId galactic_id) {
+    return !v.controls_locked && b.reinforce_block(v.local_player, galactic_id) == commands::RejectReason::None;
 }
 
 }  // namespace
@@ -123,7 +113,7 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
     std::vector<uint32_t> types;  // the entries' types, parallel to out
     for (const auto& r : b.reserves(v.local_player)) {
         const auto unit = static_cast<uint32_t>(r.galactic_id);
-        const bool available = reinforce_available(&b, v, r.galactic_id);
+        const bool available = reinforce_available(b, v, r.galactic_id);
         const auto it = std::find(types.begin(), types.end(), r.type);
         if (it != types.end()) {
             ui::HudReinforcement& e = out[static_cast<size_t>(it - types.begin())];
