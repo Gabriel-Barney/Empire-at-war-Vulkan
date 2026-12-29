@@ -163,7 +163,7 @@ struct BlackMarketItemDef {
 // Corruption mission [inferred until legacy docs/re/L1_S4_REMAINING.md section C]: a choice whose Tactical_Game_Mode is Land /
 // Space and whose Tactical_Map_Name is set starts a tactical battle at the planet on that map (attacker = the corrupting
 // player, defender = the planet's owner) with Tactical_Script_Name as the tactical story (apps/sim
-// CampaignBattles::start_corruption); a choice without one corrupts the planet directly. Credits and the unit
+// CampaignMissions::start_corruption); a choice without one corrupts the planet directly. Credits and the unit
 // requirement are charged / checked by GalacticSim::corruption_charge.
 struct CorruptionChoiceDef {
     uint32_t slot = 0;

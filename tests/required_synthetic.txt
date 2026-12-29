@@ -233,6 +233,7 @@ alamo_sim_battle_story_tests
 alamo_sim_battle_tests
 alamo_sim_bench_tests
 alamo_sim_bkt1_tests
+alamo_sim_campaign_missions_tests
 alamo_sim_fleet_groups_battle
 alamo_sim_fleet_groups_battle_reference
 alamo_sim_fleet_groups_battle_w1

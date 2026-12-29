@@ -3,7 +3,7 @@
 Every saved class in TABLE has a ledger header that lists each of its data members once. Two rule sets:
 
 Generic classes (MovementSystem, CombatSystem, AbilitySystem, GalacticSim, ConflictManager, StorySession, StoryModel,
-CampaignBattles, BattleAi, GalacticSimTokenResolver and both AI worlds and players): the ledger macro takes four kinds,
+CampaignBattles, CampaignMissions, BattleAi, GalacticSimTokenResolver and both AI worlds and players): the ledger macro takes four kinds,
   SAVED(member, hashed)      written by a save function, restored by a read function and walked by a hash function;
   SAVED(member, unhashed)    written and restored, not in the CRC (the reason goes in the comment of the line);
   REBUILT(member, "why")     set again from the same inputs when a load rebuilds the owner (setup, host, map load);
@@ -629,6 +629,9 @@ TABLE = [
           ENG + "apps/sim/src/campaign_battles_ledger.hpp", [ENG + "apps/sim/src"],
           save=[r"write_\w+", r"register_\w+_chunks"], read=[r"read_\w+", r"register_\w+_chunks"],
           hash_fns=[r"hash_\w+", "register_crcs"]),
+    Entry("CampaignMissions", ENG + "apps/sim/include/alamo/sim/campaign_missions.hpp",
+          ENG + "apps/sim/src/campaign_missions_ledger.hpp", [ENG + "apps/sim/src/campaign_missions.cpp"],
+          save=[r"write_\w+"], read=[r"read_\w+"], hash_fns=["hash"]),
     Entry("BattleAi", ENG + "apps/sim/include/alamo/sim/battle_ai.hpp",
           ENG + "apps/sim/src/battle_ai_ledger.hpp",
           [ENG + "apps/sim/src/battle_ai.cpp", ENG + "apps/sim/src/battle_ai_lane.cpp",
