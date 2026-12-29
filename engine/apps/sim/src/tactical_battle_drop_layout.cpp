@@ -180,35 +180,34 @@ bool land_drop_radius_ok(float x, float y, std::span<const LandDropRadiusObject>
     return enabled;
 }
 
-void drop_half_extents(const objects::GameObjectTypes& types, const BattleCatalog* catalog, uint32_t type, float& hx, float& hy) {
+void type_half_extents(const objects::GameObjectTypes& types, const BattleCatalog* catalog, uint32_t type, bool space, float& hx, float& hy) {
     hx = hy = 0.0f;
     if (type >= types.size()) return;
-    const float sc = types.scale_factor(type);
     const float cx = types.get(type, objects::tags::Custom_Hard_XExtent), cy = types.get(type, objects::tags::Custom_Hard_YExtent);
-    if (cx > 0.0f && cy > 0.0f) {
-        hx = cx * sc;
-        hy = cy * sc;
-        return;
-    }
-    // s78n t10 (TACTICAL_COMBAT §5.4.6 item 1 and port spec item 2, 0x371be0 with the land model; replaces a1h t06's
-    // |max| of the bind-pose box with a fallback to the other modes' models): no land model (0x3729f0 reads the land slot
-    // only) -> (0, 0), even with one custom set; else per axis the hard extent when > 0, else the |collision-bound half|
-    // of the land model. [port] a named land model that does not load (no art data, or no catalog): per axis the hard
-    // extent, else 0.
-    if (!types.has_model(type, objects::ModeKind::Land)) return;
-    const tactical::movement::AvoidModel* am = catalog ? catalog->avoid_model(type, false) : nullptr;
-    hx = (cx > 0.0f ? cx : am ? std::fabs(am->bound_h.x) : 0.0f) * sc;
-    hy = (cy > 0.0f ? cy : am ? std::fabs(am->bound_h.y) : 0.0f) * sc;
+    const bool reads_model = catalog && !(cx > 0.0f && cy > 0.0f);
+    const mv::AvoidModel* am = reads_model ? catalog->avoid_model(type, space) : nullptr;
+    const mv::V2 half = mv::clearance_half_extents(cx, cy, types.scale_factor(type),
+                                                   types.has_model(type, space ? objects::ModeKind::Space : objects::ModeKind::Land),
+                                                   am ? am->bound_h.x : 0.0f, am ? am->bound_h.y : 0.0f);
+    hx = half.x;
+    hy = half.y;
+}
+
+void replace_deployed_extents(const objects::GameObjectTypes& types, uint32_t type, float& hx, float& hy) {
+    const float dx = types.get(type, objects::tags::Custom_Hard_XExtent_Deployed);
+    if (!(dx > 0.0f)) return;
+    const float sc = types.scale_factor(type);
+    hx = dx * sc;
+    hy = types.get(type, objects::tags::Custom_Hard_YExtent_Deployed) * sc;
+}
+
+void drop_half_extents(const objects::GameObjectTypes& types, const BattleCatalog* catalog, uint32_t type, float& hx, float& hy) {
+    type_half_extents(types, catalog, type, false, hx, hy);
 }
 
 void drop_deployed_extents(const objects::GameObjectTypes& types, const BattleCatalog* catalog, uint32_t type, float& hx, float& hy) {
     drop_half_extents(types, catalog, type, hx, hy);
-    if (type >= types.size()) return;
-    const float dx = types.get(type, objects::tags::Custom_Hard_XExtent_Deployed);
-    if (!(dx > 0.0f)) return;  // 0x371d20: the deployed pair applies only when the deployed x extent is set
-    const float sc = types.scale_factor(type);
-    hx = dx * sc;
-    hy = types.get(type, objects::tags::Custom_Hard_YExtent_Deployed) * sc;  // also when <= 0
+    if (type < types.size()) replace_deployed_extents(types, type, hx, hy);
 }
 
 LandDropShape land_drop_shape(const objects::GameObjectTypes& types, const BattleCatalog* catalog, const galactic::ConflictRules& rules,

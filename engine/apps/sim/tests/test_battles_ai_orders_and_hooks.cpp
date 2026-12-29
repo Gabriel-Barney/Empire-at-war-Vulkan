@@ -2417,6 +2417,10 @@ void test_drop_extents_no_model() {
         CHECK(hx == 0.0f && hy == 0.0f);
         drop_half_extents(d->types, cat, both, hx, hy);
         CHECK(hx == 10.0f && hy == 10.0f);
+        type_half_extents(d->types, cat, one, true, hx, hy);  // the same rule with the space model
+        CHECK(hx == 0.0f && hy == 0.0f);
+        type_half_extents(d->types, cat, both, true, hx, hy);
+        CHECK(hx == 10.0f && hy == 10.0f);
     }
 }
 
