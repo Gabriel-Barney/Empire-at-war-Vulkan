@@ -1495,6 +1495,37 @@ terrain::MapData s4_map(bool sensor = false) {
     return m;
 }
 
+// The "battles" chunk of a corruption mission waiting for its push: the mission's fields sit on both sides of the tactical AI
+// log and the battle in flight. Everything but the request in the middle is spelled out here.
+bool pending_mission_chunk_order(std::span<const uint8_t> chunk, const CampaignBattles& battles, uint64_t triggers_seen) {
+    ByteWriter head;
+    head.u32(6).u32(battles.battles_fought()).boolean(true).boolean(true).boolean(false).boolean(false);  // fog, auto-resolve, direct
+    head.u8(static_cast<uint8_t>(CampaignBattles::CorruptionStart::Refused));  // no corruption command was given
+    head.u32(static_cast<uint32_t>(battles.log().size()));
+    for (const std::string& l : battles.log()) head.str(l);
+    const auto mission = [&head](uint32_t planet, int32_t player, int8_t type, const char* plots) {
+        head.u32(planet).i32(player).u8(static_cast<uint8_t>(type)).u8(static_cast<uint8_t>(galactic::ConflictKind::Land)).str(plots);
+    };
+    head.u32(1);
+    mission(1, 1, 2, "Story_Plots_S4_Mission.xml");
+    mission(kInvalidPlanet, -1, -1, "");  // no mission battle runs yet
+    head.boolean(true).u64(0);            // LINK_TACTICAL entries consumed
+    head.u32(0).u8(1);                    // no tactical AI log; the battle in flight is pending
+
+    ByteWriter tail;
+    tail.boolean(false).boolean(false).str("corruption: mission").u8(0);  // no record, no banner, its log prefix, no resolution
+    tail.u32(0).u64(triggers_seen);                                       // the last-invade vector went into the battle
+    tail.u8(1).u32(kInvalidPlanet).i32(-1).str("").str("").u32(galactic::kNoIndex).str("");  // the cleared record
+    tail.boolean(false).i32(1).boolean(false).boolean(false);
+    tail.u8(static_cast<uint8_t>(galactic::LinkedResolution::DestroyAi)).boolean(true).boolean(true).boolean(false).u8(0xFF);
+    tail.i32(1).boolean(true).boolean(false).boolean(false).boolean(false).boolean(false);  // P9 = 1, no hold, no overlays
+    tail.boolean(true).boolean(false);  // the next battle end skips its dialog; none has yet
+    const auto& h = head.bytes();
+    const auto& t = tail.bytes();
+    return chunk.size() > h.size() + t.size() && std::equal(h.begin(), h.end(), chunk.begin()) &&
+           std::equal(t.begin(), t.end(), chunk.end() - static_cast<std::ptrdiff_t>(t.size()));
+}
+
 // corruption: 0 none, 1 mission, 2 hero alone, 3 mission with no Underworld unit near S10_B; attack_sensor: the map gets a neutral S4_Sensor and the Empire
 // troopers only attack it (frame 60), no other scripted orders.
 S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, int corruption, bool attack_sensor = false) {
@@ -1568,6 +1599,7 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
     objects::ObjectId bunker = objects::kNoObjectId, post = objects::kNoObjectId, sensor = objects::kNoObjectId;
     const objects::TypeIndex trooper_t = d.types.resolve_name("S10_Trooper");
     for (uint64_t t = 0; t < 3000; ++t) {
+        const uint64_t triggers_seen = host.story()->triggers().size();  // the battle hook runs before the tick's story service
         host.tick_once();
         // GRC 4.3: early enough for the 5 s gain (150 galactic frames) to complete and raise CORRUPTION_CHANGED.
         if (t >= 2700 && host.modes().depth() == 1 && out.piracy < 0) {
@@ -1589,6 +1621,7 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
         if (!out.pending_saved && battles.battle_pending()) {
             ByteWriter w;
             battles.write_state(w);
+            CHECK(pending_mission_chunk_order(w.bytes(), battles, triggers_seen));
             {  // #961: only version 6 is read (1-5 were read before): each older stamp is refused before anything changes
                 std::vector<std::string> warnings;
                 alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
