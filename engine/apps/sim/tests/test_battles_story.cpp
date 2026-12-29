@@ -208,7 +208,7 @@ struct LinkedRun {
     uint32_t fought = 0;
     std::string log, conflicts;
     // the record's P9-P14 as the battle sees them, and the P13 banner (ask = the battle dialog answers Pending).
-    CampaignBattles::LinkedPresentation presentation;
+    CampaignMissions::LinkedPresentation presentation;
     galactic::LinkedResolution resolution = galactic::LinkedResolution::None, resolution_after = galactic::LinkedResolution::None;
     bool skipped_dialog = false;
     uint64_t banner_tick = 0, begin_tick = 0;
@@ -273,9 +273,9 @@ LinkedRun run_linked(const Data& d, bool space, bool sandbox, const std::string&
         const size_t fired = host.story() ? host.story()->linked_tactical().size() : 0;
         host.tick_once();
         // the record waits while its banner is up (the flag stays set then, so it is only tracked outside it)
-        out.flag_after_tick = out.flag_after_tick || (gs->linked_battle_pending() && !battles.linked_banner_up() && !battles.linked_record());
+        out.flag_after_tick = out.flag_after_tick || (gs->linked_battle_pending() && !battles.missions().linked_banner_up() && !battles.missions().linked_record());
         if (host.story() && fired == 0 && !host.story()->linked_tactical().empty()) out.reward_tick = host.frame();
-        if (battles.linked_banner_up()) {
+        if (battles.missions().linked_banner_up()) {
             if (out.banner_tick == 0) out.banner_tick = host.frame();
             out.paused_in_banner = out.paused_in_banner && gs->paused();
             if (host.frame() == out.banner_tick + 20 && out.begin_tick == 0) {
@@ -288,8 +288,8 @@ LinkedRun run_linked(const Data& d, bool space, bool sandbox, const std::string&
         if (battles.battle() && !out.started) {
             out.started = true;
             out.start_tick = host.frame();
-            out.presentation = battles.linked_presentation();
-            out.resolution = battles.linked_resolution();
+            out.presentation = battles.missions().linked_presentation();
+            out.resolution = battles.missions().linked_resolution();
             out.land = battles.battle()->ground_height(0.0f, 0.0f) > -1e30f;
             const galactic::BattleRequest& r = battles.conflicts().active_request();
             out.forces = r.forces.size();
@@ -312,8 +312,8 @@ LinkedRun run_linked(const Data& d, bool space, bool sandbox, const std::string&
         }
     }
     out.fought = battles.battles_fought();
-    out.resolution_after = battles.linked_resolution();
-    out.skipped_dialog = battles.linked_presentation().last_battle_skipped_dialog;
+    out.resolution_after = battles.missions().linked_resolution();
+    out.skipped_dialog = battles.missions().linked_presentation().last_battle_skipped_dialog;
     for (const std::string& l : battles.log()) out.log += l + "; ";
     for (const auto& e : battles.conflicts().log()) out.conflicts += e.text(*gs) + "; ";
     return out;
@@ -680,12 +680,12 @@ StoryRewardRun run_story_rewards(const Data& d) {
         if (!out.started) {
             out.started = true;
             out.held_at_start = b->arrival_held();
-            out.hold_at_start = battles.linked_presentation().hyperspace_hold;
+            out.hold_at_start = battles.missions().linked_presentation().hyperspace_hold;
             const auto plots = host.story()->tactical_plots();
             out.plots.assign(plots.begin(), plots.end());
         }
         if (out.hold < 0 && b->victory_hold() > 0) out.hold = b->victory_hold();
-        if (!out.resumed && !battles.linked_presentation().hyperspace_hold) {
+        if (!out.resumed && !battles.missions().linked_presentation().hyperspace_hold) {
             out.resumed = true;
             out.resume_frame = b->frame();
             CHECK(!b->arrival_held());
@@ -1447,7 +1447,7 @@ void test_story_battle(const Data& d) {
 //   battle frame 80  battles.change_owner on the Underworld hero: STORY_CAPTURE_HERO still never fires (§4.3)
 //   the troopers on the post capture it (1 s, countdown 0)                -> STORY_CAPTURE_STRUCTURE (Param2 Empire)
 // The corruption runs make the Underworld human (a mission needs a non-AI corrupter) and start its Kidnapping corruption
-// at S10_B (CampaignBattles::start_corruption with its orbit ground units, or the hero alone): a land battle with
+// at S10_B (CampaignMissions::start_corruption with its orbit ground units, or the hero alone): a land battle with
 // Story_Plots_S4_Mission.xml -> STORY_CORRUPTION_TACTICAL_COMPLETE / _FAILED by the winner; the Piracy option of S10_A
 // (no mission) then applies at once. In the plain run the AI Underworld's Piracy at S10_A applies directly too.
 struct S4Run {
@@ -1464,7 +1464,7 @@ struct S4Run {
     uint32_t garrisoned_frames = 0;
     int mission = -1, piracy = -1;
     int32_t winner = -2;
-    std::vector<CampaignBattles::CorruptionSpeechNote> speech;  // #62 t05: the corruption speech feed at the end
+    std::vector<CampaignMissions::CorruptionSpeechNote> speech;  // #62 t05: the corruption speech feed at the end
     size_t mission_units = 99;          // galactic units in the mission battle's request (start + reserve)
     uint64_t mission_tick = 0, battle_tick = 0;
     int32_t corruption_b = -2, corruption_a = -2;
@@ -1500,7 +1500,7 @@ terrain::MapData s4_map(bool sensor = false) {
 bool pending_mission_chunk_order(std::span<const uint8_t> chunk, const CampaignBattles& battles, uint64_t triggers_seen) {
     ByteWriter head;
     head.u32(6).u32(battles.battles_fought()).boolean(true).boolean(true).boolean(false).boolean(false);  // fog, auto-resolve, direct
-    head.u8(static_cast<uint8_t>(CampaignBattles::CorruptionStart::Refused));  // no corruption command was given
+    head.u8(static_cast<uint8_t>(CampaignMissions::CorruptionStart::Refused));  // no corruption command was given
     head.u32(static_cast<uint32_t>(battles.log().size()));
     for (const std::string& l : battles.log()) head.str(l);
     const auto mission = [&head](uint32_t planet, int32_t player, int8_t type, const char* plots) {
@@ -1605,13 +1605,13 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
         if (t >= 2700 && host.modes().depth() == 1 && out.piracy < 0) {
             out.corruption_b = gs->planets()[1].corruption;
             // S10_A's Piracy option has no mission: applied directly (AI or human corrupter) as a 5 s timed gain (GRC 4.3).
-            out.piracy = static_cast<int>(battles.start_corruption(0, 1, 1));
+            out.piracy = static_cast<int>(battles.missions().start_corruption(0, 1, 1));
             out.corruption_a = gs->corruption_transition_active(0) ? gs->effective_corruption_type(0) : int8_t{-2};
         }
         if (corruption == 3 && !invaded && host.modes().depth() == 1) {  // the linked start needs no unit in orbit
             CHECK(gs->fleets_at(1, 1).empty());
             out.credits_before = gs->credits(1);
-            out.mission = static_cast<int>(battles.start_corruption(1, 1, 2));
+            out.mission = static_cast<int>(battles.missions().start_corruption(1, 1, 2));
             out.credits_after = gs->credits(1);
             out.mission_tick = host.frame();
             invaded = true;
@@ -1665,10 +1665,10 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
                             if (gs->store().type(h) == d.types.resolve_name("S4_Hero")) hero.push_back(h);
                         ground = hero;
                     }
-                    CHECK(battles.start_corruption(1, 1, 5) == CampaignBattles::CorruptionStart::Refused);  // no Bribery option
-                    CHECK(battles.start_corruption(1, 0, 2) == CampaignBattles::CorruptionStart::Refused);  // own planet
+                    CHECK(battles.missions().start_corruption(1, 1, 5) == CampaignMissions::CorruptionStart::Refused);  // no Bribery option
+                    CHECK(battles.missions().start_corruption(1, 0, 2) == CampaignMissions::CorruptionStart::Refused);  // own planet
                     out.credits_before = gs->credits(1);
-                    out.mission = static_cast<int>(battles.start_corruption(1, 1, 2, ground));
+                    out.mission = static_cast<int>(battles.missions().start_corruption(1, 1, 2, ground));
                     out.credits_after = gs->credits(1);
                 } else {
                     CHECK(gs->invade(1, 1, {}) == R::None);
@@ -1783,7 +1783,7 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
         out.lua = host.story()->lua_messages();
     }
     out.battles = battles.log();
-    out.speech.assign(battles.corruption_speech().begin(), battles.corruption_speech().end());
+    out.speech.assign(battles.missions().corruption_speech().begin(), battles.missions().corruption_speech().end());
     out.crc = host.crc_log();
     return out;
 }
@@ -1791,9 +1791,9 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
 // #62 t05: the corruption speech feed of an S4 run, as "kind planet player type" lines (C commencing, S success, F failure).
 std::vector<std::string> speech_lines(const S4Run& r) {
     std::vector<std::string> out;
-    for (const CampaignBattles::CorruptionSpeechNote& n : r.speech) {
-        const char k = n.kind == CampaignBattles::CorruptionSpeechNote::Kind::Commencing ? 'C'
-                       : n.kind == CampaignBattles::CorruptionSpeechNote::Kind::Success  ? 'S'
+    for (const CampaignMissions::CorruptionSpeechNote& n : r.speech) {
+        const char k = n.kind == CampaignMissions::CorruptionSpeechNote::Kind::Commencing ? 'C'
+                       : n.kind == CampaignMissions::CorruptionSpeechNote::Kind::Success  ? 'S'
                                                                                           : 'F';
         out.push_back(std::string(1, k) + " " + std::to_string(n.planet) + " " + std::to_string(n.player) + " " + std::to_string(n.type));
     }
@@ -1891,7 +1891,7 @@ void test_s4_battle(const Data& d) {
     CHECK(a.garrisoned_frames >= 60 && a.garrison_flag && a.fire_query && a.can_query && a.contained && a.left && a.readded &&
           a.bunker_taken && a.post_taken);
     // The AI Underworld's corruption applies directly (no mission option at S10_A anyway).
-    CHECK(a.piracy == static_cast<int>(CampaignBattles::CorruptionStart::Applied) && a.corruption_a == 1 && fired("Pirated"));
+    CHECK(a.piracy == static_cast<int>(CampaignMissions::CorruptionStart::Applied) && a.corruption_a == 1 && fired("Pirated"));
     CHECK(speech_lines(a) == std::vector<std::string>{"S 0 1 1"});  // #62 t05: a direct corruption speaks its success
     // Determinism: the story log and the per-tick CRCs (story system included) for 0 / 1 / 4 / 15 workers.
     for (const int32_t w : {1, 4, 15}) {
@@ -1921,14 +1921,14 @@ void test_s4_battle(const Data& d) {
     std::printf("  corruption: mission %d (credits %.0f -> %.0f), winner %d, B corruption %d, A piracy %d; Corrupt_Done %d, Corrupt_Failed %d\n",
                 c.mission, static_cast<double>(c.credits_before), static_cast<double>(c.credits_after), c.winner, c.corruption_b, c.piracy,
                 fired_in(c.log, "Corrupt_Done") ? 1 : 0, fired_in(c.log, "Corrupt_Failed") ? 1 : 0);
-    CHECK(c.mission == static_cast<int>(CampaignBattles::CorruptionStart::MissionQueued) && c.credits_after == c.credits_before - 500.0f);
+    CHECK(c.mission == static_cast<int>(CampaignMissions::CorruptionStart::MissionQueued) && c.credits_after == c.credits_before - 500.0f);
     CHECK(c.winner == 0 || c.winner == 1);
     CHECK(fired_in(c.log, c.winner == 1 ? "Mission_Won_U" : "Mission_Won_E"));
     CHECK(fired_in(c.log, "Corrupt_Done") == (c.winner == 1) && fired_in(c.log, "Corrupt_Failed") == (c.winner != 1));
     CHECK(!fired_in(c.log, "Corrupt_Wrong_Type"));
     if (c.winner == 1) CHECK(c.corruption_b == 2);
     CHECK(c.log.find("CorruptionMission") != std::string::npos);
-    CHECK(c.piracy == static_cast<int>(CampaignBattles::CorruptionStart::Applied) && fired_in(c.log, "Pirated"));
+    CHECK(c.piracy == static_cast<int>(CampaignMissions::CorruptionStart::Applied) && fired_in(c.log, "Pirated"));
     CHECK(c.mission_units == 0);  // not sandbox, the map and the mission plots supply every unit
     // #62 t05: the mission battle's push (Commencing), its end by the winner, then S10_A's direct Piracy (Success).
     CHECK((speech_lines(c) == std::vector<std::string>{"C 1 1 2", c.winner == 1 ? "S 1 1 2" : "F 1 1 2", "S 0 1 1"}));
@@ -1938,7 +1938,7 @@ void test_s4_battle(const Data& d) {
     for (const auto& m : n.battles) std::printf("  %s\n", m.c_str());
     std::printf("  corruption, no units in orbit: mission %d (tick %" PRIu64 ", battle tick %" PRIu64 ", galactic units %zu), winner %d\n",
                 n.mission, n.mission_tick, n.battle_tick, n.mission_units, n.winner);
-    CHECK(n.mission == static_cast<int>(CampaignBattles::CorruptionStart::MissionQueued) && n.credits_after == n.credits_before - 500.0f);
+    CHECK(n.mission == static_cast<int>(CampaignMissions::CorruptionStart::MissionQueued) && n.credits_after == n.credits_before - 500.0f);
     CHECK(n.battle_tick == n.mission_tick + 1 && n.mission_units == 0 && (n.winner == 0 || n.winner == 1));
     CHECK(n.log.find("CorruptionMission") != std::string::npos);
     CHECK(fired_in(n.log, "Corrupt_Done") == (n.winner == 1) && fired_in(n.log, "Corrupt_Failed") == (n.winner != 1));
@@ -1957,7 +1957,7 @@ void test_s4_battle(const Data& d) {
                 f.winner, f.corruption_b, fired_in(f.log, "Corrupt_Done") ? 1 : 0, fired_in(f.log, "Corrupt_Failed") ? 1 : 0);
     // the mission starts through the linked record (not sandbox): no galactic unit enters, so the units the
     // test picks no longer matter; the story events follow the winner.
-    CHECK(f.mission == static_cast<int>(CampaignBattles::CorruptionStart::MissionQueued) && (f.winner == 0 || f.winner == 1));
+    CHECK(f.mission == static_cast<int>(CampaignMissions::CorruptionStart::MissionQueued) && (f.winner == 0 || f.winner == 1));
     CHECK(fired_in(f.log, "Corrupt_Failed") == (f.winner != 1) && fired_in(f.log, "Corrupt_Done") == (f.winner == 1) &&
           (f.winner == 1 ? f.corruption_b == 2 : f.corruption_b == -1));
     CHECK(speech_lines(f).size() >= 2 && speech_lines(f)[0] == "C 1 1 2" && speech_lines(f)[1] == (f.winner == 1 ? "S 1 1 2" : "F 1 1 2"));
@@ -1991,9 +1991,9 @@ void test_s4_battle(const Data& d) {
             host.tick_once();
             host.tick_once();
             std::printf("  corruption command: S10_A corruption %d, result %d\n", gs->planets()[0].corruption,
-                        static_cast<int>(battles.last_corruption_start()));
+                        static_cast<int>(battles.missions().last_corruption_start()));
             CHECK(gs->effective_corruption_type(0) == 1 && gs->corruption_transition_active(0) &&
-                  battles.last_corruption_start() == CampaignBattles::CorruptionStart::Applied);
+                  battles.missions().last_corruption_start() == CampaignMissions::CorruptionStart::Applied);
             for (int t = 0; t < 2000 && gs->corruption_transition_active(0); ++t) host.tick_once();  // GRC 4.3: 5 s gain
             CHECK(gs->planets()[0].corruption == 1 && !gs->corruption_transition_active(0));
         }

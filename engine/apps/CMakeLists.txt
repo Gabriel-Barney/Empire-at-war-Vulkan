@@ -134,6 +134,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
                                                   alamo_ai_tactical alamo_ai_tactical_world)
     target_compile_definitions(alamo_sim_config INTERFACE ALAMO_SIM_HAVE_BATTLES=1)
     add_library(alamo_sim_campaign STATIC sim/src/campaign_battles.cpp sim/src/campaign_battles_ai.cpp sim/src/battle_handoff.cpp
+      sim/src/campaign_missions.cpp     # #2330 linked battles and corruption missions
       sim/src/battle_sweep.cpp          # #1668 one step of alamo_headless --sweep
       sim/src/battle_script_sweep.cpp)  # #1858 one step of alamo_headless --sweep KIND --sweep-scripts
     target_link_libraries(alamo_sim_campaign PUBLIC alamo_sim_battle)
@@ -218,6 +219,10 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     target_link_libraries(alamo_sim_battle_component_tests PRIVATE alamo_sim alamo_test_support)
     add_test(NAME alamo_sim_battle_component_tests COMMAND alamo_sim_battle_component_tests)
     set_tests_properties(alamo_sim_battle_component_tests PROPERTIES TIMEOUT 60)
+    add_executable(alamo_sim_campaign_missions_tests sim/tests/test_campaign_missions.cpp)  # #2330
+    target_link_libraries(alamo_sim_campaign_missions_tests PRIVATE alamo_sim alamo_test_support)
+    add_test(NAME alamo_sim_campaign_missions_tests COMMAND alamo_sim_campaign_missions_tests)
+    set_tests_properties(alamo_sim_campaign_missions_tests PROPERTIES TIMEOUT 60)
 
     # trl2 / tru2 (lane trl2-a): land population shares, retreat cancel / end, space retreat heading.
     add_executable(alamo_sim_trl2_tests sim/tests/test_battle_trl2.cpp)

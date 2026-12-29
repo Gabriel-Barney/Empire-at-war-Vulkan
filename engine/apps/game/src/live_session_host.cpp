@@ -73,7 +73,7 @@ LiveBattleEndSnapshot capture_battle_end(const GameSession& session, int32_t loc
             end.victory = (le.winner == local_player);
             end.winner_faction = resolve_winner_faction(session, le.winner);
         }
-        end.skipped_dialog = b->linked_presentation().last_battle_skipped_dialog;
+        end.skipped_dialog = b->missions().linked_presentation().last_battle_skipped_dialog;
         end.battle_log = b->log();
         end.ai_log = b->ai_log();
     }
@@ -164,8 +164,8 @@ LiveBattleEnterSnapshot build_battle_enter(const GameSession& session, uint64_t 
             enter.linked = req->linked;
             enter.story_map = req->story_map;
             if (const auto* cb = session.battles(); cb && req->linked) {
-                enter.presentation_a = cb->linked_presentation().presentation_a;
-                enter.presentation_b = cb->linked_presentation().presentation_b;
+                enter.presentation_a = cb->missions().linked_presentation().presentation_a;
+                enter.presentation_b = cb->missions().linked_presentation().presentation_b;
             }
         }
     }
@@ -235,7 +235,7 @@ std::optional<LiveCampaignEndSnapshot> check_campaign_end_on_owner(GameSession& 
 
 struct LiveSessionHost::OwnerStoryCursors {
     StoryCapture story;
-    size_t corruption_speech_seen = 0;  // #2041: capture_galactic_feedback's CampaignBattles::corruption_speech position
+    size_t corruption_speech_seen = 0;  // #2041: capture_galactic_feedback's CampaignMissions::corruption_speech position
     uint64_t cinematic_mode = 0;        // #2067: the battle mode instance ScriptCinematics belongs to
 };
 
@@ -395,7 +395,7 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
     if (was_in_battle && !now_in_battle) {
         if (cfg.on_battle_exit) cfg.on_battle_exit(session);
         const sim::CampaignBattles* cb = session.battles();
-        const bool skipped = cb && cb->linked_presentation().last_battle_skipped_dialog;
+        const bool skipped = cb && cb->missions().linked_presentation().last_battle_skipped_dialog;
         {
             std::lock_guard<std::mutex> lk(state_->mu);
             if (state_->session_generation != my_gen) return true;

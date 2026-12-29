@@ -25,31 +25,13 @@ public:
     explicit ConflictGate(CampaignBattles& b) : b_(&b) {}
     void on_space_conflict(PlanetIndex planet, int32_t attacker) override { b_->cm_->on_space_conflict(planet, attacker); }
     bool on_invade(int32_t attacker, PlanetIndex planet, std::span<const objects::ObjectHandle> units) override {
-        // the last-invade vector 0x140a172b0 (InvadeEvent 0x48ff50, every id of the event; human invades only:
-        // the AI's task-force invasions call Land_Invade directly) [port: any human invade reaching the conflict hooks].
-        GalacticMode* g = b_->host_->galactic_mode();
-        if (g && g->sim() && attacker >= 0 && static_cast<size_t>(attacker) < g->sim()->players().size() &&
-            g->sim()->players()[static_cast<size_t>(attacker)].human)
-            b_->lk_.last_invade.assign(units.begin(), units.end());
+        b_->missions_->invaded(attacker, units);
         return b_->cm_->on_invade(attacker, planet, units);
     }
     void on_relation(int32_t a, int32_t b, galactic::Relation r) override { if (b_->battle_) b_->battle_->set_relation(a, b, r); }
-    // 0x2b0350: `player` is attacker or defender of a record in either queue. a1j t05 [port]: a corruption mission's own
-    // conflict does not count - it is the battle record, which the original keeps out of the queues until it starts
-    // (0x52bf50 -> 0x28f590 clears the flag before queueing it), so it never feeds the story block.
-    bool in_queued_conflict(int32_t player) const override {
-        for (const auto* q : {&b_->cm_->space_queue(), &b_->cm_->land_queue()})
-            for (const galactic::ConflictInfo& c : *q)
-                if ((c.attacker == player || c.defender == player) && !b_->mission_record(c)) return true;
-        return false;
-    }
+    bool in_queued_conflict(int32_t player) const override { return b_->missions_->in_queued_conflict(player); }
     void on_service_tail() override {
-        // BT §1.4 step 2 (0x2be640): while the story block holds (GalacticSim::story_block: a linked battle record
-        // waits and the local player is attacker or defender of a queued conflict) nothing of the conflict processing runs
-        // this tick. [port] Not while a corruption mission's conflict is queued: the original starts that record at once,
-        // the port runs it through the queue, so blocking would hold it forever.
-        GalacticMode* g = b_->host_->galactic_mode();
-        if (g && g->sim() && g->sim()->story_block() && !b_->mission_queued()) return;
+        if (b_->missions_->holds_conflicts()) return;
         b_->cm_->on_service_tail();
     }
 
@@ -57,18 +39,6 @@ private:
     CampaignBattles* b_;
 };
 
-bool CampaignBattles::mission_record(const galactic::ConflictInfo& c) const {
-    for (const CorruptionMission& m : corruption_queued_)
-        if (m.planet == c.planet && m.player == c.attacker && m.kind == c.kind) return true;
-    return false;
-}
-
-bool CampaignBattles::mission_queued() const {
-    for (const auto* q : {&cm_->space_queue(), &cm_->land_queue()})
-        for (const galactic::ConflictInfo& c : *q)
-            if (mission_record(c)) return true;
-    return false;
-}
 // --- end battle host ---
 
 CampaignBattles::MapLoader CampaignBattles::file_map_loader(const FileProvider& files) {
@@ -193,6 +163,7 @@ bool CampaignBattles::attach(std::vector<std::string>* diag) {
     };
     cm_->attach();
     // --- battle host (BT pass): optional S10 seams (campaign_battles.hpp CampaignBattleOptions "battle host") ---
+    missions_ = std::make_unique<CampaignMissions>(*g->sim(), *cm_, *rules_, log_, [this] { return battle_ || pending_; });
     gate_ = std::make_unique<ConflictGate>(*this);  // BT §1.4 step 2: the manager runs unless the story block holds
     g->sim()->set_conflict_hooks(gate_.get());
     // BT §1.6 story lock: a locked human-involved conflict is fought. Source: the running story
@@ -256,7 +227,7 @@ bool CampaignBattles::attach(std::vector<std::string>* diag) {
     // Int-final: galactic SpecialAbility commands GalacticSim leaves unhandled (kind 6 = the corruption choice).
     host_->set_galactic_command_hook([this](SimHost&, uint8_t player, const commands::EventData& ev) {
         if (ev.type() == commands::EventType::ResumeGame) return resume_game(player, ev);  // battle host: TACTICAL_GAPS §4.11
-        return corruption_command(player, ev);
+        return missions_->corruption_command(player, ev);
     });
     register_session_chunks();  // N1: the conflict manager and the between-battle state (named)
     return true;
@@ -300,18 +271,12 @@ std::string CampaignBattles::save_blocker() const {
 }
 
 void CampaignBattles::write_state(ByteWriter& w) const {
-    auto write_mission = [&w](const CorruptionMission& m) {
-        w.u32(static_cast<uint32_t>(m.planet)).i32(m.player).u8(static_cast<uint8_t>(m.type)).u8(static_cast<uint8_t>(m.kind)).str(m.plots);
-    };
     w.u32(kBattlesSaveVersion);
     w.u32(fought_).boolean(fog_active_).boolean(fog_render_).boolean(ar_requested_).boolean(direct_);
-    w.u8(static_cast<uint8_t>(last_corruption_));
+    missions_->write_last_corruption(w);
     w.u32(static_cast<uint32_t>(log_.size()));
     for (const std::string& l : log_) w.str(l);
-    w.u32(static_cast<uint32_t>(corruption_queued_.size()));
-    for (const CorruptionMission& m : corruption_queued_) write_mission(m);
-    write_mission(corruption_active_);
-    w.boolean(true).u64(static_cast<uint64_t>(story_linked_));
+    missions_->write_corruption(w);
     w.u32(static_cast<uint32_t>(ai_log_.size()));
     for (const std::string& l : ai_log_) w.str(l);
     // v2: the battle in flight (its request; a running battle's own state is in the battle chunks).
@@ -329,34 +294,18 @@ void CampaignBattles::write_state(ByteWriter& w) const {
         w.u32(static_cast<uint32_t>(pad_types.size()));
         for (const uint32_t t : pad_types) w.u32(t);
     }
-    write_linked(w);  // v3
+    missions_->write_linked(w);  // v3
 }
 
 bool CampaignBattles::read_state(ByteReader& r) {
-    auto read_mission = [&r](CorruptionMission& m) {
-        m.planet = static_cast<PlanetIndex>(r.u32());
-        m.player = r.i32();
-        m.type = static_cast<int8_t>(r.u8());
-        const uint8_t kind = r.u8();
-        if (kind != static_cast<uint8_t>(galactic::ConflictKind::Land) && kind != static_cast<uint8_t>(galactic::ConflictKind::Space))
-            r.fail();
-        m.kind = static_cast<galactic::ConflictKind>(kind);
-        m.plots = r.str();
-    };
     if (!save_version_current("battles", r.u32(), {kBattlesSaveVersion})) return false;
     const uint32_t fought = r.u32();
     const bool fog_active = r.boolean(), fog_render = r.boolean(), ar_requested = r.boolean(), direct = r.boolean();
-    const uint8_t last = r.u8();
-    if (last > static_cast<uint8_t>(CorruptionStart::MissionQueued)) r.fail();
+    CampaignMissions missions = *missions_;
+    missions.read_last_corruption(r);
     std::vector<std::string> log(read_count(r));
     for (std::string& l : log) l = r.str();
-    std::vector<CorruptionMission> queued(read_count(r));
-    for (CorruptionMission& m : queued) read_mission(m);
-    CorruptionMission active;
-    read_mission(active);
-    const bool has_story = r.boolean();
-    if (!has_story) return false;
-    const uint64_t linked = r.u64();
+    missions.read_corruption(r);
     std::vector<std::string> ai_log(read_count(r));
     for (std::string& l : ai_log) l = r.str();
     const uint8_t flight = r.u8();
@@ -370,8 +319,7 @@ bool CampaignBattles::read_state(ByteReader& r) {
     }
     std::vector<uint32_t> pad_types(flight == 2 ? read_count(r) : 0u);  // #916: a running battle's pad record types at its start
     for (uint32_t& t : pad_types) t = objects::read_type_index(r);  // #144: through the active remap
-    LinkedState linked_state;
-    read_linked(r, linked_state);
+    missions.read_linked(r);
     if (!r.ok() || !r.done() || flight > 2) return false;
     // The battle in flight. Running: without a battle (load pass 1) the request is staged for rebuild(); with one (pass 2,
     // after the rebuild) it must be the saved battle. Pending: the map is loaded again (the battle is pushed at the next hook).
@@ -387,13 +335,8 @@ bool CampaignBattles::read_state(ByteReader& r) {
     fog_render_ = fog_render;
     ar_requested_ = ar_requested;
     direct_ = direct;
-    last_corruption_ = static_cast<CorruptionStart>(last);
     log_ = std::move(log);
-
-    corruption_queued_ = std::move(queued);
-    corruption_active_ = std::move(active);
-    lk_ = std::move(linked_state);
-    story_linked_ = static_cast<size_t>(linked);
+    *missions_ = std::move(missions);
     ai_log_ = std::move(ai_log);
     resume_.reset();
     resume_pad_types_.clear();
@@ -573,7 +516,7 @@ commands::RejectReason CampaignBattles::resume_game(uint8_t player, const comman
     // -> fight (state 3), bit 1 -> auto-resolve with the force flag (0x29c020, state 6). [port] single player takes the MP
     // rule (the retail SP dialog calls 0x28c7e0 directly, not through the command stream); other states: NotAllowed.
     (void)player;
-    if (lk_.banner_up) return linked_begin() ? commands::RejectReason::None : commands::RejectReason::NotAllowed;  // P13
+    if (missions_->linked_banner_up()) return missions_->linked_begin() ? commands::RejectReason::None : commands::RejectReason::NotAllowed;  // P13
     if (!cm_ || cm_->state() != galactic::ConflictState::Vote) return commands::RejectReason::NotAllowed;
     cm_->choose(ev.u("flag") != 0 ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight);
     return commands::RejectReason::None;
@@ -656,54 +599,6 @@ std::function<std::vector<CampaignBattleOptions::MapCandidate>()> map_candidate_
 }
 // --- end battle host ---
 
-// --- Int-final: the human corruption command (campaign_battles.hpp corruption_command) ---
-commands::EventData corruption_command(uint32_t defiler_id, uint32_t planet_id, int8_t type) {
-    uint8_t b[9];
-    for (int i = 0; i < 4; ++i) {
-        b[i] = static_cast<uint8_t>(defiler_id >> (8 * i));
-        b[4 + i] = static_cast<uint8_t>(planet_id >> (8 * i));
-    }
-    b[8] = static_cast<uint8_t>(type);
-    commands::EventData e(commands::EventType::SpecialAbility);
-    e.set("kind", kSpecialAbilityCorrupt).set_bytes("data", std::span<const uint8_t>(b, sizeof b));
-    return e;
-}
-
-bool read_corruption_command(const commands::EventData& ev, uint32_t& defiler_id, uint32_t& planet_id, int8_t& type) {
-    if (ev.type() != commands::EventType::SpecialAbility || ev.u("kind") != kSpecialAbilityCorrupt) return false;
-    const std::span<const uint8_t> b = ev.bytes_view("data");
-    if (b.size() != 9) return false;
-    defiler_id = planet_id = 0;
-    for (int i = 0; i < 4; ++i) {
-        defiler_id |= static_cast<uint32_t>(b[static_cast<size_t>(i)]) << (8 * i);
-        planet_id |= static_cast<uint32_t>(b[static_cast<size_t>(4 + i)]) << (8 * i);
-    }
-    type = static_cast<int8_t>(b[8]);
-    return true;
-}
-
-commands::RejectReason CampaignBattles::corruption_command(uint8_t player, const commands::EventData& ev) {
-    uint32_t defiler = 0, planet_id = 0;
-    int8_t type = -1;
-    if (!read_corruption_command(ev, defiler, planet_id, type)) return commands::RejectReason::Unhandled;
-    GalacticMode* g = host_->galactic_mode();
-    if (!g || !g->sim()) return commands::RejectReason::NotAllowed;
-    const galactic::GalacticSim& gs = *g->sim();
-    const objects::ObjectStore& st = gs.store();
-    const objects::ObjectHandle dh = defiler <= 0x7FFFFFFFu ? st.find(static_cast<objects::ObjectId>(defiler)) : objects::ObjectHandle{};
-    if (!st.alive(dh) || st.owner(dh) != static_cast<int32_t>(player)) return commands::RejectReason::InvalidUnit;  // §4.5 step 1
-    PlanetIndex planet = kInvalidPlanet;
-    for (size_t i = 0; i < gs.planets().size(); ++i)
-        if (st.exists(gs.planets()[i].object) && static_cast<uint32_t>(st.id(gs.planets()[i].object)) == planet_id) planet = static_cast<PlanetIndex>(i);
-    if (planet == kInvalidPlanet) return commands::RejectReason::InvalidTarget;
-    last_corruption_ = start_corruption(planet, static_cast<int32_t>(player), type);
-    // P4 sim: the defiler departs on both executor paths (P4_SIM_SYSTEMS §5.5): respawn at the planet after
-    // Default_Hero_Respawn_Time, despawn now.
-    if (last_corruption_ != CorruptionStart::Refused) g->sim()->hero_depart(dh, planet, 0.0f);
-    return last_corruption_ == CorruptionStart::Refused ? commands::RejectReason::NotAllowed : commands::RejectReason::None;
-}
-// --- end Int-final ---
-
 void CampaignBattles::push_battle(SimHost& host) {
     // Start_Game(1|2): push the tactical mode over the galaxy (no RNG reseed), spawn the battle.
     pending_ = false;
@@ -737,7 +632,7 @@ void CampaignBattles::push_battle(SimHost& host) {
     // the story's per-player switches (DISABLE_RETREAT / DISABLE_REINFORCEMENTS) are in place before the battle's first
     // update, as in a run that kept them from the previous tick (the battle itself does not save them; a load rebuilds it here).
     if (StorySession* st = host.story()) story_sync_switches(*st);
-    battle_->set_arrival_hold([this] { return lk_.presentation.hyperspace_hold; });  // story t12 (P9 == 2)
+    battle_->set_arrival_hold([this] { return missions_->linked_presentation().hyperspace_hold; });  // story t12 (P9 == 2)
     start.bind_galaxy(*battle_);
     resume_pad_types_.clear();
     // modc t18 (OBJECT_SCRIPTS §1.3): the map's objects attach their scripts while setup spawns them, and the attach runs
@@ -771,7 +666,7 @@ void CampaignBattles::push_battle(SimHost& host) {
     if (rebuilding_) battle_->clear_start_camera_focus();
     pending_map_ = terrain::MapData{};
     ++fought_;
-    corruption_push();  // S4: a corruption mission's battle (before the story attaches its plots)
+    missions_->battle_started(pending_req_.info);  // before the story attaches its plots
     story_begin(host, m);  // L1/S4 wave 2a
     ai_begin(host, m);  // A1 stage 2
     register_battle_chunks();  // N1 stage 2: the running battle's save chunks
@@ -825,23 +720,13 @@ void CampaignBattles::hook(SimHost& host) {
         return;
     }
     if (!battle_) {
-        story_landings(host);  // the last-invade vector from this T9's human landings (before the rewards)
-        story_linked(host);    // L1/S4 wave 2b: story-forced battles (LINK_TACTICAL records)
-    }
-    if (!battle_ && !pending_ && lk_.present) start_linked_record();  // a waiting record (0x28f590 again)
-    if (pending_) {  // BT §2.9.3: a linked battle is pushed in the hook that started it (the hook after its reward)
-        push_battle(host);
+        std::optional<CampaignMissions::StoryFeed> story;
+        if (const StorySession* s = host.story()) story.emplace(s->linked_tactical(), s->triggers());
+        missions_->service(story);
+        // BT §2.9.3: a linked battle is pushed in the hook that started it (the hook after its reward)
+        if (pending_) push_battle(host);
         return;
     }
-    if (!battle_) corruption_prune();  // S4: corruption missions whose conflict was dropped
-    if (!battle_ && cm_) {  // REMAINING_GAPS 6.4 [port]: a linked conflict that left the queues without a start (dropped by
-                            // the validation / auto-resolved) releases the flag, else the galaxy would stay blocked
-        GalacticMode* gm = host.galactic_mode();
-        if (gm && gm->sim() && gm->sim()->linked_battle_pending() && !lk_.present && cm_->land_queue().empty() &&
-            cm_->space_queue().empty() && cm_->state() == galactic::ConflictState::Idle)
-            gm->sim()->clear_linked_battle();
-    }
-    if (!battle_) return;
     TacticalMode* tm = host.tactical();
     if (!tm) return;
     battle_->tick(*tm, host.random().synced(), host.parallel_for(), host.sim_time(), host.frame());
@@ -882,7 +767,7 @@ void CampaignBattles::settle_battle(SimHost& host) {
     BattleOutcome outcome{battle_->result(), battle_losses(*battle_, direct_ || opt_.battle.skirmish ? nullptr : host.galactic_mode()),
                           battle_->request().info, battle_->frame(), battle_->stats().bounty_by_player, ar_requested_};
     ar_requested_ = false;
-    bool corruption_battle = false;
+    CampaignMissions::BattleEnd mission;
     BattleEndActions actions;
     actions.resolve = [&](const galactic::BattleResult& result, const galactic::ConflictManager::ReportLoss& report) {
         scoring_auto_resolve();  // settle earlier entries before the HUD auto-resolve
@@ -894,8 +779,7 @@ void CampaignBattles::settle_battle(SimHost& host) {
     };
     actions.notify = [&](int32_t winner) {
         if (StorySession* s = host.story()) s->end_battle(winner, host.frame());  // L1/S4 wave 2a: VICTORY
-        corruption_battle = corruption_active_.player >= 0;  // battle host: TACTICAL_GAPS 4.8 (read before corruption_end)
-        corruption_end(winner);  // S4: corruption mission result (the story session applied it when attached)
+        mission = missions_->battle_ended(winner, direct_, host.story() != nullptr);
         if (opt_.object_removed)  // battle host: every battle object leaves the mode (galactic AI survival learning)
             for (const TacticalBattle::RemovalRecord& r : battle_->removals()) opt_.object_removed(r.owner, r.object_type, r.original_type, r.survived);
         ai_end();  // A1 stage 2: plans released before the mode pops
@@ -923,16 +807,11 @@ void CampaignBattles::settle_battle(SimHost& host) {
     actions.commit = [&](const galactic::BattleResult& result, bool auto_resolved) {
         // P4 sim: an auto-resolved battle was written back above. battle host: a corruption mission skips the normal write-back
         // and BattleWon / Lost (ConflictManager::finish_corruption_mission, TACTICAL_GAPS 4.8).
-        const galactic::LinkedResolution resolution = lk_.resolution;  // GOM+0x61c, cleared by every battle end
-        lk_.resolution = galactic::LinkedResolution::None;
         if (direct_) {
             direct_ = false;  // start_map_battle: nothing to write back
-        } else {
-            linked_end_battle();
-            if (!auto_resolved) {
-                if (corruption_battle) cm_->finish_corruption_mission(result);
-                else cm_->finish_battle(result, resolution);
-            }
+        } else if (!auto_resolved) {
+            if (mission.corruption) cm_->finish_corruption_mission(result);
+            else cm_->finish_battle(result, mission.resolution);
         }
     };
     BattleWriteback{last_losses_, last_end_, fog_active_, fog_render_}.apply(std::move(outcome), actions);
@@ -977,218 +856,6 @@ bool CampaignBattles::change_owner(objects::ObjectHandle h, int32_t owner) {
     TacticalMode* tm = host_->tactical();
     if (!battle_ || !tm) return false;
     return battle_->script_change_owner(*tm, h, owner);  // OI host: non-battle objects too (store + trees)
-}
-
-// --- S4 (owner: S4 agent): corruption missions (campaign_battles.hpp start_corruption, galactic special_data.hpp
-// CorruptionChoiceDef) ---
-CampaignBattles::CorruptionStart CampaignBattles::start_corruption(PlanetIndex planet, int32_t player, int8_t type,
-                                                                   std::vector<objects::ObjectHandle> units) {
-    GalacticMode* g = host_->galactic_mode();
-    if (!g || !g->sim() || !cm_) return CorruptionStart::Refused;
-    galactic::GalacticSim& gs = *g->sim();
-    if (planet >= gs.planets().size() || player < 0 || static_cast<size_t>(player) >= gs.players().size()) return CorruptionStart::Refused;
-    const galactic::PlanetState& ps = gs.planets()[planet];
-    // §4.5 steps: a planet without corruption in progress (+0x2f4 == -1) [the destroyed / blocked bytes: not modelled];
-    // the planet type's first choice of that type; credits >= cost (the int-rounded Credit_Cost); the charge and the
-    // unit requirement are GalacticSim::corruption_charge's (below).
-    if (!ps.is_planet || ps.owner == player || ps.corruption != galactic::kCorruptionNone) return CorruptionStart::Refused;
-    const galactic::CorruptionChoiceDef* o = gs.corruption_choice(planet, type);
-    if (!o) return CorruptionStart::Refused;
-    const float cost = static_cast<float>(o->credit_cost_rounded);
-    if (gs.credits(player) < cost) return CorruptionStart::Refused;
-    // Mission only with a tactical slot, a non-AI corrupting player, single player [§4.5; AI corrupters apply directly].
-    const bool mission = o->tactical && gs.players()[static_cast<size_t>(player)].human;
-    // the mission's record names the planet owner's faction (0x28bd70 refuses an empty defender name).
-    std::string defender_faction;
-    if (ps.owner >= 0 && static_cast<size_t>(ps.owner) < gs.players().size()) {
-        const uint32_t f = gs.players()[static_cast<size_t>(ps.owner)].faction;
-        if (f < gs.rules().factions.size()) defender_faction = gs.rules().factions[f].name;
-    }
-    if (mission && (lk_.present || defender_faction.empty() || o->tactical_map.empty())) return CorruptionStart::Refused;
-    // --- P4 sim (owner: galactic agent): the executor's order (P4_SIM_SYSTEMS §5.2): credits, the charge, then the
-    // planet type's Required_Unit check (no refund when it fails) and the consumed prerequisites.
-    if (gs.corruption_charge(player, planet, type, cost) != galactic::CorruptionCharge::Charged) return CorruptionStart::Refused;
-    // --- end P4 sim ---
-    if (!mission) {
-        // GRC 4.3: the direct path starts the timed gain (wrapper 0x3f6810, 5.0 s); completion runs in the planet service.
-        gs.begin_corruption_gain(planet, type, player, 5.0f);
-        gs.count_corruption(player, type);  // P4 sim: completed-corruption counter (0x2820a0)
-        log_.push_back("corruption: type " + std::to_string(type) + " started (5 s)");
-        corruption_speech_.push_back({CorruptionSpeechNote::Kind::Success, planet, player, type});  // #62 t05: 0x52bf50
-        return CorruptionStart::Applied;
-    }
-    // story t08 (L1_S4_REMAINING §4.5 mission path): 0x28bd70 writes the record, 0x28f590 starts it at once (no normal
-    // conflict, so no ground unit has to be in orbit). The other record fields keep the reset values of 0x28c640 [port: the
-    // executor's arguments for them are not traced]: not sandbox, P9 1, P10 / P11 off, no resolution, banner on, flagship on.
-    LinkedRecord rec;
-    rec.kind = o->tactical_space ? galactic::ConflictKind::Space : galactic::ConflictKind::Land;
-    rec.planet = planet;
-    rec.attacker = player;
-    rec.map = o->tactical_map;
-    rec.defender = defender_faction;
-    rec.plots = o->tactical_plots;
-    rec.resolution = galactic::LinkedResolution::None;
-    rec.corruption_type = type;
-    if (!units.empty()) lk_.last_invade = std::move(units);  // [port] the caller's units stand in for the last-invade vector
-    bool ok = queue_linked(std::move(rec));
-    if (ok) {
-        lk_.source = "corruption: mission";
-        ok = start_linked_record() != LinkedStart::Refused;  // waiting (banner, another conflict) still counts as queued
-    }
-    log_.push_back("corruption: type " + std::to_string(type) + " mission on " + o->tactical_map + (ok ? " queued" : " refused"));
-    if (!ok) {
-        if (cost > 0.0f) gs.add_credits(player, cost, false);  // [port] refunded when the battle cannot be queued (the charge is notify off)
-        return CorruptionStart::Refused;
-    }
-    return CorruptionStart::MissionQueued;
-}
-
-// --- story t07 / t08 (owner: link-tactical): the linked-battle record (campaign_battles.hpp, BT §2.7 / §2.9) ---
-bool CampaignBattles::queue_linked(LinkedRecord r) {
-    GalacticMode* g = host_->galactic_mode();
-    if (lk_.present || !g || !g->sim() || !cm_) return false;
-    const bool kind_ok = r.kind == galactic::ConflictKind::Land || r.kind == galactic::ConflictKind::Space;
-    if (!kind_ok || r.planet >= g->sim()->planets().size() || r.attacker < 0 || r.map.empty() || r.defender.empty()) return false;
-    r.banner_shown = false;
-    lk_.record = std::move(r);
-    lk_.present = true;
-    lk_.source.clear();
-    g->sim()->queue_linked_battle();            // 0x140b30545 (REMAINING_GAPS 6.4)
-    lk_.presentation.skip_battle_dialog = true;  // 0x140b305ed
-    return true;
-}
-
-bool CampaignBattles::linked_waits_banner(const LinkedRecord& r) const {
-    // The one-button pending banner waits for the player's Begin only where a battle dialog answers (a decide callback that
-    // returns Pending: the game host's ask_battle_choice); headless runs answer it at once [port].
-    if (!cm_ || !cm_->decide) return false;
-    galactic::ConflictInfo c;
-    c.kind = r.kind;
-    c.planet = r.planet;
-    c.attacker = r.attacker;
-    c.map = r.map;
-    if (GalacticMode* g = host_->galactic_mode(); g && g->sim()) c.defender = g->sim()->player_of_faction(r.defender);
-    return cm_->decide(c) == galactic::BattleChoice::Pending;
-}
-
-CampaignBattles::LinkedStart CampaignBattles::start_linked_record() {
-    if (!lk_.present) return LinkedStart::NoRecord;
-    if (lk_.banner_up) return LinkedStart::Banner;
-    GalacticMode* g = host_->galactic_mode();
-    if (!g || !g->sim() || !cm_ || battle_ || pending_) return LinkedStart::Waiting;
-    galactic::GalacticSim& gs = *g->sim();
-    // Step 1: a normal conflict's pending vote is up (Strategic_Queue_Tactical_Battles, pause raised, state 0): wait.
-    if (rules_->queue_tactical_battles && cm_->vote_open()) return LinkedStart::Waiting;
-    // [port] another conflict is active: the record waits, except that under the story block that conflict gives way (a1j t05,
-    // A1_READINGS §31.7: the 0x2be640 state-3 path, state -1 then 0x28f590). The original takes over in every case.
-    if (cm_->state() != galactic::ConflictState::Idle && (!gs.story_block() || cm_->vote_open() || !cm_->yield_to_linked()))
-        return LinkedStart::Waiting;
-    LinkedRecord& rec0 = lk_.record;
-    const bool space = rec0.kind == galactic::ConflictKind::Space;
-    const std::string what = (lk_.source.empty() ? std::string("linked battle") : lk_.source) + (space ? " space" : " land") +
-                             (rec0.sandbox ? " sandbox" : "");
-    // Step 2: the pending banner (P13), once per record.
-    if (rec0.banner && !rec0.banner_shown) {
-        rec0.banner_shown = true;
-        if (linked_waits_banner(rec0)) {
-            lk_.banner_up = true;
-            g->push_pause();  // 0x28bb80 inline: one galactic pause level while the banner is up
-            log_.push_back(what + " banner");
-            return LinkedStart::Banner;
-        }
-    }
-    // Step 3: the record is copied and cleared (0x28c640), then checked.
-    const LinkedRecord rec = std::move(lk_.record);
-    lk_.record = LinkedRecord{};
-    lk_.present = false;
-    const bool valid = (rec.kind == galactic::ConflictKind::Land || space) && rec.attacker >= 0 && rec.planet < gs.planets().size() &&
-                       gs.planets()[rec.planet].is_planet && !rec.map.empty();
-    if (!valid) {
-        gs.clear_linked_battle();
-        log_.push_back(what + " refused");
-        return LinkedStart::Refused;
-    }
-    // Step 4: the defender (-1 when the faction is unknown: the queueing derives one), GOM+0x61c, P9-P11.
-    lk_.resolution = rec.resolution;
-    LinkedPresentation& pr = lk_.presentation;
-    pr.arrival = rec.arrival;
-    pr.arrival_cinematic = rec.arrival != 0;  // 0x2cbb50: 0 -> both off, 2 -> both on, anything else -> +0x34e only
-    pr.hyperspace_hold = rec.arrival == 2;
-    pr.presentation_a = rec.presentation_a;
-    pr.letterbox = rec.presentation_a && rec.arrival != 1;
-    pr.presentation_b = rec.presentation_b;
-    // Steps 5-7: queued at the front and started at once (ConflictManager::start_linked); land takes the last-invade vector.
-    galactic::ConflictManager::LinkedBattle b;
-    b.kind = rec.kind;
-    b.planet = rec.planet;
-    b.attacker = rec.attacker;
-    b.defender = gs.player_of_faction(rec.defender);
-    b.map = rec.map;
-    b.sandbox = rec.sandbox;
-    b.forced_type = rec.forced_type;
-    b.flagship_split = rec.flagship_split;
-    if (!space) {
-        b.units = std::move(lk_.last_invade);
-        lk_.last_invade.clear();
-    }
-    const bool ok = cm_->start_linked(std::move(b));
-    log_.push_back(what + (ok ? " started" : " refused"));
-    if (!ok) {  // §2.9.7 [port]: refused and logged (the original starts the battle anyway)
-        lk_.resolution = galactic::LinkedResolution::None;
-        gs.clear_linked_battle();
-        return LinkedStart::Refused;
-    }
-    if (rec.corruption_type >= 0)  // §4.5: the pending corruption mission (0x28bbf0) of this battle
-        corruption_queued_.push_back({rec.planet, rec.attacker, rec.corruption_type, rec.kind, rec.plots});
-    // #999: 0x28f590 starts a land record through Land_Invade 0x2b0520, which announces the invasion; for the pending
-    // corruption mission's attacker it plays the mission speech instead (the Commencing note at the push).
-    else if (!space)
-        gs.land_invade_presented(rec.attacker, rec.planet);
-    return LinkedStart::Started;
-}
-
-bool CampaignBattles::linked_begin() {
-    if (!lk_.banner_up) return false;
-    lk_.banner_up = false;
-    if (GalacticMode* g = host_->galactic_mode()) g->pop_pause();
-    return true;  // the record starts at the next hook (start_linked_record: the banner was shown)
-}
-
-void CampaignBattles::linked_end_battle() {
-    lk_.presentation.last_battle_skipped_dialog = lk_.presentation.skip_battle_dialog;
-    lk_.presentation.skip_battle_dialog = false;
-}
-
-namespace {
-template <class Ar, class Rec>
-void linked_record_io(Ar& a, Rec& r) {
-    a(r.kind, r.planet, r.attacker, r.map, r.defender, save_io::type(r.forced_type), r.plots, r.sandbox, r.arrival, r.presentation_a, r.presentation_b);
-    a(r.resolution, r.banner, r.flagship_split, r.banner_shown, r.corruption_type);
-}
-template <class Ar, class Pr>
-void linked_presentation_io(Ar& a, Pr& p) {
-    a(p.arrival, p.arrival_cinematic, p.hyperspace_hold, p.presentation_a, p.letterbox, p.presentation_b, p.skip_battle_dialog,
-      p.last_battle_skipped_dialog);
-}
-}  // namespace
-
-void CampaignBattles::write_linked(ByteWriter& w) const {
-    save_io::Out o(w);
-    o(lk_.present, lk_.banner_up, lk_.source, lk_.resolution, lk_.last_invade, lk_.triggers_seen);
-    LinkedRecord rec = lk_.record;
-    linked_record_io(o, rec);
-    LinkedPresentation pr = lk_.presentation;
-    linked_presentation_io(o, pr);
-}
-
-void CampaignBattles::read_linked(ByteReader& r, LinkedState& out) {
-    save_io::In in(r);
-    in(out.present, out.banner_up, out.source, out.resolution, out.last_invade, out.triggers_seen);
-    linked_record_io(in, out.record);
-    linked_presentation_io(in, out.presentation);
-    if (static_cast<uint8_t>(out.resolution) > static_cast<uint8_t>(galactic::LinkedResolution::DestroyAi) ||
-        static_cast<uint8_t>(out.record.resolution) > static_cast<uint8_t>(galactic::LinkedResolution::DestroyAi))
-        r.fail();
 }
 
 // ---- CRC chunks (registered by attach) ----------------------------------------------------------------------------
@@ -1247,7 +914,7 @@ void CampaignBattles::hash_state(StateHasher& h) const {
         h.i32(ct.player);
         ct.state.hash(h);
     }
-    hash_linked(h);  // story t07 / t08 (no bytes while the linked state is at its defaults)
+    missions_->hash(h);
 }
 
 void CampaignBattles::hash_movement(StateHasher& h) const {
@@ -1275,77 +942,6 @@ void CampaignBattles::hash_ai(StateHasher& h) const {
     if (ai_) ai_->hash(h);
 }
 
-void CampaignBattles::hash_linked(StateHasher& h) const {
-    const LinkedPresentation& p = lk_.presentation;
-    const bool presentation_default = p.arrival == 0 && !p.arrival_cinematic && !p.hyperspace_hold && !p.presentation_a && !p.letterbox &&
-                                      !p.presentation_b;
-    if (!lk_.present && !lk_.banner_up && lk_.resolution == galactic::LinkedResolution::None && presentation_default) return;
-    h.u32(0x4C4B5444u);  // "LKTD"
-    h.boolean(lk_.present);
-    h.boolean(lk_.banner_up);
-    h.u8(static_cast<uint8_t>(lk_.resolution));
-    h.i32(p.arrival);
-    for (const bool f : {p.arrival_cinematic, p.hyperspace_hold, p.presentation_a, p.letterbox, p.presentation_b}) h.boolean(f);
-    if (!lk_.present) return;
-    const LinkedRecord& r = lk_.record;
-    h.u8(static_cast<uint8_t>(r.kind));
-    h.u32(static_cast<uint32_t>(r.planet));
-    h.i32(r.attacker);
-    h.str(r.map);
-    h.str(r.defender);
-    h.u32(r.forced_type);
-    h.str(r.plots);
-    h.i32(r.arrival);
-    h.u8(static_cast<uint8_t>(r.resolution));
-    for (const bool f : {r.sandbox, r.presentation_a, r.presentation_b, r.banner, r.flagship_split, r.banner_shown}) h.boolean(f);
-    h.i32(r.corruption_type);
-}
-// --- end story t07 / t08 ---
-
-// Missions whose conflict left the queues without a battle (dropped by the validation, auto-resolved) are forgotten.
-void CampaignBattles::corruption_prune() {
-    if (corruption_queued_.empty() || !cm_) return;
-    auto queued = [this](const CorruptionMission& c) {
-        for (const auto* q : {&cm_->land_queue(), &cm_->space_queue()})
-            for (const galactic::ConflictInfo& i : *q)
-                if (i.planet == c.planet && i.attacker == c.player && i.kind == c.kind) return true;
-        return false;
-    };
-    std::erase_if(corruption_queued_, [&](const CorruptionMission& c) {
-        if (queued(c)) return false;
-        log_.push_back("corruption: mission for type " + std::to_string(c.type) + " dropped (no battle)");
-        return true;
-    });
-}
-
-void CampaignBattles::corruption_push() {
-    corruption_active_ = CorruptionMission{};
-    for (size_t i = 0; i < corruption_queued_.size(); ++i) {
-        const CorruptionMission c = corruption_queued_[i];  // battle host: a copy (the element is erased below; ASan container-overflow)
-        if (c.planet != pending_req_.info.planet || c.player != pending_req_.info.attacker || c.kind != pending_req_.info.kind) continue;
-        corruption_active_ = c;
-        corruption_speech_.push_back({CorruptionSpeechNote::Kind::Commencing, c.planet, c.player, c.type});  // #62 t05
-        corruption_queued_.erase(corruption_queued_.begin() + static_cast<std::ptrdiff_t>(i));
-        log_.push_back("corruption: mission battle for type " + std::to_string(c.type));
-        return;
-    }
-}
-
-void CampaignBattles::corruption_end(int32_t winner) {
-    if (corruption_active_.player < 0) return;
-    const CorruptionMission c = corruption_active_;
-    corruption_active_ = CorruptionMission{};
-    const bool won = winner == c.player;
-    log_.push_back(std::string("corruption: mission ") + (won ? "won" : "lost"));
-    corruption_speech_.push_back({won ? CorruptionSpeechNote::Kind::Success : CorruptionSpeechNote::Kind::Failure, c.planet, c.player, c.type});
-    if (won)  // P4 sim: a won mission counts as a completed corruption [M] (P4_SIM_SYSTEMS §5.2 / §8 item 8)
-        if (GalacticMode* gm = host_->galactic_mode(); gm && gm->sim()) gm->sim()->count_corruption(c.player, c.type);
-    if (host_->story()) return;  // StorySession::end_battle applied it (route_corruption_mission)
-    GalacticMode* g = host_->galactic_mode();
-    if (won && g && g->sim() && c.planet < g->sim()->planets().size())  // GRC 4.3: timed gain over GMM +0x1FC (5 s)
-        g->sim()->begin_corruption_gain(c.planet, c.type, c.player, 5.0f);
-}
-
 void CampaignBattles::story_load_map(galactic::BattleRequest& r) {
     StorySession* s = host_->story();
     if (!s) return;
@@ -1357,7 +953,6 @@ void CampaignBattles::story_load_map(galactic::BattleRequest& r) {
     r.map = map;
     r.story_map = true;  // the Mission load dialogs
 }
-// --- end S4 ---
 
 // --- L1/S4 wave 2a story hookup (story_session.hpp "battle-host calls") ---
 void CampaignBattles::story_begin(SimHost& host, GameMode& mode) {
@@ -1372,11 +967,12 @@ void CampaignBattles::story_begin(SimHost& host, GameMode& mode) {
     st.bridge = story_bridge_.get();
     st.map_secondary_type = battle_->map_secondary_type();  // #1239
     story_fog_start(st);
-    if (corruption_active_.player >= 0 && !corruption_active_.plots.empty()) st.plots_file = corruption_active_.plots;  // S4 mission plots
+    const CampaignMissions::CorruptionMission* corruption = missions_->running_corruption();
+    if (corruption && !corruption->plots.empty()) st.plots_file = corruption->plots;  // S4 mission plots
     std::vector<std::string> diag;
     s->begin_battle(st, host.frame(), &diag);
     for (std::string& d : diag) log_.push_back(std::move(d));
-    if (corruption_active_.player >= 0) s->set_corruption_mission(corruption_active_.player, corruption_active_.type);  // S4
+    if (corruption) s->set_corruption_mission(corruption->player, corruption->type);  // S4
 }
 
 lua::LuaPlayerWorld* CampaignBattles::script_players(SimHost& host) {
@@ -1413,7 +1009,7 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
             return tm ? tm->primary().id(o) : objects::kNoObjectId;
         };
         src.host = h;
-        src.resume_hyperspace_in = [this] { resume_hyperspace_in(); };  // story t12
+        src.resume_hyperspace_in = [this] { missions_->resume_hyperspace_in(); };  // story t12
         // ref5 t04 (Get_Bribe_Cost, §2.8): -1 without a parent galactic mode (a skirmish).
         src.battle_planet_corruption = [this, h]() {
             auto* gm = h->galactic_mode();
@@ -1703,120 +1299,6 @@ void CampaignBattles::story_tactical_reward(const std::string& type, const std::
     }
 }
 // --- end STY1 t06 ---
-
-// --- L1/S4 wave 2b: story-forced battles. Each new StorySession::linked_tactical() entry (a LINK_TACTICAL reward) is
-// parsed (parse_link_tactical, BT §2.9.1), written as the linked-battle record (queue_linked, 0x28bd70: refused while a
-// record waits) and started at once (start_linked_record, 0x28f590). Entries left after a start wait for a
-// later hook (the battle is pending). ---
-namespace {
-std::string trimmed_text(std::string_view v) {
-    while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
-    while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.remove_suffix(1);
-    return std::string(v);
-}
-// [port] a reward bool: an integer (atoi != 0) or TRUE / YES; empty = the default.
-bool reward_bool(const std::string& v, bool def) {
-    if (v.empty()) return def;
-    if (ascii_iequals(v, "TRUE") || ascii_iequals(v, "YES")) return true;
-    return std::atoi(v.c_str()) != 0;
-}
-}  // namespace
-
-// BT §2.9.1: P1 planet (map name or planet type name), P2 SPACE / GROUND (a word the keyword map lacks, as LAND, is land;
-// EITHER is refused), P3 attacker faction, P4 map, P5 defender faction (P1-P5 non-empty, else silently nothing), P6 forced
-// type, P7 plots, P8 sandbox, P9 arrival (default 1), P10 / P11 presentation, P12 resolution (RETREAT_PLAYER / RETREAT_AI /
-// DESTROY_AI; empty or unknown = DESTROY_AI, unknown logged), P13 banner (default on), P14 flagship split (default on).
-bool CampaignBattles::parse_link_tactical(const std::vector<std::string>& params, LinkedRecord& out, std::string& why) {
-    why.clear();
-    GalacticMode* g = host_->galactic_mode();
-    if (!g || !g->sim()) return false;
-    const galactic::GalacticSim& gs = *g->sim();
-    auto param = [&params](size_t i) { return i < params.size() ? trimmed_text(params[i]) : std::string(); };
-    for (size_t i = 0; i < 5; ++i)
-        if (param(i).empty()) return false;
-    PlanetIndex planet = kInvalidPlanet;
-    const auto& names = gs.map().planets.name;
-    for (PlanetIndex i = 0; i < gs.planets().size() && planet == kInvalidPlanet; ++i) {
-        const uint32_t ty = gs.planets()[i].type;
-        if ((i < names.size() && ascii_iequals(names[i], params[0])) ||
-            (ty < gs.rules().types.size() && ascii_iequals(gs.rules().types[ty].name, params[0])))
-            planet = i;
-    }
-    const int32_t attacker = gs.player_of_faction(params[2]);
-    const std::string mode = param(1);
-    if (planet == kInvalidPlanet || attacker < 0 || ascii_iequals(mode, "EITHER")) {
-        why = "planet / mode / attacker invalid";
-        return false;
-    }
-    out = LinkedRecord{};
-    out.kind = ascii_iequals(mode, "SPACE") ? galactic::ConflictKind::Space : galactic::ConflictKind::Land;
-    out.planet = planet;
-    out.attacker = attacker;
-    out.map = param(3);
-    out.defender = param(4);
-    if (const std::string t = param(5); !t.empty())  // P6: unknown type = none
-        for (uint32_t i = 0; i < gs.rules().types.size() && out.forced_type == galactic::kNoIndex; ++i)
-            if (ascii_iequals(gs.rules().types[i].name, t)) out.forced_type = i;
-    out.plots = param(6);
-    out.sandbox = std::atoi(param(7).c_str()) != 0;
-    if (const std::string v = param(8); !v.empty()) out.arrival = std::atoi(v.c_str());
-    out.presentation_a = reward_bool(param(9), false);
-    out.presentation_b = reward_bool(param(10), false);
-    if (const std::string v = param(11); !v.empty()) {
-        if (ascii_iequals(v, "RETREAT_PLAYER")) out.resolution = galactic::LinkedResolution::RetreatPlayer;
-        else if (ascii_iequals(v, "RETREAT_AI")) out.resolution = galactic::LinkedResolution::RetreatAi;
-        else if (ascii_iequals(v, "DESTROY_AI")) out.resolution = galactic::LinkedResolution::DestroyAi;
-        else log_.push_back("story: LINK_TACTICAL " + params[0] + ": Unknown resolution " + v);  // 0 -> 3
-    }
-    out.banner = reward_bool(param(12), true);
-    out.flagship_split = reward_bool(param(13), true);
-    return true;
-}
-
-void CampaignBattles::story_linked(SimHost& host) {
-    StorySession* s = host.story();
-    if (!s || !cm_) return;
-    const std::vector<StoryLinkedTactical>& linked = s->linked_tactical();
-    for (; story_linked_ < linked.size() && !pending_; ++story_linked_) {
-        const StoryLinkedTactical& l = linked[story_linked_];
-        LinkedRecord rec;
-        std::string why;
-        const std::string name = l.params.empty() ? std::string() : l.params[0];
-        if (!parse_link_tactical(l.params, rec, why)) {
-            if (!why.empty()) log_.push_back("story: LINK_TACTICAL " + name + " not started (" + why + ")");
-            continue;
-        }
-        if (!queue_linked(std::move(rec))) {
-            log_.push_back("story: LINK_TACTICAL " + name + " not started (a linked battle record waits)");
-            continue;
-        }
-        lk_.source = "story: LINK_TACTICAL " + name;
-        start_linked_record();  // the reward handler's 0x28f590 (the galaxy is the current mode)
-    }
-}
-
-// the last-invade vector from the landings the story routed (STORY_LAND_ON / DEPLOY sources): a human player's
-// UnitsLanded = the last `value` surface units of that player at the planet [port: StorySession's own mapping].
-void CampaignBattles::story_landings(SimHost& host) {
-    StorySession* s = host.story();
-    GalacticMode* g = host.galactic_mode();
-    if (!s || !g || !g->sim()) return;
-    const galactic::GalacticSim& gs = *g->sim();
-    const std::vector<StoryTrigger>& tr = s->triggers();
-    if (lk_.triggers_seen > tr.size()) lk_.triggers_seen = tr.size();  // another session
-    for (; lk_.triggers_seen < tr.size(); ++lk_.triggers_seen) {
-        const galactic::GalacticEvent& e = tr[static_cast<size_t>(lk_.triggers_seen)].event;
-        if (e.kind != galactic::GalacticEventKind::UnitsLanded || e.value <= 0 || e.planet >= gs.planets().size() || e.player < 0 ||
-            static_cast<size_t>(e.player) >= gs.players().size() || !gs.players()[static_cast<size_t>(e.player)].human)
-            continue;
-        std::vector<objects::ObjectHandle> mine;
-        for (const objects::ObjectHandle u : gs.planets()[e.planet].surface)
-            if (gs.store().alive(u) && gs.store().owner(u) == e.player) mine.push_back(u);
-        const size_t k = std::min(mine.size(), static_cast<size_t>(e.value));
-        lk_.last_invade.assign(mine.end() - static_cast<std::ptrdiff_t>(k), mine.end());
-    }
-}
-// --- end L1/S4 wave 2b ---
 
 std::function<uint32_t(objects::ObjectId, uint8_t)> CampaignBattles::l1_clip_frames() {
     return [this](objects::ObjectId id, uint8_t anim) {
