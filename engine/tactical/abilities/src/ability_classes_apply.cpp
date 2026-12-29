@@ -72,7 +72,7 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
                 float sn = 0.0f, cs = 1.0f;
                 dmath::sincos(ang, sn, cs);
                 Vec3 p{at.x + cs * rad, at.y + sn * rad, at.z};
-                if (host_.ground_height) p.z = host_.ground_height(p.x, p.y);
+                p.z = world_->ground_height(p.x, p.y);
                 if (s.spawn_type < 0) continue;  // [port] unknown Mine_Type: draws consumed, nothing created
                 SpawnRequest q;
                 q.purpose = SpawnPurpose::Mine;

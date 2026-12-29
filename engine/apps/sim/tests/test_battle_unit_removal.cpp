@@ -18,7 +18,7 @@
 //
 // Every unit here is outside a TEAM container; the space units and the garrison occupant are movable start forces with
 // DAMAGE_TRACKING on, so a site that does not tell damage tracking shows it by the missing step (the pad's objects are
-// built in the battle and never tracked: bt_adopt_built enables no DAMAGE_TRACKING). Structures (not movable) are not
+// built in the battle and never tracked: adopt_unit enables no DAMAGE_TRACKING). Structures (not movable) are not
 // covered: a death or silent kill of one adds ObjectRemoved after Movement.
 #include "battle_test_fixture.hpp"
 
@@ -173,8 +173,7 @@ objects::ObjectId spawn(TacticalBattle& b, TacticalMode& tm, objects::TypeIndex 
     return h ? tm.primary().id(h) : objects::kNoObjectId;
 }
 
-// a live battle unit: movable or not, with damage tracking or not (DAMAGE_TRACKING is enabled only for the battle's start
-// forces: the deploy in tactical_battle.cpp, not bt_adopt_built - a script spawn or a pad build is never tracked)
+// Only deployment enables damage tracking. Single scripted units and pad objects skip it.
 void check_unit(TacticalBattle& b, objects::ObjectId id, bool want_movable, bool want_tracked) {
     bool alive = false, retreated = false, movable = false, tracked = false;
     const bool unit = TA::unit_flags(b, id, alive, retreated, movable, tracked);

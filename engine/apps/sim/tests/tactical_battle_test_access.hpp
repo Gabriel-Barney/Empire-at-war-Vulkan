@@ -11,6 +11,7 @@ struct TacticalBattleTestAccess {
     static void set_sandbox(TacticalBattle& b, bool sandbox) { b.req_.sandbox = sandbox; }
     // #1841: the relation table (0 friendly, 1 enemy, 2 neutral)
     static int32_t relation(const TacticalBattle& b, int32_t p, int32_t q) { return b.bt_relation(p, q); }
+    static bool owner_neutral(const TacticalBattle& b, int32_t p) { return b.bt_owner_neutral(p); }
     // #418: the BOMBARD_DELAY story reward's override (TacticalBattle::reward_bombard_delay; 0 = none)
     static float bombard_delay_override(const TacticalBattle& b) { return b.story_state_.bombard_delay_override; }
     static tactical::abilities::AbilitySystem& abilities(TacticalBattle& b) { return *b.abilities_; }
@@ -72,26 +73,100 @@ struct TacticalBattleTestAccess {
             }
         return false;
     }
-    // #819: the unit-removal trace (TacticalBattle::removal_trace_; null detaches it), and the removal sites without a
+    // #2307: trace registration from setup onwards. Drive a hangar launch without waiting for a carrier.
+    using ArrivalStep = TacticalBattle::ArrivalStep;
+    using ArrivalNote = TacticalBattle::ArrivalNote;
+    static void set_arrival_trace(TacticalBattle& b, std::vector<ArrivalNote>* trace) { b.unit_trace_.arrivals = trace; }
+    static std::vector<objects::ObjectId> launch(TacticalBattle& b, TacticalMode& mode, uint32_t company, std::span<const int32_t> members,
+                                                 int32_t owner, Vec3 at, SimRng& rng) {
+        std::vector<objects::ObjectId> ordered;
+        b.hg_spawn_squadron(mode, static_cast<int32_t>(company), members, owner, at, {1, 0, 0}, true, rng, ordered);
+        return ordered;
+    }
+    static objects::ObjectId launch_member(TacticalBattle& b, TacticalMode& mode, uint32_t company, uint32_t type, SimRng& rng) {
+        const int32_t members[] = {static_cast<int32_t>(type)};
+        const auto ordered = launch(b, mode, company, members, 1, {700, 1300, 0}, rng);
+        return ordered.empty() ? objects::kNoObjectId : ordered.front();
+    }
+    // As in the Wingman request: attach another object of the same type to an existing team.
+    static objects::ObjectId wingman(TacticalBattle& b, TacticalMode& mode, objects::ObjectId member, SimRng& rng) {
+        const TacticalBattle::Unit* u = b.unit_by_id(member);
+        if (!u || u->container >= b.teams_.containers.size()) return objects::kNoObjectId;
+        const uint32_t team = u->container;
+        objects::SpawnParams sp;
+        sp.type = static_cast<objects::TypeIndex>(u->type);
+        sp.owner = b.teams_.containers[team].owner;
+        sp.position = mode.primary().position(u->h);
+        sp.facing = mode.primary().facing(u->h);
+        const auto h = mode.spawn(sp, 1.0f);
+        if (!h || b.adopt_unit(mode, h, &rng, {TacticalBattle::ArrivalCause::Wingman, sp.owner, 1.0f, team}) == 0xFFFFFFFFu)
+            return objects::kNoObjectId;
+        return mode.primary().id(h);
+    }
+    // #2308: the activities an order can end, put on a unit directly where a public order would end another of them.
+    static objects::ObjectId container_of(TacticalBattle& b, objects::ObjectId id) {
+        const TacticalBattle::Unit* u = b.unit_by_id(id);
+        return u && u->container < b.teams_.containers.size() ? b.teams_.containers[u->container].id : objects::kNoObjectId;
+    }
+    static void queue_order(TacticalBattle& b, objects::ObjectId id, const TacticalBattle::QueuedOrder& o) {
+        (void)b.fleet_state_.enqueue(std::span<const objects::ObjectId>(&id, 1), o, [](objects::ObjectId) { return true; });
+    }
+    // `o` is next in the queue of a unit whose current queue order is done, and the queues advance
+    static void start_queued(TacticalBattle& b, TacticalMode& mode, objects::ObjectId id, const TacticalBattle::QueuedOrder& o, SimRng& rng) {
+        std::erase_if(b.fleet_state_.queues, [id](const auto& q) { return q.id == id; });
+        queue_order(b, id, o);
+        for (auto& q : b.fleet_state_.queues)
+            if (q.id == id) {
+                q.has_current = true;
+                q.current = TacticalBattle::QueuedOrder::Kind::Ability;
+            }
+        b.advance_queues(mode, rng);
+    }
+    static bool approach_garrison(TacticalBattle& b, objects::ObjectId id, objects::ObjectId holder) {
+        return b.garrison_.order_enter(id, holder);
+    }
+    static bool attacks_team(const TacticalBattle& b, objects::ObjectId id, objects::ObjectId team) {
+        for (const auto& r : b.teams_.team_attacks)
+            if (r.attacker == id && r.container == team) return true;
+        return false;
+    }
+    static bool has_attack_block(const TacticalBattle& b, objects::ObjectId id, objects::ObjectId target) {
+        for (const auto& r : b.teams_.attack_blocks)
+            if (r.mover == id && r.target == target) return true;
+        return false;
+    }
+    static bool stop_hold(TacticalBattle& b, TacticalMode& mode, objects::ObjectId id) { return b.oi_stop_hold(mode, id); }
+    // the block of the unit's formation (its own or its squadron's) that names `target`, on land or in space
+    static bool formation_names(const TacticalBattle& b, objects::ObjectId id, objects::ObjectId target) {
+        std::span<const tactical::movement::FighterBlock> blocks;
+        if (!b.space_) {
+            if (const LandFormationRecord* r = b.land_formation(b.attack_mover(id))) blocks = r->blocks;
+        } else if (const TacticalBattle::Unit* u = const_cast<TacticalBattle&>(b).unit_by_id(id)) {
+            if (const auto* f = b.movement_->fighter_formation(b.fighter_key(*u))) blocks = f->blocks;
+        }
+        for (const auto& k : blocks)
+            if (k.kind == tactical::movement::kFighterBlockObject && k.object == target) return true;
+        return false;
+    }
+    // #819: the unit-removal trace (TacticalBattle::unit_trace_.removals; null detaches it), and the removal sites without a
     // public entry: the post-retreat of `player`'s side, and a garrison Killed event for an occupant with no combat entry.
-    // #2315: garrison_board puts a unit straight into a host.
     using RemovalStep = TacticalBattle::RemovalStep;
     using RemovalNote = TacticalBattle::RemovalNote;
-    static void set_removal_trace(TacticalBattle& b, std::vector<RemovalNote>* trace) { b.removal_trace_ = trace; }
+    static void set_removal_trace(TacticalBattle& b, std::vector<RemovalNote>* trace) { b.unit_trace_.removals = trace; }
     static void complete_retreat(TacticalBattle& b, TacticalMode& mode, int32_t player) {
         const auto side = b.owner_side(player);
         b.remove_retreating(mode, side);
         b.retreat_.finish(b, b.side_player(side));
     }
-    static bool garrison_board(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
+    static bool board(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
         const objects::ObjectStore& st = mode.primary();
         const objects::ObjectHandle hh = st.find(holder);
         if (!st.alive(hh) || !b.garrison_.board(occupant, holder, st.position(hh), b.frame_)) return false;
-        b.s4_apply(mode);  // Entered
+        b.s4_apply(mode);
         return true;
     }
     static bool garrison_kill(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
-        if (!garrison_board(b, mode, holder, occupant)) return false;
+        if (!board(b, mode, holder, occupant)) return false;
         const objects::ObjectStore& st = mode.primary();
         const objects::ObjectHandle hh = st.find(holder);
         if (b.combat_->has_unit(occupant)) (void)b.combat_->remove_unit(occupant);  // no combat entry: the direct removal

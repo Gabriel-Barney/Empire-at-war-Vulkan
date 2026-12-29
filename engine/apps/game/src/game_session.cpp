@@ -802,16 +802,16 @@ commands::SubmitResult GameSession::submit_battle_choice(galactic::BattleChoice 
 
 bool GameSession::choose_battle(galactic::BattleChoice choice) { return submit_battle_choice(choice).ok(); }
 
-bool GameSession::linked_banner_pending() const { return battles_ && battles_->linked_banner_up() && !banner_sent_; }
+bool GameSession::linked_banner_pending() const { return battles_ && battles_->missions().linked_banner_up() && !banner_sent_; }
 
-const sim::CampaignBattles::LinkedRecord* GameSession::linked_banner_record() const {
-    return linked_banner_pending() ? battles_->linked_record() : nullptr;
+const sim::CampaignMissions::LinkedRecord* GameSession::linked_banner_record() const {
+    return linked_banner_pending() ? battles_->missions().linked_record() : nullptr;
 }
 
 commands::SubmitResult GameSession::submit_begin_linked() {
     if (!linked_banner_pending()) return {commands::RejectReason::NotAllowed, 0, 0};
     commands::EventData ev(commands::EventType::ResumeGame);
-    ev.set("flag", 0u);  // Begin (CampaignBattles::resume_game -> linked_begin while the banner is up)
+    ev.set("flag", 0u);  // Begin (CampaignBattles::resume_game -> CampaignMissions::linked_begin while the banner is up)
     const commands::SubmitResult r = submit(std::move(ev));
     banner_sent_ = r.ok();
     return r;
@@ -1128,7 +1128,7 @@ void GameSession::after_tick(uint64_t previous_mode) {
     if (!replay_ && !fleet_cohesion_sent_ && local_player_ >= 0)
         if (const sim::TacticalBattle* b = battle(); b && b->fleet_cohesion(static_cast<uint8_t>(local_player_)) != fleet_cohesion_)
             fleet_cohesion_sent_ = submit(fleet_cohesion_event(fleet_cohesion_)).ok();
-    if (banner_sent_ && (!battles_ || !battles_->linked_banner_up())) banner_sent_ = false;  // story t13
+    if (banner_sent_ && (!battles_ || !battles_->missions().linked_banner_up())) banner_sent_ = false;  // story t13
 }
 
 // the battle's presentation events of this tick (drained, so the battle's list never grows); arming the battle

@@ -170,8 +170,8 @@ struct SpecialWeaponShot {
 
 // What the system asks the host (all optional: unset = the permissive answer noted).
 struct SpecialWeaponWorld {
-    std::function<bool(int32_t owner, ObjectId target)> allied;     // target allied to `owner` (unset: owner equality)
-    std::function<int32_t(ObjectId target)> owner_of;               // target owner (unset: -1)
+    const WorldQueries* world = &no_world();                        // relations: only a hostile target is fired at
+    std::function<int32_t(ObjectId target)> owner_of;               // target owner (unset: relations are not tested)
     std::function<uint64_t(ObjectId target)> category_mask;         // target CategoryMask (unset: all bits)
     std::function<bool(ObjectId target)> target_flagged;            // obj +0x3a0 & 0x40 [M] (unset: false)
     std::function<bool(int32_t player)> base_power;                 // Requires_Base_Power gate (unset: true)

@@ -53,7 +53,6 @@
     REBUILT(obstacle_cell_, "host callback") \
     REBUILT(eng_, "host engagement queries (set_engagement), set again by the battle") \
     REBUILT(precise_hit_, "host callback") \
-    REBUILT(garrison_host_, "host callback") \
     REBUILT(credits_get_, "host callback") \
     REBUILT(credits_add_, "host callback") \
     DERIVED(effect_scratch_, "scratch inside one call") \

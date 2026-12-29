@@ -1,6 +1,6 @@
 // TacticalBattle member declarations. Included inside the class in tactical_battle.hpp.
     // --- the reinforcement hyperspace hold (L1_S4_REMAINING §3.4, flag 0x140b27d5f = LINK_TACTICAL P9 == 2,
-    // cleared by Lua Resume_Hyperspace_In). The source is the host's (CampaignBattles::linked_presentation, saved and
+    // cleared by Lua Resume_Hyperspace_In). The source is the host's (CampaignMissions::linked_presentation, saved and
     // hashed there). While it answers true in a SPACE battle, reinforcements do not arrive: #1176 a Reinforce order (human
     // or tactical AI) is accepted as retail does, and its ships wait hidden at their start point in hyperspace-in state 4
     // (the timer frozen, arrival_hidden) until the release. [port] the stand-in deploy (tick step 1) has no arrival, so it

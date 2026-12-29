@@ -9,9 +9,7 @@
     objects::ObjectId team_pick(const TacticalMode& mode, const Container& c, Vec3 from, objects::ObjectId group,
                                 std::vector<TeamPick>& picks) const;
     void team_attack_set(objects::ObjectId attacker, objects::ObjectId container, objects::ObjectId member, bool goal);
-public:  // #817 BattleAi host interface
     void team_attack_drop(std::span<const objects::ObjectId> ids);
-private:
     void team_attack_service(TacticalMode& mode, SimRng& rng);  // after the combat tick's events
     // ---- s78n t20 stage A: land attack blocks (FIGHTER_FLYING §4.11 A / E [H], MOVEMENT §4.3.2 items 6 / 8) ----
     // One record per mover (a steering squad's container, else the unit) that was given an attack on an object: the

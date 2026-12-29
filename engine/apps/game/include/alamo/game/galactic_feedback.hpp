@@ -43,9 +43,9 @@ struct GalacticAnnounceFact {
     bool sees_fleet = false;                // FleetDeparted of another player: fleet_visible_to_local
 };
 
-// #62 t05: a corruption speech note of the local player (CampaignBattles::corruption_speech).
+// #62 t05: a corruption speech note of the local player (CampaignMissions::corruption_speech).
 struct GalacticCorruptionFact {
-    uint8_t kind = 0;        // CampaignBattles::CorruptionSpeechNote::Kind
+    uint8_t kind = 0;        // CampaignMissions::CorruptionSpeechNote::Kind
     uint32_t planet_type = 0;
     int8_t type = -1;        // CorruptionTypeEnum
 };

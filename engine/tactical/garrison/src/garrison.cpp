@@ -210,7 +210,7 @@ void GarrisonSystem::set_owner(ObjectId id, int32_t owner, Vec3 pos, Vec3 facing
                     const int32_t ui = unit_index(uid);
                     if (ui < 0) continue;
                     Unit& u = units_[static_cast<size_t>(ui)];
-                    if (allied(u.owner, owner)) continue;
+                    if (!enemies(*world_, u.owner, owner)) continue;
                     leave(u, holders_[static_cast<size_t>(hi)], GarrisonEventKind::Ejected, exit_point(id, pos, facing, u.bone), frame);
                 }
             }

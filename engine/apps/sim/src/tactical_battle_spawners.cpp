@@ -390,7 +390,7 @@ void TacticalBattle::sp_service(TacticalMode& mode, SimRng& rng, size_t index) {
             if (owner != spawner_owner) st.set_owner(u, owner);
             spawners_.sources[index].spawned.push_back(st.id(u));
             // a map unit is a battle unit, of any owner (bt_map_load, #334 t01)
-            (void)bt_adopt_built(mode, u, owner, 1.0f, &rng, true);
+            (void)adopt_unit(mode, u, &rng, {ArrivalCause::Map, owner});
         }
     } else {
         if (!spawners_.sources[index].spawned.empty()) return;  // a pack respawns only when it is all gone
@@ -460,7 +460,7 @@ void TacticalBattle::sp_service(TacticalMode& mode, SimRng& rng, size_t index) {
                 const objects::ObjectHandle u = members[i];
                 if (owner != spawner_owner) st.set_owner(u, owner);
                 spawners_.sources[index].spawned.push_back(st.id(u));
-                (void)bt_adopt_built(mode, u, owner, 1.0f, &rng, true, team_of[i]);  // #334 t01: any owner
+                (void)adopt_unit(mode, u, &rng, {ArrivalCause::Map, owner, 1.0f, team_of[i]});  // #334 t01: any owner
             }
             // #114 (CU8K_T02_T06_RE §1.3, §3 row SpawnIndigenousUnits 0x5320d4 [H trace]): each container registers itself
             // as a starting team's does, once its members are movement units: one composition each at this tick's step 10

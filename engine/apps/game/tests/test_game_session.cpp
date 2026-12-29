@@ -4849,7 +4849,7 @@ void linked_banner_save_real_test() {
         if (!a.started() || !a.galaxy() || !a.battles()) return;
         // a P13 = 1 record queued before the first tick (the campaign's own Kessel record is then refused): Kessel, the
         // Underworld attacking (test_game_save.cpp "story link banner").
-        sim::CampaignBattles::LinkedRecord rec;
+        sim::CampaignMissions::LinkedRecord rec;
         rec.kind = galactic::ConflictKind::Land;
         const auto& planets = a.galaxy()->map().planets;
         for (size_t p = 0; p < planets.size(); ++p)
@@ -4859,15 +4859,15 @@ void linked_banner_save_real_test() {
         rec.defender = "Empire";
         rec.resolution = galactic::LinkedResolution::RetreatPlayer;
         rec.banner = true;
-        CHECK(rec.planet != kInvalidPlanet && a.battles()->queue_linked(rec));
+        CHECK(rec.planet != kInvalidPlanet && a.battles()->missions().queue_linked(rec));
         for (uint64_t i = 0; i < 40 && !a.linked_banner_pending() && !a.in_battle(); ++i) a.tick();
         CHECK(a.linked_banner_pending());
         if (!a.linked_banner_pending()) return;
         CHECK(a.begin_linked() && !a.linked_banner_pending());
         const std::string why = a.check_save();
-        std::printf("linked banner save (real data): answered, banner up %d, save: %s\n", a.battles()->linked_banner_up() ? 1 : 0,
+        std::printf("linked banner save (real data): answered, banner up %d, save: %s\n", a.battles()->missions().linked_banner_up() ? 1 : 0,
                     why.empty() ? "allowed" : why.c_str());
-        CHECK(why.empty() && a.battles()->linked_banner_up() && a.save(f, a.save_meta("banner", 1), &err));
+        CHECK(why.empty() && a.battles()->missions().linked_banner_up() && a.save(f, a.save_meta("banner", 1), &err));
     }
     game::SessionSpec back;
     CHECK(game::GameSession::spec_from_save(f, back, &err));
@@ -4876,7 +4876,7 @@ void linked_banner_save_real_test() {
     if (!ok) std::printf("  linked banner load: %s\n", err.c_str());
     CHECK(ok);
     if (!ok) return;
-    std::printf("linked banner save (real data): loaded, banner up %d, pending %d\n", b.battles()->linked_banner_up() ? 1 : 0,
+    std::printf("linked banner save (real data): loaded, banner up %d, pending %d\n", b.battles()->missions().linked_banner_up() ? 1 : 0,
                 b.linked_banner_pending() ? 1 : 0);
     CHECK(!b.linked_banner_pending() && !b.begin_linked());
     for (uint64_t i = 0; i < 40 && !b.in_battle(); ++i) b.tick();

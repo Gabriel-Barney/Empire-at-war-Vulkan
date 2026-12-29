@@ -293,7 +293,7 @@ void test_land_last_outside(const Data& d) {
     Session& a = l.s;
     const objects::ObjectId last = l.squad.back();
     for (const objects::ObjectId id : l.squad)
-        if (id != last) CHECK(TA::garrison_board(a.battle(), a.mode(), l.walker, id));
+        if (id != last) CHECK(TA::board(a.battle(), a.mode(), l.walker, id));
     CHECK(l.inside() == std::ssize(l.squad) - 1 && !l.squad_hidden());
     tc::DamageRequest fire;  // it burns to death within 30 combat ticks
     fire.victim = last;

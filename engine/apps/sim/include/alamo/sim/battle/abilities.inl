@@ -17,20 +17,8 @@
     // when `id` is not a live movable unit. DEPLOY calls it inside the activation (AbilityHost::stop_hold_now).
     bool oi_stop_hold(TacticalMode& mode, objects::ObjectId id);
     bool oi_stop_leave(TacticalMode& mode, objects::ObjectId id);  // 0x4261f0 on one unit (+ #699 MoveAttackWhileStopped)
-    // the one adopt step for a single object spawned after setup (ability spawns, Lua Spawn_Unit, hangar
-    // launches). `unit` false (an object with a container or attach parent): the L1 systems only (l1_register). `unit`
-    // true: a type in the battle tables becomes a battle unit (bt_adopt_built: combat, abilities, hangars, S4, L1), a
-    // movable LOCOMOTOR type also a movement unit starting at `pos` / `facing` (a SimpleSpace self-registering ship
-    // holds from birth), any other land type a death-clone obstacle candidate; a type outside the tables joins the L1
-    // systems only with `l1_props`. Returns whether the object became a battle unit.
-    struct SpawnAdopt {
-        int32_t owner = -1;
-        Vec3 pos{}, facing{1.0f, 0.0f, 0.0f};
-        bool unit = true;
-        bool l1_props = false;
-    };
-    bool adopt_spawned(TacticalMode& mode, objects::ObjectHandle h, const SpawnAdopt& how);
-    // TacticalMode::spawn at pos / facing (health fraction 1), then adopt_spawned. kNoObjectId: bad type or no spawn.
+    // Spawn a single battle unit at the requested pose, then adopt it. Script props outside the
+    // tables can still register with the L1 systems. kNoObjectId: bad type or no spawn.
     objects::ObjectId oi_spawn_unit(TacticalMode& mode, int32_t type, Vec3 pos, Vec3 facing, int32_t owner, bool l1_props = false);
     // script-spawned types (and, for a company, its members and TEAM types) join the battle tables mid-battle:
     // appended to tables_state_.types_used and built onto the live tables (tables_extend on the kept setup build), then the ability /

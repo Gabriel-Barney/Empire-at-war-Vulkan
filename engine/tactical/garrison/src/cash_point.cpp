@@ -118,7 +118,7 @@ void CashPointSystem::service(std::span<const int32_t> players, std::span<const 
             }
         }
         // 3. payout to a holding, non-neutral owner
-        if (p.owner >= 0 && p.capturer == p.owner && p.progress >= 1.0f && !(neutral_faction_ && neutral_faction_(p.owner)))
+        if (p.owner >= 0 && p.capturer == p.owner && p.progress >= 1.0f && !world_->neutral_player(p.owner))
             payouts_.push_back({p.id, p.owner, p.d.credits_per_second / fps * n});
     }
 }

@@ -16,7 +16,6 @@ using battle_ai_detail::le32;
 // ---- object-goal follow (A1_READINGS §33.4, rule §33.5.2) ----------------------------------------------------
 
 void BattleAi::follow_drop(const std::vector<objects::ObjectId>& units) {
-    b_->team_attack_drop(units);  // q6: a newer order ends an attack on a TEAM container (signal 0xb)
     for (ObjectFollow& f : follows_)
         f.units.erase(std::remove_if(f.units.begin(), f.units.end(),
                                      [&units](objects::ObjectId id) { return std::find(units.begin(), units.end(), id) != units.end(); }),

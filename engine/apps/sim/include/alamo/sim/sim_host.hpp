@@ -326,7 +326,7 @@ public:
     using TacticalCommandHook = std::function<commands::RejectReason(SimHost& host, uint8_t player, const commands::EventData& ev)>;
     void set_tactical_command_hook(TacticalCommandHook hook) { tactical_cmd_ = std::move(hook); }
     // Int-final: galactic commands GalacticSim::handle_command leaves Unhandled (SpecialAbility 13, e.g. the FoC
-    // corruption choice -> CampaignBattles::start_corruption), called at the command phase while the galaxy is on top.
+    // corruption choice -> CampaignMissions::start_corruption), called at the command phase while the galaxy is on top.
     void set_galactic_command_hook(TacticalCommandHook hook) { galactic_cmd_ = std::move(hook); }
     // --- P host (owner: game host agent): human unit orders -> the running battle ---
     // Called from apply() at the command phase for MoveToPosition / MoveToPositionFacing / MoveToRay / MoveToRayFacing / Facing /

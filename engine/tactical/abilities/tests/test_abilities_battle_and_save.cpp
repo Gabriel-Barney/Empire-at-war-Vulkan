@@ -159,14 +159,12 @@ int oi_hack_timing(uint32_t count, float fps) {
     const uint32_t td = push(w.cd, w.ad, oi_unit("T", 100.0f), AbilityObjectDesc{});
     w.make(GameMode::Land);
     if (count > 0) {
-        AbilityHost h;
-        h.anim_clip = [count, fps](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [count, fps](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
             if (id != 1 || type != 0x5a) return false;
             n = count;
             f = fps;
             return true;
         };
-        w.ab->set_host(std::move(h));
     }
     w.add(1, ad, 0, {0, 0, 0});
     w.add(2, td, 1, {300, 0, 0});
@@ -247,7 +245,7 @@ CableRun oi_cable_run(bool walker_moving, float paralyze, int leave = -1) {
 // the next service (30); Deploy Troopers finishes 14 later (44): both troopers are released, each slides for its 5
 // slide services and the landing service (the slide ends at 50: TrooperReleased's value) and is unlocked after Rope Land's
 // 11 frames (61); Lift Rope finishes 29 after the release (73): the ability recharges and the walker is released. Without
-// an anim_clip host the spawn stays instant (test_gaps_deploy_troopers).
+// clip data the spawn stays instant (test_gaps_deploy_troopers).
 // #57 t02 (0x591a90 / 0x590730 / 0x58fb80 / 0x630fe0): the clips are played for the host - Drop Rope at the deployed
 // service (0), Deploy Troopers at the spawn (30), Lift Rope at the release (44), all blend 0; Rope Land on each trooper at
 // its slide end (50), blend 0.1; one-shots at speed 1, index 0xFFFF (variant 0: one variant each, no draw).
@@ -280,11 +278,10 @@ void r3g_troopers_run(int cut, int turn = 0, bool variants = false) {
         p = Vec3{bone == "B_Trooper_00" ? 10.0f : 30.0f, 5.0f, 20.0f};
         return 1;
     };
-    h.ground_height = [](float, float) { return 0.0f; };
     h.moving = [](ObjectId) { return false; };
     const uint32_t order_frame = w.frame;
     h.turning = [&w, order_frame, turn](ObjectId id) { return id == 1 && w.frame < order_frame + static_cast<uint32_t>(turn); };
-    h.anim_clip = [](ObjectId id, int32_t type, std::string_view, uint32_t variant, uint32_t& n, float& f) {
+    ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId id, int32_t type, std::string_view, uint32_t variant, uint32_t& n, float& f) {
         f = 30.0f;
         n = 0;
         if (id == 1) n = type == 0x61 ? (variant == 1 ? 61u : 31u) : type == 0x5e ? 16u : type == 0x62 ? 31u : 0u;
@@ -292,7 +289,7 @@ void r3g_troopers_run(int cut, int turn = 0, bool variants = false) {
         return n > 0;
     };
     if (variants)
-        h.anim_variants = [](ObjectId id, int32_t type) -> uint32_t {
+        ::alamo::test::fake_world(*w.ab).clip_variants_fn = [](ObjectId id, int32_t type) -> uint32_t {
             if (id == 1) return type == 0x61 ? 2u : (type == 0x5e || type == 0x62) ? 1u : 0u;
             return type == 0x60 ? 1u : 0u;
         };
@@ -395,15 +392,13 @@ int oi_repair_timing(uint32_t hack, uint32_t repair) {
     const uint32_t ad = push(w.cd, w.ad, oi_unit("R", 100.0f), a);
     const uint32_t td = push(w.cd, w.ad, oi_unit("V", 100.0f), AbilityObjectDesc{});
     w.make(GameMode::Land);
-    AbilityHost h;
-    h.anim_clip = [hack, repair](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+    ::alamo::test::fake_world(*w.ab).clip_fn = [hack, repair](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
         const uint32_t c = id != 1 ? 0u : type == 0x5a ? hack : type == 0x5b ? repair : 0u;
         if (c == 0) return false;
         n = c;
         f = 30.0f;
         return true;
     };
-    w.ab->set_host(std::move(h));
     w.add(1, ad, 0, {0, 0, 0});
     w.add(2, td, 0, {300, 0, 0});
     w.sys->set_health(2, 40.0f);
@@ -438,14 +433,12 @@ float oi_berserker_damage(uint32_t count) {
     const uint32_t td = push(w.cd, w.ad, e, AbilityObjectDesc{});
     w.make(GameMode::Land);
     if (count > 0) {
-        AbilityHost h;
-        h.anim_clip = [count](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [count](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
             if (id != 1 || type != 0x68) return false;
             n = count;
             f = 30.0f;
             return true;
         };
-        w.ab->set_host(std::move(h));
     }
     w.add(1, bd, 0, {0, 0, 0});
     w.add(2, td, 1, {100, 0, 0});
@@ -697,7 +690,7 @@ void oi_gate_world(OiWorld& w, bool clips, const bool* script_lock) {
     w.make(GameMode::Land);
     AbilityHost h;
     if (clips)
-        h.anim_clip = [](ObjectId, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
             if (type != 0x28) return false;
             n = 32;
             f = 30.0f;
