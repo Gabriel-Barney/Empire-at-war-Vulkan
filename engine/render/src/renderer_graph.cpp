@@ -1080,7 +1080,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         }
         // [port] MSAA: the AO reads the resolved depth (sample 0) and multiplies into the multisampled colour.
         st.ssao = ssao_->record(frame, primary, at(ao->color.image), at(ao->sampled_depth), ops_of(*ao), scene_format_,
-                                static_cast<VkSampleCountFlagBits>(msaa_), view, opts.ao_strength, opts.ao_radius, 1.0f, marks, opts.ao_gtao);
+                                static_cast<VkSampleCountFlagBits>(msaa_), view, opts.ao_strength, opts.ao_radius, 1.0f, marks);
     }
     // 3b. Water patches (bucket 7, the water render task before the bucket's mesh draws).
     if (const graph::Pass* const water = plan.find(Step::Water)) {

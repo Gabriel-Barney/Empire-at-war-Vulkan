@@ -1,6 +1,6 @@
 // [port] Screen-space ambient occlusion: pipelines, half-res targets and the pass recording (ssao.hpp,
 // shaders/ssao.hlsl). Three fullscreen-triangle graphics passes, no vertex input; one descriptor set of two
-// combined samplers (scene depth, AO input) and a 96-byte push block per pass.
+// combined samplers (scene depth, AO input) and an 88-byte push block per pass.
 #include "alamo/render/ssao.hpp"
 
 #include <algorithm>
@@ -16,8 +16,6 @@
 #include "ssao_ps_apply.h"
 #include "ssao_ps_ao.h"
 #include "ssao_ps_blur.h"
-#include "ssao_ps_gtao.h"
-#include "ssao_ps_gtao_blur.h"
 #include "ssao_vs.h"
 
 namespace alamo::render {
@@ -69,11 +67,7 @@ GtaoSlice gtao_slice(float nv, float nt, float horizon_plus, float horizon_minus
 }
 
 namespace {
-// Fixed tuning (render/shaders/ssao.hlsl): cosine bias, AO intensity, blur depth sharpness, max disc radius.
-constexpr float kBias = 0.15f;
-constexpr float kIntensity = 1.6f;
-constexpr float kSharpness = 12.0f;  // blur / upsample: weight 0 at a view-distance difference of 1/12 of the distance
-constexpr float kMaxRadiusFraction = 0.25f;  // of the screen height
+constexpr float kMaxRadiusFraction = 0.25f;  // of the scene height: the largest radius on screen
 // (visibility, view distance). Half floats are enough: the distance only weights neighbouring texels by similarity. Its
 // 1/2048 steps moved 4K land captures by at most 2 / 255 against RG32F (5 / 255 at full strength and a radius of 200).
 // The pass runs on land maps only, so the distances stay far below the largest half (65504).
@@ -81,7 +75,7 @@ constexpr rhi::Format kAoFormat = rhi::Format::RG16F;
 }  // namespace
 
 struct SsaoPass::Push {
-    float proj0[4], proj1[4], proj2[4], params[4], size[4], blur[4];
+    float proj0[4], proj1[4], proj2[4], params[4], size[4], blur[2];
 };
 
 SsaoPass::~SsaoPass() { shutdown(); }
@@ -112,9 +106,7 @@ bool SsaoPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::Pipelin
     layout_ = rhi::create_pipeline_layout(ctx, sets, sizeof(Push), VK_SHADER_STAGE_FRAGMENT_BIT);
     ao_ = pipeline(0, rhi::to_vk(kAoFormat));
     blur_ = pipeline(1, rhi::to_vk(kAoFormat));
-    gtao_ = pipeline(3, rhi::to_vk(kAoFormat));
-    gtao_blur_ = pipeline(4, rhi::to_vk(kAoFormat));
-    if (!layout_ || !ao_ || !blur_ || !gtao_ || !gtao_blur_) {
+    if (!layout_ || !ao_ || !blur_) {
         log::errorf("render", "ssao: pipeline creation failed");
         shutdown();
         return false;
@@ -126,12 +118,12 @@ void SsaoPass::shutdown() {
     if (!ctx_) return;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkDevice dev = ctx_->device();
-    for (VkPipeline p : {ao_, blur_, gtao_, gtao_blur_})
+    for (VkPipeline p : {ao_, blur_})
         if (p) fn.vkDestroyPipeline(dev, p, nullptr);
     for (const Apply& a : apply_)
         if (a.pipe) fn.vkDestroyPipeline(dev, a.pipe, nullptr);
     apply_.clear();
-    ao_ = blur_ = gtao_ = gtao_blur_ = VK_NULL_HANDLE;
+    ao_ = blur_ = VK_NULL_HANDLE;
     if (layout_) fn.vkDestroyPipelineLayout(dev, layout_, nullptr);
     if (set_layout_) fn.vkDestroyDescriptorSetLayout(dev, set_layout_, nullptr);
     layout_ = VK_NULL_HANDLE;
@@ -149,11 +141,9 @@ VkPipeline SsaoPass::pipeline(int which, VkFormat color_format, VkSampleCountFla
     std::vector<uint32_t> fs;
     if (which == 0) fs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_ssao_ps_ao, sizeof g_ssao_ps_ao));
     else if (which == 1) fs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_ssao_ps_blur, sizeof g_ssao_ps_blur));
-    else if (which == 3) fs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_ssao_ps_gtao, sizeof g_ssao_ps_gtao));
-    else if (which == 4) fs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_ssao_ps_gtao_blur, sizeof g_ssao_ps_gtao_blur));
     else fs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_ssao_ps_apply, sizeof g_ssao_ps_apply));
-    static const char* const kEntry[5] = {"PSAo", "PSBlur", "PSApply", "PSGtao", "PSGtaoBlur"};
-    static const char* const kName[5] = {"ssao.ao", "ssao.blur", "ssao.apply", "ssao.gtao", "ssao.gtao_blur"};
+    static const char* const kEntry[3] = {"PSAo", "PSBlur", "PSApply"};
+    static const char* const kName[3] = {"ssao.ao", "ssao.blur", "ssao.apply"};
     rhi::GraphicsPipelineDesc d;
     d.vs_spirv = vs;
     d.fs_spirv = fs;
@@ -191,8 +181,7 @@ VkPipeline SsaoPass::apply_pipeline(VkFormat color_format, VkSampleCountFlagBits
 
 bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
                       const rhi::RenderingOps& ops, VkFormat color_format, VkSampleCountFlagBits samples,
-                      const ViewMatrices& view, float strength, float radius, float depth_empty, const rhi::PassMarks& marks,
-                      bool gtao) {
+                      const ViewMatrices& view, float strength, float radius, float depth_empty, const rhi::PassMarks& marks) {
     if (!ctx_ || !depth_src.has_depth() || !scene.has_color() || strength <= 0.0f || radius <= 0.0f) return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkPipeline apply = apply_pipeline(color_format, samples);
@@ -250,15 +239,12 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     pc.proj2[1] = k.p33;
     pc.proj2[2] = depth_empty;
     pc.params[0] = radius;
-    pc.params[1] = kIntensity;
-    pc.params[2] = kBias;
-    pc.params[3] = std::min(strength, 1.0f);
+    pc.params[1] = std::min(strength, 1.0f);
+    pc.params[2] = kMaxRadiusFraction * static_cast<float>(ext.height);
     pc.size[0] = static_cast<float>(ext.width);
     pc.size[1] = static_cast<float>(ext.height);
     pc.size[2] = static_cast<float>(half.width);
     pc.size[3] = static_cast<float>(half.height);
-    pc.blur[2] = kSharpness;
-    pc.blur[3] = kMaxRadiusFraction * static_cast<float>(ext.height);
 
     const rhi::GpuPassScope scope(marks, cmd, "ao");
     depth_src.transition_depth(fn, cmd, rhi::ImageState::DepthRead);
@@ -271,13 +257,12 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
         fn.vkCmdEndRendering(cmd);
         dst.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     };
-    const VkPipeline blur = gtao ? gtao_blur_ : blur_;
-    pass(ao_a_, gtao ? gtao_ : ao_, sets[0]);  // AO -> A
+    pass(ao_a_, ao_, sets[0]);  // AO -> A
     pc.blur[0] = 1.0f;
-    pass(ao_b_, blur, sets[1]);  // A -> B (horizontal)
+    pass(ao_b_, blur_, sets[1]);  // A -> B (horizontal)
     pc.blur[0] = 0.0f;
     pc.blur[1] = 1.0f;
-    pass(ao_a_, blur, sets[2]);  // B -> A (vertical)
+    pass(ao_a_, blur_, sets[2]);  // B -> A (vertical)
     // Multiply into the scene colour (colour attachment only; depth stays readable).
     detail::begin_target(fn, cmd, scene, ops);
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, apply);

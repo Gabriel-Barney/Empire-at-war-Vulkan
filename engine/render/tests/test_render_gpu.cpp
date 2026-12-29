@@ -153,7 +153,7 @@ void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
         off.smaa = mode.smaa;
         off.msaa = r.msaa_samples(mode.msaa);
         render::RecordOptions ao = off;
-        ao.ambient_occlusion = ao.ao_gtao = true;
+        ao.ambient_occlusion = true;
         ao.ao_strength = 1.0f;
         ao.ao_radius = 1.0f;
         const render::ViewMatrices corner = view(-1.0f, 12.0f);
