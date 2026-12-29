@@ -2,7 +2,6 @@
     // S7 fighters (legacy docs/re/FIGHTER_FLYING.md; tactical_battle_fighters.cpp): squadrons / params into the MovementSystem,
     // the combat target as the formation attack target, the locomotor's Provoke / Retarget orders back into combat.
     void fighter_sync();
-    void feed_fighter_target(const Unit& u, const objects::ObjectStore& store);
     void forward_fighter_events();
     objects::ObjectId fighter_combat_unit(objects::ObjectId id) const;  // a squadron container -> its leader
     // S7 t22 (FIGHTER_FLYING §4.9): the formation records (FighterFormationRecord, sorted by key, saved in battle.state).

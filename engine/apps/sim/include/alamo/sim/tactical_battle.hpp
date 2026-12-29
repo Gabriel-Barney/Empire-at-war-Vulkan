@@ -378,7 +378,6 @@ private:
     static void state_io(Ar& a, Self& b);  // tactical_battle_save.cpp
     void resume_tick_context();            // tactical_battle.cpp (BattleHooks in tactical_battle_internal.hpp)
     void attach_rocket_terrain();          // land heightmap for spline rockets (setup and after a load)
-    void share_groups_sync();              // squadron share groups (tick start and the load finalize step)
     friend class BattleHooks;
     friend struct TacticalBattleTestAccess;  // tests only (engine/apps/sim/tests/tactical_battle_test_access.hpp)
 public:  // #817 BattleAi host interface
@@ -549,9 +548,9 @@ private:
     // tick, ascending object id; FighterAvoidFn = tactical::movement::space_avoid over them.
     void avoid_snapshot(const objects::ObjectStore& store);
 #include "alamo/sim/battle/removal.inl"
+#include "alamo/sim/battle/unit_facts.inl"
     BattleStoryState story_state_;
     void refresh_script_control();
-    void feed_attack_targets(const objects::ObjectStore& store);
 #include "alamo/sim/battle/fighters.inl"
     BattleFighters fighters_;
 #include "alamo/sim/battle/land_formations.inl"
@@ -599,8 +598,6 @@ private:
     bool order_busy(objects::ObjectId id, const OrderQueue* q) const;
     std::vector<objects::ObjectId> enqueue(std::span<const objects::ObjectId> ids, const QueuedOrder& o);  // -> run now
     void advance_queues(TacticalMode& mode, SimRng& rng);
-    void late_swap_back_signals();  // signal 0x29 for a jetpack swap back after the combat_pre loop
-    void combat_sync(const objects::ObjectStore& store);  // SP5 / S10: positions, facings, movement flags into combat
     bool queue_object_live(const TacticalMode& mode, objects::ObjectId id) const;
     void exec_move(TacticalMode& mode, std::span<const objects::ObjectId> ids, float x, float y, SimRng& rng, float facing_deg,
                    bool attack_move, uint8_t flags = 0, bool switch_locomotor = false,
@@ -769,7 +766,6 @@ private:
     // the hero-clash manager step (land tick step 4, after the weather; tactical_battle_clash.cpp).
     friend class BattleClashHost;
     void hero_clash_tick(TacticalMode& mode, SimRng& rng, uint64_t global_frame);
-    void hero_clash_sync();  // the running pairs -> CombatSystem::set_hero_clashes (after a change and after a load)
     void hero_clash_apply_hits(uint32_t frame);  // BattleHooks::before_units: this tick's exchange damage (transient)
     BattleHeroClash clash_;
     void l1_weather_tick(SimRng& rng);            // tick start (land weather service)

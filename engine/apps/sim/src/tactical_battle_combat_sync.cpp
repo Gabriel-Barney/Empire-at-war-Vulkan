@@ -64,8 +64,7 @@ void TacticalBattle::combat_sync(const objects::ObjectStore& store) {
             // S8 t17 (FIGHTER_FLYING §4.10 A / B): a squadron member shares its squadron's team target; a fighter whose
             // formation record exists scans R + Rr (fighter_scan_range).
             if (space_) {
-                const bool member = u.container < teams_.containers.size() && movement_->fighter_squad(teams_.containers[u.container].id);
-                combat_->set_share_group(u.id, member ? teams_.containers[u.container].id : tc::kNoObject);
+                combat_->set_share_group(u.id, share_group_of(u));
                 combat_->set_flag(u.id, tc::kUnitScanQuery,
                                   mvv.locomotor == mv::LocomotorKind::Fighter && fighter_formation(fighter_key(u)) != nullptr);
             }

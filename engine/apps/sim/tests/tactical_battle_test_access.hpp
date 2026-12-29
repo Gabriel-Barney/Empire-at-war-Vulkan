@@ -74,6 +74,7 @@ struct TacticalBattleTestAccess {
     }
     // #819: the unit-removal trace (TacticalBattle::removal_trace_; null detaches it), and the removal sites without a
     // public entry: the post-retreat of `player`'s side, and a garrison Killed event for an occupant with no combat entry.
+    // #2315: garrison_board puts a unit straight into a host.
     using RemovalStep = TacticalBattle::RemovalStep;
     using RemovalNote = TacticalBattle::RemovalNote;
     static void set_removal_trace(TacticalBattle& b, std::vector<RemovalNote>* trace) { b.removal_trace_ = trace; }
@@ -82,11 +83,17 @@ struct TacticalBattleTestAccess {
         b.remove_retreating(mode, side);
         b.retreat_.finish(b, b.side_player(side));
     }
-    static bool garrison_kill(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
+    static bool garrison_board(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
         const objects::ObjectStore& st = mode.primary();
         const objects::ObjectHandle hh = st.find(holder);
         if (!st.alive(hh) || !b.garrison_.board(occupant, holder, st.position(hh), b.frame_)) return false;
-        b.s4_apply(mode);                                                           // Entered
+        b.s4_apply(mode);  // Entered
+        return true;
+    }
+    static bool garrison_kill(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
+        if (!garrison_board(b, mode, holder, occupant)) return false;
+        const objects::ObjectStore& st = mode.primary();
+        const objects::ObjectHandle hh = st.find(holder);
         if (b.combat_->has_unit(occupant)) (void)b.combat_->remove_unit(occupant);  // no combat entry: the direct removal
         b.garrison_.remove(holder, st.position(hh), st.facing(hh), b.frame_, true);  // the occupants die with the host
         b.s4_apply(mode);                                                           // Killed

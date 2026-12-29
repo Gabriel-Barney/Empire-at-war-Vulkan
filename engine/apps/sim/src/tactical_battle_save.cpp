@@ -465,9 +465,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
 //        Movement's units) and the running hero clash pairs (the HeroClashManager read with Combat -> CombatSystem).
 void TacticalBattle::finalize_load() {
     teams_.index_containers();
-    share_groups_sync();
-    feed_pair_gates();
-    hero_clash_sync();
+    refresh_unit_facts(FactMoment::AfterLoad);
 }
 
 }  // namespace alamo::sim

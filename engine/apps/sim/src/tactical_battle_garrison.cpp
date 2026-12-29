@@ -601,7 +601,7 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
     }
     // s78n t18 review: who is inside / walking in changed - the movement pair gates and "hidden" follow at once (a
     // command right after this batch, or a save and load, meets the same gates)
-    if (!events.empty()) feed_pair_gates();
+    if (!events.empty()) refresh_unit_facts(FactMoment::GarrisonChange);
 }
 
 void TacticalBattle::s4_tick(TacticalMode& mode, SimRng& rng) {
