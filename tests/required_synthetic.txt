@@ -233,6 +233,7 @@ alamo_sim_battle_story_tests
 alamo_sim_battle_tests
 alamo_sim_bench_tests
 alamo_sim_bkt1_tests
+alamo_sim_campaign_missions_tests
 alamo_sim_fleet_groups_battle
 alamo_sim_fleet_groups_battle_reference
 alamo_sim_fleet_groups_battle_w1
@@ -245,6 +246,7 @@ alamo_sim_l1_tests
 alamo_sim_lane_hooks_lint
 alamo_sim_lane_hooks_lint_selftest
 alamo_sim_map1_tests
+alamo_sim_order_ends_tests
 alamo_sim_r3g_tests
 alamo_sim_r3h_tests
 alamo_sim_save_continue
@@ -256,8 +258,10 @@ alamo_sim_story_rewards_tests
 alamo_sim_tests
 alamo_sim_trl2_tests
 alamo_sim_tru1_tests
+alamo_sim_unit_arrival_tests
 alamo_sim_unit_facts_tests
 alamo_sim_unit_removal_tests
+alamo_sim_world_queries_tests
 alamo_skills_check
 alamo_skills_selftest
 alamo_tactical_abilities_tests

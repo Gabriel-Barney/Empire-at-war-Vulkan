@@ -269,7 +269,7 @@ struct LandScene {
     objects::ObjectId board_all_but_last() {
         const objects::ObjectId last = squad.back();
         for (const objects::ObjectId id : squad)
-            if (id != last) CHECK(TA::garrison_board(s.battle(), s.mode(), walker, id));
+            if (id != last) CHECK(TA::board(s.battle(), s.mode(), walker, id));
         CHECK(inside() == std::ssize(squad) - 1 && !squad_hidden());
         return last;
     }

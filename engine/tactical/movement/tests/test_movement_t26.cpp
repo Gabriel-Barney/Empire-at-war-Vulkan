@@ -26,6 +26,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -386,10 +387,10 @@ void test_manual_deployers() {
     f = settle_deployed(sys, rng, 3, f, 120);
     CHECK(sys.move_skips(1) && !sys.move_skips(2) && !sys.move_skips(3));
     // #57 t01 (MOVEMENT §3.2, Deploy(false)'s pad blocker 0x42e3b0 / 0x42e3d0): a deployed unit whose build pad is
-    // occupied (the host's undeploy_block hook, TacticalBattle::pad_occupied) ignores Deploy(false) and stays deployed
-    sys.set_undeploy_block_fn([](ObjectId id) { return id == 1; });
+    // occupied (WorldQueries::pad_occupied) ignores Deploy(false) and stays deployed
+    ::alamo::test::fake_world(sys).pad_occupied_fn = [](ObjectId id) { return id == 1; };
     CHECK(sys.deploy(1, false, f) == MovementSystem::DeployResult::Ignored && sys.deploy_state(1) == LocoState::WalkDeployed);
-    sys.set_undeploy_block_fn({});
+    ::alamo::test::fake_world(sys).pad_occupied_fn = nullptr;
 
     // all deployed manual: no move at all (no goal, not failed)
     order(sys, rng, {1}, a + V2{200.0f, 0.0f}, f);

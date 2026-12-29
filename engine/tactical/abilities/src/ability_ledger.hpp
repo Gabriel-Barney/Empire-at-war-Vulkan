@@ -13,6 +13,7 @@
 #define ALAMO_ABILITY_LEDGER(SAVED, REBUILT, DERIVED, CHECKED) \
     SAVED(anim_plays_, unhashed) \
     REBUILT(host_, "host callbacks (set_host)") \
+    REBUILT(world_, "the battle's answers (set_world)") \
     DERIVED(slot_by_id_, "find()'s index-by-id table, rebuilt by read()") \
     REBUILT(specific_faction_, "s78n t04: resolved by set_host from the type data") \
     DERIVED(rng_, "the synced random stream bound by the battle (its state is saved by the battle)") \
@@ -37,5 +38,4 @@
     DERIVED(activation_serial_, "aud1 t10: presentation serial (never read by the sim)") \
     SAVED(overrides_, hashed) \
     SAVED(type_overrides_, hashed) \
-    SAVED(bm_blocked_, unhashed) \
-    REBUILT(fog_reveal_all_, "host callback (fog follow-up)")
+    SAVED(bm_blocked_, unhashed)

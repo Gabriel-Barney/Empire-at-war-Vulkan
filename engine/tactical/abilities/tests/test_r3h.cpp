@@ -78,7 +78,7 @@ void r3h_generic(bool interrupt) {
     w.make(GameMode::Land);
     AbilityHost h;
     h.anim_type = [](std::string_view n) { return anim_id(n); };
-    h.anim_clip = [](ObjectId id, int32_t type, std::string_view name, uint32_t v, uint32_t& n, float& f) {
+    ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId id, int32_t type, std::string_view name, uint32_t v, uint32_t& n, float& f) {
         if (id != 1 || v != 0 || (type != 63 && name != "POUND_ATTACK")) return false;
         n = 20;
         f = 30.0f;
@@ -137,8 +137,8 @@ GenericRun r3h_generic_variant(uint32_t seed) {
     w.rng = SimRng{seed};
     AbilityHost h;
     h.anim_type = [](std::string_view n) { return anim_id(n); };
-    h.anim_variants = [](ObjectId id, int32_t type) { return (id == 1 && type == 63) ? 2u : 0u; };
-    h.anim_clip = [](ObjectId id, int32_t type, std::string_view name, uint32_t v, uint32_t& n, float& f) {
+    ::alamo::test::fake_world(*w.ab).clip_variants_fn = [](ObjectId id, int32_t type) { return (id == 1 && type == 63) ? 2u : 0u; };
+    ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId id, int32_t type, std::string_view name, uint32_t v, uint32_t& n, float& f) {
         if (id != 1 || v > 1 || (type != 63 && name != "POUND_ATTACK")) return false;
         n = v == 0 ? 20u : 40u;
         f = 30.0f;
@@ -197,7 +197,7 @@ void r3h_eat() {
     w.make(GameMode::Land);
     AbilityHost h;
     h.anim_type = [](std::string_view n) { return anim_id(n); };
-    h.anim_clip = [](ObjectId id, int32_t type, std::string_view name, uint32_t v, uint32_t& n, float& f) {
+    ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId id, int32_t type, std::string_view name, uint32_t v, uint32_t& n, float& f) {
         if (v != 0) return false;
         if (id == 1 && (type == 64 || name == "EAT_ATTACK")) n = 112;
         else if (id == 2 && type == 65) n = 30;
@@ -248,15 +248,13 @@ int r3h_berserker_passes(uint32_t seed, std::vector<uint32_t>* variants, const s
     e.has_locomotor = true;
     const uint32_t td = push(w.cd, w.ad, e, AbilityObjectDesc{});
     w.make(GameMode::Land);
-    AbilityHost h;
-    h.anim_clip = [counts](ObjectId id, int32_t type, std::string_view, uint32_t v, uint32_t& n, float& f) {
+    ::alamo::test::fake_world(*w.ab).clip_fn = [counts](ObjectId id, int32_t type, std::string_view, uint32_t v, uint32_t& n, float& f) {
         if (id != 1 || type != 0x68 || v >= counts.size()) return false;
         n = counts[v];
         f = 30.0f;
         return true;
     };
-    h.anim_variants = [counts](ObjectId id, int32_t type) { return id == 1 && type == 0x68 ? static_cast<uint32_t>(counts.size()) : 0u; };
-    w.ab->set_host(std::move(h));
+    ::alamo::test::fake_world(*w.ab).clip_variants_fn = [counts](ObjectId id, int32_t type) { return id == 1 && type == 0x68 ? static_cast<uint32_t>(counts.size()) : 0u; };
     w.add(1, bd, 0, {0, 0, 0});
     w.add(2, td, 1, {100, 0, 0});
     std::vector<PlayRec> log;

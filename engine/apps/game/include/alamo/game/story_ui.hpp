@@ -26,7 +26,7 @@
 //                    the selected planet).
 //   ZoomOutPlanet    the camera stopped being zoomed: object = the planet it was zoomed onto.
 //   OpenCorruption   the corruption panel opened (or switched planet): object = its planet.
-// story t13 / #998 (LINK_TACTICAL presentation, BT §2.9.1 P10 / P11; sim state CampaignBattles::linked_presentation;
+// story t13 / #998 (LINK_TACTICAL presentation, BT §2.9.1 P10 / P11; sim state CampaignMissions::linked_presentation;
 // docs/re/LINKED_BATTLE_START_OVERLAY.md):
 //   battle_start_overlay  what a story-linked battle opens with on the story overlay 0x140a28c10 (the fade and bars the
 //                    scripts drive, App::story_fade_ / story_box_). 0x28f590 hands P10 to overlay +0xf and P11 to +0xe;

@@ -66,7 +66,7 @@
     // (live or not: script_damage's) and for a dead object.
     bool script_object_damage(TacticalMode& mode, objects::ObjectHandle h, float amount, bool cannot_die);
     // ref2 t04 review: an effect / script object created for a script (attached effects such as Highlight's, Spawn_Special_Weapon
-    // through ObjectBridge::spawn): TacticalMode::spawn, then adopt_spawned with unit = false (the L1 systems only;
+    // through ObjectBridge::spawn): TacticalMode::spawn, then adopt_object (the L1 systems only;
     // never a battle unit).
     objects::ObjectHandle script_spawn_effect(TacticalMode& mode, const objects::SpawnParams& p);
     // Lua Take_Damage(amount) on a battle combat unit (ObjectBridge::take_damage): CombatSystem::take_damage with

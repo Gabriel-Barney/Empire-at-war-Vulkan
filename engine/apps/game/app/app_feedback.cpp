@@ -24,13 +24,13 @@ void App::galactic_feedback(const game::GalacticFeedbackBatch& b) {
     corruption_speech_feedback(b);  // #62 t05
 }
 
-// #62 t05: the local corrupter's corruption speech (CampaignBattles::corruption_speech -> GameAudioHost::corruption_speech),
+// #62 t05: the local corrupter's corruption speech (CampaignMissions::corruption_speech -> GameAudioHost::corruption_speech),
 // read from the battle planet's type.
 void App::corruption_speech_feedback(const game::GalacticFeedbackBatch& b) {
     for (const game::GalacticCorruptionFact& n : b.corruption) {
         const uint32_t t = n.planet_type;
         if (t >= data_.types.size()) continue;
-        using K = sim::CampaignBattles::CorruptionSpeechNote::Kind;
+        using K = sim::CampaignMissions::CorruptionSpeechNote::Kind;
         const K note_kind = static_cast<K>(n.kind);
         const GameAudioHost::CorruptionSpeech kind = note_kind == K::Commencing ? GameAudioHost::CorruptionSpeech::Commencing
                                                      : note_kind == K::Success  ? GameAudioHost::CorruptionSpeech::Success

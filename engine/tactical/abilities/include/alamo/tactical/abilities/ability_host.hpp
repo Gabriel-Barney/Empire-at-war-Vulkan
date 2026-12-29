@@ -266,8 +266,9 @@ struct SquadSlot {
 // hold every slot +/- its half-extents; half-extent = half the span + `jiggle` (the container type's MaxJiggleDistance).
 void squad_joint_half_extents(std::span<const SquadSlot> slots, float jiggle, float& hx, float& hy);
 
-// OI abilities: host queries (all optional; unset ones use the documented fallbacks). Called from the serial tick
-// phases; they must not create or remove objects.
+// OI abilities: the host's commands and the queries only this system asks (all optional; unset ones use the documented
+// fallbacks); relations, pads, garrison holders, ground height and clips are WorldQueries (AbilitySystem::set_world).
+// Called from the serial tick phases; they must not create or remove objects.
 struct AbilityHost {
     // FOW_Point_Test / FOW_Object_Hidden for `player` with `force` (fallback: nothing fogged / hidden).
     std::function<bool(int32_t player, Vec3 p, bool force)> point_fogged;
@@ -284,10 +285,13 @@ struct AbilityHost {
     // #44 t03 (CableAttackAbility state 3, 0x6f3180 read 2026-11-23 [H]): the cable user's locomotor is circling (state 0x26,
     // FlyCircling); a user without a locomotor of its own answers true. Unset = always circling.
     std::function<bool(ObjectId id)> circling;
-    std::function<float(float x, float y)> ground_height;  // terrain z for mines (fallback: the point's z)
     // Battlefield_Modifier list +0x1f8 (TacticalBattle::fog_add_reveal_multiplier / fog_remove_reveal_modifier).
     std::function<void(int32_t player, int32_t category, uint64_t source, float multiplier)> fow_reveal_add;
     std::function<void(int32_t player, uint64_t source)> fow_reveal_remove;
+    // Force Sight (ForceSightAbilityClass, legacy docs/re/FOG_OF_WAR.md §3.3): (owner, true) when it starts channelling
+    // (Reveal_All for the owner), (owner, false) when it ends / the user dies or is removed (Undo Reveal_All); from the
+    // serial tick phases or the command / Lua call that activated it. Unset: no fog effect.
+    std::function<void(int32_t player, bool on)> fog_reveal_all;
     // tru3 t05 (Garrison_Upgrade_Ability apply 0x6ffc60 / remove 0x6ffe30): append `types` (list order) to `player`'s
     // skirmish garrison list (add), or erase the first occurrence of each (remove). Unset: no effect.
     std::function<void(int32_t player, const std::vector<int32_t>& types, bool add)> garrison_types;
@@ -320,17 +324,6 @@ struct AbilityHost {
     // #266 (0x6f3180 state 4 [H]): at Drop + Pull, before the wrapping, the cable calls the user's locomotor vf +0x280
     // (Stop_Circling: the host's MovementSystem::stop_circling; a team container: its members). Unset: nothing.
     std::function<void(ObjectId user)> cable_stop_circling;
-    // OI t03 (ABILITIES_HARDPOINTS §4.13 [port]): frame count and fps of animation `anim_type` (a ModelAnimType id; < 0:
-    // the XML name `anim_name`, e.g. an Attack_Animation / Toss_Anim value) of `id`'s sim model, variant `variant`.
-    // Static model data only, never a playing clock. False when the object has no model or the model lacks the clip.
-    // Unset: no clips (every animation-driven timing uses its fixed fallback).
-    std::function<bool(ObjectId id, int32_t anim_type, std::string_view anim_name, uint32_t variant, uint32_t& frame_count,
-                       float& fps)>
-        anim_clip;
-    // r3h t03 (ABILITIES_HARDPOINTS §4.15): the number of variants of animation `anim_type` on `id`'s sim model (the same
-    // static model data as anim_clip; 0 = no clip). A 0xFFFF play draws one synced Get_Int(0, n - 1) when n >= 2. Unset:
-    // [port] one variant when anim_clip finds variant 0 (no draw).
-    std::function<uint32_t(ObjectId id, int32_t anim_type)> anim_variants;
     // OI follow-up t01 (§4.14): the ModelAnimType id of an XML animation name (-1 unknown). Unset: names never resolve
     // (the melee / grenade animations leave no record).
     std::function<int32_t(std::string_view anim_name)> anim_type;
@@ -340,9 +333,6 @@ struct AbilityHost {
     // OI follow-up t03 (A1_READINGS §28.9): the shares of the obj +0x3a8 movement lock this system does not hold (script
     // Lock_Current_Orders) or the locomotor's forced-move term (a Divert / unload-exit path). Unset: none.
     std::function<bool(ObjectId id)> movement_locked;
-    // S8 t06 (LOB_SOLVER §3.5, L1_S4_REMAINING §3.5 garrison fire): the garrison host (obj +0x2b0) of a garrisoned unit,
-    // kNoObject when not inside. Unset: [port] a garrisoned unit (combat kUnitGarrisoned) is its own container.
-    std::function<ObjectId(ObjectId unit)> garrison_holder;
     // The garrison host's position and its gun bones (Num_Garrison_Guns FP_0<i>_ALT<a> of the current ALT state) in the
     // host's current pose: world position and x-axis yaw (LOB_SOLVER §5.1 "Garrison pick inputs"), bone order;
     // false / empty = none. Unset: none (the thrower's own Spawn_Bone is used).
@@ -378,14 +368,6 @@ struct AbilityHost {
     // a LAND_TEAM_CONTAINER locomotor: vf +0x230 true, moving or not): writes its position (the one movement uses) and
     // returns true. Unset / false: [port] Tactical_Bribe's container test (R + 10) is skipped and the member alone counts.
     std::function<bool(ObjectId container, Vec3& pos)> land_squad_container;
-    // s78m t05 (TACTICAL_COMBAT §5.4.3 item 4, AI_TACTICAL §7.5.1): 0x39a230 - player `b` is allied with player `a`
-    // (relation a -> b == 0: own player included, a neutral relation 2 is not). Read by the Combat_Bonus accept. Unset:
-    // [port] not enemies in the combat relation table (`allied`).
-    std::function<bool(int32_t a, int32_t b)> allied_players;
-    // s78n t05 (HERO_CLASH §7, TACTICAL_COMBAT §5.4.3 item 1; 0x395c10 step 6): `id` is a build pad whose
-    // under-construction or finished content is set and alive. Read by the Tactical_Bribe accept (step 6, on T). Unset:
-    // no build pads.
-    std::function<bool(ObjectId id)> occupied_build_pad;
     // s78n t02 (TACTICAL_COMBAT §5.4.4 item 1, 0x404450): a land squad container's joint box for the too-close test
     // (slot 46): every member's formation slot offset in the container's frame with its footprint half-extents, the
     // container type's MaxJiggleDistance and the container's facing (yaw as a vector). Unset / false: [port] E_T = 0 (the
@@ -400,9 +382,6 @@ struct AbilityHost {
     // or the battle's defender (0x28a910) when the owner is the neutral player (0x294aa0); -1 = no entry. Unset: [port]
     // the owner.
     std::function<int32_t(int32_t owner)> defense_player;
-    // TRU1 t03 (legacy docs/re/TRU1_GRAVITY_FIELD.md §1.3): player `p`'s faction is Is_Neutral (faction +0x108); the gravity
-    // control field skips such a player in both branches. Unset: no neutral players.
-    std::function<bool(int32_t p)> neutral_player;
 };
 
 // OI abilities: the per-player tactical lists Battlefield_Modifier writes (§2.3.11) besides the reveal range.

@@ -547,6 +547,8 @@ private:
     // SPACE_AVOIDANCE: the avoidance tree members (space battles), rebuilt from the committed store before the movement
     // tick, ascending object id; FighterAvoidFn = tactical::movement::space_avoid over them.
     void avoid_snapshot(const objects::ObjectStore& store);
+#include "alamo/sim/battle/arrival.inl"
+#include "alamo/sim/battle/order_ends.inl"
 #include "alamo/sim/battle/removal.inl"
 #include "alamo/sim/battle/unit_facts.inl"
     BattleStoryState story_state_;
@@ -639,15 +641,22 @@ private:
     void tables_extend();  // tables_state_.data / tables_state_.descs := the build of tables_state_.types_used (only the appended types are built)
     void collect_preload_types(size_t first_used, size_t first_proj, std::vector<uint32_t>& out,
                                std::vector<uint32_t>* survivor_members = nullptr) const;
-    // the battle's one EngagementQueries (tactical_battle_engagement.cpp): hostility, attack ranges, the movement's
-    // fire test, the turret aim point, the movement lock, combat's scan-range query and the land shield-sides test, handed
-    // to movement (MovementSystem::set_engagement) and combat (CombatSystem::set_engagement) at setup. `mode` = the battle's
-    // mode (the scan-range query reads its store). Declared before movement_ / combat_, so it outlives both.
+    // the battle's one answer to every WorldQueries / EngagementQueries question (tactical_battle_engagement.cpp), handed at
+    // setup to movement and combat (set_engagement), the abilities, garrisons and capture points (set_world). `mode` = the
+    // battle's mode (the scan-range query reads its store). Declared before movement_ / combat_, so it outlives both.
     struct Engagement final : tactical::EngagementQueries {
         explicit Engagement(TacticalBattle& b) : b_(b) {}
         Engagement(const Engagement&) = delete;
         Engagement& operator=(const Engagement&) = delete;
         bool hostile(int32_t a, int32_t b) const override;
+        bool allied(int32_t a, int32_t b) const override;
+        bool neutral_player(int32_t player) const override;
+        bool pad_occupied(int32_t id) const override;
+        int32_t garrison_holder(int32_t unit) const override;
+        float ground_height(float x, float y) const override;
+        bool has_clips() const override { return true; }
+        bool clip(int32_t id, int32_t type, std::string_view name, uint32_t variant, uint32_t& frames, float& fps) const override;
+        uint32_t clip_variants(int32_t id, int32_t type) const override;
         float attack_range(int32_t id) const override;
         float min_attack_distance(int32_t id) const override;
         bool has_fire_test() const override;
@@ -674,6 +683,13 @@ private:
     std::vector<Participant> parts_;
     std::vector<ContainedUnit> contained_;  // #754: from the request; saved and hashed (#758)
     std::vector<Unit> units_;  // ascending object id
+    // #2307: registration order and owners (TacticalBattleTestAccess::set_arrival_trace).
+    enum class ArrivalStep : uint8_t { Movement, Abilities, Range, Hangar, Garrison, SpecialWeapons, DamageTracking };
+    struct ArrivalNote {
+        objects::ObjectId id;
+        ArrivalStep step;
+        int32_t owner;
+    };
     // #819: the unit-removal trace, for tests only (TacticalBattleTestAccess::set_removal_trace). Each of the seven sites a
     // unit leaves the battle through (death, retreat, silent kill, pad sale, garrison kill, hyperspace out, pad replace)
     // notes the systems it tells, in call order. Null in every engine run: nothing reads it, so it changes nothing hashed,
@@ -683,9 +699,16 @@ private:
         objects::ObjectId id;
         RemovalStep step;
     };
-    std::vector<RemovalNote>* removal_trace_ = nullptr;
+    struct UnitTrace {
+        std::vector<ArrivalNote>* arrivals = nullptr;
+        std::vector<RemovalNote>* removals = nullptr;
+    };
+    UnitTrace unit_trace_;
+    void arrival_note(objects::ObjectId id, ArrivalStep step, int32_t owner = -1) {
+        if (unit_trace_.arrivals) unit_trace_.arrivals->push_back({id, step, owner});
+    }
     void rm_note(objects::ObjectId id, RemovalStep s) {
-        if (removal_trace_) removal_trace_->push_back({id, s});
+        if (unit_trace_.removals) unit_trace_.removals->push_back({id, s});
     }
     // bt_team_positions' scratch (derived, never saved or hashed)
     using TeamBox = BattleTeams::TeamBox;
@@ -813,11 +836,6 @@ private:
     // --- battle host (BT pass) ---
     void bt_add_pad_types(const terrain::MapData& map);       // setup(): UC / constructed types of the map's pads -> tables
     void bt_force_split();                                     // constructor: land split, space super-weapon rule
-    // `map`: a map-placed object (§3.1): movable when it has a locomotor; `third` when owned by neither side.
-    // OI host: `container` (index into teams_.containers) = a REPLENISH_WINGMEN member joining that team (movable, member of
-    // the container in the ability system, the container's live count raised).
-    uint32_t bt_adopt_built(TacticalMode& mode, objects::ObjectHandle h, int32_t owner, float health_fraction, SimRng* rng, bool map = false,
-                            uint32_t container = 0xFFFFFFFFu);
     void bt_pad_health();                                      // UC health ramp (pads_tick)
     void bt_retreat_attrition(uint8_t side, SimRng& rng);      // countdown end, before remove_retreating
     void bt_apply_attrition(uint32_t frame);                   // BattleHooks::before_units (deaths reported this tick)

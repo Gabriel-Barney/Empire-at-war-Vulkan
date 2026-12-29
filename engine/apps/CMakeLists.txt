@@ -61,9 +61,11 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/tactical_battle.cpp
       sim/src/tactical_battle_movement_setup.cpp
       sim/src/tactical_battle_deployment.cpp
+      sim/src/tactical_battle_arrival.cpp
       sim/src/tactical_battle_execute_orders.cpp
       sim/src/tactical_battle_attack_blocks.cpp
       sim/src/tactical_battle_orders.cpp
+      sim/src/tactical_battle_order_ends.cpp
       sim/src/tactical_battle_reinforcement.cpp
       sim/src/tactical_battle_drop_layout.cpp
       sim/src/tactical_battle_landing.cpp
@@ -106,7 +108,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/tactical_battle_retreat.cpp    # space retreat jump-out flight (TRU1_C_RE §2)
       sim/src/tactical_battle_land_engage.cpp  # land formation records, Auto_Engage, scan range (BKR1 Q2 / Q8)
       sim/src/tactical_battle_chase.cpp  # one chase-input builder (land formations and fighters)
-      sim/src/tactical_battle_engagement.cpp  # the battle's EngagementQueries (movement and combat)
+      sim/src/tactical_battle_engagement.cpp  # the battle's WorldQueries and EngagementQueries (one answer per question)
       sim/src/tactical_battle_spawners.cpp   # indigenous spawners, debris (TRU1_C_RE §1 / §3)
       sim/src/tactical_battle_spin.cpp       # #357 spin-away death wrecks (docs/re/SPIN_AWAY_DEATH.md)
       sim/src/tactical_battle_turrets.cpp    # #1205 TURRET structures (no movement unit)
@@ -135,6 +137,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
                                                   alamo_ai_tactical alamo_ai_tactical_world)
     target_compile_definitions(alamo_sim_config INTERFACE ALAMO_SIM_HAVE_BATTLES=1)
     add_library(alamo_sim_campaign STATIC sim/src/campaign_battles.cpp sim/src/campaign_battles_ai.cpp sim/src/battle_handoff.cpp
+      sim/src/campaign_missions.cpp     # #2330 linked battles and corruption missions
       sim/src/battle_sweep.cpp          # #1668 one step of alamo_headless --sweep
       sim/src/battle_script_sweep.cpp)  # #1858 one step of alamo_headless --sweep KIND --sweep-scripts
     target_link_libraries(alamo_sim_campaign PUBLIC alamo_sim_battle)
@@ -219,6 +222,10 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     target_link_libraries(alamo_sim_battle_component_tests PRIVATE alamo_sim alamo_test_support)
     add_test(NAME alamo_sim_battle_component_tests COMMAND alamo_sim_battle_component_tests)
     set_tests_properties(alamo_sim_battle_component_tests PROPERTIES TIMEOUT 60)
+    add_executable(alamo_sim_campaign_missions_tests sim/tests/test_campaign_missions.cpp)  # #2330
+    target_link_libraries(alamo_sim_campaign_missions_tests PRIVATE alamo_sim alamo_test_support)
+    add_test(NAME alamo_sim_campaign_missions_tests COMMAND alamo_sim_campaign_missions_tests)
+    set_tests_properties(alamo_sim_campaign_missions_tests PROPERTIES TIMEOUT 60)
 
     # trl2 / tru2 (lane trl2-a): land population shares, retreat cancel / end, space retreat heading.
     add_executable(alamo_sim_trl2_tests sim/tests/test_battle_trl2.cpp)
@@ -244,6 +251,20 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     target_compile_definitions(alamo_sim_unit_removal_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
     add_test(NAME alamo_sim_unit_removal_tests COMMAND alamo_sim_unit_removal_tests)
     set_tests_properties(alamo_sim_unit_removal_tests PROPERTIES TIMEOUT 600)
+    add_executable(alamo_sim_unit_arrival_tests sim/tests/test_battle_unit_arrival.cpp)
+    target_link_libraries(alamo_sim_unit_arrival_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
+    target_compile_definitions(alamo_sim_unit_arrival_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
+    add_test(NAME alamo_sim_unit_arrival_tests COMMAND alamo_sim_unit_arrival_tests)
+    # #2308: every order against every activity it can end.
+    add_executable(alamo_sim_order_ends_tests sim/tests/test_battle_order_ends.cpp)
+    target_link_libraries(alamo_sim_order_ends_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
+    target_compile_definitions(alamo_sim_order_ends_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
+    add_test(NAME alamo_sim_order_ends_tests COMMAND alamo_sim_order_ends_tests)
+    # #2328: which questions the tactical systems ask are the same question.
+    add_executable(alamo_sim_world_queries_tests sim/tests/test_battle_world_queries.cpp)
+    target_link_libraries(alamo_sim_world_queries_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
+    target_compile_definitions(alamo_sim_world_queries_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
+    add_test(NAME alamo_sim_world_queries_tests COMMAND alamo_sim_world_queries_tests)
     # #2315: the unit facts movement, combat and abilities copy from each other, after a tick and after a load.
     add_executable(alamo_sim_unit_facts_tests sim/tests/test_battle_unit_facts.cpp)
     target_link_libraries(alamo_sim_unit_facts_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)

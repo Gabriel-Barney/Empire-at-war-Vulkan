@@ -181,7 +181,6 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         Unit* u = unit_by_id(id);
         return u && u->movable && movement_ && movement_->turning_in_place(id);
     };
-    h.ground_height = [this](float x, float y) { return space_ ? 0.0f : ground_height(x, y); };
     // REMAINING_GAPS Â§5.1: the first occupant of the vehicle (EJECT_VEHICLE_THIEF).
     h.first_occupant = [this](tc::ObjectId vehicle) -> tc::ObjectId {
         const std::vector<objects::ObjectId> in = garrisoned_units(vehicle);
@@ -196,18 +195,6 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         if (r > 0) pos = tactical::Vec3{p.x, p.y, p.z};
         return r;
     };
-    // OI t03 (Â§4.13): clip frame count / fps from the sim model (an XML animation name resolved to its type id).
-    h.anim_clip = [this, m = &mode](tc::ObjectId id, int32_t type, std::string_view name, uint32_t variant, uint32_t& frames,
-                                    float& fps) {
-        return anim_clip_info(*m, id, type >= 0 ? type : anim::find_anim_type(name), frames, fps, variant);
-    };
-    // r3h t03 (§4.15): the variant count of a clip on the same model (the 0xFFFF draws of the ability plays).
-    h.anim_variants = [this, m = &mode](tc::ObjectId id, int32_t type) -> uint32_t {
-        uint32_t frames = 0, n = 0;
-        float fps = 0.0f;
-        while (n < 256 && anim_clip_info(*m, id, type, frames, fps, n)) ++n;
-        return n;
-    };
     // OI follow-up t01 (Â§4.14): the ModelAnimType id of a name, and the type's Attack_Animation_Is_Overlay.
     h.anim_type = [](std::string_view name) { return anim::find_anim_type(name); };
     h.attack_overlay = [this, m = &mode](tc::ObjectId id) {
@@ -221,10 +208,8 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
     // s78n t06 review: + the hero clash's share (0x39ad40 reads the one counter the clash Begin 0x6abde0 raises), so
     // AbilitySystem::locked (can(HUNT), the behaviour switch-ons, the Lure follower filter) sees a duelling hero locked.
     h.movement_locked = [this](tc::ObjectId id) { return script_movement_locked(id) || landing_locked(id) || hero_clash_locked(id); };
-    // S8 t06 (LOB_SOLVER §3.5): Remote_Bomb range tests against a garrisoned target's host. S8 t10 (§5.1): the host's gun
-    // bones of its current ALT entry (Num_Garrison_Guns FP_0<i>_ALT<a>, CombatSystem::garrison_fire_bones; world
-    // position and x-axis yaw of the current pose).
-    h.garrison_holder = [this](tc::ObjectId id) -> tc::ObjectId { return garrison_holder_of(id); };
+    // S8 t10 (LOB_SOLVER §5.1): the garrison host's gun bones of its current ALT entry (Num_Garrison_Guns
+    // FP_0<i>_ALT<a>, CombatSystem::garrison_fire_bones; world position and x-axis yaw of the current pose).
     h.garrison_fire_bones = [this](tc::ObjectId holder, tactical::Vec3& holder_pos, std::vector<tc::GarrisonFireBone>& bones) {
         return combat_ && combat_->garrison_fire_bones(holder, holder_pos, bones);
     };
@@ -291,11 +276,6 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         facing = tactical::Vec3{f.x, f.y, f.z};
         return true;
     };
-    // s78m t05 (TACTICAL_COMBAT §5.4.3 item 4): the Combat_Bonus accept's ally test 0x39a230 (relation 0; neutral is not).
-    h.allied_players = [this](int32_t a, int32_t b) { return bt_allied(a, b); };
-    // s78n t05 (HERO_CLASH §7, TACTICAL_COMBAT §5.4.3 item 1): Bribe's step 6 refuses a build pad holding a live UC /
-    // finished object.
-    h.occupied_build_pad = [this](tc::ObjectId id) { return pad_occupied(id); };
     // s78n t04 (TACTICAL_COMBAT §5.4.4 item 3a): Combat_Bonus Specific_Faction against the galactic faction registry
     // (FactionFiles order, case-insensitive) and the players' factions.
     h.faction_index = [this](std::string_view name) -> int32_t {
@@ -311,10 +291,15 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
     // s78n t04 (§5.4.4 item 3c, 0x6fa920 step 1): an Enhance_Defense source owned by the neutral player stands for the
     // battle's defender. [port] "the neutral player" = an owner whose faction Is_Neutral (retail: the first such player).
     h.defense_player = [this](int32_t owner) { return bt_owner_neutral(owner) ? req_.info.defender : owner; };
-    // TRU1 t03 (TRU1_GRAVITY_FIELD §1.3): the gravity control field skips Is_Neutral players.
-    h.neutral_player = [this](int32_t p) { return bt_owner_neutral(p); };
+    // fog follow-up (S9): Force Sight channelling = Reveal_All for the owner, undone at its end (FOG_OF_WAR §3.3).
+    h.fog_reveal_all = [this](int32_t player, bool on) {
+        if (!fog_state_.enabled) return;
+        if (on) fog_state_.system.reveal_all(player);
+        else fog_state_.system.undo_reveal_all(player);
+    };
     hg_ability_host(h);  // hangars: DEPLOY_SQUAD gate / handler (HangarSystem::deploy_ready / deploy_squad)
     abilities_->set_host(std::move(h));
+    abilities_->set_world(&engagement_);
 }
 
 objects::ObjectId TacticalBattle::oi_spawn_unit(TacticalMode& mode, int32_t type, Vec3 pos, Vec3 facing, int32_t owner, bool l1_props) {
@@ -328,53 +313,8 @@ objects::ObjectId TacticalBattle::oi_spawn_unit(TacticalMode& mode, int32_t type
     const objects::ObjectHandle h = mode.spawn(sp, 1.0f);
     if (!h) return objects::kNoObjectId;
     const objects::ObjectId id = mode.primary().id(h);
-    SpawnAdopt how;
-    how.owner = owner;
-    how.pos = pos;
-    how.facing = facing;
-    how.l1_props = l1_props;
-    adopt_spawned(mode, h, how);
+    adopt_unit(mode, h, bt_.synced_rng(), {.cause = ArrivalCause::Spawn, .owner = owner, .pos = pos, .facing = facing, .l1_props = l1_props});
     return id;
-}
-
-bool TacticalBattle::adopt_spawned(TacticalMode& mode, objects::ObjectHandle h, const SpawnAdopt& how) {
-    objects::ObjectStore& st = mode.primary();
-    if (!st.alive(h)) return false;
-    const auto ut = static_cast<uint32_t>(st.type(h));
-    const bool in_tables = std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), ut) != tables_state_.types_used.end();
-    if (!how.unit || !in_tables || !bt_.synced_rng()) {  // attached / contained, or a prop (not in the tables)
-        if (!how.unit || how.l1_props) l1_register(mode, h, static_cast<int32_t>(ut));
-        return false;
-    }
-    const objects::ObjectId id = st.id(h);
-    const objects::GameObjectTypes& types = catalog_->types();
-    bt_adopt_built(mode, h, how.owner, 1.0f, bt_.synced_rng());  // combat / ability unit (hardpoint + SAP-init draws), L1 systems
-    Unit* u = unit_by_id(id);
-    if (u && movement_ && mode.movable(h) && types.has_behavior(st.type(h), objects::BehaviorSet::Union, objects::beh::Locomotor)) {
-        mv::UnitDesc md = mv::unit_desc_from_type(types, ut);
-        md.locomotor = mv::locomotor_kind_from_type(types, ut, space_ ? mv::MoveMode::Space : mv::MoveMode::Land);
-        md.id = id;
-        md.pos = {how.pos.x, how.pos.y};
-        md.z = how.pos.z;
-        md.yaw_deg = dmath::atan2(how.facing.y, how.facing.x) * (180.0f / dmath::kPiF);
-        md.owner = how.owner;
-        mv_type_extents(md, ut);  // s78n t20
-        movement_->add_unit(md);
-        u->movable = true;
-        // cu8l t02 (CU8K_T02_T06_RE §3 rows 0x6a1f90 / 0x6a1d20, rules 1 / 8): a SimpleSpace ship created on its own (Lua
-        // Spawn_Unit's single path 0x2bfdd0, ability spawns, respawns, survivors) registers itself at creation (0x625090):
-        // no draw now, one space composition at the next step 10. [port] Land team containers are never made here.
-        if (space_ && mv_self_registers(ut)) {
-            const objects::ObjectId one[] = {id};
-            (void)movement_->hold_from_birth(one);
-        }
-    } else if (u && movement_ && !space_) {
-        // s78n t23 step 0 (MOVEMENT §5.4.5 item 2, t21 review item 2): a land object without a locomotor whose type is
-        // IsDeathCloneObstacle with a UnitCollisionClass (FoC: Proximity_Mine, Infantry class) is a death-clone obstacle in
-        // the land layer from its creation until it dies (the death / retreat removal drops it)
-        register_clone_obstacle(mode, h, static_cast<int32_t>(ut));
-    }
-    return u != nullptr;
 }
 
 void TacticalBattle::script_add_types(std::span<const uint32_t> add) {
@@ -413,10 +353,7 @@ void TacticalBattle::script_add_types(std::span<const uint32_t> add) {
 objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const objects::SpawnParams& p, bool find_space) {
     if (p.container || p.attach_parent) {
         const objects::ObjectHandle h = mode.spawn(p);
-        SpawnAdopt how;
-        how.owner = p.owner;
-        how.unit = false;  // contained / attached: the L1 systems only
-        if (h) adopt_spawned(mode, h, how);
+        if (h) adopt_object(mode, h);  // contained / attached: the L1 systems only
         return h;
     }
     const uint32_t t = static_cast<uint32_t>(p.type);
@@ -455,7 +392,7 @@ objects::ObjectHandle TacticalBattle::script_spawn_company(TacticalMode& mode, c
     const auto ct = static_cast<uint32_t>(p.type);
     if (finished_ || !bt_.synced_rng() || !combat_ || ct >= types.size() || ct >= rules_->types.size() || rules_->type(ct).members.empty())
         return {};
-    // The participant: a built company of p.owner (no galactic object), side by owner as bt_adopt_built.
+    // The participant: a built company of p.owner (no galactic object), side by owner as in adopt_unit.
     Participant P;
     P.galactic_id = objects::kNoObjectId;
     P.owner = p.owner;
@@ -530,10 +467,7 @@ bool TacticalBattle::script_object_damage(TacticalMode& mode, objects::ObjectHan
 
 objects::ObjectHandle TacticalBattle::script_spawn_effect(TacticalMode& mode, const objects::SpawnParams& p) {
     const objects::ObjectHandle h = mode.spawn(p);
-    SpawnAdopt how;
-    how.owner = p.owner;
-    how.unit = false;
-    if (h) adopt_spawned(mode, h, how);
+    if (h) adopt_object(mode, h);  // an effect joins only the L1 systems
     return h;
 }
 
@@ -714,7 +648,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                     }
                     // the unit leaves its coordinator, so the formation's attack block no longer moves it (as the
                     // Stop order, order_stop).
-                    team_attack_drop(ids);
+                    end_for_order(NewOrder::AbilityStop, ids);
                     if (e.value == ta::kStopLeave) {
                         (void)oi_stop_leave(mode, e.id);
                     } else {
@@ -937,7 +871,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                     sp.facing = oi_sv(q.facing);
                     const objects::ObjectHandle h = mode.spawn(sp, 1.0f);
                     if (!h) continue;
-                    if (bt_adopt_built(mode, h, sp.owner, 1.0f, bt_.synced_rng(), false, ci) == 0xFFFFFFFFu) store.destroy(h);
+                    if (adopt_unit(mode, h, bt_.synced_rng(), {ArrivalCause::Wingman, sp.owner, 1.0f, ci}) == 0xFFFFFFFFu) store.destroy(h);
                 }
                 break;
             }
@@ -1046,8 +980,7 @@ bool TacticalBattle::oi_stop_hold(TacticalMode& mode, objects::ObjectId id) {
     // the unit leaves its coordinator, so the formation's attack block no longer moves it (as the Stop order,
     // order_stop). Without this a land attack block re-planned its approach on the 30-frame timer and undeployed a Mobile
     // Defense Unit that DEPLOY had just stopped.
-    const std::vector<objects::ObjectId> ids{id};
-    team_attack_drop(ids);
+    end_for_order(NewOrder::AbilityStop, std::span<const objects::ObjectId>(&id, 1));
     // #539: nor the battle AI's object follow (its 30-frame re-path gave the stopped unit a long path and undeployed it)
     if (callbacks_.formation_leave) callbacks_.formation_leave(id);
     if (bt_.synced_rng()) (void)mv_adopt(mode, u->h, *bt_.synced_rng(), true);

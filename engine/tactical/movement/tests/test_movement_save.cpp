@@ -28,7 +28,7 @@
 #include <utility>
 #include <vector>
 
-#include "alamo/test/engagement_fns.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
@@ -1181,7 +1181,7 @@ void build_t18_states(World& w) {
     const V2 lane = cell_center(14, 35);
     // s78n t26 review round 2 (MOVEMENT §4.3 "Correction, s78n t19" [H]): rows rank by attack range (shortest in front), no longer by max speed: the slower 251 keeps the front
     // row with the shorter range (80 against 100), so 250 walks behind it
-    alamo::test::engagement_of(w.sys).attack_range_fn = ([](ObjectId id) { return id == 251 ? 80.0f : 100.0f; });
+    alamo::test::fake_world(w.sys).attack_range_fn = ([](ObjectId id) { return id == 251 ? 80.0f : 100.0f; });
     vehicle(250, lane - V2{40.0f, 0.0f}, 10.0f, 6.0f, 1.0f, 12.0f, 1);
     vehicle(251, lane, 10.0f, 6.0f, 0.8f, 12.0f, 1);
     vehicle(252, lane + V2{80.0f, 0.0f}, 30.0f, 20.0f, 0.02f, 40.0f, 2);
@@ -1401,7 +1401,7 @@ void build_t25_attack(World& w) {
     t.hard_x = t.hard_y = 5.0f;
     t.owner = 2;
     CHECK(w.sys.add_unit(t));
-    alamo::test::set_fire_test<V2>(alamo::test::engagement_of(w.sys), [c](ObjectId, V2 p, ObjectId, bool, V2, float) { return distance(p, c) <= 255.0f; });
+    alamo::test::set_fire_test<V2>(alamo::test::fake_world(w.sys), [c](ObjectId, V2 p, ObjectId, bool, V2, float) { return distance(p, c) <= 255.0f; });
 }
 
 void t25_attack_before(World& w, uint32_t f) {
@@ -1448,7 +1448,7 @@ void mov3_heights_save(bool trim, float fire_range) {
         t.hard_x = t.hard_y = 5.0f;
         t.owner = 2;
         CHECK(w.sys.add_unit(t));
-        alamo::test::set_fire_test<V2>(alamo::test::engagement_of(w.sys),
+        alamo::test::set_fire_test<V2>(alamo::test::fake_world(w.sys),
                                        [c, fire_range](ObjectId, V2 p, ObjectId, bool, V2, float) { return distance(p, c) <= fire_range; });
     };
     // the t25.2 order with the target's height C z = 40: the slot leg's G carries it

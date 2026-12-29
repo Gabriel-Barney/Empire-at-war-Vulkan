@@ -23,6 +23,7 @@
 #include "alamo/tactical/garrison/cash_point.hpp"
 #include "alamo/tactical/garrison/garrison.hpp"
 #include "alamo/tactical/garrison/garrison_types.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -64,10 +65,16 @@ struct World {
     }
 };
 
+// Players 1 and 3 are allies, every other pair of different players are enemies.
+template <class System>
+void ally_1_and_3(System& sys) {
+    ::alamo::test::fake_world(sys).hostile_fn = [](int32_t a, int32_t b) { return a != b && !((a == 1 && b == 3) || (a == 3 && b == 1)); };
+}
+
 void test_rules() {
     GarrisonSystem g;
     g.set_neutral_player(9);
-    g.set_allied([](int32_t a, int32_t b) { return (a == 1 && b == 3) || (a == 3 && b == 1); });
+    ally_1_and_3(g);
     HolderDesc bunker;
     bunker.kind = HolderKind::Structure;
     bunker.accepts = kInf;
@@ -227,10 +234,9 @@ uint64_t scripted_hash() {
 // neutral one ejects everyone.
 void test_owner_change() {
     constexpr int32_t kNeutral = 9;
-    auto allied13 = [](int32_t a, int32_t b) { return (a == 1 && b == 3) || (a == 3 && b == 1); };
     GarrisonSystem g;
     g.set_neutral_player(kNeutral);
-    g.set_allied(allied13);
+    ally_1_and_3(g);
     HolderDesc bunker;
     bunker.accepts = kInf;
     bunker.slots = 4;
@@ -246,7 +252,7 @@ void test_owner_change() {
 
     // The garrison captures the point: controller = the first occupant's owner (1); capture completes at progress 1.
     CapturePointSystem c(kNeutral, 4, 0);
-    c.set_allied(allied13);
+    ally_1_and_3(c);
     c.set_occupant_owner([&g, &owner_of](ObjectId point) -> int32_t {
         const auto in = g.occupants(point);
         return in.empty() ? -1 : owner_of(in.front());
@@ -344,7 +350,7 @@ void test_capture_anims() {
 void test_capture() {
     constexpr int32_t kNeutral = 9;
     CapturePointSystem c(kNeutral, 4, 8);
-    c.set_allied([](int32_t a, int32_t b) { return (a == 1 && b == 3) || (a == 3 && b == 1); });
+    ally_1_and_3(c);
     CapturePointDesc d;
     d.radius = 100.0f;
     d.transition_seconds = 0.4f;  // step = 1 / 12 x 4 = 1/3
@@ -397,7 +403,7 @@ void test_capture() {
     // stands on it - here an enemy (0) alone on pad 8 (owner 1, not sticky) changes nothing; emptied, it is contested.
     CHECK(c.add_point(8, 1, {9000, 0, 0}, d, 164));
     bool occupied = true;
-    c.set_pad_occupied([&occupied](ObjectId p) { return p == 8 && occupied; });
+    c.set_pad_has_contents([&occupied](ObjectId p) { return p == 8 && occupied; });
     inf = {{11, 0, {9010, 0, 0}}};
     for (uint32_t f = 164; f <= 200; f += 4) c.service(f, inf);
     CHECK(c.owner(8) == 1 && c.progress(8) == 0.0f);
@@ -432,7 +438,7 @@ struct GarrisonScene {
     World w;
     GarrisonScene() {
         g.set_neutral_player(9);
-        g.set_allied([](int32_t a, int32_t b) { return (a == 1 && b == 3) || (a == 3 && b == 1); });
+        ally_1_and_3(g);
         HolderDesc bunker;
         bunker.accepts = kInf;
         bunker.slots = 3;
@@ -476,7 +482,6 @@ struct GarrisonScene {
 // s78n t12 review (HERO_CLASH §8.4.3, REMAINING_GAPS §5.1): the on-demand holder of a vehicle a thief boarded.
 void test_vehicle_thief_holder() {
     GarrisonSystem g;
-    g.set_allied([](int32_t a, int32_t b) { return a == b; });
     HolderDesc car;
     car.kind = HolderKind::VehicleThief;
     car.extent_len = 10.0f;
@@ -504,7 +509,6 @@ void test_vehicle_thief_holder() {
     ByteWriter w;
     g.write(w);
     GarrisonSystem g2;
-    g2.set_allied([](int32_t a, int32_t b) { return a == b; });
     ByteReader r(w.bytes());
     CHECK(g2.read(r) && bytes_of(g2) == bytes_of(g) && digest_of(g2) == digest_of(g));
     CHECK(g2.holder_desc(50) && g2.holder_desc(50)->kind == HolderKind::VehicleThief && !g2.order_exit(1, at, face, 9));
@@ -531,7 +535,6 @@ void test_vehicle_thief_holder() {
     }
     {  // the same order is taken by an ordinary garrison vehicle and refused by a thief holder
         GarrisonSystem q;
-        q.set_allied([](int32_t a, int32_t b) { return a == b; });
         HolderDesc open = car;
         open.kind = HolderKind::Vehicle;
         open.slots = 4;
@@ -633,7 +636,7 @@ void test_garrison_save() {
 struct CaptureScene {
     CapturePointSystem c{9, 4, 8};
     CaptureScene() {
-        c.set_allied([](int32_t a, int32_t b) { return (a == 1 && b == 3) || (a == 3 && b == 1); });
+        ally_1_and_3(c);
         CapturePointDesc d;
         d.radius = 100.0f;
         d.transition_seconds = 2.0f;
@@ -701,7 +704,7 @@ using ::alamo::test::write_file;
 // ledger: verifies GameObjectType.Cash_Point_Transition_Time_Seconds
 void test_cash_point() {
     CashPointSystem cs(30);
-    cs.set_neutral_faction([](int32_t p) { return p == 9; });
+    ::alamo::test::fake_world(cs).neutral_player_fn = [](int32_t p) { return p == 9; };
     CashPointDesc d;
     d.credits_per_second = 300.0f;  // Cash_Point_Credits_Per_Second
     d.radius = 50.0f;               // Cash_Point_Radius (XY)
@@ -746,7 +749,7 @@ void test_cash_point() {
     ByteWriter w;
     cs.write(w);
     CashPointSystem cs2(30);
-    cs2.set_neutral_faction([](int32_t p) { return p == 9; });
+    ::alamo::test::fake_world(cs2).neutral_player_fn = [](int32_t p) { return p == 9; };
     ByteReader r(w.bytes());
     CHECK(cs2.read(r) && cs2.owner(100) == 1 && cs2.capturer(100) == 1 && cs2.progress(100) == step);
     StateHasher h1, h2;
@@ -755,7 +758,7 @@ void test_cash_point() {
     CHECK(h1.digest() == h2.digest());
     // an Is_Neutral owner is never paid
     CashPointSystem n(30);
-    n.set_neutral_faction([](int32_t p) { return p == 9; });
+    ::alamo::test::fake_world(n).neutral_player_fn = [](int32_t p) { return p == 9; };
     CHECK(n.add_point(7, 9, Vec3{}, d));
     const std::vector<Influencer> nine = {{4, 9, Vec3{1, 1, 0}}};
     for (int i = 0; i < 40; ++i) n.service(players, nine);
@@ -1198,7 +1201,6 @@ static void test_approach() {
 void test_host_death_position() {
     for (const HolderKind kind : {HolderKind::Vehicle, HolderKind::Hover, HolderKind::Structure}) {
         GarrisonSystem g;
-        g.set_allied([](int32_t a, int32_t b) { return a == b; });
         HolderDesc hd;
         hd.kind = kind;
         hd.slots = 4;

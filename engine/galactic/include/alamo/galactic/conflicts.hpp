@@ -220,6 +220,9 @@ public:
     std::function<bool(const BattleRequest&)> start_battle;
     // Raises (true) / releases (false) one level of the galactic pause. Absent: GalacticSim push/pop_pause.
     std::function<void(bool)> pause;
+    // Changes the galactic pause by one level through that callback. The caller keeps track of the level it holds:
+    // holds_pause() is only the manager's own.
+    void pause_galaxy(bool raise);
     // Random map picker 0x47bf40 (space, terrain index, defender map-faction index or -1 when the defender id is -1,
     // base level, preferred = the planet's stored pick +0x1e0; CU8F_T03_T05_RE §1.3). Called whenever the planet type names
     // no map; its answer is stored back on the planet every time, an empty one included (§1.4). Empty answer = fallback

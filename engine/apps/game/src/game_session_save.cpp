@@ -559,7 +559,7 @@ bool GameSession::start_from_save(const SaveFile& save, std::string* err, const 
         return fail(e);
     }
     // The player holds the level of the pause counter that is neither the battle prompt's nor the linked banner's.
-    const int others = battles_ ? int{battles_->conflicts().holds_pause()} + int{battles_->linked_banner_up()} : 0;
+    const int others = battles_ ? int{battles_->conflicts().holds_pause()} + int{battles_->missions().linked_banner_up()} : 0;
     pause_.galaxy = pause_.galaxy_wanted = galaxy() && galaxy()->pause_count() > others;
     if (pauses_galaxy()) {
         pause_.galaxy_wanted = pause_.galaxy != pause_.pending;

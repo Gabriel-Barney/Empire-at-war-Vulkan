@@ -366,7 +366,7 @@ inline void drive_scenario_tick(TransitionSession& s, const CampaignScenario& sc
         if (s.vote_seen_frame == 0) s.vote_seen_frame = frame;
     }
     if (s.active_battle()) s.saw_battle = true;
-    if (s.battles->linked_banner_up()) {
+    if (s.battles->missions().linked_banner_up()) {
         s.saw_banner = true;
         if (s.banner_seen_frame == 0) s.banner_seen_frame = frame;
     }
@@ -427,7 +427,7 @@ inline void drive_scenario_tick(TransitionSession& s, const CampaignScenario& sc
             break;
         }
         case CampaignKind::LinkedBattleP13: {
-            if (s.battles->linked_banner_up() && !s.linked_begin_sent && frame >= s.banner_seen_frame + 15) {
+            if (s.battles->missions().linked_banner_up() && !s.linked_begin_sent && frame >= s.banner_seen_frame + 15) {
                 commands::EventData ev(commands::EventType::ResumeGame);
                 ev.set("flag", 0);  // Begin linked battle
                 CHECK(s.host->submit(0, ev).ok());
@@ -535,7 +535,7 @@ inline std::string save_point_label(const TransitionSession& s, const CampaignSc
             break;
         case CampaignKind::LinkedBattleP13:
             if (frame == 12) return want("before_linked_trigger");
-            if (s.battles->linked_banner_up() && !s.linked_begin_sent && frame == s.banner_seen_frame + 6)
+            if (s.battles->missions().linked_banner_up() && !s.linked_begin_sent && frame == s.banner_seen_frame + 6)
                 return want("during_p13_banner");
             if (b && b->frame() == 50) return want("mid_linked_battle");
             if (s.post_return_tick > 0 && frame == s.post_return_tick + 2) return want("after_linked_return");
@@ -660,9 +660,9 @@ inline TransitionRunResult run_campaign_scenario(const battle_fixture::Data& d, 
     }
     r.outcome.victory_p0 = galactic::victory_outcome(*s->gs, 0);
     r.outcome.victory_p1 = galactic::victory_outcome(*s->gs, 1);
-    r.outcome.linked_skipped_dialog = s->battles->linked_presentation().last_battle_skipped_dialog;
-    r.outcome.linked_pres_a = s->battles->linked_presentation().presentation_a;
-    r.outcome.linked_pres_b = s->battles->linked_presentation().presentation_b;
+    r.outcome.linked_skipped_dialog = s->battles->missions().linked_presentation().last_battle_skipped_dialog;
+    r.outcome.linked_pres_a = s->battles->missions().linked_presentation().presentation_a;
+    r.outcome.linked_pres_b = s->battles->missions().linked_presentation().presentation_b;
     if (const StorySession* story = s->host->story(); story && story->plot_set_count() > 0) {
         const lua::StoryModel& gm = story->model(0);
         for (const char* fl : {"LinkedClosed", "MovieWaitDone", "SpeechWaitDone", "DialogWaitDone",

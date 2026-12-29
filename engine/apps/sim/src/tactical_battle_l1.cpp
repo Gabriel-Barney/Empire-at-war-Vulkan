@@ -286,11 +286,7 @@ ta::SpecialWeaponWorld TacticalBattle::l1_target_world(const TacticalMode& mode)
         const objects::ObjectHandle h = st->find(t);
         return st->alive(h) ? st->owner(h) : -1;
     };
-    // "not allied" [M]: the relation matrix of the battle (enemies may be fired at; same / allied players not).
-    w.allied = [this, st](int32_t owner, tc::ObjectId t) {
-        const objects::ObjectHandle h = st->find(t);
-        return !st->alive(h) || !combat_->is_enemy(owner, st->owner(h));
-    };
+    w.world = &engagement_;  // "not allied" [M]: enemies may be fired at; same / allied players not
     w.category_mask = [this, st](tc::ObjectId t) -> uint64_t {
         if (combat_->has_unit(t)) return combat_->data().units[combat_->desc_index(t)].category_mask;
         const objects::ObjectHandle h = st->find(t);

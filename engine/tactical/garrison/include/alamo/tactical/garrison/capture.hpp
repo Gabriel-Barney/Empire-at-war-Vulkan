@@ -5,13 +5,13 @@
 //   * service every `interval` frames per point (CAPTURE_POINT behaviour interval 4; first service at once);
 //   * start gate (REMAINING_GAPS §3.3, campaign only; the host passes 0 for skirmish): frame >= allowed_frame
 //     (int(30 x Land_ / Space_Capture_Allowed_Countdown_Seconds + 0.5)), or the owner is none / the neutral player / a
-//     player of an Is_Neutral faction (set_neutral_owner);
+//     player of an Is_Neutral faction (WorldQueries::neutral_player);
 //   * controller: (b) a garrison host with occupants -> the first occupant's owner (occupant_owner hook); (c) else the
 //     influencers within the 3D Capture_Point_Radius (host-filtered: Influences_Capture_Point, alive, not garrisoned,
 //     owned) excluding the point: neutral-owned point -> the first one's owner, any later one not allied with it ->
 //     neutral (contested); owned point -> any one not allied with the owner -> neutral, else the owner; (d) none -> the
 //     owner when the point is sticky (REINFORCEMENT_POINT or Ownership_Sticks), else neutral (decay). (a) build pads
-//     with contents (UC or child) -> the current owner, before (b) (set_pad_occupied);
+//     with contents (UC or child) -> the current owner, before (b) (set_pad_has_contents);
 //   * progress 0..1: step = 1 / (T x 30) x interval (T = Capture_Point_Transition_Time_Seconds, T <= 0 -> 1; the
 //     controller's Capture_Point_Time_Multiplier m = 1 [port: no battlefield modifiers]); controller == owner ->
 //     progress -= step (min 0; at 0 pending := owner); else pending := controller, progress += step (max 1); at 1 the
@@ -64,15 +64,16 @@ public:
     CapturePointSystem(int32_t neutral_player, uint32_t interval = 4, uint32_t allowed_frame = 0)
         : neutral_(neutral_player), interval_(interval ? interval : 1), allowed_frame_(allowed_frame) {}
 
-    void set_allied(std::function<bool(int32_t a, int32_t b)> fn) { allied_ = std::move(fn); }
+    // The battle's answers. REMAINING_GAPS §3.3 start gate: points owned by an Is_Neutral faction's player are serviced at
+    // once, like unowned / neutral-player points.
+    void set_world(const WorldQueries* q) { world_ = q ? q : &no_world(); }
+    const WorldQueries& world() const { return *world_; }
     // Rule (b): the owner of a garrison host's first occupant, -1 when the point is not a host with occupants.
     void set_occupant_owner(std::function<int32_t(ObjectId point)> fn) { occupant_owner_ = std::move(fn); }
-    // REMAINING_GAPS §3.3 start gate: points owned by an Is_Neutral faction's player (faction +0x108) are serviced at once,
-    // like unowned / neutral-player points. Unset: only the neutral player counts.
-    void set_neutral_owner(std::function<bool(int32_t owner)> fn) { neutral_owner_ = std::move(fn); }
     // q6 t19 rule (a) (AI_GALACTIC_TOKENS §9.11, AI_TACTICAL §7.5.1 item 1): a build pad whose pad data holds an
-    // under-construction object or a child keeps its current owner, whoever stands on it. Unset: no pads.
-    void set_pad_occupied(std::function<bool(ObjectId point)> fn) { pad_occupied_ = std::move(fn); }
+    // under-construction object or a child keeps its current owner, whoever stands on it. Not
+    // WorldQueries::pad_occupied: contents that died this tick still hold the pad until the pad service. Unset: no pads.
+    void set_pad_has_contents(std::function<bool(ObjectId point)> fn) { pad_has_contents_ = std::move(fn); }
     // STY1 t01 (Lua Disable_Capture): a point whose CAPTURE_POINT behaviour is suspended is not serviced - no controller scan,
     // no progress or owner change, no event; progress and pending stay as they were. Not saved (the host's state). Unset: none.
     void set_suspended(std::function<bool(ObjectId point)> fn) { suspended_ = std::move(fn); }
@@ -115,17 +116,15 @@ private:
         uint32_t next = 0;
     };
     int32_t index(ObjectId id) const;
-    bool allied(int32_t a, int32_t b) const { return a == b || (allied_ && allied_(a, b)); }
     int32_t controller(const Point& p, std::span<const Influencer> inf) const;
 
     int32_t neutral_;
     uint32_t interval_;
     uint32_t allowed_frame_;
     std::function<bool(ObjectId)> suspended_;
-    std::function<bool(int32_t, int32_t)> allied_;
+    const WorldQueries* world_ = &no_world();
     std::function<int32_t(ObjectId)> occupant_owner_;
-    std::function<bool(int32_t)> neutral_owner_;
-    std::function<bool(ObjectId)> pad_occupied_;
+    std::function<bool(ObjectId)> pad_has_contents_;
     std::vector<Point> points_;  // ascending id
     std::vector<CaptureEvent> events_;
     std::vector<CaptureAnim> anims_;  // presentation, not saved

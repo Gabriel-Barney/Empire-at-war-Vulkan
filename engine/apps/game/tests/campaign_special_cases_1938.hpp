@@ -397,7 +397,7 @@ inline void run_campaign_special_cases_1938() {
             if (s.linked_banner_pending()) saw_banner.store(true, std::memory_order_release);
             if (s.in_battle()) saw_battle.store(true, std::memory_order_release);
             if (!s.in_battle() && s.battles() && s.battles()->battles_fought() >= 1 &&
-                s.battles()->linked_presentation().last_battle_skipped_dialog) {
+                s.battles()->missions().linked_presentation().last_battle_skipped_dialog) {
                 saw_skipped_dialog.store(true, std::memory_order_release);
             }
             return true;
@@ -525,7 +525,7 @@ inline void run_campaign_special_cases_1938() {
 
         std::atomic<bool> drained2{false};
         CHECK(owner2.enqueue_session_op([&](game::GameSession& s) {
-            CHECK(s.battles() && s.battles()->linked_presentation().last_battle_skipped_dialog);
+            CHECK(s.battles() && s.battles()->missions().linked_presentation().last_battle_skipped_dialog);
             const auto d = admit2.drain_on_owner(s, 2, 4);
             CHECK(d.commands_scheduled == 1 && d.refused == 0);
             drained2.store(true, std::memory_order_release);
