@@ -206,7 +206,7 @@ bool AbilitySystem::interdicting(ObjectId id) const {
 }
 bool AbilitySystem::interdicted(int32_t player) const {
     for (const SourceEntry& e : source_entries_)  // OI abilities: the player's interdict list (+0x180)
-        if (e.player == player && e.kind == 0) return true;
+        if (e.player == player && e.kind == kSourceInterdict) return true;
     return false;
 }
 int32_t AbilitySystem::immobilize_count(ObjectId id) const {
@@ -232,7 +232,7 @@ const SpecialAbilityDesc* AbilitySystem::spent_flame(ObjectId id) const {
         // never flamed: the activate sets the fire frame (`next`), which the end keeps [port: a flame started on frame 0
         // with no Fire_Delay is not told apart]
         if (sp.next == 0) continue;
-        if (!d.flame_emitter_model_name.empty()) return &d;
+        if (!d.look.flame_emitter_model_name.empty()) return &d;
     }
     return nullptr;
 }

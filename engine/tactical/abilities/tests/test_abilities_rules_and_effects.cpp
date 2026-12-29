@@ -1156,57 +1156,57 @@ void test_jamming_visual_fields() {
     AbilityResolvers r;
     const data::XmlNode block = doc.root();
     const SpecialAbilityDesc blob = parse_special_ability(block.first_child(), r, nullptr);
-    CHECK(blob.cls == SpecialClass::SensorJamming && blob.blob_material == "Sensor_Jamming_Blob" && blob.show_blob_to_enemies);
-    CHECK_EQ(blob.blob_color[0], 200.0f / 255.0f);
-    CHECK_EQ(blob.blob_color[1], 50.0f / 255.0f);
-    CHECK_EQ(blob.blob_color[3], 128.0f / 255.0f);
-    CHECK(blob.owner_particle_effect.empty() && blob.owner_particle_bone.empty());
+    CHECK(blob.cls == SpecialClass::SensorJamming && blob.look.blob_material == "Sensor_Jamming_Blob" && blob.look.show_blob_to_enemies);
+    CHECK_EQ(blob.look.blob_color[0], 200.0f / 255.0f);
+    CHECK_EQ(blob.look.blob_color[1], 50.0f / 255.0f);
+    CHECK_EQ(blob.look.blob_color[3], 128.0f / 255.0f);
+    CHECK(blob.look.owner_particle_effect.empty() && blob.look.owner_particle_bone.empty());
     const SpecialAbilityDesc part = parse_special_ability(block.first_child().next_sibling(), r, nullptr);
-    CHECK(part.owner_particle_effect == "Sensor_Jamming_Effect_Skipray" && part.owner_particle_bone == "HP_Jam");
-    CHECK(part.blob_material.empty() && !part.show_blob_to_enemies && part.blob_color[0] == 1.0f && part.blob_color[3] == 1.0f);
+    CHECK(part.look.owner_particle_effect == "Sensor_Jamming_Effect_Skipray" && part.look.owner_particle_bone == "HP_Jam");
+    CHECK(part.look.blob_material.empty() && !part.look.show_blob_to_enemies && part.look.blob_color[0] == 1.0f && part.look.blob_color[3] == 1.0f);
     const SpecialAbilityDesc other = parse_special_ability(block.first_child().next_sibling().next_sibling(), r, nullptr);
-    CHECK(other.blob_material.empty());  // only the jammer class reads the Blob_* fields
+    CHECK(other.look.blob_material.empty());  // only the jammer class reads the Blob_* fields
     // the target / status particle names (any class; presentation only)
-    CHECK(other.target_particle_effect == "Force_Telekinesis_Particles" && other.target_particle_bones.size() == 3 &&
-          other.target_particle_bones[0] == "Turret_00" && other.target_particle_bones[2] == "ROOT");
-    CHECK(other.stunned_effect == "Stunned_Particle_Effect" && other.infection_particle == "Infection_Particle_Effect");
-    CHECK(part.target_particle_effect.empty() && part.target_particle_bones.empty() && part.stunned_effect.empty());
+    CHECK(other.look.target_particle_effect == "Force_Telekinesis_Particles" && other.look.target_particle_bones.size() == 3 &&
+          other.look.target_particle_bones[0] == "Turret_00" && other.look.target_particle_bones[2] == "ROOT");
+    CHECK(other.look.stunned_effect == "Stunned_Particle_Effect" && other.look.infection_particle == "Infection_Particle_Effect");
+    CHECK(part.look.target_particle_effect.empty() && part.look.target_particle_bones.empty() && part.look.stunned_effect.empty());
     // Drain_Life's lightning and bones, Force_Healing's range blob (presentation only)
     const data::XmlNode dn = block.first_child().next_sibling().next_sibling().next_sibling();
     const SpecialAbilityDesc drain = parse_special_ability(dn, r, nullptr);
-    CHECK(drain.cls == SpecialClass::DrainLife && drain.drain_effect == "Drain_Life_Effect" && drain.drain_source_bone == "HP_Drain" &&
-          drain.drain_target_bone == "B_Chest" && drain.blob_material.empty());
+    CHECK(drain.cls == SpecialClass::DrainLife && drain.look.drain_effect == "Drain_Life_Effect" && drain.look.drain_source_bone == "HP_Drain" &&
+          drain.look.drain_target_bone == "B_Chest" && drain.look.blob_material.empty());
     const SpecialAbilityDesc heal = parse_special_ability(dn.next_sibling(), r, nullptr);
-    CHECK(heal.cls == SpecialClass::ForceHealing && heal.blob_material == "Reinforcement_Point_Radius_Overlay" && heal.heal_range == 5.0f);
-    CHECK(heal.blob_color[0] == 0.0f && heal.blob_color[1] == 1.0f && heal.blob_color[3] == 64.0f / 255.0f && heal.drain_effect.empty());
-    CHECK(other.drain_effect.empty());
+    CHECK(heal.cls == SpecialClass::ForceHealing && heal.look.blob_material == "Reinforcement_Point_Radius_Overlay" && class_fields<ForceHealingFields>(heal).range == 5.0f);
+    CHECK(heal.look.blob_color[0] == 0.0f && heal.look.blob_color[1] == 1.0f && heal.look.blob_color[3] == 64.0f / 255.0f && heal.look.drain_effect.empty());
+    CHECK(other.look.drain_effect.empty());
     // #728: Force_Lightning's LightningEffect and bones (the rows the field tables file under Hack_Ability)
     const SpecialAbilityDesc fl = parse_special_ability(dn.next_sibling().next_sibling(), r, nullptr);
-    CHECK(fl.cls == SpecialClass::ForceLightning && fl.lightning_effect == "Force_Lightning_Effect" &&
-          fl.lightning_source_bone == "B_Hand_L" && fl.lightning_target_bone == "B_Chest" && fl.drain_effect.empty());
-    CHECK(drain.lightning_effect.empty() && other.lightning_source_bone.empty());
-    CHECK(fl.start_lightning_frame == 8.0f && drain.start_lightning_frame == 0.0f);  // #1294 (0x6fd880)
+    CHECK(fl.cls == SpecialClass::ForceLightning && fl.look.lightning_effect == "Force_Lightning_Effect" &&
+          fl.look.lightning_source_bone == "B_Hand_L" && fl.look.lightning_target_bone == "B_Chest" && fl.look.drain_effect.empty());
+    CHECK(drain.look.lightning_effect.empty() && other.look.lightning_source_bone.empty());
+    CHECK(fl.look.start_lightning_frame == 8.0f && drain.look.start_lightning_frame == 0.0f);  // #1294 (0x6fd880)
     {  // #1241: Hack / Repair read the bolt (0x7013d0 / 0x70c580 [H]); Start_Lightning_Frame_Number stays Force_Lightning's
         data::XmlNode n = dn;
         while (n && n.name() != "Hack_Ability") n = n.next_sibling();
         const SpecialAbilityDesc hk = parse_special_ability(n, r, nullptr);
         const SpecialAbilityDesc rp = parse_special_ability(n.next_sibling(), r, nullptr);
-        CHECK(hk.cls == SpecialClass::Hack && hk.lightning_effect == "Hack_Zaps" && hk.lightning_target_bone == "B_Turret" &&
-              hk.lightning_source_bone.empty() && hk.start_lightning_frame == 0.0f);
-        CHECK(rp.cls == SpecialClass::Repair && rp.lightning_effect == "Repair_Zaps");
+        CHECK(hk.cls == SpecialClass::Hack && hk.look.lightning_effect == "Hack_Zaps" && hk.look.lightning_target_bone == "B_Turret" &&
+              hk.look.lightning_source_bone.empty() && hk.look.start_lightning_frame == 0.0f);
+        CHECK(rp.cls == SpecialClass::Repair && rp.look.lightning_effect == "Repair_Zaps");
     }
     // #1294 Leech_Shields' Leech_Effect (0x7177a0); another class does not read it
     const SpecialAbilityDesc lk = parse_special_ability(dn.next_sibling().next_sibling().next_sibling(), r, nullptr);
-    CHECK(lk.cls == SpecialClass::LeechShields && lk.leech_effect == "Leech_Effect" && fl.leech_effect.empty());
+    CHECK(lk.cls == SpecialClass::LeechShields && lk.look.leech_effect == "Leech_Effect" && fl.look.leech_effect.empty());
     // #1294 Tactical_Bribe's effects (0x5b07c0); another class does not read them
     const SpecialAbilityDesc bb = parse_special_ability(dn.next_sibling().next_sibling().next_sibling().next_sibling(), r, nullptr);
-    CHECK(bb.cls == SpecialClass::TacticalBribe && bb.bribed_effect == "Bribed_Particle_Effect" &&
-          bb.bribed_effect_small == "Bribed_Particle_Effect_Small" && bb.effect_z_offset == 35.0f);
-    CHECK(lk.bribed_effect.empty() && lk.bribed_effect_small.empty() && lk.effect_z_offset == 0.0f);
+    CHECK(bb.cls == SpecialClass::TacticalBribe && bb.look.bribed_effect == "Bribed_Particle_Effect" &&
+          bb.look.bribed_effect_small == "Bribed_Particle_Effect_Small" && bb.look.effect_z_offset == 35.0f);
+    CHECK(lk.look.bribed_effect.empty() && lk.look.bribed_effect_small.empty() && lk.look.effect_z_offset == 0.0f);
     // #1294 Blast's Charging_Effect / Charged_Effect (0x71c0b0 / 0x71c190); another class does not read them
     const SpecialAbilityDesc bl = parse_special_ability(dn.next_sibling().next_sibling().next_sibling().next_sibling().next_sibling(), r, nullptr);
-    CHECK(bl.cls == SpecialClass::Blast && bl.blast_charging_effect == "Charge_FX" && bl.blast_charged_effect == "Charged_FX");
-    CHECK(bb.blast_charging_effect.empty() && bb.blast_charged_effect.empty());
+    CHECK(bl.cls == SpecialClass::Blast && bl.look.blast_charging_effect == "Charge_FX" && bl.look.blast_charged_effect == "Charged_FX");
+    CHECK(bb.look.blast_charging_effect.empty() && bb.look.blast_charged_effect.empty());
 }
 }  // namespace bo3split
 
@@ -1392,8 +1392,8 @@ void test_oi_tables() {
     if (v.size() == 4) {
         CHECK(v[0].cls == S::ForceWhirlwind && !v[0].chance_curve.empty() && v[0].damage_amount == 45.0f && v[0].damage_range == 75.0f &&
               v[0].travel_time == 1.0f);
-        CHECK(v[1].cls == S::CombatBonus && v[1].bonus[static_cast<size_t>(ModList::Damage)] == 0.15f &&
-              v[1].bonus[static_cast<size_t>(ModList::MaxSpeed)] == 0.06f && v[1].stacking_category == 3);
+        CHECK(v[1].cls == S::CombatBonus && class_fields<CombatBonusFields>(v[1]).bonus[static_cast<size_t>(ModList::Damage)] == 0.15f &&
+              class_fields<CombatBonusFields>(v[1]).bonus[static_cast<size_t>(ModList::MaxSpeed)] == 0.06f && v[1].stacking_category == 3);
         CHECK(v[2].spawn_type == 42 && v[2].spawn_count == 6 && v[2].trigger_radius == 10.0f && v[2].activation_time == 0.5f);
         CHECK(v[3].activation_chance == 1.0f && v[3].damage_percentage == 0.02f && v[3].damage_interval == 0.5f);
     }
@@ -1610,7 +1610,7 @@ void test_oi_waves_and_confuse() {
     SpecialAbilityDesc st = oi_special("Stun", SpecialClass::StunWave, ActivationStyle::UserInput);
     st.wave_range = 100.0f;
     st.wave_time = 2.0f;
-    st.stunned_effect = "Stunned_Particle_Effect";  // vis1 t06
+    st.look.stunned_effect = "Stunned_Particle_Effect";  // vis1 t06
     const uint32_t sts = add_special(w.ad, st);
     SpecialAbilityDesc cf = oi_special("Confuse", SpecialClass::ForceConfuse, ActivationStyle::UserInput);
     cf.wave_range = 100.0f;
@@ -1813,14 +1813,14 @@ void test_oi_auras() {
     // and the stealth list (+0x268, m - 1). §7.3 Base_Power: Requires_Base_Power units do not act without it.
     OiWorld w;
     SpecialAbilityDesc s = oi_special("Aura", SpecialClass::CombatBonus, ActivationStyle::SpaceAutomatic);
-    s.bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
-    s.bonus[static_cast<size_t>(ModList::MaxHealth)] = 0.5f;
+    edit_fields<CombatBonusFields>(s).bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
+    edit_fields<CombatBonusFields>(s).bonus[static_cast<size_t>(ModList::MaxHealth)] = 0.5f;
     s.stacking_category = 1;
     const uint32_t as = add_special(w.ad, s);
     SpecialAbilityDesc bm = oi_special("BM", SpecialClass::BattlefieldModifier, ActivationStyle::SpaceAutomatic);
-    bm.fow_reveal_multiplier = 1.5f;
-    bm.stealth_duration_multiplier = 1.25f;
-    bm.apply_to_all_allies = true;
+    edit_fields<BattlefieldModifierFields>(bm).fow_reveal = 1.5f;
+    edit_fields<BattlefieldModifierFields>(bm).stealth_duration = 1.25f;
+    edit_fields<BattlefieldModifierFields>(bm).all_allies = true;
     const uint32_t bs = add_special(w.ad, bm);
     AbilityObjectDesc hero;
     hero.specials = {as, bs};
@@ -1888,8 +1888,8 @@ void test_oi_auras() {
     // of every affected player (owner, allies with Apply_To_All_Allies) keyed by the source; the source's death removes it.
     OiWorld q;
     SpecialAbilityDesc up = oi_special("Shield_Up", SpecialClass::BattlefieldModifier, ActivationStyle::GroundAutomatic);
-    up.base_shield_upgrade = true;
-    up.apply_to_all_allies = true;
+    edit_fields<BattlefieldModifierFields>(up).base_shield_upgrade = true;
+    edit_fields<BattlefieldModifierFields>(up).all_allies = true;
     AbilityObjectDesc ua;
     ua.specials = {add_special(q.ad, up)};
     const uint32_t upd = push(q.cd, q.ad, oi_unit("Upgrade", 100.0f), ua);
@@ -1914,11 +1914,11 @@ void test_s78m_aura_accept() {
         SpecialAbilityDesc typed = oi_special("Typed", SpecialClass::CombatBonus, ActivationStyle::SpaceAutomatic);
         typed.applicable_categories = 0;
         typed.applicable_types = {11, 13};
-        typed.bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
+        edit_fields<CombatBonusFields>(typed).bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
         const uint32_t ts = add_special(x.ad, typed);
         SpecialAbilityDesc none = oi_special("None", SpecialClass::CombatBonus, ActivationStyle::SpaceAutomatic);
         none.applicable_categories = 0;  // no filter tags at all
-        none.bonus[static_cast<size_t>(ModList::MaxSpeed)] = 0.5f;
+        edit_fields<CombatBonusFields>(none).bonus[static_cast<size_t>(ModList::MaxSpeed)] = 0.5f;
         const uint32_t ns = add_special(x.ad, none);
         AbilityObjectDesc hero;
         hero.specials = {ts, ns};
@@ -2223,7 +2223,7 @@ void test_find_weakness_1343() {
     OiWorld w;
     SpecialAbilityDesc fw = oi_special("Thrawn_Find_Weakness", SpecialClass::FindWeakness, ActivationStyle::SpaceAutomatic);
     fw.applicable_categories = kCatCapital | kCatFrigate;
-    fw.bonus[static_cast<size_t>(ModList::Damage)] = 1.0f;
+    edit_fields<FindWeaknessFields>(fw).damage_bonus = 1.0f;
     fw.stacking_category = 0;
     fw.service_interval = 1;
     const uint32_t fs = add_special(w.ad, fw);
@@ -2274,11 +2274,11 @@ void test_oi_class_bodies() {
     {
         auto heal_world = [](OiWorld& w, bool fx) {
             SpecialAbilityDesc h = oi_special("Heal", SpecialClass::ForceHealing, ActivationStyle::GroundAutomatic);
-            h.heal_range = 100.0f;
-            h.heal_amount = 10.0f;
-            h.heal_interval = 1.0f;
+            edit_fields<ForceHealingFields>(h).range = 100.0f;
+            edit_fields<ForceHealingFields>(h).amount = 10.0f;
+            edit_fields<ForceHealingFields>(h).interval_secs = 1.0f;
             h.service_interval = 1;
-            if (fx) h.target_particle_effect = "Unit_Healed_Particles";  // vis1 t06
+            if (fx) h.look.target_particle_effect = "Unit_Healed_Particles";  // vis1 t06
             const uint32_t hs = add_special(w.ad, h);
             AbilityObjectDesc a;
             a.specials = {hs};
@@ -2322,7 +2322,7 @@ void test_oi_class_bodies() {
         l.max_range = 200.0f;
         l.max_targets = 2;
         l.targets_radius = 100.0f;
-        l.target_particle_effect = "Force_Lightning_Smoke";  // vis1 t06
+        l.look.target_particle_effect = "Force_Lightning_Smoke";  // vis1 t06
         const uint32_t ls = add_special(w.ad, l);
         AbilityObjectDesc a;
         a.unit_abilities = {oi_gui(kForceLightning, 0.0f, 30.0f, "Lightning")};
@@ -2357,9 +2357,9 @@ void test_oi_class_bodies() {
             d.duration_secs = 5.0f;
             d.damage_per_second = 3.0f;
             if (fx) {
-                d.drain_effect = "Drain_Life_Effect";
-                d.drain_source_bone = "HP_Drain";
-                d.drain_target_bone = "B_Chest";
+                d.look.drain_effect = "Drain_Life_Effect";
+                d.look.drain_source_bone = "HP_Drain";
+                d.look.drain_target_bone = "B_Chest";
             }
             ds = add_special(w.ad, d);
             AbilityObjectDesc a;

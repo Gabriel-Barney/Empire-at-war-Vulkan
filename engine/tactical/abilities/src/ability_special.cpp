@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "alamo/core/dmath.hpp"
+#include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -518,23 +519,14 @@ void AbilitySystem::apply_automatic(Obj& o, uint32_t frame) {
     for (SpecialState& sp : o.specials) {
         const SpecialAbilityDesc& s = data_->specials[sp.desc];
         if (!style_automatic(s.style) || !allowed(s) || !enabled(o, s)) continue;
+        if (const ClassRules* rules = class_rules(s.cls)) {
+            if (rules->automatic) apply(o, sp, o.id, -1, frame);
+            continue;
+        }
         switch (s.cls) {
             case SpecialClass::SensorJamming:
             case SpecialClass::Stealth:
-            case SpecialClass::LaserDefense:
-            // OI abilities: the event-driven classes (auras, TACTICAL_COMBAT §5.4) and the always-on Force_Healing
-            case SpecialClass::CombatBonus:
-            case SpecialClass::EnhanceDefense:
-            case SpecialClass::BattlefieldModifier:
-            case SpecialClass::BasePower:
-            case SpecialClass::Weatherproof:
-            case SpecialClass::RetreatPrevention:
-            case SpecialClass::EnableAbility:
-            case SpecialClass::GarrisonUpgrade:  // Ground_ / Space_Automatic on the upgrade object
-            case SpecialClass::WeaponSwap:  // OI abilities: Permanent_Weapon_Swap (Ground_Automatic) [port: at unit add]
-            case SpecialClass::StarbaseUpgrade:  // Skirmish_Automatic on the built upgrade object (HARDPOINT_DISABLED §3)
-            case SpecialClass::FindWeakness:     // #1343: Space_Automatic (Thrawn / Dodonna)
-            case SpecialClass::ForceHealing: apply(o, sp, o.id, -1, frame); break;
+            case SpecialClass::LaserDefense: apply(o, sp, o.id, -1, frame); break;
             default: break;
         }
     }

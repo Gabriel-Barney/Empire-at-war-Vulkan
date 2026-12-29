@@ -4,6 +4,7 @@
 
 #include <cmath>
 
+#include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"
 
@@ -116,8 +117,8 @@ void remove(ClassCall& c) {
 }
 
 void parse(const ClassParse& p, SpecialAbilityDesc& s) {
-    s.fields = BerserkerFields{p.e.float_or("Berserker_Speed", 0.0f), p.e.float_or("Berserker_Damage", 0.0f),
-                               p.e.float_or("Berserker_Damage_Range", 0.0f), p.e.float_or("Berserker_Duration_In_Secs", 0.0f)};
+    s.fields = BerserkerFields{p.number("Berserker_Speed"), p.number("Berserker_Damage"), p.number("Berserker_Damage_Range"),
+                               p.number("Berserker_Duration_In_Secs")};
 }
 
 float speed(const SpecialAbilityDesc& s) { return class_fields<BerserkerFields>(s).speed; }

@@ -19,7 +19,6 @@
 namespace alamo::tactical::abilities {
 
 using combat::CombatSystem;
-using combat::ModList;
 
 // ================================================================================================
 // helpers
@@ -343,79 +342,10 @@ void AbilitySystem::set_player_gate_entry(int32_t player, PlayerGate g, uint32_t
     player_entries_.push_back(PlayerEntry{player, static_cast<uint8_t>(g), 0, v, kNoObject, key});
 }
 
-void AbilitySystem::gate_entries(const Obj& src, const SpecialAbilityDesc& s, bool push) {
-    // cu8f t06 (CU8F_T04_T06_RE §3.3 [H]): apply 0x6f02c0 pushes {true, no expiry, source = this ability on this object}
-    // per set Enable_* flag onto each affected player's list; remove 0x6f13b0 deletes the entries of that source. Affected
-    // players (0x6f1130): the owner, or with Apply_To_All_Allies every player allied with it (index order).
-    // "allied" is the relation-0 test (`friendly`, CU8F_T04_T06_RE §3.3): a neutral player gets nothing.
-    if (!push) {
-        player_entries_.erase(std::remove_if(player_entries_.begin(), player_entries_.end(),
-                                             [&](const PlayerEntry& e) {
-                                                 return e.list >= static_cast<uint8_t>(PlayerGate::BombingRuns) &&
-                                                        e.source == src.id && e.crc == s.name_crc;
-                                             }),
-                              player_entries_.end());
-        return;
-    }
-    if (!s.enable_bombing_runs && !s.enable_special_weapons && !s.enable_bombardment) return;
-    const auto np = static_cast<int32_t>(combat_->player_count());
-    for (int32_t p = 0; p < np; ++p) {
-        if (p != src.owner && !(s.apply_to_all_allies && friendly(src.owner, p))) continue;
-        auto put = [&](bool on, PlayerGate g) {
-            if (on) player_entries_.push_back(PlayerEntry{p, static_cast<uint8_t>(g), 0, 1.0f, src.id, s.name_crc});
-        };
-        put(s.enable_bombing_runs, PlayerGate::BombingRuns);       // +0x191 -> list +0x1c8
-        put(s.enable_special_weapons, PlayerGate::SpecialWeapons);  // +0x192 -> list +0x1e0
-        put(s.enable_bombardment, PlayerGate::Bombardment);         // +0x193 -> list +0x250
-    }
-}
-
-void AbilitySystem::modifier_entries(const Obj& src, uint32_t desc, const SpecialAbilityDesc& s, bool push) {
-    // Battlefield_Modifier apply 0x6f02c0 (push) / remove 0x6f13b0 (delete by source); cu8g t05 (CU8F_T04_T06_RE §3.3 [H]):
-    // Reverse_Application_Logic swaps the two (the caller passes push = !reverse on apply, reverse on remove), and the
-    // affected players are always the owner, or every player allied with it (index order) with Apply_To_All_Allies
-    // (0x6f1130; the earlier "reverse -> the enemies" reading [M] is gone; allied = relation 0, `friendly`,
-    // so a neutral player is not affected). Per player, permanent append inserts keyed by
-    // the source: the reveal list +0x1f8 (FOW §5.2) and the float lists, then the Enable_* gate lists (gate_entries).
-    const auto np = static_cast<int32_t>(combat_->player_count());
-    const uint64_t key = (static_cast<uint64_t>(desc) << 32) | static_cast<uint32_t>(src.id);
-    if (!push) {
-        if (host_.fow_reveal_remove && s.fow_reveal_multiplier != 1.0f)
-            for (int32_t p = 0; p < np; ++p) host_.fow_reveal_remove(p, key);
-        player_entries_.erase(std::remove_if(player_entries_.begin(), player_entries_.end(),
-                                             [&](const PlayerEntry& e) {
-                                                 return e.list < static_cast<uint8_t>(PlayerGate::BombingRuns) && e.source == src.id &&
-                                                        e.crc == s.name_crc;
-                                             }),
-                              player_entries_.end());
-        if (s.base_shield_upgrade)  // every entry of this source and this ability
-            for (int32_t p = 0; p < np; ++p) combat_->remove_base_shield_upgrade(p, src.id, s.name_crc);
-        gate_entries(src, s, false);
-        return;
-    }
-    for (int32_t p = 0; p < np; ++p) {
-        if (p != src.owner && !(s.apply_to_all_allies && friendly(src.owner, p))) continue;
-        if (s.fow_reveal_multiplier != 1.0f && host_.fow_reveal_add)  // list +0x1f8 <- m - 1 (FOW §5.2)
-            host_.fow_reveal_add(p, s.stacking_category, key, s.fow_reveal_multiplier);
-        auto put = [&](PlayerList l, float m) {
-            if (m == 1.0f) return;
-            player_entries_.push_back(PlayerEntry{p, static_cast<uint8_t>(l), s.stacking_category, m - 1.0f, src.id, s.name_crc});
-        };
-        // +0x230 holds round(F x m) - F frames (F = the reinforcement-time constant, unknown here): kept as m - 1, the
-        // host scales its own timer [port].
-        put(PlayerList::ReinforcementTime, s.reinforcement_time_multiplier);
-        put(PlayerList::StealthDuration, s.stealth_duration_multiplier);
-        put(PlayerList::CaptureTime, s.capture_time_multiplier);
-        put(PlayerList::ReinforcementDeploy, s.reinforcement_deploy_multiplier);
-        if (s.base_shield_upgrade) combat_->add_base_shield_upgrade(p, src.id, s.name_crc);  // tru1 t02 / tru3 t03 (A1 step 6)
-    }
-    gate_entries(src, s, true);
-}
-
 bool AbilitySystem::weather_affected(int32_t player) const {
     // player +0x410: empty or the AND of the values; every Weatherproof entry is false (§7.4).
     for (const SourceEntry& e : source_entries_)
-        if (e.player == player && e.kind == 2) return false;
+        if (e.player == player && e.kind == kSourceWeatherproof) return false;
     return true;
 }
 

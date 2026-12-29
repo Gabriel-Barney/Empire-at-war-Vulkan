@@ -501,8 +501,8 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
             // ledger: consumes Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
             const tactical::abilities::SpecialAbilityDesc* d =
                 view->world_clip_type(o.id) == 0x2d ? view->spent_flame(o.id) : nullptr;
-            if (d && !d->flame_emitter_model_name.empty())
-                appearance->hidden_proxies.emplace(o.id, d->flame_emitter_model_name);
+            if (d && !d->look.flame_emitter_model_name.empty())
+                appearance->hidden_proxies.emplace(o.id, d->look.flame_emitter_model_name);
         }
     }
     const anim::AnimWorld* world = nullptr;

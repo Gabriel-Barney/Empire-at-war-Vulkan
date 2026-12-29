@@ -21,7 +21,6 @@ inline constexpr int32_t kAnimHacking = 0x5a;    // Hack (TACTICAL_GAPS §2.3.10
 inline constexpr int32_t kAnimRepairing = 0x5b;  // Repair (RepairAbility apply 0x70c580 / update 0x70cb90, REPAIRING)
 inline constexpr int32_t kAnimFwAttack = 0x1f;     // Force_Whirlwind victims (TACTICAL_GAPS §2.3.7)
 inline constexpr int32_t kAnimContaminate = 0x70;  // Radioactive_Contaminate's throw (CU8K_T02_T06_RE §2)
-inline constexpr int32_t kAnimHeal = 0x76;         // Force_Healing harm (TACTICAL_GAPS §2.3.1)
 inline constexpr int32_t kAnimFlameAttack = 0x2d;  // Personal_Flame_Thrower (0x705e50)
 inline constexpr int32_t kAnimAttack = 5;      // Super_Laser (TACTICAL_GAPS §2.3.9), weapon shots, the Arc / Eat gates
 // §4.14: begin / hold / release clips (anim_types.cpp)

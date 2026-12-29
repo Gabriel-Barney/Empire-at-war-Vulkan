@@ -145,4 +145,20 @@ struct ClipTiming {
     float end = 0.0f;
 };
 
+struct PlayerEntry {  // Battlefield_Modifier player-list entry (append insert 0x38c850, permanent)
+    int32_t player;
+    uint8_t list;
+    int32_t category;
+    float value;
+    ObjectId source;
+    uint32_t crc;
+};
+inline constexpr uint8_t kSourceInterdict = 0, kSourceRetreatPrevention = 1, kSourceWeatherproof = 2;
+struct SourceEntry {  // interdict / Retreat_Prevention list (+0x180), Weatherproof list (+0x410)
+    int32_t player;
+    ObjectId source;
+    uint32_t crc;
+    uint8_t kind;  // kSource*
+};
+
 }  // namespace alamo::tactical::abilities

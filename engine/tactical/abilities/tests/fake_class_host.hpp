@@ -2,7 +2,6 @@
 // test drives one class's rules directly and reads the events, clips and combat state they leave.
 #pragma once
 #include <algorithm>
-#include <map>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -15,6 +14,28 @@
 
 namespace alamo::tactical::abilities {
 
+// A plain unit of the tests: `health` points, no shield, no weapon.
+inline combat::UnitDesc class_test_unit(const char* name, float health) {
+    combat::UnitDesc u;
+    u.name = name;
+    u.tactical_health = health;
+    u.radius = 5.0f;
+    u.category_mask = 1;
+    u.has_locomotor = true;
+    return u;
+}
+
+// A special ability that any unit is a target of.
+inline SpecialAbilityDesc class_test_special(SpecialClass cls, float max_range) {
+    SpecialAbilityDesc s;
+    s.name = "Test";
+    s.name_crc = name_crc(s.name);
+    s.cls = cls;
+    s.applicable_categories = ~uint64_t{0};
+    s.max_range = max_range;
+    return s;
+}
+
 class FakeClassHost final : public ClassHost {
 public:
     combat::CombatData units;
@@ -25,7 +46,23 @@ public:
     SimRng stream{777u};
     std::vector<AbilityEvent> events;
     std::vector<AbilityAnimPlay> plays;
+    std::vector<ObjectId> visuals;  // the target of each
+    std::vector<SpawnRequest> spawns;
+    std::vector<PlayerEntry> player_lists;
+    std::vector<SourceEntry> sources;
+    std::vector<std::pair<int32_t, bool>> enabled;  // set_special_enabled: player, on
+    int32_t faction = -1;                           // named_faction
     uint32_t frame = 1;
+    uint32_t plain = 0;  // the short form's type without abilities
+
+    FakeClassHost() = default;
+    // The short form: a land battle where object 1 of player 0, at the origin, has the ability `s`.
+    explicit FakeClassHost(const SpecialAbilityDesc& s, uint8_t type = kHunt) {
+        const uint32_t user = add_type(class_test_unit("User", 1000.0f), type, s);
+        plain = add_type(class_test_unit("Plain", 1000.0f));
+        start(combat::GameMode::Land);
+        add(1, user, 0, {0, 0, 0});
+    }
 
     // A type with the unit ability `type` that forwards to `special` (no abilities: type 0). Returns its index.
     uint32_t add_type(combat::UnitDesc u, uint8_t type = 0, const SpecialAbilityDesc& special = {}) {
@@ -54,7 +91,12 @@ public:
         c.object_max_health_multiplier = 1.0f;
         system_ = std::make_unique<combat::CombatSystem>(units, c, std::vector<combat::PlayerInfo>(3));
         system_->bind_rng(&stream);
+        // player 0 owns the users, 2 is its ally, 1 the enemy of both
+        battle.allied_fn = [](int32_t a, int32_t b) { return a % 2 == b % 2; };
+        system_->set_enemy(0, 2, false);
+        system_->set_enemy(2, 0, false);
     }
+    // Ids in ascending order. The reference holds until the next add.
     AbilityObject& add(ObjectId id, uint32_t type, int32_t owner, Vec3 at) {
         combat::UnitSpawn u;
         u.id = id;
@@ -62,7 +104,7 @@ public:
         u.owner = owner;
         u.position = at;
         system_->add_unit(u, frame, stream);
-        AbilityObject& o = objects_[id];
+        AbilityObject& o = objects_.emplace_back();
         o.id = id;
         o.desc = type;
         o.owner = owner;
@@ -75,22 +117,28 @@ public:
     }
 
     // ---- the calls the ability system makes, on the object's first special ability ----
-    SpecialState& special(ObjectId user) { return objects_.at(user).specials.front(); }
+    SpecialState& special(ObjectId user) { return obj(user)->specials.front(); }
     bool accepts(ObjectId user, ObjectId target) {
         const SpecialAbilityDesc& s = desc(special(user));
         const ClassRules& r = *class_rules(s.cls);
-        return !r.accepts || r.accepts(*this, objects_.at(user), s, target, frame);
+        return !r.accepts || r.accepts(*this, *obj(user), s, target, frame);
     }
     bool apply(ObjectId user, ObjectId target, int32_t hardpoint = -1) {
         SpecialState& sp = special(user);
-        ClassCall c{*this, objects_.at(user), sp, desc(sp), frame};
+        ClassCall c{*this, *obj(user), sp, desc(sp), frame};
         const ClassRules& r = *class_rules(c.s.cls);
         return r.apply && r.apply(c, target, hardpoint);
+    }
+    void remove(ObjectId user) { remove_special(*obj(user), special(user), frame); }
+    // Another combat unit arrives while the effect is applied.
+    void announce(ObjectId user, ObjectId added) {
+        ClassCall c{*this, *obj(user), special(user), desc(special(user)), frame};
+        class_rules(c.s.cls)->unit_added(c, *obj(added));
     }
     // One frame: the update of an applied special ability at the class's interval of 1.
     void tick(ObjectId user) {
         SpecialState& sp = special(user);
-        ClassCall c{*this, objects_.at(user), sp, desc(sp), ++frame};
+        ClassCall c{*this, *obj(user), sp, desc(sp), ++frame};
         if (sp.applied) class_rules(c.s.cls)->update(c);
     }
     void remove_special(AbilityObject& o, SpecialState& sp, uint32_t at) override {
@@ -114,10 +162,14 @@ public:
     const AbilityHost& host() const override { return app; }
     SimRng* rng() const override { return &const_cast<SimRng&>(stream); }
     AbilityObject* obj(ObjectId id) override {
-        const auto it = objects_.find(id);
-        return it == objects_.end() ? nullptr : &it->second;
+        const auto it = std::find_if(objects_.begin(), objects_.end(), [id](const AbilityObject& o) { return o.id == id; });
+        return it == objects_.end() ? nullptr : &*it;
     }
     const AbilityObject* obj(ObjectId id) const override { return const_cast<FakeClassHost&>(*this).obj(id); }
+    std::span<AbilityObject> objects() override { return objects_; }
+    std::vector<PlayerEntry>& player_entries() override { return player_lists; }
+    std::vector<SourceEntry>& source_entries() override { return sources; }
+    int32_t named_faction(const SpecialState&) const override { return faction; }
     std::vector<AbilityEvent>& event_log() override { return events; }
     std::vector<AbilityAnimPlay>& clip_plays() override { return plays; }
     void event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectId target, uint32_t at) override {
@@ -129,32 +181,16 @@ public:
         e.frame = at;
         events.push_back(e);
     }
+    void visual(AbilityVisualKind, uint32_t, ObjectId, ObjectId target, uint32_t) override { visuals.push_back(target); }
+    uint32_t request_spawn(SpawnRequest r) override {
+        spawns.push_back(std::move(r));
+        return static_cast<uint32_t>(spawns.size());
+    }
+    void set_special_enabled(int32_t player, uint32_t, bool on) override { enabled.emplace_back(player, on); }
 
 private:
     std::unique_ptr<combat::CombatSystem> system_;
-    std::map<ObjectId, AbilityObject> objects_;
+    std::vector<AbilityObject> objects_;
 };
-
-// A plain unit of the tests: `health` points, no shield, no weapon.
-inline combat::UnitDesc class_test_unit(const char* name, float health) {
-    combat::UnitDesc u;
-    u.name = name;
-    u.tactical_health = health;
-    u.radius = 5.0f;
-    u.category_mask = 1;
-    u.has_locomotor = true;
-    return u;
-}
-
-// A special ability that any unit is a target of.
-inline SpecialAbilityDesc class_test_special(SpecialClass cls, float max_range) {
-    SpecialAbilityDesc s;
-    s.name = "Test";
-    s.name_crc = name_crc(s.name);
-    s.cls = cls;
-    s.applicable_categories = ~uint64_t{0};
-    s.max_range = max_range;
-    return s;
-}
 
 }  // namespace alamo::tactical::abilities

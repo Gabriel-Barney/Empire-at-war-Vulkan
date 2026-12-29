@@ -36,7 +36,16 @@
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 #include "alamo/test/support.hpp"
+#include "classes/battlefield_modifier.hpp"
 #include "classes/berserker.hpp"
+#include "classes/combat_bonus.hpp"
+#include "classes/enable_ability.hpp"
+#include "classes/enhance_defense.hpp"
+#include "classes/find_weakness.hpp"
+#include "classes/force_healing.hpp"
+#include "classes/garrison_upgrade.hpp"
+#include "classes/weapon_swap.hpp"
+#include "classes/weatherproof.hpp"
 #ifdef ALAMO_ABILITIES_TESTS_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
 #endif
@@ -624,6 +633,12 @@ inline void make_allies(OiWorld& w, int32_t p, int32_t q) {
 }
 UnitDesc oi_unit(const char* name, float health, float radius = 5.0f, uint64_t cats = kCatFighter);
 SpecialAbilityDesc oi_special(const char* name, SpecialClass c, ActivationStyle st);
+// `s`'s class fields to write, made on the first call.
+template <class Fields>
+Fields& edit_fields(SpecialAbilityDesc& s) {
+    if (!s.fields.has_value()) s.fields = Fields{};
+    return std::any_cast<Fields&>(s.fields);
+}
 UnitAbilityRecord oi_gui(uint8_t t, float exp, float rch, const char* name);
 void test_oi_tables();
 void test_oi_sap_init_and_defaults();
@@ -1678,7 +1693,7 @@ inline void test_cu8f_abilities_disabled() {
     OiWorld w;
     const uint32_t cs = add_special(w.ad, oi_special("Cancel", SpecialClass::CancelSpecial, ActivationStyle::UserInput));
     SpecialAbilityDesc aura = oi_special("Aura", SpecialClass::CombatBonus, ActivationStyle::SpaceAutomatic);
-    aura.bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
+    edit_fields<CombatBonusFields>(aura).bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
     const uint32_t as = add_special(w.ad, aura);
     const uint32_t ld = add_special(w.ad, oi_special("LD", SpecialClass::LaserDefense, ActivationStyle::UserInput));  // interval 1
     const uint32_t eq = add_special(w.ad, oi_special("EQ", SpecialClass::Earthquake, ActivationStyle::SpecialAttack));  // interval 3
@@ -2316,7 +2331,7 @@ inline void test_s78n_combat_bonus_and_enhance_defense() {
         for (const bool self : {false, true}) {
             OiWorld w;
             SpecialAbilityDesc cb = oi_special("CB", SpecialClass::CombatBonus, ActivationStyle::SpaceAutomatic);
-            cb.bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
+            edit_fields<CombatBonusFields>(cb).bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
             const uint32_t cs = add_special(w.ad, cb);
             AbilityObjectDesc hero;
             hero.specials = {cs};
@@ -2338,8 +2353,8 @@ inline void test_s78n_combat_bonus_and_enhance_defense() {
         auto run = [](const char* faction, std::array<float, 3>& out) {
             OiWorld w;
             SpecialAbilityDesc cb = oi_special("FactionBonus", SpecialClass::CombatBonus, ActivationStyle::SpaceAutomatic);
-            cb.bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
-            cb.specific_faction = faction;
+            edit_fields<CombatBonusFields>(cb).bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
+            edit_fields<CombatBonusFields>(cb).specific_faction = faction;
             const uint32_t cs = add_special(w.ad, cb);
             AbilityObjectDesc prop;
             prop.specials = {cs};
@@ -2377,9 +2392,9 @@ inline void test_s78n_combat_bonus_and_enhance_defense() {
     };
     auto ed_world = [](OiWorld& w, const EdCase& c, uint32_t& cd, uint32_t& sd) {
         SpecialAbilityDesc ed = oi_special("ED", SpecialClass::EnhanceDefense, ActivationStyle::GroundAutomatic);
-        ed.bonus[static_cast<size_t>(ModList::Defense)] = c.value;
+        edit_fields<EnhanceDefenseFields>(ed).enhancement = c.value;
         ed.stacking_category = 0;
-        ed.apply_to_all_allies = c.all_allies;
+        edit_fields<EnhanceDefenseFields>(ed).all_allies = c.all_allies;
         const uint32_t es = add_special(w.ad, ed);
         AbilityObjectDesc cmd;
         cmd.specials = {es};
@@ -2467,16 +2482,16 @@ inline void test_s78n_allied_users() {
         const uint32_t ts = add_special(w.ad, tgt);
         const uint32_t ps = add_special(w.ad, oi_special("Power", SpecialClass::BasePower, ActivationStyle::GroundAutomatic));
         SpecialAbilityDesc wp = oi_special("Weatherproof", SpecialClass::Weatherproof, ActivationStyle::GroundAutomatic);
-        wp.apply_to_all_allies = true;
+        edit_fields<WeatherproofFields>(wp).all_allies = true;
         const uint32_t ws = add_special(w.ad, wp);
         SpecialAbilityDesc en = oi_special("Enable", SpecialClass::EnableAbility, ActivationStyle::GroundAutomatic);
-        en.ability_name_crc = name_crc("Target");
-        en.apply_to_all_allies = true;
+        edit_fields<EnableAbilityFields>(en).ability_name_crc = name_crc("Target");
+        edit_fields<EnableAbilityFields>(en).all_allies = true;
         const uint32_t es = add_special(w.ad, en);
         SpecialAbilityDesc bm = oi_special("BM", SpecialClass::BattlefieldModifier, ActivationStyle::GroundAutomatic);
-        bm.enable_bombing_runs = true;
-        bm.stealth_duration_multiplier = 1.25f;
-        bm.apply_to_all_allies = true;
+        edit_fields<BattlefieldModifierFields>(bm).bombing_runs = true;
+        edit_fields<BattlefieldModifierFields>(bm).stealth_duration = 1.25f;
+        edit_fields<BattlefieldModifierFields>(bm).all_allies = true;
         const uint32_t bs = add_special(w.ad, bm);
         const uint32_t cs = add_special(w.ad, oi_special("Cancel", SpecialClass::CancelSpecial, ActivationStyle::UserInput));
         AbilityObjectDesc src, holder, canceller;
@@ -2564,8 +2579,8 @@ inline void test_cu8f_parse_defaults() {
     const SpecialAbilityDesc sl2 = parse_special_ability(e[4], r, nullptr);
     CHECK(sl2.turn_rate == 0.0f && sl2.firing_cone == 90.0f && !sl2.face_target);
     const SpecialAbilityDesc bm = parse_special_ability(e[5], r, nullptr);
-    CHECK(bm.cls == SpecialClass::BattlefieldModifier && bm.enable_bombing_runs && bm.enable_special_weapons &&
-          bm.enable_bombardment && bm.reverse_logic);
+    CHECK(bm.cls == SpecialClass::BattlefieldModifier && class_fields<BattlefieldModifierFields>(bm).bombing_runs && class_fields<BattlefieldModifierFields>(bm).special_weapons &&
+          class_fields<BattlefieldModifierFields>(bm).bombardment && class_fields<BattlefieldModifierFields>(bm).reverse);
 }
 
 inline void test_cu8f_lure() {
@@ -2855,14 +2870,14 @@ inline void test_cu8f_enable_gates() {
     // Disable_* entry is one keyed entry. A gate is the AND of its list (the host adds the empty-list rule).
     OiWorld w;
     SpecialAbilityDesc bm = oi_special("Enable", SpecialClass::BattlefieldModifier, ActivationStyle::SpaceAutomatic);
-    bm.enable_bombing_runs = true;
-    bm.enable_special_weapons = true;
-    bm.apply_to_all_allies = true;
+    edit_fields<BattlefieldModifierFields>(bm).bombing_runs = true;
+    edit_fields<BattlefieldModifierFields>(bm).special_weapons = true;
+    edit_fields<BattlefieldModifierFields>(bm).all_allies = true;
     const uint32_t bs = add_special(w.ad, bm);
     SpecialAbilityDesc rv = oi_special("Reverse", SpecialClass::BattlefieldModifier, ActivationStyle::SpaceAutomatic);
-    rv.enable_bombardment = true;
-    rv.reverse_logic = true;
-    rv.reinforcement_time_multiplier = 2.0f;  // the float lists swap too (Slower_Reinforcements)
+    edit_fields<BattlefieldModifierFields>(rv).bombardment = true;
+    edit_fields<BattlefieldModifierFields>(rv).reverse = true;
+    edit_fields<BattlefieldModifierFields>(rv).reinforcement_time = 2.0f;  // the float lists swap too (Slower_Reinforcements)
     const uint32_t rs = add_special(w.ad, rv);
     AbilityObjectDesc ha, ra;
     ha.specials = {bs};
