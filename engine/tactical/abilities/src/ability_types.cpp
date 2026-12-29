@@ -99,19 +99,6 @@ constexpr std::array<AbilityTypeInfo, kAbilitySlots> kTable = {{
     AbilityTypeInfo{"", 1, kBehaviorNone, 1, 0, 0, 1},  // 76: unused (command 40 accepts 1..76)
 }};
 
-struct StyleName {
-    const char* name;
-    ActivationStyle style;
-};
-constexpr StyleName kStyles[] = {
-    {"Global_Automatic", ActivationStyle::GlobalAutomatic}, {"Combat_Automatic", ActivationStyle::CombatAutomatic},
-    {"Galactic_Automatic", ActivationStyle::GalacticAutomatic}, {"Space_Automatic", ActivationStyle::SpaceAutomatic},
-    {"Ground_Automatic", ActivationStyle::GroundAutomatic}, {"Ground_Activated", ActivationStyle::GroundActivated},
-    {"Hero_Detected", ActivationStyle::HeroDetected}, {"Combat_Imminent", ActivationStyle::CombatImminent},
-    {"Special_Attack", ActivationStyle::SpecialAttack}, {"Take_Damage", ActivationStyle::TakeDamage},
-    {"User_Input", ActivationStyle::UserInput}, {"Skirmish_Automatic", ActivationStyle::SkirmishAutomatic},
-};
-
 struct ClassName {
     const char* tag;
     SpecialClass cls;
@@ -186,12 +173,6 @@ uint8_t ability_type_from_name(std::string_view name) {
     for (uint32_t i = 1; i <= kMaxAbilityType; ++i)
         if (iequals(kTable[i].name, name)) return static_cast<uint8_t>(i);
     return 0;
-}
-
-ActivationStyle activation_style_from_name(std::string_view name) {
-    for (const StyleName& s : kStyles)
-        if (iequals(s.name, name)) return s.style;
-    return ActivationStyle::None;
 }
 
 bool style_allowed(ActivationStyle style, GameMode mode, bool skirmish) {

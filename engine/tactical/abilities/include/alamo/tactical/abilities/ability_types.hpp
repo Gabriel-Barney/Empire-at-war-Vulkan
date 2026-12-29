@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "alamo/objects/activation_style.hpp"
 #include "alamo/tactical/combat/formulas.hpp"
 
 namespace alamo::tactical::abilities {
@@ -119,23 +120,7 @@ const AbilityTypeInfo& ability_type_info(uint32_t type);  // out of range -> the
 // Case-insensitive name lookup ("power_to_weapons" is accepted); 0 if unknown.
 uint8_t ability_type_from_name(std::string_view name);
 
-// Activation_Style (0x5e42e0) [H].
-enum class ActivationStyle : uint8_t {
-    None = 0,
-    GlobalAutomatic = 1,
-    CombatAutomatic = 2,
-    GalacticAutomatic = 3,
-    SpaceAutomatic = 4,
-    GroundAutomatic = 5,
-    GroundActivated = 6,
-    HeroDetected = 7,
-    CombatImminent = 8,
-    SpecialAttack = 9,
-    TakeDamage = 10,
-    UserInput = 11,
-    SkirmishAutomatic = 12,
-};
-ActivationStyle activation_style_from_name(std::string_view name);  // case-insensitive; None if unknown
+using objects::ActivationStyle;
 // SAP_Style_Allowed_In_Mode (0x37c270) [H]: 1 always; 2, 9, 10, 11 tactical; 3, 6, 7, 8 galactic;
 // 4 space; 5 land; 12 skirmish only.
 bool style_allowed(ActivationStyle style, GameMode mode, bool skirmish);

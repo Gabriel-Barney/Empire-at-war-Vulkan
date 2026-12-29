@@ -1,5 +1,7 @@
 #include "bind_objects_internal.hpp"
 
+#include "alamo/objects/ability_element.hpp"
+
 namespace alamo::lua {
 
 using namespace object_bindings;
@@ -40,15 +42,9 @@ std::vector<uint8_t> type_abilities(Call& c, TypeIndex t) {
     std::vector<uint8_t> out;
     const objects::GameObjectTypes* ty = types(c);
     if (!ty || t >= ty->raw().type_count()) return out;
-    const objects::ObjectTypeDatabase& raw = ty->raw();
-    const objects::FieldColumns& fc = raw.fields();
-    for (const objects::FieldIndex sub : ty->sub_objects(t, objects::tags::Unit_Abilities_Data)) {
-        for (objects::FieldIndex f = sub + 1; f < fc.size() && fc.depth[f] > fc.depth[sub]; ++f) {
-            if (fc.parent[f] != sub || !ascii_iequals(raw.tag_name(f), "Type")) continue;
-            const uint8_t id = ability_id(fc.text[f]);
-            if (id != 0) out.push_back(id);
-        }
-    }
+    for (const objects::FieldIndex sub : ty->sub_objects(t, objects::tags::Unit_Abilities_Data))
+        for (const std::string_view text : objects::AbilityElement(ty->raw(), sub, objects::AbilityValues::Every).texts("Type"))
+            if (const uint8_t id = ability_id(text); id != 0) out.push_back(id);
     return out;
 }
 bool has_ability(Call& c, ObjectHandle h, uint8_t id) {
@@ -67,23 +63,12 @@ bool black_market_ok(Call& c, ObjectHandle h, uint8_t id) {
     const objects::GameObjectTypes* ty = types(c);
     const TypeIndex t = store(c)->type(h);
     if (!ty || t >= ty->raw().type_count()) return true;
-    const objects::ObjectTypeDatabase& raw = ty->raw();
-    const objects::FieldColumns& fc = raw.fields();
     for (const objects::FieldIndex sub : ty->sub_objects(t, objects::tags::Unit_Abilities_Data)) {
-        bool match = false, must = false;
-        std::string_view name;
-        for (objects::FieldIndex f = sub + 1; f < fc.size() && fc.depth[f] > fc.depth[sub]; ++f) {
-            if (fc.parent[f] != sub) continue;
-            const std::string_view tag = raw.tag_name(f);
-            if (ascii_iequals(tag, "Type")) match = ability_id(fc.text[f]) == id;
-            else if (ascii_iequals(tag, "Must_Be_Bought_On_Black_Market")) {
-                const std::string_view v = ascii_trim(fc.text[f]);
-                must = ascii_iequals(v, "yes") || ascii_iequals(v, "true") || v == "1";
-            } else if (ascii_iequals(tag, "GUI_Activated_Ability_Name")) {
-                name = ascii_trim(fc.text[f]);
-            }
-        }
-        if (match) return detail::black_market_allows(c, store(c)->owner(h), name, must);
+        const objects::AbilityElement e(ty->raw(), sub, objects::AbilityValues::Every);
+        if (ability_id(e.text("Type")) != id) continue;
+        const std::string_view v = e.text("Must_Be_Bought_On_Black_Market");
+        const bool must = ascii_iequals(v, "yes") || ascii_iequals(v, "true") || v == "1";
+        return detail::black_market_allows(c, store(c)->owner(h), e.text("GUI_Activated_Ability_Name"), must);
     }
     return true;
 }

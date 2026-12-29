@@ -96,7 +96,8 @@ else()
   # targeting.cpp reads the ability type enums only (header-only); without the abilities library (a module list that
   # leaves out objects) it still needs their headers (the one include failure the module closure leaves).
   target_include_directories(alamo_ui_hud PRIVATE ${PROJECT_SOURCE_DIR}/engine/tactical/abilities/include
-                             ${PROJECT_SOURCE_DIR}/engine/tactical/combat/include ${PROJECT_SOURCE_DIR}/engine/tactical/include)
+                             ${PROJECT_SOURCE_DIR}/engine/tactical/combat/include ${PROJECT_SOURCE_DIR}/engine/tactical/include
+                             ${PROJECT_SOURCE_DIR}/engine/objects/include)
 endif()
 if(TARGET alamo_objects)
   target_sources(alamo_ui_hud PRIVATE src/hud_types.cpp)  # build_hud_type_table (GameObjectTypes)

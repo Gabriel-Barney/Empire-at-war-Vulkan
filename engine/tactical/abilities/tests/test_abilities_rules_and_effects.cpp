@@ -84,7 +84,7 @@ void test_info_table() {
     CHECK(!style_allowed(ActivationStyle::SkirmishAutomatic, GameMode::Space, false));
     CHECK(style_allowed(ActivationStyle::SkirmishAutomatic, GameMode::Land, true));
     CHECK(!style_allowed(ActivationStyle::GalacticAutomatic, GameMode::Land, true));
-    CHECK(activation_style_from_name("COMBAT_AUTOMATIC") == ActivationStyle::CombatAutomatic);
+    CHECK(objects::parse_activation_style("COMBAT_AUTOMATIC") == ActivationStyle::CombatAutomatic);
     CHECK(mod_kind_from_name("WEAPON_DELAY_MULTIPLIER") == 1 && mod_kind_from_name("speed") == 6);
     CHECK(mod_kind_from_name("TARGET_TAKE_DAMAGE_MULTIPLIER") == 12);
     CHECK(mod_flag_from_name("ALLOW_TARGET_DIMINISHING_FIREPOWER") == 3);
