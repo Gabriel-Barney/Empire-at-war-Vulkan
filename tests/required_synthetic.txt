@@ -245,6 +245,7 @@ alamo_sim_l1_tests
 alamo_sim_lane_hooks_lint
 alamo_sim_lane_hooks_lint_selftest
 alamo_sim_map1_tests
+alamo_sim_order_ends_tests
 alamo_sim_r3g_tests
 alamo_sim_r3h_tests
 alamo_sim_save_continue

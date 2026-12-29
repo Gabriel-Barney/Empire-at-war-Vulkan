@@ -248,6 +248,11 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     target_link_libraries(alamo_sim_unit_arrival_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
     target_compile_definitions(alamo_sim_unit_arrival_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
     add_test(NAME alamo_sim_unit_arrival_tests COMMAND alamo_sim_unit_arrival_tests)
+    # #2308: every order against every activity it can end.
+    add_executable(alamo_sim_order_ends_tests sim/tests/test_battle_order_ends.cpp)
+    target_link_libraries(alamo_sim_order_ends_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
+    target_compile_definitions(alamo_sim_order_ends_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
+    add_test(NAME alamo_sim_order_ends_tests COMMAND alamo_sim_order_ends_tests)
     # bkt1 coverage - land attack staging, the pending-ability engage clause, the attack formation lead
     # with locked members, the land guard follow's R cap and hidden-object rule, third parties idle (synthetic data).
     add_executable(alamo_sim_bkt1_tests sim/tests/test_battle_bkt1.cpp)
