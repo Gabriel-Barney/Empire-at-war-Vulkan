@@ -196,6 +196,7 @@ alamo_package_smoke_selftest
 alamo_play_tests
 alamo_pr_cache_selftest
 alamo_render_anim_tests
+alamo_render_appearance_tests
 alamo_render_beams_tests
 alamo_render_fsr_tests slow
 alamo_render_galactic_tests
