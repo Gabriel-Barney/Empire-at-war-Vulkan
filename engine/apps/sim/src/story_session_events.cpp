@@ -15,17 +15,6 @@ std::string type_name_of(const objects::GameObjectTypes& types, objects::TypeInd
     return t < types.raw().type_count() ? std::string(types.name(t)) : std::string();
 }
 
-// Named hero type names of a type (wave 1 rule): the type itself and its Company_Units members.
-std::vector<std::string> hero_names(const objects::GameObjectTypes& types, objects::TypeIndex t) {
-    std::vector<std::string> out;
-    if (t >= types.raw().type_count()) return out;
-    if (types.get(t, objects::tags::Is_Named_Hero)) out.push_back(type_name_of(types, t));
-    for (const objects::TypeIndex m : types.get_type_refs(t, objects::tags::Company_Units))
-        if (m != objects::kNone && m < types.raw().type_count() && types.get(m, objects::tags::Is_Named_Hero))
-            out.push_back(type_name_of(types, m));
-    return out;
-}
-
 // The story event of a tactical notification that carries only a name.
 const lua::StoryEventType<lua::StoryName>* tactical_name_event(TacticalStoryEvent e) {
     using namespace lua::story_type;
@@ -481,7 +470,8 @@ void StorySession::notify_tactical(const TacticalStoryNotification& n) {
         p.z = o.z;
     }
     p.owner = owner;
-    if (n.kind == TacticalStoryEvent::Destroyed && live) p.heroes = hero_names(*types_, st->type(h));
+    if (n.kind == TacticalStoryEvent::Destroyed && live)
+        for (const objects::TypeIndex t : types_->named_heroes(st->type(h))) p.heroes.emplace_back(types_->name(t));
     StoryTrigger& t = p.trigger;
     t.kind = "Tac" + std::string(tactical_story_event_name(n.kind));
     t.event.kind = galactic::GalacticEventKind::Count;

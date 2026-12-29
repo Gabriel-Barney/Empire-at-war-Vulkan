@@ -196,6 +196,8 @@ public:
     }
     // A major or a minor hero (Is_Named_Hero, Is_Generic_Hero).
     bool is_hero(TypeIndex t) const { return get(t, tags::Is_Named_Hero) || get(t, tags::Is_Generic_Hero); }
+    // The named heroes a type stands for: itself, then its Company_Units members, those with Is_Named_Hero.
+    std::vector<TypeIndex> named_heroes(TypeIndex t) const;
     // Lazy references (Â§4.5): "None" / unknown -> kNone, else the first definition.
     TypeIndex get_type_ref(TypeIndex t, std::string_view tag) const;
     std::vector<TypeIndex> get_type_refs(TypeIndex t, std::string_view tag) const;

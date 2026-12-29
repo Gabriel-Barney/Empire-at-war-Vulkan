@@ -35,6 +35,9 @@ constexpr const char* kTypes = R"(<R>
  <SpaceUnit Name="Named_Hero"><Is_Named_Hero>Yes</Is_Named_Hero></SpaceUnit>
  <SpaceUnit Name="Generic_Hero"><Is_Generic_Hero>Yes</Is_Generic_Hero></SpaceUnit>
  <SpaceUnit Name="Hero_Variant"><Variant_Of_Existing_Type>Named_Hero</Variant_Of_Existing_Type></SpaceUnit>
+ <GroundCompany Name="Hero_Team"><Company_Units>Trooper, Named_Hero, Nobody, Generic_Hero, Hero_Variant</Company_Units></GroundCompany>
+ <GroundCompany Name="Hero_Leading"><Is_Named_Hero>Yes</Is_Named_Hero><Company_Units>Named_Hero</Company_Units></GroundCompany>
+ <Squadron Name="Hero_Squadron"><Squadron_Units>Named_Hero</Squadron_Units></Squadron>
  <SpaceUnit Name="Former_Hero"><Variant_Of_Existing_Type>Named_Hero</Variant_Of_Existing_Type><Is_Named_Hero>No</Is_Named_Hero></SpaceUnit>
  <Squadron Name="Both_Lists"><Company_Units>Trooper</Company_Units><Squadron_Units>Fighter, Fighter</Squadron_Units></Squadron>
  <GroundInfantry Name="Teamed"><Create_Team>Yes</Create_Team><AI_Combat_Power>10</AI_Combat_Power></GroundInfantry>
@@ -108,6 +111,20 @@ void test_tactical_combat_power(const World& w) {
     for (const auto& r : kRows) CHECK(w.types.tactical_combat_power(w[r.type]) == r.power);
 }
 
+void test_named_heroes(const World& w) {
+    const struct {
+        const char* type;
+        std::vector<TypeIndex> heroes;
+    } rows[] = {{"Plain", {}},
+                {"Named_Hero", {w["Named_Hero"]}},
+                {"Generic_Hero", {}},
+                {"Hero_Team", {w["Named_Hero"], w["Hero_Variant"]}},
+                {"Hero_Leading", {w["Hero_Leading"], w["Named_Hero"]}},
+                {"Hero_Squadron", {}}};
+    for (const auto& r : rows) CHECK(w.types.named_heroes(w[r.type]) == r.heroes);
+    CHECK(w.types.named_heroes(kNone).empty());
+}
+
 void test_type_counts(const World& w) {
     static constexpr const ListTag &kTech0 = tags::Starting_Spawned_Units[0], &kTech1 = tags::Starting_Spawned_Units[1],
                                    &kTech2 = tags::Starting_Spawned_Units[2], &kReserve = tags::Reserve_Spawned_Units[0];
@@ -179,6 +196,7 @@ int main() {
     test_heroes(w);
     test_member_names(w);
     test_tactical_combat_power(w);
+    test_named_heroes(w);
     test_type_counts(w);
     test_object_behaviors(w);
     test_models(w);

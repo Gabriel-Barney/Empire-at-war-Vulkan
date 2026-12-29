@@ -939,6 +939,14 @@ std::vector<TypeCount> GameObjectTypes::get_type_counts(TypeIndex t, const ListT
     }
     return out;
 }
+std::vector<TypeIndex> GameObjectTypes::named_heroes(TypeIndex t) const {
+    std::vector<TypeIndex> out;
+    if (t >= size()) return out;
+    if (get(t, tags::Is_Named_Hero)) out.push_back(t);
+    for (const TypeIndex m : company_unit_refs(t))
+        if (m != kNone && get(m, tags::Is_Named_Hero)) out.push_back(m);
+    return out;
+}
 std::span<const std::string_view> GameObjectTypes::member_names(TypeIndex t) const {
     const std::span<const std::string_view> company = get(t, tags::Company_Units);
     return company.empty() ? get(t, tags::Squadron_Units) : company;
