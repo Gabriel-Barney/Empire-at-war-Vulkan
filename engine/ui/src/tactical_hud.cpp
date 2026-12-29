@@ -58,10 +58,6 @@ std::vector<uint32_t> capped(std::vector<uint32_t> ids, size_t n = 127) {
 }
 }  // namespace
 
-HudAction wing_select_action(int32_t wing, std::span<const uint32_t> ids, bool shift, bool ctrl) {
-    return HudAction(hud_act::WingSelect{wing, std::vector<uint32_t>(ids.begin(), ids.end()), shift, ctrl}, kWingHitBase + wing);
-}
-
 DragBoxColors drag_box_colors(Rgba8 color, float flicker) {
     const float f = std::isfinite(flicker) ? std::clamp(flicker, 0.0f, kDragBoxFlickerMax) : 0.0f;
     DragBoxColors c;
@@ -192,6 +188,7 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     reinforce_counter_ = table.find("reinforcement_counter");
     garrison_respawn_ = table.find("garrison_respawn_counter");
     sell_.bind(*this);
+    wings_.bind(*this);
     palette_button_ = table.find("cs_ability_button");
     palette_text_ = table.find("cs_ability_text");
     bribe_ = table.find("bribe_display");
@@ -437,17 +434,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         radar_press_ = radar_drag_ = false;
     }
 
-    // [port: Gabriel] squadron wing buttons (build_wings): hover look, left click -> WingSelect.
-    wing_hover_ = routed.hover_component >= kWingHitBase &&
-                          routed.hover_component < kWingHitBase + static_cast<int32_t>(wing_ids_.size())
-                      ? routed.hover_component - kWingHitBase
-                      : -1;
-    for (const HudPointerEvent& e : routed.hud) {
-        if (e.kind != HudPointerEvent::Kind::Click || e.button != Button::Left || e.component < kWingHitBase) continue;
-        const auto w = static_cast<size_t>(e.component - kWingHitBase);
-        if (w >= wing_ids_.size() || wing_ids_[w].empty()) continue;
-        act(wing_select_action(static_cast<int32_t>(w), wing_ids_[w], shift, ctrl));
-    }
+    wings_.update(routed, shift, ctrl, actions);
 
     // [port: Gabriel 2026-12-04] #157 the fleet cohesion line: hover look, left click -> FleetCohesionToggle.
     cohesion_hover_ = routed.hover_component == kCohesionHitId;
@@ -579,7 +566,6 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
                         const FlyTextList* flytext) {
     clear_frame();
     blobs_.clear();
-    wing_ids_.clear();
     fleet_tab_ids_.clear();
     fleet_tab_group_.clear();
     slot_rects_.clear();
@@ -725,7 +711,7 @@ void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const Hu
     }
     stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, frame.advisor, constants_);
     build_objectives(frame);
-    if (!pad_.open) build_wings(frame);
+    stats_.wings = wings_.draw(*this, pad_.open ? std::span<const HudWing>{} : frame.wings);
     if (build_pause_banner(frame.shells_loaded)) stats_.pause_banner = true, stats_.pause_shell = pause_banner_.from_shell;
     // legacy docs/re/UI.md §1.1 5h: the drag rectangle is queued with the main HUD pass (not while the interface is hidden).
     if (frame.drag_select) stats_.drag_box = add_drag_box(dl_, canvas_, frame.drag_rect, kDragBoxLayer, frame.drag_colors) > 0;
@@ -1562,9 +1548,6 @@ void TacticalHud::build_objectives(const TacticalHudFrame& f) {
     section(std::move(header), objective_lines, true);
 }
 
-// [port: Gabriel, 2026-11-13] Squadron wing buttons (HudWing): a column at the left edge of the canvas, 40 units below
-// its middle, one 172 x 24 button per wing that has a squadron: "LABEL  n" (n = squadrons) and the key hint at the right.
-// Selected look while the whole wing is selected, brighter while hovered. Hit ids kWingHitBase + wing index.
 // #602 (from build_fleet_outlines) a fleet group's ground outline: centred on its live members' centroid and enclosing
 // every member and its own selection circle, plus a small margin. Empty with no live member.
 std::optional<FleetOutline> fleet_outline(const HudFleetGroup& g, std::span<const HudUnit> units, std::span<const HudTypeInfo> types) {
@@ -1729,41 +1712,6 @@ void TacticalHud::build_fleet_tabs(const TacticalHudFrame& f) {
             a = b;
         }
         s = e;
-    }
-}
-
-void TacticalHud::build_wings(const TacticalHudFrame& f) {
-    const int32_t font = font_of(obj_text_, 8.0f);
-    if (font < 0) return;
-    constexpr uint32_t kLayer = 4;
-    const Vec2f size{172.0f, 24.0f};
-    const float x = -0.5f * canvas_.width + 14.0f + 0.5f * size.x;
-    float y = 40.0f;
-    for (size_t w = 0; w < f.wings.size() && w < kMaxWings; ++w) {
-        const HudWing& wing = f.wings[w];
-        wing_ids_.push_back(wing.squadrons > 0 ? wing.ids : std::vector<uint32_t>{});
-        if (wing.squadrons == 0 || wing.ids.empty()) continue;
-        const bool over = wing_hover_ == static_cast<int32_t>(w);
-        const Rgba8 back = wing.selected ? Rgba8{30, 70, 120, 230} : over ? Rgba8{52, 58, 66, 230} : Rgba8{24, 28, 34, 210};
-        const Rgba8 edge = wing.selected ? Rgba8{120, 190, 255, 255} : Rgba8{96, 102, 110, 255};
-        const Vec2f c{x, y};
-        frame_rect(dl_, kLayer, c, size, back, edge);
-        HudTextStyle st;
-        st.font = font;
-        st.outline = true;
-        st.align = TextAlign::Left;
-        st.color = over || wing.selected ? Rgba8{255, 255, 255, 255} : Rgba8{214, 220, 228, 255};
-        char n[16];
-        std::snprintf(n, sizeof n, "  %u", wing.squadrons);
-        add_text(dl_, kLayer, HudList::Text, *fonts_, canvas_, wing.label + ascii32(n), {c.x - 0.5f * size.x + 8.0f, c.y}, st);
-        if (!wing.hotkey.empty()) {
-            st.align = TextAlign::Right;
-            st.color = Rgba8{150, 160, 172, 255};
-            add_text(dl_, kLayer, HudList::Text, *fonts_, canvas_, wing.hotkey, {c.x + 0.5f * size.x - 8.0f, c.y}, st);
-        }
-        hit(kWingHitBase + static_cast<int32_t>(w), kLayer, c, size);
-        ++stats_.wings;
-        y -= size.y + 6.0f;
     }
 }
 

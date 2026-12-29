@@ -2227,6 +2227,32 @@ void test_garrison_respawn_counter() {
     CHECK2(on.quads >= 2 && on.dials == 1 && near2(on.fill, 75.0f));
 }
 
+void test_wing_buttons() {
+    ComponentTable table;
+    TextureAtlas atlas = stage2_atlas();
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    CommandBar bar(CommandBar::Mode::Tactical);
+    bar.bind(table, atlas, fonts, nullptr);
+    bar.resize(1024, 768);
+    WingButtons buttons;
+    buttons.bind(bar);
+    const HudWing wings[] = {{}, {U"BOMBERS", U"F3", 1, {7, 9}, false}};
+    CHECK2(buttons.draw(bar, wings) == 1 && bar.hit_boxes().size() == 1);
+    const int32_t hit = bar.hit_test(100, 344);
+    CHECK2(hit >= 0);
+    RoutedInput input;
+    input.hud = {{HudPointerEvent::Kind::Click, Button::Left, hit, 100, 344}};
+    std::vector<HudAction> actions;
+    buttons.update(input, true, false, &actions);
+    const auto* selected = actions.size() == 1 ? actions.front().as<hud_act::WingSelect>() : nullptr;
+    CHECK2(selected && selected->wing == 1 && selected->ids == wings[1].ids && selected->shift && !selected->ctrl);
+    bar.clear_frame();
+    CHECK2(buttons.draw(bar, {}) == 0 && bar.hit_boxes().empty());
+    buttons.update(input, false, true, &actions);
+    CHECK2(actions.size() == 1);
+}
+
 // #477 tactical_sell (docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md "Tactical sell"): the caption " TEXT_BUTTON_SELL <name>
 // ($ <refund>) "; the button at the object's projected point, as wide as its text; a left click sends TacticalSell
 // {object}; none without an open offer.
@@ -3529,6 +3555,7 @@ int run_stage2_tests() {
     test_bombard_switch();
     test_tsw_switch();
     test_garrison_respawn_counter();  // #474
+    test_wing_buttons();
     test_tactical_sell_button();  // #477
     test_ability_palette();       // #296
     test_bribe_display();         // #296
