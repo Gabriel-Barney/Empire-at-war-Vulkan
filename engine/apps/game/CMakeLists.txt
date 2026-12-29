@@ -85,6 +85,7 @@ add_library(alamo_game_core STATIC
   src/campaign_poll.cpp       # #1937 (19a.1): bounded generation-tagged campaign poll signal channel
   src/story_feedback.cpp      # #1926 (13a): story/media callback inventory and gameplay feedback router
   src/media_gate.cpp          # #1927 (13b): tick-gating media fence with reserved feedback channel
+  src/running_game.cpp
   src/command_admission.cpp   # #1915 (06): correlated command/control admission and selection reconciliation
   src/sim_owner.cpp           # #1909/#1910 dedicated simulation owner and bounded exchange
   src/recovery_save.cpp       # #1963 the save written when the GPU device is lost
@@ -517,7 +518,7 @@ function(alamo_game_add_exe)
                            ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
                            ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/bench_threaded.cpp ${_dir}/app/present_latency.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
                            ${_dir}/app/game_display.cpp ${_dir}/app/video_options.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
-                           ${_dir}/app/options_pages.cpp ${_dir}/app/app_dedicated.cpp ${_dir}/app/app_probe.cpp ${_dir}/app/frame_stats.cpp ${_dir}/app/overlay_anchor.cpp)
+                           ${_dir}/app/options_pages.cpp ${_dir}/app/app_play.cpp ${_dir}/app/app_probe.cpp ${_dir}/app/frame_stats.cpp ${_dir}/app/overlay_anchor.cpp)
   alamo_use_cpu_check(alamo_game WINDOWED)
   add_test(NAME alamo_cpu_check_tests
            COMMAND alamo_cpu_check_tests $<TARGET_FILE:alamo_cpu_check_probe> $<TARGET_FILE:alamo_headless> $<TARGET_FILE:alamo_mod_check>

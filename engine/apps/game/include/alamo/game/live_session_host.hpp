@@ -317,8 +317,4 @@ private:
     std::shared_ptr<void> host_context_;
 };
 
-inline LiveSessionHost* live_session_host_ptr(const std::shared_ptr<void>& p) {
-    return static_cast<LiveSessionHost*>(p.get());
-}
-
 }  // namespace alamo::game

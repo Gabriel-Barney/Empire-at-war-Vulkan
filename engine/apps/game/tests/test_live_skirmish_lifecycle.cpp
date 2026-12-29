@@ -32,6 +32,7 @@
 #include "alamo/game/media_gate.hpp"
 #include "alamo/game/save_checkpoint.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/game/running_game.hpp"
 #include "alamo/game/setup_drag.hpp"
 #include "alamo/game/world_pick.hpp"
 #include "alamo/jobs/job_system.hpp"
@@ -279,6 +280,129 @@ std::vector<uint32_t> collect_local_units(game::GameSession& s) {
 }
 
 // ------------------------------------------------------------------ 1. Skirmish startup + battle-entry [AutoSave]
+// Use the same consumer for both owners. The fixture controls the first tick so Pause
+// has taken effect before the selection and checkpoint are submitted.
+void running_game_contract(const Fixture& f, bool threaded) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::AdmissionHost admission;
+    admission.begin_session();
+    auto spec = f.make_skirmish_spec();
+    std::vector<uint32_t> units;
+    std::unique_ptr<game::GameSession> session;
+    game::LiveSessionHost live;
+    std::string err;
+    if (threaded) {
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = spec;
+        cfg.start_paused = true;
+        cfg.realtime_pacing = true;
+        cfg.session_generation = admission.session_generation;
+        cfg.admission_queue = &admission.queue();
+        cfg.on_battle_ready = [&](game::GameSession& s, std::string&) {
+            units = collect_local_units(s);
+            return !units.empty();
+        };
+        CHECK(live.start(std::move(cfg), &err));
+        if (!live.owner()) return;
+    } else {
+        session = std::make_unique<game::GameSession>(f.data, js, spec);
+        std::vector<std::string> diag;
+        CHECK(session->start(&diag));
+        for (int i = 0; i < 200 && !session->in_battle(); ++i) CHECK(session->tick());
+        units = collect_local_units(*session);
+    }
+    CHECK(!units.empty());
+    if (units.empty()) return;
+    const auto run = threaded ? game::RunningGame(admission, live) : game::RunningGame(admission, *session);
+    game::SimGateInput gate;
+    gate.screen = game::SimGateInput::Screen::Battle;
+    const auto check_step = [&](bool paused) {
+        gate.paused = paused;
+        int steps = 0;
+        run.step(gate, [&](const game::SimTickPlan& plan) {
+            CHECK(!threaded && plan.hold == (paused ? game::SimHold::Paused : game::SimHold::None));
+            ++steps;
+        }, [&] {
+            CHECK(threaded);
+            ++steps;
+        });
+        CHECK(steps == 1);
+    };
+    check_step(true);
+    check_step(false);
+    int feedback = 0;
+    auto terminal = [&](game::AdmissionAck ack, bool stale = false) {
+        const auto generation = admission.session_generation + (stale ? 1u : 0u);
+        CHECK(ack.id && ack.session_generation == generation);
+        CHECK(ack.mode_instance == run.mode_instance());
+        CHECK(ack.accepted() == threaded);
+        if (ack.accepted()) {
+            const auto reply = wait_opt([&]() -> std::optional<game::AdmissionAck> {
+                const auto batch = run.poll();
+                if (batch.empty()) return {};
+                CHECK(batch.size() == 1 && batch.front().id == ack.id);
+                return batch.front();
+            });
+            CHECK(reply.has_value());
+            if (reply) ack = *reply;
+        }
+        CHECK(ack.session_generation == generation && ack.mode_instance == run.mode_instance());
+        if (stale) {
+            CHECK(ack.refused() && ack.refusal == game::AdmissionRefusal::StaleGeneration);
+        } else {
+            CHECK(ack.scheduled() && ack.gameplay_outcome == game::GameplayOutcome::Pending);
+        }
+        CHECK(run.poll().empty());
+        return ack;
+    };
+    const auto pause = terminal(run.control({game::ControlOpKind::Pause, true}));
+    CHECK(pause.is_control && pause.control_kind == game::ControlOpKind::Pause);
+    if (threaded) {
+        live.begin_run();
+        CHECK(live.owner()->wait_publication(1, 5000));
+        CHECK(wait_opt([&] { return live.story_state().session_paused ? std::optional<bool>(true) : std::nullopt; }));
+    } else {
+        CHECK(session->tick());
+        CHECK(session->paused());
+    }
+    game::AdmissionRequest select;
+    select.event = commands::ev::select(units);
+    select.predicted_selection = units;
+    const auto ack = terminal(run.order(std::move(select), [&](const game::AdmissionAck&) { ++feedback; }));
+    CHECK(feedback == 1 && ack.effect_tick > pause.effect_tick);
+    CHECK(ack.session_generation == admission.session_generation && ack.mode_instance == run.mode_instance());
+    CHECK(!ack.is_control && ack.sequence > pause.sequence);
+    game::AdmissionRequest stale;
+    stale.session_generation = admission.session_generation + 1;
+    stale.event = commands::ev::select(units);
+    const auto refusal = terminal(run.order(std::move(stale), [&](const game::AdmissionAck&) { ++feedback; }), true);
+    CHECK(feedback == 2 && refusal.id != ack.id && refusal.effect_tick == 0);
+    game::SaveCheckpointRequest request;
+    request.dir = path_to_utf8(f.saves_dir);
+    request.name = threaded ? "threaded" : "inline";
+    request.title = "Paused";
+    request.saved_at = 2100;
+    auto save = run.save(request);
+    if (save.status == game::SaveStatus::Pending) {
+        auto checkpoint = wait_opt([&] { return run.poll_save(); });
+        CHECK(checkpoint && checkpoint->ok);
+        if (checkpoint) save = run.finish_save(*checkpoint, {}, request.dir, request.name);
+    }
+    CHECK(save.status == game::SaveStatus::Saved && fs::exists(save.path));
+    CHECK(threaded ? live.story_state().session_paused : session->paused());
+    // A failed inline replacement must resume a parked owner, so quit still completes.
+    bool tried_inline = false;
+    CHECK(!run.load(save.path, [&] {
+        tried_inline = true;
+        return false;
+    }, [](const std::string&) { return true; }, err));
+    CHECK(tried_inline);
+    CHECK(run.quit_skirmish() != game::QuitResult::Unavailable);
+    if (threaded) CHECK(wait_opt([&] { return live.battle_end(); }));
+}
+
 void test_skirmish_startup_and_autosave(const Fixture& f) {
     const uint64_t base_vms = lua::live_lua_vm_count();
     const fs::path run_saves = f.saves_dir / "t1";
@@ -1152,6 +1276,8 @@ int main(int argc, char** argv) {
         test_repeated_restarts_and_same_save_reloads(f);
     } else {
         test_skirmish_startup_and_autosave(f);
+        running_game_contract(f, false);
+        running_game_contract(f, true);
         test_live_commands_controls_and_save_ops(f);
         test_battle_end_snapshot_and_clean_exit(f);
         test_quit_skirmish(f);

@@ -9,6 +9,7 @@
 #include "alamo/game/game_info.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
+#include "observed_session_host.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/sim/sim_host.hpp"
@@ -33,11 +34,10 @@ static int presentation_move_ends_the_owner_first() {
     const void* const gate = &s.media_gate();
     int ended = 0;
     bool in_place = false;
-    const auto end_owner = [&](void*) {
+    s.live_sim = test::observed_session_host([&] {
         ++ended;
         in_place = s.battle.audio_stream.get() == stream && s.media_gate_ptr.get() == gate;
-    };
-    s.live_sim = std::shared_ptr<void>(&ended, end_owner);
+    });
     s = std::move(*std::make_unique<game::SessionPresentation>());
     CHECK(ended == 1 && in_place);
     CHECK(s.battle.audio_stream.get() != stream && !s.live_sim);

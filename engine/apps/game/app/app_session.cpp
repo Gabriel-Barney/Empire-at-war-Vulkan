@@ -204,7 +204,7 @@ void App::lua_presentation() {
         for (const std::string& er : errs) log::warnf("lua", "Lua GUI: %s", er.c_str());
     };
 
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* live = session_ui_.live_sim.get();
     if (!session_ && !live) return;
     auto& batch = session_ui_.live_story.batch;
     sim::StorySession* story = session_ ? session_->host().story() : nullptr;
@@ -303,7 +303,7 @@ void App::script_cinematic_event(const lua::PresentationEvent& e) {
 // ends through the recorded story UI commands. ui2: the presentation rewards (text, pointers, locks, camera, hints) go through
 // StoryPresenter; any MULTIMEDIA / SPEECH / COMMANDBAR_MOVIE movie or speech is a cue here.
 void App::story_reward_step() {
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* live = session_ui_.live_sim.get();
     const void* source = session_ ? static_cast<const void*>(session_.get()) : live;
     if (!source || demo_session() || !session_ui_.live_story.state.story_running) {
         if (session_ui_.story_present_story) {
@@ -393,7 +393,7 @@ void App::story_reward_step() {
 
 bool App::tactical_story() const {
     if (!session_) {
-        const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        const auto* live = session_ui_.live_sim.get();
         return live && live->in_battle() && session_ui_.live_story.state.has_tactical_story;
     }
     if (!session_ || !session_->battle()) return false;
@@ -407,7 +407,7 @@ void App::story_ui_step() {
         session_ui_.story_ui.speech_done(e);  // STORY_SPEECH_DONE
         intro_movie_speech_done(e);
     }
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* live = session_ui_.live_sim.get();
     if ((!session_ && !live) || demo_session()) {
         (void)session_ui_.story_ui.take();
         return;
@@ -481,7 +481,7 @@ void App::shutdown() {
     gpu_.timer.shutdown();  // the benchmark's GPU timer (bench_finish normally shuts it down first)
     // #2042: join the dedicated SimOwner before anything its hooks read goes: gview_'s types, the HUD types, the
     // battle audio / notice streams, the media gate and shot_z_adjust ([this]).
-    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) {
+    if (auto* live = session_ui_.live_sim.get()) {
         live->stop_and_join();
         session_ui_.live_sim.reset();
     }
@@ -624,14 +624,11 @@ void App::note_owner_tick_time(const game::LiveSessionHost& live, uint32_t drain
 }
 
 void App::step_dedicated_live_session() {
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* live = session_ui_.live_sim.get();
     if (!live) return;
     report_stopped_owner(*live);
-    game::SimGateInput gate = sim_gate_input();  // #2063: inline sim_tick_plan's holds stop the owner's battle ticks too
-    gate.session = true;
-    live->set_gate_hold(live->in_battle() && game::sim_tick_plan(gate).hold != game::SimHold::None);
     // #2041, #2292: before the drain below, which then has every story reward the save counts as shown
-    if (!menu_.saves.dedicated_checkpoint) menu_.saves.dedicated_checkpoint = live->poll_save_checkpoint();
+    if (!menu_.saves.pending_checkpoint) menu_.saves.pending_checkpoint = running_game().poll_save();
     if (!live->campaign_poll()) {
         const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
         note_owner_tick_time(*live, drained);
@@ -677,15 +674,8 @@ void App::step_dedicated_live_session() {
     sync_simplified_colors();  // #468
     drain_live_story(*live);
     drain_and_reconcile_admission();
-    if (screen() == Screen::Galactic) {
-        if (const auto snap = gview_.latest_snapshot(); snap && snap->panels) {
-            const auto auth = game::galactic_authoritative_selection(*snap->panels, session_ui_.admission.selection.selection());
-            if (session_ui_.admission.selection.on_published_tick(snap->tick, auth))
-                session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
-        }
-    } else if (bview_.active()) {
-        reconcile_published_battle_selection();  // #2066
-    }
+    if (screen() == Screen::Galactic) reconcile_published_galactic_selection();
+    else if (bview_.active()) reconcile_published_battle_selection();
 
     // Galaxy -> Battle transition on the SAME SimOwner.
     if (const auto enter = live->take_battle_enter()) {
@@ -787,10 +777,8 @@ void App::load_story_campaign(const sim::StoryLoadCampaign& lc) {
     }
     // a fresh game of the new campaign keeps the old game's options (run options, advanced game options,
     // InterventionsEnabled) - make_session_spec's StoryCampaign kind.
-    const SessionSpec old = session_ ? session_->spec()
-                                     : (live_session_host_ptr(session_ui_.live_sim)
-                                            ? live_session_host_ptr(session_ui_.live_sim)->snapshot().spec
-                                            : SessionSpec{});
+    const auto* current = active_spec();
+    const SessionSpec old = current ? *current : SessionSpec{};
     SessionChoice choice;
     choice.kind = GameKind::StoryCampaign;
     choice.campaign = c->name;
@@ -919,7 +907,7 @@ void App::stop_intro_movie() {
 }
 
 void App::end_session() {
-    if (auto* live = live_session_host_ptr(session_ui_.live_sim)) {
+    if (auto* live = session_ui_.live_sim.get()) {
         live->stop_and_join();
         session_ui_.live_sim.reset();
     }
@@ -941,8 +929,8 @@ void App::end_session() {
     }
     story_.cancel_load();  // #1014: a loaded game's fade / bars not yet restored go with it
     if (menu_.saves.async_ops) menu_.saves.async_ops->cancel_all();
-    menu_.saves.dedicated_checkpoint.reset();
-    if (const std::string lost = std::exchange(menu_.saves.dedicated_pending, {}); !lost.empty())
+    menu_.saves.pending_checkpoint.reset();
+    if (const std::string lost = std::exchange(menu_.saves.pending_name, {}); !lost.empty())
         std::printf("saves: %s was not written, its session ended first\n", lost.c_str());
     session_.reset();
     ft_.loading = true;  // also a save loaded within this one frame
@@ -1185,15 +1173,15 @@ void App::leave_skirmish() {
 // Vulkan it may use only Context::read_device_fault and Breadcrumbs::read, which are made for a lost device.
 
 std::optional<RecoverySave> App::save_on_device_loss() {
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    auto* live = session_ui_.live_sim.get();
     if (bench_active() || demo_session() || (!session_ && !live)) return std::nullopt;
     const std::string& dir = menu_.saves.directory;
     if (session_) return write_recovery_save(*session_, dir, session_title(), unix_now());
     // The dedicated owner has one save in hand at a time, and one the player asked for goes first.
     const auto deadline = Clock::now() + std::chrono::seconds(10);
-    while (!menu_.saves.dedicated_pending.empty() && !live->owner_stopped() && Clock::now() < deadline) {
-        if (!menu_.saves.dedicated_checkpoint) menu_.saves.dedicated_checkpoint = live->poll_save_checkpoint();
-        write_dedicated_save();
+    while (!menu_.saves.pending_name.empty() && !live->owner_stopped() && Clock::now() < deadline) {
+        if (!menu_.saves.pending_checkpoint) menu_.saves.pending_checkpoint = running_game().poll_save();
+        finish_pending_save();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     return write_recovery_save(*live, presentation_save_data(), dir, session_title(), unix_now(), std::chrono::seconds(10));

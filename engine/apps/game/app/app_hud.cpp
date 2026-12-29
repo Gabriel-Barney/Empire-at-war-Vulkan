@@ -15,20 +15,6 @@ ui::AdvisorMovieFrame App::advisor_movie_frame() const {
             {static_cast<float>(cb[0]), static_cast<float>(cb[1])}};
 }
 
-void App::capture_galactic_view() {
-    if (auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim)) {  // #2068 the owner captures
-        (void)game::set_dedicated_campaign_preview(*live, session_ui_.panels.preview, session_ui_.panels.preview_planet);
-        return;
-    }
-    if (!session_ || !gview_.attached()) return;
-    game::GalacticSessionCaptureInputs in;
-    in.data = &data_;
-    in.hud_types = ui_.hud_types;
-    in.preview_kind = session_ui_.panels.preview;
-    in.preview_planet_id = session_ui_.panels.preview_planet;
-    gview_.capture_session(*session_, in);
-}
-
 ui::Rgba8 App::panel_faction_rgba(const render::GalacticPanelSnapshot& panels, int32_t player, bool text, ui::Rgba8 fallback) const {
     const render::GalacticRgba8 fb{fallback.r, fallback.g, fallback.b, fallback.a};
     const render::GalacticRgba8 c = text ? panels.diplomacy.text_color_of(player, fb)
@@ -56,29 +42,11 @@ ui::Rgba8 App::faction_rgba(const galactic::GalacticSim& g, int32_t player, bool
     return {to8(c.x), to8(c.y), to8(c.z), 255};
 }
 
-bool App::simplified_colors_now() const {
-    if (!session_)  // #2045: dedicated play has the option only (the tutorial's marked player is the owner's story state)
-        return game::live_session_host_ptr(session_ui_.live_sim) && local_player() >= 0 && menu_.options.gameplay.simplified_colors;
-    if (local_player() < 0) return false;  // 0x33e340 [H]: only with a local player
-    if (menu_.options.gameplay.simplified_colors) return true;
-    if (const sim::StorySession* story = session_->host().story()) {  // local_player+0x3c0 (SET_TUTORIAL_PLAYER 0x456970) [H]
-        const std::vector<int32_t>& marked = story->tutorial().marked_players;
-        return std::find(marked.begin(), marked.end(), local_player()) != marked.end();
-    }
-    return false;
-}
-
 // #468: the galactic palette / routes, and a campaign battle's owner colours (radar blips, unit icons, silhouettes; a
 // skirmish keeps the lobby's MP_Color_* palette). The battle's owners are the galaxy's player ids [M].
 void App::sync_simplified_colors() {
     const render::SimplifiedColors sc = simplified_colors();
-    if (!session_) {  // #2045: dedicated campaign play; the owner rebuilds the galactic palette
-        auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-        if (live && live->campaign_poll()) (void)game::set_dedicated_campaign_simplified_colors(*live, sc);
-    } else {
-        const galactic::GalacticSim* g = session_->galaxy();
-        if (g && gview_.attached() && gview_.set_simplified_colors(*g, sc)) capture_galactic_view();
-    }
+    sync_game_palette(sc);
     auto& applied = session_ui_.battle.battle_simplified;
     if (!bview_.active()) applied.reset();
     if (!bview_.active() || bview_.start_info().standalone || applied == sc.on) return;  // rebuilt only when the flag changes
@@ -160,18 +128,12 @@ void App::planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const {
 
 // QA U1: the place a battle is fought at, localized; a skirmish map's planet type (_MP_SPACE_KUAT -> Kuat). "" when
 // unknown: never the map file name.
-const SessionSpec* App::running_spec() const {
-    if (session_) return &session_->spec();
-    const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    return live ? &live->spec() : nullptr;
-}
-
 App::BattlePlace App::battle_place(PlanetIndex planet) const {
-    if (!running_spec()) return {};
-    const SessionSpec& spec = *running_spec();  // #2068 dedicated play too
+    if (!active_spec()) return {};
+    const SessionSpec& spec = *active_spec();  // #2068 dedicated play too
     if (spec.kind == SessionKind::Skirmish) {
         const auto& rules = data_.rules;
-        const std::string& map_planet = session_ ? session_->skirmish_map_planet() : session_ui_.live_story.state.skirmish_map_planet;
+        const auto map_planet = skirmish_planet();
         const uint32_t t = rules.find_type(game::skirmish_map_planet_type(rules, spec.skirmish_map, map_planet));
         return {t, t < data_.types.size() ? type_label(data_, ui_.text, t) : std::u32string()};
     }
@@ -265,11 +227,7 @@ bool App::open_battle_load(PlanetIndex planet, bool space, std::string_view miss
     ui_.load.set_progress_source([this] { return bview_.active() ? bview_.load_progress() : 0.0f; });
     if (!ui_.load.open(ui_.gui, kind, info)) return false;
     audio_.music(MusicScene::LoadScreen, local_faction());
-    if (session_) {
-        session_ui_.transition.load_opened(session_->host().frame());
-    } else {
-        session_ui_.transition.load_opened(session_ui_.live_story.state.host_frame);  // #2039: the published frame
-    }
+    session_ui_.transition.load_opened(game_frame());
     return true;
 }
 
@@ -284,15 +242,7 @@ void App::end_load_intro_frame() {
             std::printf("load screen: %u frames presented before the blocking load\n", shown);
         return;
     }
-    // #2062: dedicated play reads the owner's published frame (no battle pushed: the take_battle_enter step holds none)
-    const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
-    bool stale = live && !live->in_battle() && !bview_.active() &&
-                 session_ui_.transition.stale(session_ui_.live_story.state.host_frame);
-    if (screen() == Screen::Galactic && ui_.load.is_open() && session_ && !session_->in_battle() &&
-        session_ui_.transition.stale(session_->host().frame())) {
-        stale = true;
-    }
-    if (stale && screen() == Screen::Galactic && ui_.load.is_open()) {
+    if (screen() == Screen::Galactic && ui_.load.is_open() && load_is_stale()) {
         ui_.load.close();
         audio_.music(MusicScene::Galactic, local_faction());
     }
@@ -481,12 +431,7 @@ void App::build_tactical_hud() {
                 focus.bribe_users = session_ui_.battle.targeting.picks().ability().users();
             }
         }
-        if (session_) {
-            if (auto refreshed = bview_.focus_hud(*session_, std::move(focus))) hc = std::move(refreshed);
-        } else if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && live->hud_focus()) {
-            if (live->hud_focus()->set(std::move(focus))) live->refresh_hud();
-            hc = live->hud_focus()->newest(std::move(hc));
-        }
+        focus_game_hud(std::move(focus), hc);
     }
     sinfo.standalone = si.standalone;
     sinfo.selection_colors = si.selection_colors;
@@ -626,34 +571,6 @@ std::optional<game::ReticleHit> App::battle_reticle(const ui::OrderContext& ctx)
     const ui::HudHardPoint& hp = hud.hardpoints()[static_cast<size_t>(r)];
     const HardPointRef ref = hud.hardpoint_ref(static_cast<size_t>(r));
     return game::ReticleHit{ref.ship, ref.index, ref.kind, hp.enemy, !hp.enemy && hp.health < 1.0f && !hp.repairing && selection_can_repair()};
-}
-
-// HUD_GAPS §1.4: OR of CombatSystem::can_repair_hardpoints over the local player's selected units.
-bool App::selection_can_repair() const {
-    const sim::TacticalBattle* b = bench_live_battle() ? nullptr : battle();
-    if (!b) {
-        const auto pub = bview_.latest_publication();
-        const auto pv = pub ? published_pick_view(*pub) : nullptr;
-        if (!pv) return false;
-        for (const uint32_t u : session_ui_.orders.selection()) {
-            const game::PublishedPickObject* po = pv->find(u);
-            if (po && po->owner == local_player() && po->can_repair_hardpoints) return true;
-        }
-        return false;
-    }
-    const sim::LiveBattleReadView rv(*b);  // #811
-    for (const uint32_t u : session_ui_.orders.selection()) {
-        const auto uid = static_cast<tactical::combat::ObjectId>(u);
-        if (rv.combat_owner(uid) == local_player() && rv.can_repair_hardpoints(uid)) return true;
-    }
-    return false;
-}
-
-// #2068: the victory outcome reaches the panels on the tick it happens; the owner's GameScoring stats for the end
-// screen (LiveSessionHost::campaign_end) are recorded after it, so a dedicated end screen waits for them.
-bool App::end_stats_ready() const {
-    const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
-    return !live || live->campaign_end().has_value();
 }
 
 }  // namespace alamo_game_app
