@@ -1,7 +1,7 @@
 # Lower with python -I tools/lint/check_maintainability.py --update
 includers game_app.hpp 19
 includers tactical_battle.hpp 11
-lines engine/apps/headless/skirmish_run.cpp 1582 # The skirmish runner owns the fixture through the final AI outcome checks.
+lines engine/apps/headless/skirmish_run.cpp 1522 # The skirmish runner owns the fixture through the final AI outcome checks.
 lines engine/apps/sim/src/battle_catalog.cpp 1639 # Table construction and model lookups share the private battle build state.
 lines engine/lua/src/vm_persist.cpp 1643 # Heap traversal and reconstruction must agree on object IDs and record order.
 lines engine/shaderxlat/src/translate.cpp 1657 # The opcode emitters share register and control flow state for one shader.
@@ -13,12 +13,12 @@ members App 47
 members BattleAi 52
 members CampaignBattles 40
 members CampaignMissions 17
-members CombatSystem 76
+members CombatSystem 75
 members ConflictManager 29
 members GalacticAiWorld::Impl 78
 members GalacticSim 39
 members GalacticSimTokenResolver 23
-members MovementSystem 56
+members MovementSystem 55
 members StoryModel 28
 members StorySession 57
 members TacticalAiWorld::Impl 70

@@ -17,8 +17,8 @@
     // the cube R + Rr, and accepts a candidate beyond R (filter 9) when fn(unit, candidate) != 0. cmb1 t03 (BKR1 Q8 [H]):
     // a land kUnitScanQuery unit whose formation answers 0 scans R with a TURRET slot (UnitDesc::turret), else nothing (a
     // cube of 0: a valid current target is kept). Every other unit: R. Unset: R. Not saved (the host installs it at setup).
-    // the scan-range query and the shield-sides test come from the battle host's EngagementQueries (one object,
-    // also handed to movement); null = the defaults of a world without a host (no_engagement: R for every unit, no
+    // the scan-range query, the shield-sides test and garrison holders come from the battle host's EngagementQueries (one
+    // object, also handed to movement); null = the defaults of a world without a host (no_engagement: R for every unit, no
     // shield). The object must outlive the system. Not saved (the host installs it at setup).
     void set_engagement(const tactical::EngagementQueries* q) { eng_ = q ? q : &tactical::no_engagement(); }
     const tactical::EngagementQueries& engagement() const { return *eng_; }

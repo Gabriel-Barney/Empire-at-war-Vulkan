@@ -77,7 +77,7 @@ void AbilitySystem::gravity_apply(Obj& g, uint32_t frame) {
     const uint32_t players = combat_->player_count();
     for (uint32_t pu = 0; pu < players; ++pu) {
         const auto p = static_cast<int32_t>(pu);
-        if (host_.neutral_player && host_.neutral_player(p)) continue;  // Is_Neutral: neither branch
+        if (world_->neutral_player(p)) continue;  // Is_Neutral: neither branch
         const bool hostile = p != g.owner && enemy(p, g.owner);
         for (Obj& v : objs_) {
             if (v.owner != p || v.dead || !v.combat_unit || v.id == g.id) continue;

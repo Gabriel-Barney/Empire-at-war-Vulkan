@@ -167,8 +167,7 @@ bool SpecialWeaponSystem::can_target(ObjectId id, ObjectId target, const Special
     const SpecialWeaponDesc& d = descs_[p->desc];
     if (!(d.kinds & kSwSpecialWeapon)) return false;
     if (w.target_flagged && w.target_flagged(target)) return false;
-    const bool allied = w.allied ? w.allied(p->owner, target) : (w.owner_of && w.owner_of(target) == p->owner);
-    if (allied) return false;
+    if (w.owner_of && !w.world->hostile(p->owner, w.owner_of(target))) return false;
     const uint64_t cats = w.category_mask ? w.category_mask(target) : ~uint64_t{0};
     return (cats & d.valid_targets) != 0;
 }

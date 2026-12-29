@@ -89,11 +89,6 @@
     // (targeting scan, inside_min_range, formation goal promotion). Unset, or NoFootprint for the target: the
     // half-extent rule. Not saved (the host installs it at setup).
     void set_obstacle_cell_query(ObstacleCellFn query) { obstacle_cell_ = std::move(query); }
-    // ---- garrison fire (LOB_SOLVER §5.1 "Garrison fire bones in detail") ----
-    // The garrison host of a garrisoned unit (obj +0x2b0: the parent, the grandparent for a team member), kNoObject when
-    // not inside. Read in the serial unit phase only. Unset: no garrison fire bones (the shooter's own muzzle bone).
-    // Not saved (the host installs it at setup).
-    void set_garrison_host_query(std::function<ObjectId(ObjectId unit)> fn) { garrison_host_ = std::move(fn); }
     // The model ALT the unit shows (Land_Damage_Thresholds / _Alternates over its hull fraction); 0 for an unknown id.
     int32_t model_alt(ObjectId id) const;
     // The gun bones of `host`'s current ALT entry in the host's current pose (world position and x-axis yaw,

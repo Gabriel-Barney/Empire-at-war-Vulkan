@@ -15,7 +15,6 @@
 // influencers in the host's order, single-precision steps in a fixed order.
 #pragma once
 #include <cstdint>
-#include <functional>
 #include <span>
 #include <vector>
 
@@ -52,8 +51,9 @@ struct CashOwnerChange {
 class CashPointSystem {
 public:
     explicit CashPointSystem(uint32_t fps = 30) : fps_(fps ? fps : 30) {}
-    // Whether a player's faction is Is_Neutral (no payout). Unset: no player is.
-    void set_neutral_faction(std::function<bool(int32_t player)> fn) { neutral_faction_ = std::move(fn); }
+    // The battle's answers: a player whose faction is Is_Neutral gets no payout.
+    void set_world(const WorldQueries* q) { world_ = q ? q : &no_world(); }
+    const WorldQueries& world() const { return *world_; }
 
     bool add_point(ObjectId id, int32_t owner, Vec3 position, const CashPointDesc& d);
     void remove(ObjectId id);
@@ -86,7 +86,7 @@ private:
     };
     int32_t index(ObjectId id) const;
     uint32_t fps_;
-    std::function<bool(int32_t)> neutral_faction_;
+    const WorldQueries* world_ = &no_world();
     std::vector<Point> points_;  // ascending id
     std::vector<CashPayout> payouts_;
     std::vector<CashOwnerChange> changes_;

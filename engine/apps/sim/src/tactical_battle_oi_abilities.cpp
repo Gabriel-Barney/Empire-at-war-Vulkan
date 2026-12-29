@@ -181,7 +181,6 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         Unit* u = unit_by_id(id);
         return u && u->movable && movement_ && movement_->turning_in_place(id);
     };
-    h.ground_height = [this](float x, float y) { return space_ ? 0.0f : ground_height(x, y); };
     // REMAINING_GAPS Â§5.1: the first occupant of the vehicle (EJECT_VEHICLE_THIEF).
     h.first_occupant = [this](tc::ObjectId vehicle) -> tc::ObjectId {
         const std::vector<objects::ObjectId> in = garrisoned_units(vehicle);
@@ -196,18 +195,6 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         if (r > 0) pos = tactical::Vec3{p.x, p.y, p.z};
         return r;
     };
-    // OI t03 (Â§4.13): clip frame count / fps from the sim model (an XML animation name resolved to its type id).
-    h.anim_clip = [this, m = &mode](tc::ObjectId id, int32_t type, std::string_view name, uint32_t variant, uint32_t& frames,
-                                    float& fps) {
-        return anim_clip_info(*m, id, type >= 0 ? type : anim::find_anim_type(name), frames, fps, variant);
-    };
-    // r3h t03 (§4.15): the variant count of a clip on the same model (the 0xFFFF draws of the ability plays).
-    h.anim_variants = [this, m = &mode](tc::ObjectId id, int32_t type) -> uint32_t {
-        uint32_t frames = 0, n = 0;
-        float fps = 0.0f;
-        while (n < 256 && anim_clip_info(*m, id, type, frames, fps, n)) ++n;
-        return n;
-    };
     // OI follow-up t01 (Â§4.14): the ModelAnimType id of a name, and the type's Attack_Animation_Is_Overlay.
     h.anim_type = [](std::string_view name) { return anim::find_anim_type(name); };
     h.attack_overlay = [this, m = &mode](tc::ObjectId id) {
@@ -221,10 +208,8 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
     // s78n t06 review: + the hero clash's share (0x39ad40 reads the one counter the clash Begin 0x6abde0 raises), so
     // AbilitySystem::locked (can(HUNT), the behaviour switch-ons, the Lure follower filter) sees a duelling hero locked.
     h.movement_locked = [this](tc::ObjectId id) { return script_movement_locked(id) || landing_locked(id) || hero_clash_locked(id); };
-    // S8 t06 (LOB_SOLVER §3.5): Remote_Bomb range tests against a garrisoned target's host. S8 t10 (§5.1): the host's gun
-    // bones of its current ALT entry (Num_Garrison_Guns FP_0<i>_ALT<a>, CombatSystem::garrison_fire_bones; world
-    // position and x-axis yaw of the current pose).
-    h.garrison_holder = [this](tc::ObjectId id) -> tc::ObjectId { return garrison_holder_of(id); };
+    // S8 t10 (LOB_SOLVER §5.1): the garrison host's gun bones of its current ALT entry (Num_Garrison_Guns
+    // FP_0<i>_ALT<a>, CombatSystem::garrison_fire_bones; world position and x-axis yaw of the current pose).
     h.garrison_fire_bones = [this](tc::ObjectId holder, tactical::Vec3& holder_pos, std::vector<tc::GarrisonFireBone>& bones) {
         return combat_ && combat_->garrison_fire_bones(holder, holder_pos, bones);
     };
@@ -291,11 +276,6 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         facing = tactical::Vec3{f.x, f.y, f.z};
         return true;
     };
-    // s78m t05 (TACTICAL_COMBAT §5.4.3 item 4): the Combat_Bonus accept's ally test 0x39a230 (relation 0; neutral is not).
-    h.allied_players = [this](int32_t a, int32_t b) { return bt_allied(a, b); };
-    // s78n t05 (HERO_CLASH §7, TACTICAL_COMBAT §5.4.3 item 1): Bribe's step 6 refuses a build pad holding a live UC /
-    // finished object.
-    h.occupied_build_pad = [this](tc::ObjectId id) { return pad_occupied(id); };
     // s78n t04 (TACTICAL_COMBAT §5.4.4 item 3a): Combat_Bonus Specific_Faction against the galactic faction registry
     // (FactionFiles order, case-insensitive) and the players' factions.
     h.faction_index = [this](std::string_view name) -> int32_t {
@@ -311,10 +291,15 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
     // s78n t04 (§5.4.4 item 3c, 0x6fa920 step 1): an Enhance_Defense source owned by the neutral player stands for the
     // battle's defender. [port] "the neutral player" = an owner whose faction Is_Neutral (retail: the first such player).
     h.defense_player = [this](int32_t owner) { return bt_owner_neutral(owner) ? req_.info.defender : owner; };
-    // TRU1 t03 (TRU1_GRAVITY_FIELD §1.3): the gravity control field skips Is_Neutral players.
-    h.neutral_player = [this](int32_t p) { return bt_owner_neutral(p); };
+    // fog follow-up (S9): Force Sight channelling = Reveal_All for the owner, undone at its end (FOG_OF_WAR §3.3).
+    h.fog_reveal_all = [this](int32_t player, bool on) {
+        if (!fog_state_.enabled) return;
+        if (on) fog_state_.system.reveal_all(player);
+        else fog_state_.system.undo_reveal_all(player);
+    };
     hg_ability_host(h);  // hangars: DEPLOY_SQUAD gate / handler (HangarSystem::deploy_ready / deploy_squad)
     abilities_->set_host(std::move(h));
+    abilities_->set_world(&engagement_);
 }
 
 objects::ObjectId TacticalBattle::oi_spawn_unit(TacticalMode& mode, int32_t type, Vec3 pos, Vec3 facing, int32_t owner, bool l1_props) {

@@ -1,4 +1,4 @@
-#include "alamo/test/engagement_fns.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "test_combat_common.hpp"
 
 namespace bo3split {
@@ -1785,7 +1785,7 @@ void test_s78n_can_hit() {
         int calls = 0;
         Vec3 qa{}, qb{};
         bool qd = true;
-        alamo::test::engagement_of(*w.sys).shield_sides_fn = ([&](Vec3 f, Vec3 to, bool shield_damage) {
+        alamo::test::fake_world(*w.sys).shield_sides_fn = ([&](Vec3 f, Vec3 to, bool shield_damage) {
             ++calls;
             qa = f;
             qb = to;

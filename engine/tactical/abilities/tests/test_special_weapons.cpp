@@ -13,6 +13,7 @@
 #include "alamo/tactical/abilities/space_fields.hpp"
 #include "alamo/tactical/combat/weather.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -150,7 +151,9 @@ void test_fire_at_object() {
     CHECK(pulse_frames == std::vector<uint32_t>({10, 25, 40}));
     // A custom ally rule (allied players).
     SpecialWeaponWorld ally = w;
-    ally.allied = [](int32_t, ObjectId) { return true; };
+    ::alamo::test::FakeWorld allies;
+    allies.hostile_fn = [](int32_t, int32_t) { return false; };
+    ally.world = &allies;
     CHECK(s.restart(1, 100, 0.0f));
     CHECK_EQ(s.readiness(1, 100), 1.0f);
     CHECK(!s.fire_at_object(1, 2, 100, ally));

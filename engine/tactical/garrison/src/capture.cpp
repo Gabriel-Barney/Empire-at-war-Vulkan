@@ -65,7 +65,7 @@ float CapturePointSystem::progress(ObjectId id) const {
 }
 
 int32_t CapturePointSystem::controller(const Point& p, std::span<const Influencer> inf) const {
-    if (pad_occupied_ && pad_occupied_(p.id)) return p.owner;  // (a) an occupied build pad keeps its owner
+    if (pad_has_contents_ && pad_has_contents_(p.id)) return p.owner;  // (a) an occupied build pad keeps its owner
     if (occupant_owner_) {  // (b) a garrison host with occupants
         const int32_t o = occupant_owner_(p.id);
         if (o >= 0) return o;
@@ -81,8 +81,8 @@ int32_t CapturePointSystem::controller(const Point& p, std::span<const Influence
         any = true;
         if (neutral_owned) {
             if (ctl < 0) ctl = f.owner;
-            else if (!allied(ctl, f.owner)) return neutral_;  // contested
-        } else if (!allied(p.owner, f.owner)) {
+            else if (enemies(*world_, ctl, f.owner)) return neutral_;  // contested
+        } else if (enemies(*world_, p.owner, f.owner)) {
             return neutral_;  // contested
         }
     }
@@ -96,7 +96,7 @@ void CapturePointSystem::service(uint32_t frame, std::span<const Influencer> inf
         if (suspended_ && suspended_(p.id)) continue;  // Disable_Capture
         if (frame < p.next) continue;
         p.next = frame + interval_;
-        if (frame < allowed_frame_ && p.owner >= 0 && p.owner != neutral_ && !(neutral_owner_ && neutral_owner_(p.owner)))
+        if (frame < allowed_frame_ && p.owner >= 0 && p.owner != neutral_ && !world_->neutral_player(p.owner))
             continue;  // start gate
         const int32_t ctl = controller(p, influencers);
         if (ctl == p.owner) {

@@ -401,7 +401,7 @@ bool AbilitySystem::apply(Obj& o, SpecialState& sp, ObjectId target, int32_t hp,
             sp.target = o.id;
             sp.player = o.owner;
             start_recharge(o, sp.trigger ? sp.trigger : static_cast<uint8_t>(kForceSight));
-            if (fog_reveal_all_ && sp.player >= 0) fog_reveal_all_(sp.player, true);
+            if (host_.fog_reveal_all && sp.player >= 0) host_.fog_reveal_all(sp.player, true);
             event(AbilityEventKind::EffectOn, kForceSight, o.id, kNoObject, frame);
             return true;
         }
@@ -475,7 +475,7 @@ void AbilitySystem::remove_special(Obj& o, SpecialState& sp, uint32_t frame) {
             sp.frames = 0;
             break;
         case SpecialClass::ForceSight:  // fog follow-up: 0x713d20 Undo Reveal_All for the player it was applied for
-            if (fog_reveal_all_ && sp.player >= 0) fog_reveal_all_(sp.player, false);
+            if (host_.fog_reveal_all && sp.player >= 0) host_.fog_reveal_all(sp.player, false);
             sp.player = -1;
             sp.frames = 0;
             play_anim(o, kAnimRevealEnd, {}, kDrawVariant, false, 1.0f, kAnimIdleService, frame, 0.5f);  // §4.14: End, then IDLE

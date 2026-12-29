@@ -64,11 +64,6 @@
     // Clip data for the deploy clips (frame count and fps of anim 0x19 / 0x1A on the unit's model); const, deterministic.
     using DeployClipFn = std::function<bool(ObjectId id, int32_t anim, uint32_t& frame_count, float& fps)>;
     void set_deploy_clip_fn(DeployClipFn fn) { deploy_clip_ = std::move(fn); }
-    // b0173 (B0173_DEPLOYED_BEHAVIOR_RE Q3a, Walk Deploy(false) 0x61d300): true = the unit is a build pad holding an
-    // under-construction or finished object (0x42e3d0 / 0x42e3b0), so Deploy(false) returns with nothing changed, by every
-    // route (DEPLOY off, the cap test 0x3ac100, a new path). Const, deterministic; unset = never blocked.
-    using UndeployBlockFn = std::function<bool(ObjectId id)>;
-    void set_undeploy_block_fn(UndeployBlockFn fn) { undeploy_block_ = std::move(fn); }
     // TRU1 t03 (legacy docs/re/TRU1_GRAVITY_FIELD.md §1.6, Walk Deploy(true) 0x61d300): true = the unit is in a gravity control
     // field (obj +0x3a1 bit 0x40), so Deploy(true) returns with nothing changed, by every route (DEPLOY on, auto-deploy,
     // damage deploy, hover lowering). Const, deterministic; unset = never blocked.

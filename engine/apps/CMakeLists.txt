@@ -107,7 +107,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/tactical_battle_retreat.cpp    # space retreat jump-out flight (TRU1_C_RE §2)
       sim/src/tactical_battle_land_engage.cpp  # land formation records, Auto_Engage, scan range (BKR1 Q2 / Q8)
       sim/src/tactical_battle_chase.cpp  # one chase-input builder (land formations and fighters)
-      sim/src/tactical_battle_engagement.cpp  # the battle's EngagementQueries (movement and combat)
+      sim/src/tactical_battle_engagement.cpp  # the battle's WorldQueries and EngagementQueries (one answer per question)
       sim/src/tactical_battle_spawners.cpp   # indigenous spawners, debris (TRU1_C_RE §1 / §3)
       sim/src/tactical_battle_spin.cpp       # #357 spin-away death wrecks (docs/re/SPIN_AWAY_DEATH.md)
       sim/src/tactical_battle_turrets.cpp    # #1205 TURRET structures (no movement unit)
@@ -259,6 +259,11 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     target_link_libraries(alamo_sim_order_ends_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
     target_compile_definitions(alamo_sim_order_ends_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
     add_test(NAME alamo_sim_order_ends_tests COMMAND alamo_sim_order_ends_tests)
+    # #2328: which questions the tactical systems ask are the same question.
+    add_executable(alamo_sim_world_queries_tests sim/tests/test_battle_world_queries.cpp)
+    target_link_libraries(alamo_sim_world_queries_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
+    target_compile_definitions(alamo_sim_world_queries_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
+    add_test(NAME alamo_sim_world_queries_tests COMMAND alamo_sim_world_queries_tests)
     # bkt1 coverage - land attack staging, the pending-ability engage clause, the attack formation lead
     # with locked members, the land guard follow's R cap and hidden-object rule, third parties idle (synthetic data).
     add_executable(alamo_sim_bkt1_tests sim/tests/test_battle_bkt1.cpp)
