@@ -1,6 +1,7 @@
 #include "alamo/rhi/swapchain.hpp"
 
 #include <algorithm>
+#include <cwchar>
 #include <mutex>
 #include <utility>
 
@@ -27,6 +28,34 @@ struct ExclusiveChain {
     ExclusiveChain(const ExclusiveChain&) = delete;  // info.pNext points into this object
     ExclusiveChain& operator=(const ExclusiveChain&) = delete;
 };
+
+// Bits per colour channel the window's monitor is driven at; 0 when Windows does not tell.
+uint32_t monitor_bits(void* hwnd) {
+    MONITORINFOEXW monitor{};
+    monitor.cbSize = sizeof monitor;
+    if (!GetMonitorInfoW(MonitorFromWindow(static_cast<HWND>(hwnd), MONITOR_DEFAULTTONEAREST), &monitor)) return 0;
+    std::vector<DISPLAYCONFIG_PATH_INFO> path;
+    std::vector<DISPLAYCONFIG_MODE_INFO> mode;
+    LONG result = ERROR_SUCCESS;
+    do {  // again when a monitor was added between the two calls
+        UINT32 paths = 0, modes = 0;
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &paths, &modes) != ERROR_SUCCESS) return 0;
+        path.resize(paths);
+        mode.resize(modes);
+        result = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, path.data(), &modes, mode.data(), nullptr);
+        path.resize(result == ERROR_SUCCESS ? paths : 0);
+    } while (result == ERROR_INSUFFICIENT_BUFFER);
+    for (const DISPLAYCONFIG_PATH_INFO& p : path) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof source, p.sourceInfo.adapterId, p.sourceInfo.id};
+        if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || std::wcscmp(source.viewGdiDeviceName, monitor.szDevice) != 0)
+            continue;
+        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO color{};
+        color.header = {DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, sizeof color, p.targetInfo.adapterId, p.targetInfo.id};
+        return DisplayConfigGetDeviceInfo(&color.header) == ERROR_SUCCESS ? color.bitsPerColorChannel : 0;
+    }
+    return 0;
+}
 
 bool surface_present2_caps(const Context& ctx, VkSurfaceKHR surface, bool query_wait2, bool& out_id2, bool& out_wait2) {
     out_id2 = false;
@@ -160,6 +189,15 @@ void Swapchain::set_present_mode(PresentMode mode) { desc_.mode = mode; }
 
 void Swapchain::set_exclusive_fullscreen(bool on) { desc_.exclusive_fullscreen = on; }
 
+VkSurfaceFormatKHR pick_surface_format(std::span<const VkSurfaceFormatKHR> offered, uint32_t monitor_bits) {
+    for (const VkFormat want : kSwapchainFormats) {
+        if (want == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && monitor_bits != 0 && monitor_bits < 10) continue;
+        for (const VkSurfaceFormatKHR& f : offered)
+            if (f.format == want && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) return f;
+    }
+    return offered[0];
+}
+
 bool Swapchain::exclusive_supported() const {
     if (!ctx_->caps().full_screen_exclusive) return false;
     ExclusiveChain chain(desc_.hwnd);
@@ -238,17 +276,7 @@ bool Swapchain::build(uint32_t width, uint32_t height) {
     vi.vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surface_, &n, formats.data());
     formats.resize(n);
     if (formats.empty()) return false;
-    // UNORM back buffer: the original renders gamma-space with no sRGB write (PORTING 3.2).
-    VkSurfaceFormatKHR chosen = formats[0];
-    for (VkFormat want : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
-        auto it = std::find_if(formats.begin(), formats.end(), [&](const VkSurfaceFormatKHR& f) {
-            return f.format == want && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-        });
-        if (it != formats.end()) {
-            chosen = *it;
-            break;
-        }
-    }
+    const VkSurfaceFormatKHR chosen = pick_surface_format(formats, monitor_bits(desc_.hwnd));
 
     n = 0;
     vi.vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surface_, &n, nullptr);

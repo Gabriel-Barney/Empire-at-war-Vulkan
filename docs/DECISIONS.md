@@ -515,6 +515,12 @@ galactic Hor+ always applies above 4:3, and the frame is always drawn in 16 bits
   pass, and later alpha blends and resolves average the excess in. On the busy space battles that made pixels up to 75 of
   255 brighter than the 8-bit scene; UNORM stayed within 5, which is the 8-bit scene's own accumulated rounding. To
   reverse the choice, change `pick_scene_color_format`; tone mapping or HDR output would need float.
+- **10-bit output, on a monitor that takes it** (decided during the same run, pending Gabriel's review): the swapchain
+  is `A2B10G10R10_UNORM_PACK32` with `SRGB_NONLINEAR` when the surface offers it and Windows does not drive the window's
+  monitor at fewer than 10 bits per channel; else 8 bits as before. A surface offers 10 bits on an 8-bit monitor too, where
+  the last two bits, and with them the 10-bit noise, would be cut off and the contour lines would return. A window moved to
+  another monitor keeps its format until its swapchain is next replaced (a resize, a display setting). Screenshots stay
+  8 bits. No setting: the picture is the same apart from the finer steps.
 - **Galactic map Hor+** (2026-11-13): the original's galactic horizontal FOV, atan(0.5), is taken as the 4:3 value;
   wider windows keep 4:3's vertical FOV with no aspect cap. The tactical camera keeps the original's Hor+ rule capped at
   16:9.

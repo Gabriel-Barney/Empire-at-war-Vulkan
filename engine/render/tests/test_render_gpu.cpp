@@ -571,7 +571,7 @@ int run_gpu(const std::string& src_dir) {
                 Offscreen o;
                 CHECK(o.create(g, 64, 64));
                 render::Offscreen swap;  // as rhi::Swapchain's images
-                CHECK(swap.create(g.alloc, 64, 64, VK_FORMAT_B8G8R8A8_UNORM, "test.swapchain"));
+                CHECK(swap.create(g.alloc, 64, 64, {.format = rhi::Format::RGB10A2, .name = "test.swapchain"}));
                 render::OrbitCamera cam;
                 cam.distance = 5.0f;
                 const render::ViewMatrices vm = render::make_view(cam, 64, 64);
@@ -601,7 +601,7 @@ int run_gpu(const std::string& src_dir) {
                     shown.before = rhi::ImageState::TransferSrc;
                     rhi::CopyImage presented = shown;
                     presented.image = swap.color.handle;
-                    presented.format = VK_FORMAT_B8G8R8A8_UNORM;
+                    presented.format = swap.color.vk_format();
                     presented.before = rhi::ImageState::Undefined;
                     CHECK(r.draw_output(*f, cmd, shown, o.color.view, presented, swap.color.view, 2.2f));
                     CHECK(g.ring.end_frame(*f, {}));

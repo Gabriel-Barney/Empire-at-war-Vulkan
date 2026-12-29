@@ -14,6 +14,7 @@
 #pragma once
 #include <cstdint>
 #include <shared_mutex>
+#include <span>
 #include <vector>
 
 #include "alamo/rhi/surface.hpp"
@@ -41,6 +42,13 @@ struct SwapchainDesc {
 // Error: any failure recreate() does not fix. DeviceLost: Context::device_lost(), nothing can be drawn any more.
 enum class SwapchainStatus : uint8_t { Ok, Suboptimal, OutOfDate, Minimized, Error, DeviceLost };
 inline bool swapchain_failed(SwapchainStatus s) { return s == SwapchainStatus::Error || s == SwapchainStatus::DeviceLost; }
+
+// The formats a swapchain presents in, best first [port]. UNORM: the original renders gamma-space with no sRGB write (PORTING 3.2).
+inline constexpr VkFormat kSwapchainFormats[] = {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM};
+// The first of them in `offered` (not empty) with SRGB_NONLINEAR, else offered[0]. A monitor driven at 8 bits per channel gets
+// no 10-bit image: a surface offers one whatever the monitor takes, and Windows or the display link then cuts off the two bits
+// that a frame dithered to 10 bits needs. `monitor_bits` 0: not known.
+VkSurfaceFormatKHR pick_surface_format(std::span<const VkSurfaceFormatKHR> offered, uint32_t monitor_bits);
 
 class Swapchain {
 public:
