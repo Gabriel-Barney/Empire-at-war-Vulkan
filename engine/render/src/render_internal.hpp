@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "frame_graph.hpp"
 #include "renderer_core.hpp"
 
 namespace alamo::render {
@@ -335,6 +336,10 @@ void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarg
 // The same for a pass that stores everything; a null clear_color loads the colour.
 void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, bool depth, const float* clear_color,
                   bool clear_depth, bool secondaries);
+rhi::RenderingOps rendering_ops(const graph::Pass& pass);  // without its clear values and resolves
+VkExtent2D size_of(const rhi::RenderTarget& t);  // {0, 0}: not created
+// Whether to create the images of `resize`; waits for the GPU first when it asks for that.
+bool must_create(const rhi::Context& ctx, const graph::Resize& resize);
 rhi::CopyImage copy_of(const rhi::RenderTarget& t, rhi::ImageState after);
 // First item index whose bucket is >= b (items are sorted by bucket).
 size_t bucket_begin(const std::vector<RendererCore::Built::Item>& items, PhaseBucket b);

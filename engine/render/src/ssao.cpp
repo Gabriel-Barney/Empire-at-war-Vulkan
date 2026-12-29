@@ -119,7 +119,6 @@ void SsaoPass::shutdown() {
     set_layout_ = VK_NULL_HANDLE;
     ao_a_.shutdown();
     ao_b_.shutdown();
-    targets_ = false;
     cache_ = nullptr;
     samplers_.shutdown();
     ctx_ = nullptr;
@@ -170,44 +169,28 @@ VkPipeline SsaoPass::apply_pipeline(VkFormat color_format, VkSampleCountFlagBits
 }
 
 bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
-                      VkFormat color_format, VkSampleCountFlagBits samples, const ViewMatrices& view, float strength, float radius,
-                      float depth_empty, const rhi::PassMarks& marks) {
+                      const rhi::RenderingOps& ops, VkFormat color_format, VkSampleCountFlagBits samples,
+                      const ViewMatrices& view, float strength, float radius, float depth_empty, const rhi::PassMarks& marks) {
     if (!ctx_ || !depth_src.has_depth() || !scene.has_color() || strength <= 0.0f || radius <= 0.0f) return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkPipeline apply = apply_pipeline(color_format, samples);
     if (!apply) return false;
     // Half-res targets following the scene size.
     const VkExtent2D ext = depth_src.extent();
-    if (!targets_) {
+    const VkExtent2D half{std::max(ext.width / 2u, 1u), std::max(ext.height / 2u, 1u)};
+    if (detail::must_create(*ctx_, graph::resize({detail::size_of(ao_a_)}, half))) {
         rhi::RenderTargetDesc td;
         td.color = kAoFormat;
-        td.scale = 0.5f;
         td.name = "ssao A";
-        targets_ = ao_a_.init(*alloc_, td, ext);
+        const bool created = ao_a_.init(*alloc_, td, half);
         td.name = "ssao B";
-        targets_ = targets_ && ao_b_.init(*alloc_, td, ext);
-        if (!targets_) {
+        if (!created || !ao_b_.init(*alloc_, td, half)) {
             ao_a_.shutdown();
             ao_b_.shutdown();
-            log::errorf("render", "ssao: targets (%ux%u) could not be created", ext.width, ext.height);
+            log::errorf("render", "ssao: targets (%ux%u) could not be created", half.width, half.height);
             return false;
         }
-    } else {
-        const uint32_t hw = std::max(static_cast<uint32_t>(static_cast<float>(ext.width) * 0.5f), 1u);
-        const uint32_t hh = std::max(static_cast<uint32_t>(static_cast<float>(ext.height) * 0.5f), 1u);
-        if (ao_a_.extent().width != hw || ao_a_.extent().height != hh) {
-            ctx_->wait_idle();  // rare (window resize): earlier frames may still sample the old images
-            ao_a_.resize(ext);
-            ao_b_.resize(ext);
-            if (!ao_a_.has_color() || !ao_b_.has_color()) {
-                ao_a_.shutdown();
-                ao_b_.shutdown();
-                targets_ = false;
-                return false;
-            }
-        }
     }
-    const VkExtent2D half = ao_a_.extent();
     rhi::DescriptorAllocator& da = frame.descriptors(0);
     VkDescriptorSet sets[3] = {da.allocate(set_layout_), da.allocate(set_layout_), da.allocate(set_layout_)};
     if (!sets[0] || !sets[1] || !sets[2]) return false;
@@ -273,7 +256,7 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     pc.blur[1] = 1.0f;
     pass(ao_a_, blur_, sets[2]);  // B -> A (vertical)
     // Multiply into the scene colour (colour attachment only; depth stays readable).
-    detail::begin_target(fn, cmd, scene, false, nullptr, false, false);
+    detail::begin_target(fn, cmd, scene, ops);
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, apply);
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &sets[1], 0, nullptr);
     fn.vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);

@@ -89,9 +89,7 @@ bool FrameFadePass::has_capture(VkFormat format, VkExtent2D ext) const {
 }
 
 bool FrameFadePass::ensure_prev(VkFormat format, VkExtent2D ext) {
-    if (prev_.has_color() && prev_format_ == format && prev_.extent().width == ext.width && prev_.extent().height == ext.height)
-        return true;
-    if (prev_.has_color()) ctx_->wait_idle();  // resize on the frame thread; the old image may be in flight
+    if (!detail::must_create(*ctx_, graph::resize({detail::size_of(prev_)}, ext, prev_format_ != format))) return true;
     prev_.shutdown();
     prev_valid_ = false;
     rhi::RenderTargetDesc d;
@@ -111,7 +109,8 @@ bool FrameFadePass::record(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color
     const rhi::DeviceFns& fn = ctx_->vkd();
     bool ok = true;
     rhi::ImageState cur = state;
-    if (alpha > 0.0f && has_capture(format, extent)) {
+    const graph::FramePlan plan = graph::plan_fade(alpha > 0.0f && has_capture(format, extent), capture, after);
+    if (plan.find(graph::Step::FadeBlend)) {
         const VkDescriptorSet set = ensure_pipeline(format) ? frame.descriptors(0).allocate(set_) : VK_NULL_HANDLE;
         const VkSampler point = samplers_.get(rhi::SamplerKey::point_clamp());
         if (set && point) {
@@ -140,15 +139,15 @@ bool FrameFadePass::record(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color
             ok = false;
         }
     }
-    if (capture) {  // 0x181c20: the frame -> PrevSceneTexture
+    if (const graph::Pass* const p = plan.find(graph::Step::FadeCapture)) {  // 0x181c20: the frame -> PrevSceneTexture
         if (ensure_prev(format, extent)) {
             rhi::CopyImage src;
             src.image = color;
             src.extent = extent;
             src.format = format;
             src.before = cur;
-            src.after = after;
-            prev_.copy_from(fn, cmd, src, VK_FILTER_NEAREST, rhi::ImageState::ShaderRead);
+            src.after = p->copy.from_after;
+            prev_.copy_from(fn, cmd, src, p->copy.filter, p->copy.to_after);
             prev_valid_ = true;
             return ok;
         }
