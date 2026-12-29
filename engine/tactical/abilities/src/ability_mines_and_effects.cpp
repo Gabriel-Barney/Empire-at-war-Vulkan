@@ -105,10 +105,10 @@ void AbilitySystem::hunt_decide(Obj& o, uint32_t frame) {
                 targets.push_back(id);
         }
         const auto pick = [&](const auto& wanted) {
-            scratch_.clear();
+            scratch.clear();
             for (const ObjectId id : targets)
-                if (wanted(id)) scratch_.push_back(id);
-            return !scratch_.empty();
+                if (wanted(id)) scratch.push_back(id);
+            return !scratch.empty();
         };
         const auto force_sensitive = [&](ObjectId id) {
             const Obj* t = obj(id);
@@ -116,7 +116,7 @@ void AbilitySystem::hunt_decide(Obj& o, uint32_t frame) {
         };
         const auto hidden = [&](ObjectId id) { return host_.object_hidden && host_.object_hidden(o.owner, id, false); };
         if ((fs && pick(force_sensitive)) || pick(hidden) || pick([](ObjectId) { return true; })) {
-            dest = combat_->position(scratch_[static_cast<size_t>(draw_int(0, static_cast<int32_t>(scratch_.size()) - 1))]);
+            dest = combat_->position(scratch[static_cast<size_t>(draw_int(0, static_cast<int32_t>(scratch.size()) - 1))]);
             found = true;
         }
     }

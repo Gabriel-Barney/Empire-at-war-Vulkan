@@ -25,29 +25,6 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
     };
     auto chance_roll_lt = [&](float chance) { return draw_unit() < chance; };  // Earthquake / Telekinesis / Thief / Whirlwind
     switch (s.cls) {
-        case C::EnhanceDefense:  // s78n t04 (§5.4.4 item 3c): per-player entries, not a unit aura
-            enhance_defense_apply(o, sp, frame);
-            return true;
-        case C::CombatBonus:
-        case C::BattlefieldModifier:
-        case C::BasePower:
-        case C::Weatherproof:
-        case C::RetreatPrevention:
-        case C::EnableAbility:
-        case C::GarrisonUpgrade:  // tru3 t05
-            aura_on(o, sp, frame);
-            return true;
-
-        case C::ForceHealing:  // 2.3.1: apply is a no-op; the update does the work
-        case C::FindWeakness:  // #1343: likewise (update 0x6fb360 marks the target)
-            sp.applied = 1;
-            return true;
-
-        case C::StarbaseUpgrade:  // legacy docs/re/STATION_HANGARS_SOUND.md §1.1: armed at creation; the swap runs on the first service
-            sp.applied = 1;
-            sp.phase = 0;
-            return true;
-
         case C::ProximityMines: {  // 2.3.3 apply 0x71a4d0 + spawn 0x71a650
             if (target != kNoObject && combat_->has_unit(target) && !range_ok(o, s, target)) return false;
             const Vec3 at = (target != kNoObject && combat_->has_unit(target)) ? combat_->position(target) : me;
@@ -160,7 +137,7 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
             play_anim(o, kAnimFlAttack, {}, kDrawVariant, false, 1.0f, kAnimIdle, frame, 0.1f);  // §4.14: the cast lasts the clip
             event(AbilityEventKind::EffectOn, kForceLightning, o.id, primary, frame);
             // vis1 t06 (ABILITY_PARTICLES §2.3): the target particle on the first entry of the victim list.
-            if (!s.target_particle_effect.empty())
+            if (!s.look.target_particle_effect.empty())
                 visual(AbilityVisualKind::TargetParticle, frame, o.id, sp.victims.empty() ? primary : sp.victims.front(), sp.desc);
             return true;  // update is visuals only
         }
@@ -177,7 +154,7 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
                     if (d2 < s.min_range * s.min_range || d2 > s.max_range * s.max_range) return false;
                 }
                 sp.victims.clear();
-                const uint32_t n = wave_victims(o, sp, range, scratch_);
+                const uint32_t n = wave_victims(o, sp, range, scratch);
                 if (n == 0) return false;
                 if (s.cls == C::ForceWhirlwind) {
                     const float chance = s.chance_curve.empty() ? s.activation_chance : s.chance_curve.eval(static_cast<float>(n));
@@ -369,7 +346,7 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
             if (s.cls != C::TacticalBribe) stop_order(o.id, frame);  // the bribe's user is already held (above)
             event(AbilityEventKind::EffectOn, sp.trigger, o.id, target, frame);
             // vis1 t06 (ABILITY_PARTICLES §2.4): Hack / Repair run the presentation on the target once per apply.
-            if (s.cls != C::TacticalBribe && !s.target_particle_effect.empty())
+            if (s.cls != C::TacticalBribe && !s.look.target_particle_effect.empty())
                 visual(AbilityVisualKind::TargetParticle, frame, o.id, target, sp.desc);
             if (s.cls == C::TacticalBribe) class_update(o, sp, frame);  // changes the owner at once
             return true;
@@ -607,17 +584,6 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
             }
             return true;
         }
-
-        case C::WeaponSwap:  // Permanent_Weapon_Swap (TACTICAL_GAPS 2.3): obj +0x324 := Weapon_Index [port: team -> members]
-            sp.applied = 1;
-            if (o.combat_unit) {
-                combat_->set_weapon_index(o.id, s.weapon_index);
-            } else {
-                for (ObjectId m : o.members)
-                    if (combat_->has_unit(m)) combat_->set_weapon_index(m, s.weapon_index);
-            }
-            event(AbilityEventKind::EffectOn, sp.trigger, o.id, kNoObject, frame);
-            return true;
 
         case C::CancelSpecial: {
             // cu8f t01 (legacy docs/re/CU8F_T01_T02_T07_RE.md §1.2): CancelSpecialAbilityClass apply 0x6f3fc0 - its own accepts-target

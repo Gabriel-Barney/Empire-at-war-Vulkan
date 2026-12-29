@@ -11,6 +11,8 @@ using namespace alamo::tactical;
 using namespace alamo::tactical::abilities;
 using combat::GameMode;
 
+void test_automatic_classes();  // test_automatic_classes.cpp
+
 namespace {
 
 // Every class of the list has its tag, and the names read back.
@@ -78,5 +80,6 @@ void test_berserker() {
 int main() {
     test_class_list();
     test_berserker();
+    test_automatic_classes();
     return alamo::test::report("ability classes");
 }

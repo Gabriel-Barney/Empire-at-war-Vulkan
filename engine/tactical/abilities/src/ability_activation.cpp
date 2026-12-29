@@ -327,14 +327,14 @@ void AbilitySystem::interdict(Obj& o, bool on, uint32_t frame) {
             // (owner type name, "INTERDICT") in the list +0x180 of every enemy player, player-list order.
             o.interdicting = 1;
             for (int32_t p = 0; p < static_cast<int32_t>(combat_->player_count()); ++p)
-                if (combat_->is_enemy(o.owner, p)) source_entries_.push_back(SourceEntry{p, o.id, desc(o).name_crc, 0});
+                if (combat_->is_enemy(o.owner, p)) source_entries_.push_back(SourceEntry{p, o.id, desc(o).name_crc, kSourceInterdict});
         }
     } else {
         if (o.interdicting || active_state(o, kInterdict)) {
             o.interdicting = 0;
             const ObjectId id = o.id;
             source_entries_.erase(std::remove_if(source_entries_.begin(), source_entries_.end(),
-                                                 [id](const SourceEntry& e) { return e.source == id && e.kind == 0; }),
+                                                 [id](const SourceEntry& e) { return e.source == id && e.kind == kSourceInterdict; }),
                                   source_entries_.end());
             if (rec && rec->disable_movement) immobilize(o, -1, frame);  // [M]
             event(AbilityEventKind::InterdictOff, kInterdict, o.id, kNoObject, frame);

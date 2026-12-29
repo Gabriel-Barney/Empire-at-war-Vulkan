@@ -24,8 +24,21 @@ add_library(alamo_tactical_abilities STATIC
   src/ability_mines_and_effects.cpp
   src/ability_classes.cpp
   src/class_host.cpp
+  src/class_parse.cpp
   src/class_rules.cpp
+  src/classes/base_power.cpp
+  src/classes/battlefield_modifier.cpp
   src/classes/berserker.cpp
+  src/classes/combat_bonus.cpp
+  src/classes/enable_ability.cpp
+  src/classes/enhance_defense.cpp
+  src/classes/find_weakness.cpp
+  src/classes/force_healing.cpp
+  src/classes/garrison_upgrade.cpp
+  src/classes/retreat_prevention.cpp
+  src/classes/starbase_upgrade.cpp
+  src/classes/weapon_swap.cpp
+  src/classes/weatherproof.cpp
   src/ability_classes_apply.cpp
   src/ability_classes_update.cpp
   src/ability_classes_remove.cpp
@@ -63,7 +76,9 @@ add_test(NAME alamo_tactical_abilities_tests
 set_tests_properties(alamo_tactical_abilities_tests PROPERTIES TIMEOUT 300)
 
 # The special-ability classes, each on a fake host: no ability system.
-add_executable(alamo_tactical_ability_classes_tests tests/test_ability_classes.cpp)
+add_executable(alamo_tactical_ability_classes_tests
+  tests/test_ability_classes.cpp
+  tests/test_automatic_classes.cpp)
 target_include_directories(alamo_tactical_ability_classes_tests PRIVATE src)
 target_link_libraries(alamo_tactical_ability_classes_tests PRIVATE alamo_tactical_abilities alamo_test_support)
 add_test(NAME alamo_tactical_ability_classes_tests COMMAND alamo_tactical_ability_classes_tests)

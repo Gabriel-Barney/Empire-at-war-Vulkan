@@ -75,11 +75,12 @@ bool TacticalBattle::reinforcement_vulnerability_disabled(int32_t player) const 
             // ledger: consumes Battlefield_Modifier_Ability.Disable_Reinforcement_Vulnerability
             if (v.special >= flag.size() || flag[v.special] == 0) continue;
             const ta::SpecialAbilityDesc* s = abilities_->special_desc(v.special);
-            if (!s || s->cls != ta::SpecialClass::BattlefieldModifier || s->reverse_logic) continue;
+            const ta::ModifierReach reach = s ? ta::battlefield_modifier_reach(*s) : ta::ModifierReach::None;
+            if (reach == ta::ModifierReach::None) continue;
             // [port] the owner as the combat system holds it (a team container, which is no combat unit, is not counted)
             const int32_t owner = combat_ && combat_->has_unit(id) ? combat_->owner(id) : -1;
             if (owner < 0) continue;
-            if (owner == player || (s->apply_to_all_allies && bt_allied(owner, player))) return true;
+            if (owner == player || (reach == ta::ModifierReach::Allies && bt_allied(owner, player))) return true;
         }
     }
     return false;

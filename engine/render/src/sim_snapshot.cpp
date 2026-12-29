@@ -1018,17 +1018,17 @@ void apply_battle_jamming(const sim::BattleReadView& battle, int32_t local_playe
         const float radius = look.radius;
         const auto* d = look.special;
         if (!d) continue;
-        if (!d->owner_particle_effect.empty()) {  // Owner_Particle_Effect: the particle replaces the blob (0x719000)
+        if (!d->look.owner_particle_effect.empty()) {  // Owner_Particle_Effect: the particle replaces the blob (0x719000)
             SnapshotEffect e;
             e.id = o.id;
-            e.asset = d->owner_particle_effect;
+            e.asset = d->look.owner_particle_effect;
             if (table) {
                 const objects::TypeIndex ti = table->find(e.asset);
                 if (ti != objects::kNone && table->valid(ti) && !(*table)[ti].model.empty()) e.asset = (*table)[ti].model;
             }
             e.percent = kEffectJamming;
             e.frame = frame;
-            e.bone = d->owner_particle_bone;
+            e.bone = d->look.owner_particle_bone;
             fx.push_back(std::move(e));
             continue;
         }
@@ -1037,9 +1037,9 @@ void apply_battle_jamming(const sim::BattleReadView& battle, int32_t local_playe
         j.owner = o.owner;
         j.radius = std::isfinite(radius) && radius > 0.0f ? radius : 0.0f;
         j.allied = o.owner == local_player || !battle.is_enemy(o.owner, local_player);
-        j.show_to_enemies = d->show_blob_to_enemies;
-        j.blob_material = d->blob_material.empty() ? std::string("Sensor_Jamming_Blob") : d->blob_material;  // [M] default
-        for (size_t k = 0; k < 4; ++k) j.blob_color[k] = d->blob_color[k];
+        j.show_to_enemies = d->look.show_blob_to_enemies;
+        j.blob_material = d->look.blob_material.empty() ? std::string("Sensor_Jamming_Blob") : d->look.blob_material;  // [M] default
+        for (size_t k = 0; k < 4; ++k) j.blob_color[k] = d->look.blob_color[k];
         snap.jamming.jammers.push_back(std::move(j));
     }
     append_snapshot_effects(snap, fx);

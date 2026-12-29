@@ -95,6 +95,54 @@ struct LightEffectDesc {
 };
 uint8_t light_effect_type_from_name(std::string_view name);  // "" / unknown -> 0; a number is taken as is (0..6)
 
+// What the presentation shows of a special ability. Never saved or hashed; the rules only ask whether an effect is named.
+struct AbilityLook {
+    // R5 jamming visual (ABILITY_VISUALS §3). Sensor_Jamming_Ability:
+    // Blob_Material_Name (ShadowBlobMaterials.xml), Blob_Color (R, G, B, A 0..255 in XML -> 0..1 here [M]), Show_Blob_To_Enemies,
+    // Owner_Particle_Effect (a particle / GameObjectType name) and the first Owner_Particle_Bone_Name.
+    // Force_Healing_Ability (ABILITY_PARTICLES §8): Heal_Range_Blob_Material, Blob_Color and the radius Heal_Range.
+    std::string blob_material;
+    float blob_radius = 0.0f;
+    float blob_color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    bool show_blob_to_enemies = false;
+    std::string owner_particle_effect, owner_particle_bone;
+    // vis1 t06 (ABILITY_PARTICLES §2-§4, §7): Target_Particle_Effect (any class)
+    // with its Target_Particle_Bone_Name candidates (the first the target's model has, else the root), Stun_Ability
+    // Stunned_Effect, Infection_Ability Infection_Particle (particle / GameObjectType names).
+    std::string target_particle_effect;
+    std::vector<std::string> target_particle_bones;
+    std::string stunned_effect;
+    std::string infection_particle;
+    // vis1 t08 (ABILITY_PARTICLES §5): Drain_Life_Ability Drain_Effect_Name (a LightningEffect name),
+    // Drain_Source_Bone_Name on the owner and Drain_Target_Bone_Name on each victim ("" = the object's target point).
+    std::string drain_effect, drain_source_bone, drain_target_bone;
+    // #728: Force_Lightning's LightningEffect and bones. Retail ForceLightning 0x6fdc40 runs one
+    // Lightning_Effect_Name from the caster's Lightning_Source_Bone_Name to each victim's Lightning_Target_Bone_Name
+    // (legacy docs/re/MCX4_T15_RE_ANSWERS.md "Hack_Ability.Lightning_Source_Bone_Name family" [M]: the rows the field
+    // tables file under Hack_Ability are Force_Lightning_Ability's table 0xa3ea70).
+    std::string lightning_effect, lightning_source_bone, lightning_target_bone;
+    // #1294: Start_Lightning_Frame_Number (+0x188, ctor default 0 at 0x6fcb0b [H]): the update 0x6fd880
+    // creates the bolts once the caster's FL clip frame (0x395550) reaches it. The field tables file the row under
+    // Tractor_Beam_Attack_Ability (whose objects are only 0x188 bytes); FoC sets it on Emperor_Force_Lightning (8).
+    float start_lightning_frame = 0.0f;
+    // #1294: Leech_Shields_Ability Leech_Effect, the particle 0x7177a0 attaches to the victim while the
+    // leech runs (0x38d580; destroyed by the end 0x717c70) [H].
+    std::string leech_effect;
+    // #1294: Blast_Ability Charging_Effect / Charged_Effect, attached to the caster (0x38d580) by the
+    // activate 0x71c0b0 while it charges, then by the update 0x71c190 once charged, until the special ends [H]. FoC's
+    // only Blast (Peacebringer_Blast) leaves both empty.
+    std::string blast_charging_effect, blast_charged_effect;
+    // #1294: Tactical_Bribe_Ability's bribe-success effects (0x5b07c0 [H]). Bribed_Effect_Small is
+    // attached to the bribed unit (0x38d580); Bribed_Effect is a standalone object at the target's first attach bone (else
+    // its model top) raised by Effect_Z_Offset.
+    std::string bribed_effect, bribed_effect_small;
+    float effect_z_offset = 0.0f;
+    // #1294: Personal_Flame_Thrower_Ability Flame_Emitter_Model_Name (+0x198): when the flaming stops
+    // (0x7060e0 -> 0x7061b0 with no target [H]) the model's particle proxy of this name stops emitting and is hidden; the
+    // FLAME_ATTACK clip turns it on [M]. FoC p_flamethrower00.
+    std::string flame_emitter_model_name;
+};
+
 struct SpecialAbilityDesc {
     std::string name;
     uint32_t name_crc = 0;  // name_crc(name), matched against UnitAbilityRecord::gui_name_crc
@@ -132,10 +180,6 @@ struct SpecialAbilityDesc {
     // hit only after that much of Fire_Time_In_Secs. Buzz_Droids Chase_Radius / Own_ / Enemy_Damage_Per_Second.
     int32_t team_member_type = -1;
     float flame_damage_delay = 0.2f;
-    // #1294 (presentation only): Personal_Flame_Thrower_Ability Flame_Emitter_Model_Name (+0x198): when the flaming stops
-    // (0x7060e0 -> 0x7061b0 with no target [H]) the model's particle proxy of this name stops emitting and is hidden; the
-    // FLAME_ATTACK clip turns it on [M]. FoC p_flamethrower00.
-    std::string flame_emitter_model_name;
     float chase_radius = 0.0f, own_damage_per_second = 0.0f, enemy_damage_per_second = 0.0f;
     float inaccuracy_radius = 0.0f;  // Corrupt_Systems Inaccuracy_Radius (+0x188)
     // mcx4 t06 (Absorb_Blaster_Ability +0x17c / +0x180, MCX4_RE_ANSWERS_TACTICAL §7): the heal of an absorbed shot =
@@ -161,30 +205,6 @@ struct SpecialAbilityDesc {
     float travel_time = 0.0f;             // Travel_Time_In_Secs / Stun_ / Confuse_Travel_Time_In_Secs
     float wave_range = 0.0f;              // Stun_Range / Confuse_Range
     float wave_time = 0.0f;               // Stun_Time_In_Secs / Confuse_Time_In_Secs
-    // Combat_Bonus (TACTICAL_COMBAT §4.3) / Enhance_Defense: per list (ModList index) value, 0 = no entry
-    std::array<float, combat::kModListCount> bonus{};
-    bool apply_to_all_allies = false;     // Apply_To_All_Allies / Affects_All_Allies
-    bool reverse_logic = false;           // Reverse_Application_Logic
-    // s78n t04 (TACTICAL_COMBAT §5.4.4 item 3a): Combat_Bonus Specific_Faction (+0x1a0, resolved into +0x1c0), as written;
-    // "" = unset. AbilitySystem::set_host resolves it through AbilityHost::faction_index (unknown = unset, a warning).
-    std::string specific_faction;
-    // Battlefield_Modifier (§2.3.11)
-    float fow_reveal_multiplier = 1.0f, reinforcement_time_multiplier = 1.0f, stealth_duration_multiplier = 1.0f,
-          capture_time_multiplier = 1.0f, reinforcement_deploy_multiplier = 1.0f;
-    // tru1 t02 (TRU1_A_RE_ANSWERS A1 step 6): Base_Shield_Upgrade (+0x190) - apply 0x6f02c0 adds an entry keyed by the
-    // source to each affected player's base-shield upgrade list (CombatSystem::add_base_shield_upgrade), remove 0x6f13b0
-    // deletes it (EL_ / RL_Enhanced_Base_Shield_Upgrade).
-    bool base_shield_upgrade = false;
-    // Garrison_Upgrade_Ability Additional_Garrison_Units (+0x188, count +0x190) as host TypeIndex values, list
-    // order, a repeated name repeated. [port] Unknown names are dropped (retail stores what its type lookup gives).
-    std::vector<int32_t> garrison_types;
-    // Enable_Bombing_Runs (+0x191) / Enable_Special_Weapons (+0x192) / Enable_Planetary_Bombardment (+0x193) (cu8f t06,
-    // CU8F_T04_T06_RE §3.3 [H]): the apply pushes a `true` entry (keyed by this source) onto each affected player's bool
-    // list (AbilitySystem::player_gate), the remove deletes them; Reverse_Application_Logic swaps the two.
-    bool enable_bombing_runs = false, enable_bombardment = false, enable_special_weapons = false;
-    // Force_Healing (§2.3.1)
-    float heal_range = 0.0f, heal_percent = 0.0f, heal_amount = 0.0f, heal_interval = 0.0f;
-    bool single_target_heal = false;
     // Saber_Throw (CU8F_T01_T02_T07_RE §2.6): Catch_Dist (+0x180) and the Saber_Name projectile type's Max_Speed
     // (per frame; 0 = unknown), for the thrown-saber flight stand-in (saber_flight_frames).
     float catch_dist = 0.0f;
@@ -244,50 +264,14 @@ struct SpecialAbilityDesc {
     // Infection_CategoryMask (CU8F_T04_T06_RE §3.5 [H]): the spread's victim filter only (candidate type
     // CategoryMask & mask != 0; 0 = nothing catches it by proximity); a direct Causes_Infection hit is not filtered.
     uint64_t infection_categories = 0;
-    // Enable_Ability / Cancel_Special
+    // Cancel_Special
     uint32_t ability_name_crc = 0;        // Ability_Name / Special_Ability_Name
-    // Permanent_Weapon_Swap
-    int32_t weapon_index = 0;             // Weapon_Index
-    // R5 jamming visual (ABILITY_VISUALS §3, presentation only: never hashed / saved, no sim reader). Sensor_Jamming_Ability:
-    // Blob_Material_Name (ShadowBlobMaterials.xml), Blob_Color (R, G, B, A 0..255 in XML -> 0..1 here [M]), Show_Blob_To_Enemies,
-    // Owner_Particle_Effect (a particle / GameObjectType name) and the first Owner_Particle_Bone_Name.
-    std::string blob_material;
-    float blob_color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-    bool show_blob_to_enemies = false;
-    std::string owner_particle_effect, owner_particle_bone;
-    // vis1 t06 (ABILITY_PARTICLES §2-§4, §7; presentation only like the jammer fields): Target_Particle_Effect (any class)
-    // with its Target_Particle_Bone_Name candidates (the first the target's model has, else the root), Stun_Ability
-    // Stunned_Effect, Infection_Ability Infection_Particle (particle / GameObjectType names).
-    std::string target_particle_effect;
-    std::vector<std::string> target_particle_bones;
-    std::string stunned_effect;
-    std::string infection_particle;
-    // vis1 t08 (ABILITY_PARTICLES §5, presentation only): Drain_Life_Ability Drain_Effect_Name (a LightningEffect name),
-    // Drain_Source_Bone_Name on the owner and Drain_Target_Bone_Name on each victim ("" = the object's target point).
-    // Force_Healing_Ability (§8) fills blob_material from Heal_Range_Blob_Material and blob_color from Blob_Color.
-    std::string drain_effect, drain_source_bone, drain_target_bone;
-    // #728 (presentation only): Force_Lightning's LightningEffect and bones. Retail ForceLightning 0x6fdc40 runs one
-    // Lightning_Effect_Name from the caster's Lightning_Source_Bone_Name to each victim's Lightning_Target_Bone_Name
-    // (legacy docs/re/MCX4_T15_RE_ANSWERS.md "Hack_Ability.Lightning_Source_Bone_Name family" [M]: the rows the field
-    // tables file under Hack_Ability are Force_Lightning_Ability's table 0xa3ea70).
-    std::string lightning_effect, lightning_source_bone, lightning_target_bone;
-    // #1294 (presentation only): Start_Lightning_Frame_Number (+0x188, ctor default 0 at 0x6fcb0b [H]): the update 0x6fd880
-    // creates the bolts once the caster's FL clip frame (0x395550) reaches it. The field tables file the row under
-    // Tractor_Beam_Attack_Ability (whose objects are only 0x188 bytes); FoC sets it on Emperor_Force_Lightning (8).
-    float start_lightning_frame = 0.0f;
-    // #1294 (presentation only): Leech_Shields_Ability Leech_Effect, the particle 0x7177a0 attaches to the victim while the
-    // leech runs (0x38d580; destroyed by the end 0x717c70) [H].
-    std::string leech_effect;
-    // #1294 (presentation only): Blast_Ability Charging_Effect / Charged_Effect, attached to the caster (0x38d580) by the
-    // activate 0x71c0b0 while it charges, then by the update 0x71c190 once charged, until the special ends [H]. FoC's
-    // only Blast (Peacebringer_Blast) leaves both empty.
-    std::string blast_charging_effect, blast_charged_effect;
-    // #1294 (presentation only): Tactical_Bribe_Ability's bribe-success effects (0x5b07c0 [H]). Bribed_Effect_Small is
-    // attached to the bribed unit (0x38d580); Bribed_Effect is a standalone object at the target's first attach bone (else
-    // its model top) raised by Effect_Z_Offset.
-    std::string bribed_effect, bribed_effect_small;
-    float effect_z_offset = 0.0f;
+    AbilityLook look;
 };
+
+// Whose forces a Battlefield_Modifier_Ability covers with its entries; None: another class, or Reverse_Application_Logic.
+enum class ModifierReach : uint8_t { None, Owner, Allies };
+ModifierReach battlefield_modifier_reach(const SpecialAbilityDesc& s);
 
 // `s`'s class fields; a record without any reads as the defaults.
 template <class Fields>

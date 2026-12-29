@@ -14,10 +14,7 @@ struct ClassCall {
     uint32_t frame;
 };
 
-struct ClassParse {
-    const objects::AbilityElement& e;
-    const AbilityResolvers& r;
-};
+struct ClassParse;  // class_parse.hpp
 
 struct ClassRules {
     // vfunc +0x28: may `user` aim the ability at `target`. Null: any target.
@@ -31,8 +28,14 @@ struct ClassRules {
     void (*remove)(ClassCall& c) = nullptr;
     // The class's own XML fields (SpecialAbilityDesc::fields).
     void (*parse)(const ClassParse& p, SpecialAbilityDesc& s) = nullptr;
+    // vf18: another combat unit was added while this effect is applied. Null: not told.
+    void (*unit_added)(ClassCall& c, AbilityObject& added) = nullptr;
+    // The faction the ability names, "" = none; the host resolves it (ClassHost::named_faction).
+    std::string_view (*faction_name)(const SpecialAbilityDesc& s) = nullptr;
     // vfunc +0x18 (TACTICAL_GAPS §1.4): frames between updates, 0 = never served.
     int32_t service_frames = 1;
+    // An automatic Activation_Style applies it, to its own user, when the unit is added.
+    bool automatic = false;
     // Another clip played over this animation type ends the effect first. -1: none.
     int32_t ends_with_clip = -1;
     // The user's speed while the effect is applied (AbilitySystem::speed_override). Null: its own.

@@ -27,6 +27,10 @@ public:
     virtual SimRng* rng() const = 0;  // the bound synced stream; null: every draw answers its low end
     virtual AbilityObject* obj(ObjectId id) = 0;
     virtual const AbilityObject* obj(ObjectId id) const = 0;
+    virtual std::span<AbilityObject> objects() = 0;  // ascending id
+    virtual std::vector<PlayerEntry>& player_entries() = 0;
+    virtual std::vector<SourceEntry>& source_entries() = 0;
+    virtual int32_t named_faction(const SpecialState& sp) const = 0;  // the resolved ClassRules::faction_name, -1 = none
     virtual std::vector<AbilityEvent>& event_log() = 0;
     virtual std::vector<AbilityAnimPlay>& clip_plays() = 0;  // clips waiting for the host's animation world
 
@@ -34,6 +38,11 @@ public:
     virtual void event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectId target, uint32_t frame) = 0;
     // Ends the applied effect: the class's remove, then the Ended event.
     virtual void remove_special(AbilityObject& o, SpecialState& sp, uint32_t frame) = 0;
+
+    virtual void visual(AbilityVisualKind k, uint32_t frame, ObjectId owner, ObjectId target, uint32_t special) = 0;
+    virtual uint32_t request_spawn(SpawnRequest r) = 0;  // the request's serial
+    // The player's use of the named special ability (AbilitySystem::set_special_enabled).
+    virtual void set_special_enabled(int32_t player, uint32_t ability_name_crc, bool enabled) = 0;
 
     // ---- objects ----
     const AbilityObjectDesc& desc(const AbilityObject& o) const { return data().objects[o.desc]; }
@@ -84,6 +93,8 @@ public:
     AnimView anim_view(const AbilityObject& o, uint32_t frame) const;
     // Apply gates read the previous frame's advance (Object Service advances the model before the SAP update).
     AnimView anim_before(const AbilityObject& o, uint32_t frame) const { return anim_view(o, frame > 0 ? frame - 1 : 0); }
+
+    std::vector<ObjectId> scratch;  // the units of one pass: a class fills it and reads it back in the same call
 
 protected:
     ~ClassHost() = default;

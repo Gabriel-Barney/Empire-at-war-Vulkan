@@ -454,7 +454,7 @@ bool AbilitySystem::read(ByteReader& r) {
     overrides_ = std::move(overrides);
     type_overrides_ = std::move(type_overrides);
     bm_blocked_ = std::move(bm_blocked);
-    scratch_.clear();
+    scratch.clear();
     member_scratch_.clear();
     restore_combat_states();  // #417: the combat units' ability states from their saved activity (combat was read first)
     return true;

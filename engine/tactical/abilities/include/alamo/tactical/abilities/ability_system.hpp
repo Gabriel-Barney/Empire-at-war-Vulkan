@@ -219,7 +219,7 @@ public:
     void set_corrupted(ObjectId id, bool on);             // CORRUPT_SYSTEMS behaviour on the victim
     void set_weapons_disabled(ObjectId id, bool off);     // obj +0x3a0 bit 0x10
     void set_garrison_count(ObjectId id, int32_t n);
-    void set_special_enabled(int32_t player, uint32_t ability_name_crc, bool enabled);  // player override
+    void set_special_enabled(int32_t player, uint32_t ability_name_crc, bool enabled) override;  // player override
     // P4 tactical: campaign Black Market gate (ABILITIES_HARDPOINTS 2.4, 0x39bbd0 / 0x39b0b0; P4_SIM_SYSTEMS 1.5).
     // `name_crcs` = the ability names (name_crc: UnitAbilityRecord::gui_name_crc / SpecialAbilityDesc::name_crc) that
     // are blocked for `player`: the host lists a name when its record has Must_Be_Bought_On_Black_Market, some
@@ -415,20 +415,6 @@ private:
         float enemy = 0.0f;      // +0x2c Enemy_Damage_Per_Second
         Vec3 point;              // +0x30 the target position
     };
-    struct PlayerEntry {  // Battlefield_Modifier player-list entry (append insert 0x38c850, permanent)
-        int32_t player;
-        uint8_t list;
-        int32_t category;
-        float value;
-        ObjectId source;
-        uint32_t crc;
-    };
-    struct SourceEntry {  // interdict / Retreat_Prevention list (+0x180), Weatherproof list (+0x410)
-        int32_t player;
-        ObjectId source;
-        uint32_t crc;
-        uint8_t kind;  // 0 interdict, 1 retreat prevention, 2 weatherproof
-    };
     struct PlayerOverride {
         int32_t player;
         uint32_t crc;
@@ -442,6 +428,12 @@ private:
     SimRng* rng() const override { return rng_; }
     Obj* obj(ObjectId id) override;
     const Obj* obj(ObjectId id) const override;
+    std::span<AbilityObject> objects() override { return objs_; }
+    std::vector<PlayerEntry>& player_entries() override { return player_entries_; }
+    std::vector<SourceEntry>& source_entries() override { return source_entries_; }
+    int32_t named_faction(const SpecialState& sp) const override {
+        return sp.desc < named_faction_.size() ? named_faction_[sp.desc] : -1;
+    }
     std::vector<AbilityEvent>& event_log() override { return events_; }
     std::vector<AbilityAnimPlay>& clip_plays() override { return anim_plays_; }
     const AbilityTypeInfo& info(uint32_t t) const { return ability_type_info(t); }
@@ -502,16 +494,9 @@ private:
     void stop_order(ObjectId id, uint32_t frame, int32_t hold = kStopPlain);
     void stop_hold(ObjectId id, uint32_t frame);  // 0x3a9880 in this call (stop_hold_now); the event without a host
     void change_owner(Obj& o, int32_t owner, uint32_t frame);
-    uint32_t request_spawn(SpawnRequest r);
+    uint32_t request_spawn(SpawnRequest r) override;
     bool map_rect(Vec3& lo, Vec3& hi) const;
-    // event-driven classes (auras)
-    void auras_unit_added(Obj& n, uint32_t frame);
-    void aura_on(Obj& src, SpecialState& sp, uint32_t frame);
-    void aura_off(Obj& src, SpecialState& sp, uint32_t frame);
-    void aura_give(const Obj& src, const SpecialAbilityDesc& s, ObjectId target);
-    bool aura_target(const Obj& src, uint32_t di, const Obj& t) const;  // di: AbilityData::specials index
-    // s78n t04 (§5.4.4 item 3c): Enhance_Defense's apply 0x6fa920 - permanent list-0 entries in the players' sets.
-    void enhance_defense_apply(Obj& src, SpecialState& sp, uint32_t frame);
+    void unit_added(Obj& n, uint32_t frame);  // the applied effects that take a new unit (ClassRules::unit_added)
     float player_reduce(int32_t player, uint8_t list) const;
     // unit-ability handler bodies (§2.1) and behaviours (§2.2)
     bool team_gates(Obj& o, uint32_t t, uint32_t frame);
@@ -543,11 +528,6 @@ private:
     void lure_pulse(Obj& o, const UnitAbilityRecord& r, uint32_t frame);
     void lure_victim(Obj& o, ObjectId v, uint32_t frame);
     int32_t live_squads(const Obj& o) const;
-    // cu8f t06 (§3.3): the Enable_* entries of a Battlefield_Modifier source (push = apply, else delete by source).
-    void gate_entries(const Obj& src, const SpecialAbilityDesc& s, bool push);
-    // cu8g t05 (§3.3): every entry of a Battlefield_Modifier source (reveal list, float lists, Enable_* lists): push =
-    // apply, else delete by source; Reverse_Application_Logic swaps which of apply / remove pushes (the caller's choice).
-    void modifier_entries(const Obj& src, uint32_t desc, const SpecialAbilityDesc& s, bool push);
     // cu8f t06 (§3.4): one Turn_Toward yaw step of the owner toward `target` (rate <= 0: the type's turn rate) and the
     // Firing_Cone test.
     void super_laser_turn(Obj& o, const SpecialAbilityDesc& s, ObjectId target);
@@ -567,8 +547,6 @@ private:
     ObjectId remote_bomb_range_target(ObjectId target) const;
     bool remote_bomb_toss(Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame);
     Vec3 remote_bomb_launch(Obj& o, const SpecialAbilityDesc& s, ObjectId target);
-    void heal_pass(Obj& o, const SpecialAbilityDesc& s, uint32_t frame);
-    void find_weakness_pass(Obj& o, SpecialState& sp, const SpecialAbilityDesc& s, uint32_t frame);  // #1343
     uint32_t wave_victims(Obj& o, SpecialState& sp, float radius, std::vector<ObjectId>& out);
     void anim_follow_ups(uint32_t frame, SimRng& rng);  // plays that follow a one-shot finishing at `frame`
     std::vector<AbilityAnimPlay> anim_plays_;          // plays waiting for the host (saved, not hashed)
@@ -591,8 +569,8 @@ private:
 
     AbilityHost host_;
     const WorldQueries* world_ = &no_world();
-    // Specific_Faction per special (AbilityData::specials index) resolved by set_host; -1 = unset / unknown.
-    std::vector<int32_t> specific_faction_;
+    // ClassRules::faction_name per special (AbilityData::specials index) resolved by set_host; -1 = unset / unknown.
+    std::vector<int32_t> named_faction_;
     SimRng* rng_ = nullptr;  // synced RNG for draws outside a tick (bind_rng) and inside (the hooks' rng)
     std::vector<SpawnRequest> spawns_;
     uint32_t spawn_serial_ = 1;
@@ -602,7 +580,6 @@ private:
     std::vector<PlayerEntry> player_entries_;
     std::vector<SourceEntry> source_entries_;
     std::vector<RemoteBomb> remote_bombs_;
-    std::vector<ObjectId> scratch_;  // per-call query scratch (reserved)
     std::vector<int32_t> member_scratch_;  // §5.2 company member types (host query output)
     uint8_t direct_ctx_ = 1;         // activate_by_name: the apply comes from a direct order (not autofire)
 
@@ -624,7 +601,7 @@ private:
     std::vector<AbilityEvent> events_;
     std::vector<AbilityVisualEvent> visuals_;  // presentation only (not hashed / saved; visual_events())
     uint32_t visual_serial_ = 0;               // the last AbilityVisualEvent::serial
-    void visual(AbilityVisualKind k, uint32_t frame, ObjectId owner, ObjectId target, uint32_t special);
+    void visual(AbilityVisualKind k, uint32_t frame, ObjectId owner, ObjectId target, uint32_t special) override;
     std::vector<AbilityActivation> activations_;  // presentation only (not hashed / saved)
     uint32_t activation_serial_ = 0;
     std::vector<PlayerOverride> overrides_;
