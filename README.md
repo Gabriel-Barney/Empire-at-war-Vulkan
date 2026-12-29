@@ -74,7 +74,7 @@ Still in progress:
   could not move or kill.
 - Milestones C to E of the simulation thread trial (full replay, opt-in live space play, then other modes). Inline
   simulation stays the default until each mode qualifies.
-- GPU-side renderer optimisations and a 16-bit float scene with 10-bit output.
+- GPU-side renderer optimisations and 10-bit output.
 - The milestone tier-2 parity check against the retail game. One skirmish metric is outside retail's range.
 - Removing the optional Fleet Groups feature, and interactive QA leftovers from the 4K and galactic playtests.
 
