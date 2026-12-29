@@ -33,6 +33,12 @@ struct ClassRules {
     // Whether the user, listing this ability and in a land battle (else `clip` is -1), is busy with it while its primary slot
     // shows `clip` (0x39a350). Null: never.
     bool (*keeps_busy)(const ClassHost& h, const SpecialAbilityDesc& s, const SpecialState& sp, int32_t clip) = nullptr;
+    // The object the user asked for (SpawnRequest::source) was created. Returns whether this ability takes it. Null: never.
+    bool (*bound)(SpecialState& sp, ObjectId id) = nullptr;
+    // Any object is leaving the battle, whether or not the effect is applied. Null: not told.
+    void (*object_removed)(SpecialState& sp, ObjectId id) = nullptr;
+    // What the class has put into the battle (mines, clouds), once a tick before the units, the classes in enum order.
+    void (*service)(ClassHost& h, uint32_t frame) = nullptr;
     // The faction the ability names, "" = none; the host resolves it (ClassHost::named_faction).
     std::string_view (*faction_name)(const SpecialAbilityDesc& s) = nullptr;
     // vfunc +0x18 (TACTICAL_GAPS §1.4): frames between updates, 0 = never served.
@@ -63,5 +69,6 @@ inline void clear_effect(SpecialState& sp) {
 
 // Null: a class whose rules are still in the system's switches, or Unsupported.
 const ClassRules* class_rules(SpecialClass cls);
+void service_classes(ClassHost& h, uint32_t frame);  // every ClassRules::service
 
 }  // namespace alamo::tactical::abilities

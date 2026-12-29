@@ -75,37 +75,9 @@ bool is_projectile_name(std::string_view n, const AbilityResolvers& r) {
 }
 void parse_class_fields(const ClassParse& p, SpecialAbilityDesc& s) {
     const AbilityElement& e = p.e;
-    const AbilityResolvers& r = p.r;
     s.damage_amount = e.float_or("Damage_Amount", 0.0f);
     s.activation_chance = p.activation_chance().value;
     s.damage_range = p.damage_range();
-    s.catch_dist = e.float_or("Catch_Dist", 0.0f);  // Saber_Throw
-    if (r.type_max_speed) {
-        const std::string_view saber = e.text("Saber_Name");
-        if (!saber.empty()) s.saber_speed = std::max(0.0f, r.type_max_speed(saber));
-        if (!saber.empty() && r.type_max_flight_distance) s.saber_max_flight = std::max(0.0f, r.type_max_flight_distance(saber));
-        if (!saber.empty() && r.projectile) s.saber_projectile = r.projectile(saber);  // the thrown saber's desc
-    }
-    s.activation_time = e.float_or("Activation_Time_In_Seconds", 0.0f);
-    s.trigger_radius = e.float_or("Trigger_Radius", 0.0f);
-    for (std::string_view tag : {"Mine_Type", "Object_Type", "Contamination_Object_Name"})
-        if (s.spawn_type < 0) s.spawn_type = p.object_type(tag);
-    s.spawn_count = e.int_or("Number_Of_Mines", e.int_or("Number_Of_Bombs", 0));
-    s.creation_delay = p.first_number({"Creation_Delay_In_Seconds", "Spray_Time_In_Secs"});
-    for (std::string_view tag : {"Grenade_Type", "Bomb_Type", "Projectile_Type", "Explosion_Type"})
-        if (s.projectile < 0) s.projectile = p.projectile(tag);
-    s.spawn_frame = p.first_number({"Grenade_Spawn_Frame", "Spawn_Frame"});
-    // Grenade_Attack +0x1c0 is Grenade_Toss_Anim; Toss_Anim (+0x190) belongs to Remote_Bomb (xml_field_tables.md).
-    s.toss_anim = e.text("Grenade_Toss_Anim");
-    if (s.toss_anim.empty()) s.toss_anim = e.text("Toss_Anim");
-    s.spawn_bone = e.text("Spawn_Bone");  // Remote_Bomb toss bone (LOB_SOLVER §3.5)
-    if (s.spawn_bone.empty()) s.spawn_bone = e.text("Spawn_Bone_Name");  // Spawn_Ability +0x198 (§14)
-    // #728: Grenade_Attack +0x1c8, resolved on the model by 0x700a70 (0x12d2a0) into the spawn request's bone [H].
-    if (s.spawn_bone.empty()) s.spawn_bone = e.text("Grenade_Spawn_Bone");
-    s.recharge_time_in_seconds = e.float_or("Recharge_Time_In_Seconds", 1.0f);  // Spawn_Ability +0x194 (§14)
-    if (s.recharge_time_in_seconds < 0.0f) s.recharge_time_in_seconds = 0.0f;
-    s.fuse_time = p.first_number({"Grenade_Explode_Timer_In_Secs", "Detonation_Time_In_Secs"});
-    s.requires_direct_command = e.bool_or("Requires_Direct_Player_Command", false);
     s.anim_sub_index = p.anim_variant();
     s.fire_frame = e.int_or("Fire_Frame", 0);
     s.face_target = e.bool_or("Face_Target", false);
@@ -118,17 +90,11 @@ void parse_class_fields(const ClassParse& p, SpecialAbilityDesc& s) {
     s.damage_multiplier = e.float_or("Damage_Multiplier", 1.0f);
     s.max_damage_per_victim = e.float_or("Max_Damage_Per_Victim", 0.0f);
     s.damage_arc = e.float_or("Damage_Arc_In_Degrees", 0.0f);
-    s.distance_to_infect = e.float_or("Distance_To_Infect", 0.0f);
-    s.seconds_to_infect = e.float_or("Seconds_To_Infect", 0.0f);
-    s.infection_categories = parse_category_mask(e.text("Infection_CategoryMask"), r);
-    // mcx4 (MCX4_T10_RE_ANSWERS §15): Hack / Repair acting member, flame-thrower damage delay, Buzz_Droids pack values
-    // (negative ones read as 0, post-parse 0x71c670), Corrupt_Systems scatter radius.
+    // mcx4 (MCX4_T10_RE_ANSWERS §15): Hack / Repair acting member, flame-thrower damage delay, Corrupt_Systems
+    // scatter radius.
     s.team_member_type = p.object_type("Team_Member_With_Ability");
     s.flame_damage_delay = e.float_or("Damage_Delay_In_Secs", 0.2f);
     if (s.cls == SpecialClass::FlameThrower) s.look.flame_emitter_model_name = e.text("Flame_Emitter_Model_Name");  // #1294
-    s.chase_radius = std::max(0.0f, e.float_or("Chase_Radius", 0.0f));
-    s.own_damage_per_second = std::max(0.0f, e.float_or("Own_Damage_Per_Second", 0.0f));
-    s.enemy_damage_per_second = std::max(0.0f, e.float_or("Enemy_Damage_Per_Second", 0.0f));
     s.inaccuracy_radius = e.float_or("Inaccuracy_Radius", 0.0f);
     s.duration_secs = p.duration();
 }
@@ -339,7 +305,7 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
         note(diag, e.line(), "special ability <" + s.class_tag + "> has no Name attribute: none of its fields is read");
         return s;
     }
-    const ClassParse p{e, r};
+    const ClassParse p{e, r, diag};
     const std::string_view style = e.text("Activation_Style");
     s.style = objects::parse_activation_style(style);
     if (!style.empty() && s.style == ActivationStyle::None) note(diag, e.line(), "unknown Activation_Style '" + std::string(style) + "'");
@@ -399,11 +365,6 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
     if (s.damage_absorb_amount < 0.0f) s.damage_absorb_amount = 0.0f;
     parse_class_fields(p, s);  // OI abilities (service_interval stays -1: per class)
     if (const ClassRules* rules = class_rules(s.cls); rules && rules->parse) rules->parse(p, s);
-    // mcx4 (MCX4_T10_RE_ANSWERS §15, post-parse 0x71c670): Damage_Radius >= Chase_Radius is reported and the two swapped.
-    if (s.cls == SpecialClass::BuzzDroids && s.damage_range >= s.chase_radius) {
-        note(diag, e.line(), "Buzz_Droids_Ability '" + s.name + "': Damage_Radius must be less than Chase_Radius (swapped)");
-        std::swap(s.damage_range, s.chase_radius);
-    }
     // R5 jamming visual (presentation only): Blob_* / Owner_Particle_* of Sensor_Jamming_Ability.
     if (s.cls == SpecialClass::SensorJamming) {
         s.look.blob_material = e.text("Blob_Material_Name");
@@ -447,21 +408,6 @@ combat::UnitAbilityState combat_ability_state(const AbilityObjectDesc& d, const 
     const UnitAbilityDesc* slots[2] = {nullptr, nullptr};
     for (size_t s = 0; s < 2 && s < d.unit_abilities.size(); ++s) slots[s] = &d.unit_abilities[s].combat;
     return unit_ability_state(slots, active);
-}
-
-void link_infection(const AbilityObjectDesc& d, std::span<const SpecialAbilityDesc> specials, combat::UnitDesc& ud) {
-    ud.infection = combat::InfectionDesc{};
-    for (const uint32_t i : d.specials) {
-        if (i >= specials.size() || specials[i].cls != SpecialClass::Infection) continue;
-        const SpecialAbilityDesc& s = specials[i];
-        ud.infection.has = true;
-        ud.infection.distance_to_infect = s.distance_to_infect;
-        ud.infection.seconds_to_infect = s.seconds_to_infect;
-        ud.infection.duration_secs = s.duration_secs;
-        ud.infection.damage_per_second = s.damage_per_second;
-        ud.infection.category_mask = s.infection_categories;
-        return;
-    }
 }
 
 }  // namespace alamo::tactical::abilities

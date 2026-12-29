@@ -83,9 +83,9 @@ void test_mcx4_spawn_ability() {
     SpecialAbilityDesc s = oi_special("Handler_Spawn", SpecialClass::Spawn, ActivationStyle::UserInput);
     s.min_range = 75.0f;
     s.max_range = 270.0f;
-    s.creation_delay = 2.5f;
-    s.recharge_time_in_seconds = 3.0f;  // Recharge_Time_In_Seconds
-    s.spawn_bone = "MuzzleA_00";        // Spawn_Bone_Name
+    edit_fields<SpawnFields>(s).creation_delay_secs = 2.5f;
+    edit_fields<SpawnFields>(s).recharge_secs = 3.0f;  // Recharge_Time_In_Seconds
+    edit_fields<SpawnFields>(s).bone = "MuzzleA_00";        // Spawn_Bone_Name
     s.projectile = 0;                   // Explosion_Type
     s.spawn_type = 77;                  // Object_Type (a host type index)
     const uint32_t sd = add_special(w.ad, s);
@@ -568,7 +568,7 @@ static void test_mcx4_remote_bomb_cap() {
         SpecialAbilityDesc r = oi_special("Remote", SpecialClass::RemoteBomb, ActivationStyle::UserInput);
         r.max_range = 200.0f;
         r.projectile = 0;
-        r.spawn_frame = 12.0f;
+        edit_fields<RemoteBombFields>(r).toss.spawn_frame = 12.0f;
         AbilityObjectDesc a;
         a.unit_abilities = {oi_gui(kPlaceRemoteBomb, 0.0f, 30.0f, "Remote"), rec(kDetonateRemoteBomb, 0.0f, 0.0f)};
         a.specials = {add_special(w.ad, r)};
@@ -643,11 +643,11 @@ static void test_mcx4_buzz_droids() {
     OiWorld w;
     SpecialAbilityDesc b = oi_special("Buzz", SpecialClass::BuzzDroids, ActivationStyle::UserInput);
     b.max_range = 1000.0f;
-    b.activation_time = 0.0f;
-    b.chase_radius = 300.0f;            // Chase_Radius
-    b.damage_range = 50.0f;             // Damage_Radius
-    b.own_damage_per_second = 3.0f;     // Own_Damage_Per_Second
-    b.enemy_damage_per_second = 30.0f;  // Enemy_Damage_Per_Second
+    edit_fields<BuzzDroidsFields>(b).activation_secs = 0.0f;
+    edit_fields<BuzzDroidsFields>(b).chase_radius = 300.0f;            // Chase_Radius
+    edit_fields<BuzzDroidsFields>(b).damage_radius = 50.0f;             // Damage_Radius
+    edit_fields<BuzzDroidsFields>(b).own_damage_per_second = 3.0f;     // Own_Damage_Per_Second
+    edit_fields<BuzzDroidsFields>(b).enemy_damage_per_second = 30.0f;  // Enemy_Damage_Per_Second
     b.spawn_type = 77;
     const uint32_t bs = add_special(w.ad, b);
     AbilityObjectDesc a;

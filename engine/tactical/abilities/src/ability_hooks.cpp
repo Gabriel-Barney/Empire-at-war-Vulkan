@@ -30,8 +30,7 @@ void AbilitySystem::begin_tick(uint32_t frame) {
 
 void AbilitySystem::before_units(uint32_t frame, SimRng& rng) {
     rng_ = &rng;
-    mines_update(frame);  // OI abilities: mine objects' ProximityMineBehavior [port: serviced before the units]
-    buzz_update(frame);   // mcx4 (§15): buzz-droid clouds' BuzzDroidsBehavior [port: after the mines]
+    service_classes(*this, frame);  // [port] mines and buzz-droid clouds before the units
     for (size_t i = objs_.size(); i-- > 0;) {  // team containers, newest first [port]
         if (!objs_[i].is_container) continue;
         const ObjectId id = objs_[i].id;

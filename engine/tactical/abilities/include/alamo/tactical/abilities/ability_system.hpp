@@ -388,33 +388,6 @@ public:
 
 private:
     using Obj = AbilityObject;
-    struct RemoteBomb {  // Remote_Bomb_Ability bombs waiting for DETONATE_REMOTE_BOMB (0x280ec0)
-        int32_t player;
-        uint32_t serial;  // combat projectile serial
-    };
-    struct Mine {  // ProximityMineBehavior (0x6373b0) on a spawned Mine_Type object
-        uint32_t serial = 0;    // spawn request
-        ObjectId id = kNoObject;
-        int32_t owner = -1;
-        Vec3 pos;
-        float trigger = 0.0f;
-        float detect = 0.0f;    // its own detection range (0x3979d0) [port: Trigger_Radius x 2]
-        uint32_t arm = 0;
-        uint8_t detected = 0, dead = 0;
-    };
-    // mcx4 (MCX4_T10_RE_ANSWERS §15): BuzzDroidsBehavior (vf6 0x6379a0) on a spawned Buzz_Droids Object_Type: its pack
-    // (+0x228), filled by the apply 0x71c430.
-    struct BuzzCloud {
-        uint32_t serial = 0;     // spawn request
-        ObjectId id = kNoObject;
-        uint32_t made = 0;       // frame of the request (unbound past it: dropped)
-        uint32_t end = 0;        // pack +8: active from this frame on
-        float chase = 0.0f;      // +0xc Chase_Radius
-        float radius = 0.0f;     // +0x10 Damage_Radius
-        float own = 0.0f;        // +0x28 Own_Damage_Per_Second
-        float enemy = 0.0f;      // +0x2c Enemy_Damage_Per_Second
-        Vec3 point;              // +0x30 the target position
-    };
     struct PlayerOverride {
         int32_t player;
         uint32_t crc;
@@ -433,6 +406,9 @@ private:
     bool direct_order() const override { return direct_ctx_ != 0; }
     std::vector<PlayerEntry>& player_entries() override { return player_entries_; }
     std::vector<SourceEntry>& source_entries() override { return source_entries_; }
+    std::vector<Mine>& mines() override { return mines_; }
+    std::vector<BuzzCloud>& buzz_clouds() override { return buzz_; }
+    std::vector<RemoteBomb>& remote_bombs() override { return remote_bombs_; }
     int32_t named_faction(const SpecialState& sp) const override {
         return sp.desc < named_faction_.size() ? named_faction_[sp.desc] : -1;
     }
@@ -448,7 +424,6 @@ private:
     void handler(Obj& o, uint32_t t, bool on, uint32_t frame, ObjectId target);
     void sync_combat(Obj& o);
     void update_emitter(Obj& o);
-    void immobilize(Obj& o, int32_t delta, uint32_t frame);
     void event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectId target, uint32_t frame) override;
     void start_active(Obj& o, uint32_t t);
     void deactivate_early(Obj& o, uint32_t t, uint32_t frame);
@@ -532,20 +507,11 @@ private:
     void super_laser_turn(Obj& o, const SpecialAbilityDesc& s, ObjectId target);
     bool super_laser_in_cone(const Obj& o, const SpecialAbilityDesc& s, ObjectId target) const;
     void confuse(Obj& v, float secs, uint32_t frame) override;
-    void mines_update(uint32_t frame);
     // special-ability class bodies (ability_classes.cpp)
     bool class_accepts(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame) const;
     bool class_apply(Obj& o, SpecialState& sp, ObjectId target, int32_t hp, uint32_t frame);
     void class_update(Obj& o, SpecialState& sp, uint32_t frame);
     void class_remove(Obj& o, SpecialState& sp, uint32_t frame);
-    // mcx4 t06 (Spawn_Ability, §14): the detonation 0x71dff0 (also the remove) and the object-removed notice 0x71de50.
-    void spawn_detonate(Obj& o, SpecialState& sp, uint32_t frame);
-    void spawn_object_removed(ObjectId id);
-    // S8 t06 (LOB_SOLVER §3.5): Remote_Bomb range object (the target's garrison host when garrisoned), the toss 0x71a200
-    // (true = a bomb spawned) and its launch point (garrison gun bones within 60°, Spawn_Bone, else position + z adjust).
-    ObjectId remote_bomb_range_target(ObjectId target) const;
-    bool remote_bomb_toss(Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame);
-    Vec3 remote_bomb_launch(Obj& o, const SpecialAbilityDesc& s, ObjectId target);
     void anim_follow_ups(uint32_t frame, SimRng& rng);  // plays that follow a one-shot finishing at `frame`
     std::vector<AbilityAnimPlay> anim_plays_;          // plays waiting for the host (saved, not hashed)
     bool locked(const Obj& o) const;  // 0x39ad40: this system's share or the host's (script lock, forced move)
@@ -554,8 +520,6 @@ private:
     // mcx4 t23 (0x4cca10): Redirect_Blaster's new shot - at `target` (a redirect), or kNoObject: sent back with `angle`.
     bool redirect_shot(ObjectId victim, ObjectId target, const combat::ListenerShot& shot, float angle, uint32_t frame,
                        SimRng& rng);
-    void snap_face(Obj& o, ObjectId target);  // 0x20acd0 + 0x3a8710 at a thrown ability's apply (LOB_SOLVER §3.5)
-    void lock_pair(Obj& o, uint8_t flag, bool lock, uint32_t frame);  // a 0x3a8e50 lock / unlock pair of one caller
 
     AbilityHost host_;
     const WorldQueries* world_ = &no_world();
@@ -566,7 +530,6 @@ private:
     uint32_t spawn_serial_ = 1;
     std::vector<Mine> mines_;
     std::vector<BuzzCloud> buzz_;  // live buzz-droid clouds, request order
-    void buzz_update(uint32_t frame);
     std::vector<PlayerEntry> player_entries_;
     std::vector<SourceEntry> source_entries_;
     std::vector<RemoteBomb> remote_bombs_;

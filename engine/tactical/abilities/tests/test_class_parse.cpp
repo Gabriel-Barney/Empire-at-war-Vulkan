@@ -13,7 +13,10 @@
 #include "classes/arc_sweep.hpp"
 #include "classes/battlefield_modifier.hpp"
 #include "classes/berserker.hpp"
+#include "classes/buzz_droids.hpp"
+#include "classes/cluster_bomb.hpp"
 #include "classes/combat_bonus.hpp"
+#include "classes/delayed_creation.hpp"
 #include "classes/drain_life.hpp"
 #include "classes/eat_attack.hpp"
 #include "classes/enable_ability.hpp"
@@ -25,7 +28,13 @@
 #include "classes/force_whirlwind.hpp"
 #include "classes/garrison_upgrade.hpp"
 #include "classes/generic_attack.hpp"
+#include "classes/grenade_attack.hpp"
 #include "classes/grip.hpp"
+#include "classes/infection.hpp"
+#include "classes/proximity_mines.hpp"
+#include "classes/remote_bomb.hpp"
+#include "classes/saber_throw.hpp"
+#include "classes/spawn.hpp"
 #include "classes/stun_wave.hpp"
 #include "classes/weapon_swap.hpp"
 #include "classes/weatherproof.hpp"
@@ -59,17 +68,19 @@ std::string text(const T&... x) {
 using Show = std::function<std::string(const SpecialAbilityDesc&)>;
 template <class Fields, class F>
 Show fields(F show) {
-    return [show](const SpecialAbilityDesc& s) { return show(class_fields<Fields>(s), s.look); };
+    return [show](const SpecialAbilityDesc& s) { return show(class_fields<Fields>(s), s); };
 }
-#define FIELDS(type, ...) fields<type>([](const type& f, const AbilityLook& l) { (void)l; return text(__VA_ARGS__); })
+#define FIELDS(type, ...) fields<type>([](const type& f, const SpecialAbilityDesc& s) { (void)s; return text(__VA_ARGS__); })
 
 std::string melee(const MeleeFields& m) {
     return text(m.chance, m.attack_anim, m.anim_speedup, m.damage_amount, m.damage_percentage, m.damage_type);
 }
+std::string toss(const TossFields& t) { return text(t.anim, t.spawn_frame, t.bone); }
 std::string wave(const WaveFields& w) { return text(w.range, w.travel_secs); }
 
 const std::map<S, Show>& shows() {
     static const Show grip = FIELDS(GripFields, f.chance, f.damage_amount, f.damage_percentage, f.interval_secs);
+    static const Show delayed = FIELDS(DelayedCreationFields, s.spawn_type, f.delay_secs);
     static const std::map<S, Show> all = {
         {S::CombatBonus, FIELDS(CombatBonusFields, std::vector<float>(f.bonus.begin(), f.bonus.end()), f.specific_faction)},
         {S::EnhanceDefense, FIELDS(EnhanceDefenseFields, f.enhancement, f.all_allies)},
@@ -77,8 +88,8 @@ const std::map<S, Show>& shows() {
          FIELDS(BattlefieldModifierFields, f.fow_reveal, f.reinforcement_time, f.stealth_duration, f.capture_time,
                 f.reinforcement_deploy, f.base_shield_upgrade, f.bombing_runs, f.special_weapons, f.bombardment, f.all_allies,
                 f.reverse)},
-        {S::ForceHealing, FIELDS(ForceHealingFields, f.range, f.percent, f.amount, f.interval_secs, f.single_target, l.blob_material,
-                                 l.blob_radius, l.blob_color[0], l.blob_color[3])},
+        {S::ForceHealing, FIELDS(ForceHealingFields, f.range, f.percent, f.amount, f.interval_secs, f.single_target, s.look.blob_material,
+                                 s.look.blob_radius, s.look.blob_color[0], s.look.blob_color[3])},
         {S::Berserker, FIELDS(BerserkerFields, f.speed, f.damage, f.damage_range, f.duration_secs)},
         {S::EnableAbility, FIELDS(EnableAbilityFields, f.ability_name_crc == name_crc("Shield_Up"), f.all_allies)},
         {S::WeaponSwap, FIELDS(WeaponSwapFields, f.weapon_index)},
@@ -87,18 +98,30 @@ const std::map<S, Show>& shows() {
         {S::FindWeakness, FIELDS(FindWeaknessFields, f.damage_bonus)},
         {S::Earthquake, grip},
         {S::Telekinesis, grip},
-        {S::ForceLightning, FIELDS(ForceLightningFields, f.victims.max, f.victims.radius, l.lightning_effect, l.lightning_source_bone,
-                                   l.lightning_target_bone, l.start_lightning_frame)},
+        {S::ForceLightning, FIELDS(ForceLightningFields, f.victims.max, f.victims.radius, s.look.lightning_effect, s.look.lightning_source_bone,
+                                   s.look.lightning_target_bone, s.look.start_lightning_frame)},
         {S::DrainLife, FIELDS(DrainLifeFields, f.victims.max, f.victims.radius, f.damage_per_second, f.duration_secs, f.heals_user,
-                              f.charging_secs, l.drain_effect, l.drain_source_bone, l.drain_target_bone)},
+                              f.charging_secs, s.look.drain_effect, s.look.drain_source_bone, s.look.drain_target_bone)},
         {S::ForceWhirlwind, FIELDS(ForceWhirlwindFields, wave(f.wave), f.damage, f.chance.value, f.chance.curve.x)},
-        {S::StunWave, FIELDS(StunWaveFields, wave(f.wave), f.stun_secs, l.stunned_effect)},
+        {S::StunWave, FIELDS(StunWaveFields, wave(f.wave), f.stun_secs, s.look.stunned_effect)},
         {S::ForceConfuse, FIELDS(ForceConfuseFields, wave(f.wave), f.confuse_secs)},
         {S::ArcSweep, FIELDS(ArcSweepFields, melee(f.attack), f.width, f.min_range, f.max_range, f.sweep_secs, f.right_to_left,
                              f.anim_variant, f.first_damage_frame)},
         {S::GenericAttack, FIELDS(GenericAttackFields, melee(f.attack), f.damage_frame)},
         {S::EatAttack, FIELDS(EatAttackFields, melee(f.attack), f.grabbed_anim, f.attachment_frame, f.destruction_frame,
                               f.health_per_victim)},
+        {S::ProximityMines, FIELDS(ProximityMinesFields, s.spawn_type, f.count, f.arm_secs, f.trigger_radius)},
+        {S::BuzzDroids, FIELDS(BuzzDroidsFields, s.spawn_type, f.activation_secs, f.damage_radius, f.chase_radius,
+                               f.own_damage_per_second, f.enemy_damage_per_second)},
+        {S::Summon, delayed},
+        {S::Radioactive, delayed},
+        {S::GrenadeAttack, FIELDS(GrenadeAttackFields, s.projectile, toss(f.toss), f.fuse_secs, f.requires_direct_command)},
+        {S::RemoteBomb, FIELDS(RemoteBombFields, s.projectile, toss(f.toss))},
+        {S::ClusterBomb, FIELDS(ClusterBombFields, s.projectile, f.count, f.fuse_secs)},
+        {S::Infection, FIELDS(InfectionFields, s.projectile, f.distance_to_infect, f.seconds_to_infect, f.duration_secs,
+                              f.damage_per_second, f.categories)},
+        {S::Spawn, FIELDS(SpawnFields, s.spawn_type, s.projectile, f.creation_delay_secs, f.recharge_secs, f.bone)},
+        {S::SaberThrow, FIELDS(SaberThrowFields, s.projectile, f.catch_dist)},
     };
     return all;
 }
@@ -213,6 +236,49 @@ const Case kCases[] = {
      "<Target_Grabbed_Animation>Eaten</Target_Grabbed_Animation><Attachment_Frame>1</Attachment_Frame>"
      "<Target_Destruction_Frame>2</Target_Destruction_Frame><Health_Per_Victim>3</Health_Per_Victim>",
      "1  1 0 0 65535 Eaten 1 2 3"},
+    {S::ProximityMines, "", "-1 0 0 0"},
+    {S::ProximityMines,
+     "<Mine_Type>Type_A</Mine_Type><Number_Of_Mines>3</Number_Of_Mines>"
+     "<Activation_Time_In_Seconds>2</Activation_Time_In_Seconds><Trigger_Radius>10</Trigger_Radius>",
+     "1 3 2 10"},
+    {S::BuzzDroids, "", "-1 0 0 0 0 0"},
+    {S::BuzzDroids,
+     "<Object_Type>Type_A</Object_Type><Activation_Time_In_Seconds>2</Activation_Time_In_Seconds><Damage_Radius>30</Damage_Radius>"
+     "<Chase_Radius>90</Chase_Radius><Own_Damage_Per_Second>4</Own_Damage_Per_Second>"
+     "<Enemy_Damage_Per_Second>-5</Enemy_Damage_Per_Second>",
+     "1 2 30 90 4 0"},
+    {S::BuzzDroids, "<Damage_Radius>90</Damage_Radius><Chase_Radius>30</Chase_Radius>", "-1 0 30 90 0 0"},  // swapped
+    {S::Summon, "", "-1 0"},
+    {S::Summon, "<Object_Type>Type_B</Object_Type><Creation_Delay_In_Seconds>1.5</Creation_Delay_In_Seconds>", "2 1.5"},
+    {S::Radioactive,
+     "<Contamination_Object_Name>Type_B</Contamination_Object_Name><Spray_Time_In_Secs>1.5</Spray_Time_In_Secs>", "2 1.5"},
+    {S::GrenadeAttack, "", "-1  0  0 0"},
+    {S::GrenadeAttack,
+     "<Grenade_Type>Type_A</Grenade_Type><Grenade_Toss_Anim>Toss</Grenade_Toss_Anim><Grenade_Spawn_Frame>12</Grenade_Spawn_Frame>"
+     "<Grenade_Spawn_Bone>Hand</Grenade_Spawn_Bone><Grenade_Explode_Timer_In_Secs>3</Grenade_Explode_Timer_In_Secs>"
+     "<Requires_Direct_Player_Command>Yes</Requires_Direct_Player_Command>",
+     "1 Toss 12 Hand 3 1"},
+    {S::RemoteBomb, "", "-1  0 "},
+    {S::RemoteBomb,
+     "<Bomb_Type>Type_B</Bomb_Type><Toss_Anim>Toss</Toss_Anim><Spawn_Frame>12</Spawn_Frame><Spawn_Bone>Hand</Spawn_Bone>", "2 Toss 12 Hand"},
+    {S::ClusterBomb, "", "-1 0 0"},
+    {S::ClusterBomb,
+     "<Bomb_Type>Type_B</Bomb_Type><Number_Of_Bombs>5</Number_Of_Bombs><Detonation_Time_In_Secs>3</Detonation_Time_In_Secs>", "2 5 3"},
+    {S::Infection, "", "-1 0 0 0 0 0"},
+    {S::Infection,
+     "<Projectile_Type>Type_A</Projectile_Type><Distance_To_Infect>70</Distance_To_Infect><Seconds_To_Infect>2</Seconds_To_Infect>"
+     "<Duration_Of_Infection>30</Duration_Of_Infection><Damage_Per_Second>5</Damage_Per_Second>"
+     "<Infection_CategoryMask>Infantry</Infection_CategoryMask>",
+     "1 70 2 30 5 4"},
+    {S::Spawn, "", "-1 -1 0 1 "},
+    {S::Spawn,
+     "<Object_Type>Type_A</Object_Type><Explosion_Type>Type_B</Explosion_Type>"
+     "<Creation_Delay_In_Seconds>2.5</Creation_Delay_In_Seconds><Recharge_Time_In_Seconds>3</Recharge_Time_In_Seconds>"
+     "<Spawn_Bone_Name>Bay</Spawn_Bone_Name>",
+     "1 2 2.5 3 Bay"},
+    {S::Spawn, "<Object_Type>Nobody</Object_Type><Recharge_Time_In_Seconds>-3</Recharge_Time_In_Seconds>", "-1 -1 0 0 "},
+    {S::SaberThrow, "", "-1 0"},
+    {S::SaberThrow, "<Saber_Name>Type_A</Saber_Name><Catch_Dist>15</Catch_Dist>", "1 15"},
 };
 
 AbilityResolvers resolvers() {

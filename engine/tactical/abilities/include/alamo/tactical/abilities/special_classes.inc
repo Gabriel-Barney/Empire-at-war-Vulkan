@@ -19,10 +19,10 @@ ALAMO_SPECIAL_CLASS(EnhanceDefense, "Enhance_Defense_Ability")  // TACTICAL_COMB
 ALAMO_SPECIAL_CLASS(BattlefieldModifier, "Battlefield_Modifier_Ability")  // §2.3.11
 ALAMO_SPECIAL_CLASS(ForceHealing, "Force_Healing_Ability")  // §2.3.1
 ALAMO_SPECIAL_CLASS(Berserker, "Berserker_Ability")  // §2.3.2
-ALAMO_SPECIAL_CLASS_OLD(ProximityMines, "Proximity_Mines_Ability")  // §2.3.3
+ALAMO_SPECIAL_CLASS(ProximityMines, "Proximity_Mines_Ability")  // §2.3.3
 ALAMO_SPECIAL_CLASS(Earthquake, "Earthquake_Attack_Ability")  // §2.3.4
 ALAMO_SPECIAL_CLASS(Telekinesis, "Force_Telekinesis_Ability")  // §2.3.4
-ALAMO_SPECIAL_CLASS_OLD(GrenadeAttack, "Grenade_Attack_Ability")  // §2.3.5
+ALAMO_SPECIAL_CLASS(GrenadeAttack, "Grenade_Attack_Ability")  // §2.3.5
 ALAMO_SPECIAL_CLASS(ForceLightning, "Force_Lightning_Ability")  // §2.3.6
 ALAMO_SPECIAL_CLASS(ForceWhirlwind, "Force_Whirlwind_Ability")  // §2.3.7
 ALAMO_SPECIAL_CLASS(StunWave, "Stun_Ability")  // §2.3.7
@@ -44,16 +44,16 @@ ALAMO_SPECIAL_CLASS(BasePower, "Base_Power_Ability")  // §7.3
 ALAMO_SPECIAL_CLASS(RetreatPrevention, "Retreat_Prevention_Ability")  // §1.5 [M]
 ALAMO_SPECIAL_CLASS_OLD(TacticalBribe, "Tactical_Bribe_Ability")  // §2.3.12
 ALAMO_SPECIAL_CLASS_OLD(CorruptSystems, "Corrupt_Systems_Ability")
-ALAMO_SPECIAL_CLASS_OLD(BuzzDroids, "Buzz_Droids_Ability")
-ALAMO_SPECIAL_CLASS_OLD(Summon, "Summon_Ability")
-ALAMO_SPECIAL_CLASS_OLD(Spawn, "Spawn_Ability")
-ALAMO_SPECIAL_CLASS_OLD(ClusterBomb, "Cluster_Bomb_Ability")
-ALAMO_SPECIAL_CLASS_OLD(RemoteBomb, "Remote_Bomb_Ability")
+ALAMO_SPECIAL_CLASS(BuzzDroids, "Buzz_Droids_Ability")
+ALAMO_SPECIAL_CLASS(Summon, "Summon_Ability")
+ALAMO_SPECIAL_CLASS(Spawn, "Spawn_Ability")
+ALAMO_SPECIAL_CLASS(ClusterBomb, "Cluster_Bomb_Ability")
+ALAMO_SPECIAL_CLASS(RemoteBomb, "Remote_Bomb_Ability")
 ALAMO_SPECIAL_CLASS_OLD(FlameThrower, "Personal_Flame_Thrower_Ability")
 ALAMO_SPECIAL_CLASS_OLD(ShieldFlare, "Shield_Flare_Ability")
-ALAMO_SPECIAL_CLASS_OLD(Infection, "Infection_Ability")
-ALAMO_SPECIAL_CLASS_OLD(Radioactive, "Radioactive_Contaminate_Ability")
-ALAMO_SPECIAL_CLASS_OLD(SaberThrow, "Saber_Throw_Ability")
+ALAMO_SPECIAL_CLASS(Infection, "Infection_Ability")
+ALAMO_SPECIAL_CLASS(Radioactive, "Radioactive_Contaminate_Ability")
+ALAMO_SPECIAL_CLASS(SaberThrow, "Saber_Throw_Ability")
 ALAMO_SPECIAL_CLASS(WeaponSwap, "Permanent_Weapon_Swap_Ability")
 ALAMO_SPECIAL_CLASS(Weatherproof, "Weatherproof_Ability")  // §7.4
 ALAMO_SPECIAL_CLASS_OLD(CancelSpecial, "Cancel_Special_Ability")

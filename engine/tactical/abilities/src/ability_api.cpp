@@ -1,10 +1,11 @@
 #include "alamo/tactical/abilities/ability_system.hpp"
-#include "class_rules.hpp"
 #include "alamo/tactical/abilities/x86_int.hpp"
 
 #include <algorithm>
 
 #include "alamo/core/dmath.hpp"
+#include "class_rules.hpp"
+#include "classes/saber_throw.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -50,8 +51,8 @@ bool AbilitySystem::saber_params(ObjectId id, int32_t& projectile, float& catch_
     for (const SpecialState& sp : o->specials) {
         const SpecialAbilityDesc& s = data_->specials[sp.desc];
         if (s.cls != SpecialClass::SaberThrow) continue;
-        projectile = s.saber_projectile;
-        catch_dist = s.catch_dist;
+        projectile = s.projectile;
+        catch_dist = class_fields<SaberThrowFields>(s).catch_dist;
         return true;
     }
     return false;

@@ -130,23 +130,6 @@ bool AbilitySystem::locked(const Obj& o) const {
     return o.immobilize > 0 || (host_.movement_locked && host_.movement_locked(o.id));
 }
 
-void AbilitySystem::snap_face(Obj& o, ObjectId target) {
-    // S8 t10 (LOB_SOLVER §3.5 "Facing at apply", Grenade_Attack 0x700860 / Remote_Bomb 0x719c90): angles 0x20acd0 from the
-    // unit to the target's RAW position (no Ranged_Target_Z_Adjust; roll and pitch 0), snapped at once by 0x3a8710 (no turn
-    // rate). Skipped while obj +0x3a0 & 0x10 (weapons disabled / stunned). Not re-faced at the throw, not restored after.
-    if (o.weapons_disabled || !host_.snap_yaw || target == kNoObject || !combat_->has_unit(target)) return;
-    const Vec3 a = position(o), b = combat_->position(target);
-    const float dx = b.x - a.x, dy = b.y - a.y;
-    if (dx == 0.0f && dy == 0.0f) return;  // [port] no direction: the facing is kept
-    const float yaw = dmath::atan2(dy, dx) * (180.0f / dmath::kPiF);
-    host_.snap_yaw(o.id, yaw);
-    if (o.combat_unit && combat_->has_unit(o.id)) {  // the combat facing at once (the host re-pushes it every tick)
-        float s = 0.0f, c = 1.0f;
-        dmath::sincos(yaw * (dmath::kPiF / 180.0f), s, c);
-        combat_->set_facing(o.id, Vec3{c, s, 0.0f});
-    }
-}
-
 void AbilitySystem::super_laser_turn(Obj& o, const SpecialAbilityDesc& s, ObjectId target) {
     // cu8f t06 (CU8F_T04_T06_RE §3.4 [H]; TSW facing step 0x42b4e0 -> Turn_Toward 0x3abe40): yaw only, the error wrapped
     // to (-180, 180] and clamped to +-rate degrees per step; rate <= 0 = the type's turn rate (0x372560: Max_Rate_Of_Turn x
@@ -180,14 +163,6 @@ bool AbilitySystem::super_laser_in_cone(const Obj& o, const SpecialAbilityDesc& 
     return std::abs(wrap_deg(yaw_deg_of(b.x - a.x, b.y - a.y) - yaw_deg_of(f.x, f.y))) <= cone;
 }
 
-void AbilitySystem::lock_pair(Obj& o, uint8_t flag, bool lock, uint32_t frame) {
-    // OI follow-up t04 (A1_READINGS §28.9 table): one caller's lock / unlock on the shared counter. [port] the flag keeps
-    // each pair balanced (the original's unconditional releases are hidden by the clamp at 0).
-    if (lock == ((o.lock_flags & flag) != 0)) return;
-    o.lock_flags = static_cast<uint8_t>(lock ? (o.lock_flags | flag) : (o.lock_flags & ~flag));
-    immobilize(o, lock ? +1 : -1, frame);
-}
-
 // ================================================================================================
 // accepts-target templates (vfunc +0x28)
 // ================================================================================================
@@ -203,7 +178,6 @@ bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, Obj
     switch (s.cls) {
         // 0x6eef00 (Arc_Sweep, Concentrate_Fire, Generic_Attack) and the other enemy-target classes: enemy, applicable
         // filter (0x48e290), the pairing rule [port: the model test is not modelled].
-        case C::GrenadeAttack:
         case C::LeechShields:
         case C::SuperLaser:
         // Hack 0x6fd610 (TACTICAL_COMBAT §5.4.1): enemy of the user's owner, the filter, a model, the pairing rule; no
@@ -212,10 +186,8 @@ bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, Obj
         case C::FlameThrower:
         case C::Cable:
         case C::MaximumFirepower: return foe && target_filter(s, target) && paired();
-        // Vehicle_Thief / Infection / Saber_Throw accepts do not read +0x3b4 (HERO_CLASH §5.2 table).
-        case C::VehicleThief:
-        case C::Infection:
-        case C::SaberThrow: return foe && target_filter(s, target);
+        // Vehicle_Thief's accept does not read +0x3b4 (HERO_CLASH §5.2 table).
+        case C::VehicleThief: return foe && target_filter(s, target);
         case C::TacticalBribe: return bribe_accepts(o, target);  // 0x5b0f70: never the filter (§5.4.1)
         case C::Repair:  // [inferred]; 0x70ca40 pairing rule
             return live && !dummy && not_enemy(o.owner, combat_->owner(target)) && target_filter(s, target) && paired();
@@ -225,18 +197,7 @@ bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, Obj
             const Obj* t = obj(target);
             return t && !t->dead && !friendly(o.owner, t->owner);
         }
-        // 0x712770 (Proximity_Mines, Buzz_Droids, Corrupt_Systems, Summon, Radioactive): the MARKER dummy point object
-        // [port: or a live target / none - positions come with the command-57 dummy].
-        // mcx4 t06 (Spawn_Ability accepts-target 0x71e1d0, §14): a live object hostile to the user's owner. [port] "not a
-        // projectile, not dying, has a model" = a live combat unit.
-        case C::Spawn: return live && enemy(o.owner, combat_->owner(target));
-        case C::ProximityMines:
-        case C::BuzzDroids:
-        case C::Summon:
-        case C::Radioactive:
-        case C::RemoteBomb:
-        case C::CorruptSystems: return target == kNoObject || dummy || live;
-        case C::ClusterBomb:
+        case C::CorruptSystems: return accepts_point(*this, o, s, target, frame);
         case C::ShieldFlare:
         case C::Blast:
         case C::ForceCloak: return target == kNoObject || target == o.id || dummy;

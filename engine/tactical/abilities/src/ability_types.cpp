@@ -169,7 +169,6 @@ int32_t special_service_interval(SpecialClass c, uint32_t fps) {
         case S::Unsupported:  // galactic economy / corruption / political classes and unknown tags
         case S::RedirectBlaster:
         case S::AbsorbBlaster:
-        case S::ClusterBomb:
         case S::VehicleThief:
         case S::CancelSpecial:
             return 0;

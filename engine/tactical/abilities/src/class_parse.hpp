@@ -17,17 +17,29 @@ struct ActivationChance {  // Activation_Chance: one value, or a flat (x, y) lis
 struct ClassParse {
     const objects::AbilityElement& e;
     const AbilityResolvers& r;
+    std::vector<std::string>* diag = nullptr;
 
     float number(std::string_view tag, float fallback = 0.0f) const { return e.float_or(tag, fallback); }
     float first_number(std::initializer_list<std::string_view> tags) const;  // the first tag with a value, else 0
     bool flag(std::string_view tag) const { return e.bool_or(tag, false); }
     std::string text(std::string_view tag) const { return std::string(e.text(tag)); }
+    std::string first_text(std::initializer_list<std::string_view> tags) const;
+    void note(const std::string& msg) const;  // a diagnostic at the ability's line
     std::vector<std::string_view> names(std::string_view tag) const;  // a list: every occurrence appends (MCX1_RE_ANSWERS Q1)
     std::vector<int32_t> object_types(std::string_view tag) const;    // names() resolved, -1 for an unknown name
     int32_t object_type(std::string_view tag) const;                  // -1 without a value
     int32_t projectile(std::string_view tag) const;                   // -1 without a value
+    uint64_t categories(std::string_view tag) const;                  // a CategoryMask; an unknown name is not reported
 
     ActivationChance activation_chance() const;
+    // what the ability creates
+    int32_t created_type() const;         // Mine_Type / Object_Type / Contamination_Object_Name
+    int32_t creation_count() const;       // Number_Of_Mines / Number_Of_Bombs
+    float creation_delay() const;         // Creation_Delay_In_Seconds / Spray_Time_In_Secs
+    int32_t launched_projectile() const;  // Grenade_Type / Bomb_Type / Projectile_Type / Explosion_Type
+    std::string spawn_bone() const;       // Spawn_Bone (LOB_SOLVER §3.5) / Spawn_Bone_Name / Grenade_Spawn_Bone (#728)
+    float fuse_time() const;              // Grenade_Explode_Timer_In_Secs / Detonation_Time_In_Secs
+
     float damage_range() const;       // Damage_Range / Damage_Radius
     float damage_per_second() const;  // Damage_Per_Second / Shield_Damage_Per_Second / Shield_Drain_Per_Second
     uint16_t damage_type() const;     // Damage_Type (DamageArmorTable row)

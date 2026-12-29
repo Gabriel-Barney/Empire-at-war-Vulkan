@@ -118,6 +118,33 @@ struct AbilityObject {
     ObjectId rope_owner = kNoObject;
     uint8_t cable_holds = 0;   // cables holding this walker paralyzed (kLockCable while > 0; 0x3a8e50 counts)
 };
+struct Mine {  // ProximityMineBehavior (0x6373b0) on a spawned Mine_Type object
+    uint32_t serial = 0;    // spawn request
+    ObjectId id = kNoObject;
+    int32_t owner = -1;
+    Vec3 pos;
+    float trigger = 0.0f;
+    float detect = 0.0f;    // its own detection range (0x3979d0) [port: Trigger_Radius x 2]
+    uint32_t arm = 0;
+    uint8_t detected = 0, dead = 0;
+};
+// mcx4 (MCX4_T10_RE_ANSWERS §15): BuzzDroidsBehavior (vf6 0x6379a0) on a spawned Buzz_Droids Object_Type: its pack
+// (+0x228), filled by the apply 0x71c430.
+struct BuzzCloud {
+    uint32_t serial = 0;     // spawn request
+    ObjectId id = kNoObject;
+    uint32_t made = 0;       // frame of the request (unbound past it: dropped)
+    uint32_t end = 0;        // pack +8: active from this frame on
+    float chase = 0.0f;      // +0xc Chase_Radius
+    float radius = 0.0f;     // +0x10 Damage_Radius
+    float own = 0.0f;        // +0x28 Own_Damage_Per_Second
+    float enemy = 0.0f;      // +0x2c Enemy_Damage_Per_Second
+    Vec3 point;              // +0x30 the target position
+};
+struct RemoteBomb {  // Remote_Bomb_Ability bombs waiting for DETONATE_REMOTE_BOMB (0x280ec0)
+    int32_t player;
+    uint32_t serial;  // combat projectile serial
+};
 inline constexpr uint8_t kAnimStay = 0;      // parks at its end (Super_Laser)
 inline constexpr uint8_t kAnimIdle = 1;      // the owner returns to idle: the record ends
 inline constexpr uint8_t kAnimHoldLoop = 2;  // begin -> hold: animation type + 1 loops (FB / FTK / Force_Revel)
