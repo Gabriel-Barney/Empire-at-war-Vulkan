@@ -40,6 +40,7 @@
 #include "alamo/ui/object_tooltip.hpp"
 #include "alamo/ui/orders.hpp"
 #include "alamo/ui/tactical_sell.hpp"
+#include "alamo/ui/wing_buttons.hpp"
 #include "alamo/ui/upgrade_sidebar.hpp"
 
 namespace alamo::ui {
@@ -316,21 +317,6 @@ struct HudCommandButtons {
     uint32_t reinforce_count = 0;
     int32_t pop_used = -1, pop_cap = -1;
 };
-
-// [port: Gabriel, 2026-11-13] Squadron wing buttons: the local player's fighter squadrons (and bomber squadrons) form one
-// wing each; a column of buttons at the left edge selects a whole wing with one click (HudAction::WingSelect). Drawn
-// only while the wing has a squadron. The original has no such buttons.
-struct HudWing {
-    std::u32string label;            // "FIGHTERS", "BOMBERS"
-    std::u32string hotkey;           // key hint drawn after the label ("F2"); empty = none
-    uint32_t squadrons = 0;          // squadrons in the wing (drawn as the count)
-    std::vector<uint32_t> ids;       // every member of the wing's squadrons, ascending
-    bool selected = false;           // the whole wing is in the selection (the selected look)
-};
-inline constexpr int32_t kWingHitBase = 0x40000000;  // hit-box ids of the wing buttons (not CommandBarComponents)
-inline constexpr size_t kMaxWings = 4;
-// A left click on wing button `wing` (#585): HudAction::WingSelect (component kWingHitBase + wing).
-HudAction wing_select_action(int32_t wing, std::span<const uint32_t> ids, bool shift, bool ctrl);
 
 // #296 cs_ability_button / cs_ability_text, the tactical special ability palette (docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md
 // "Ability palette"): the unit the palette is open for (0 = closed) and the pixel of the click that opened it.
@@ -637,7 +623,6 @@ private:
     void build_sidebar(const TacticalHudFrame& f);
     void apply_command_buttons(const HudCommandButtons& s);
     void build_objectives(const TacticalHudFrame& f);
-    void build_wings(const TacticalHudFrame& f);
     void build_fleet_tabs(const TacticalHudFrame& f);
     void build_fleet_outlines(const TacticalHudFrame& f, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     size_t panel_slot_count() const;
@@ -703,8 +688,7 @@ private:
     int32_t pause_ = -1, pause_g_ = -1;  // [port: Gabriel] b_play_pause_t / b_play_pause
     bool paused_ = false;
     int32_t obj_back_ = -1, obj_header_ = -1, obj_text_ = -1, obj_icon_ = -1;
-    std::vector<std::vector<uint32_t>> wing_ids_;  // [port: Gabriel] members per wing button of the last build
-    int32_t wing_hover_ = -1;                      // wing button under the cursor (index), -1 none
+    WingButtons wings_;
     bool cohesion_hover_ = false;                  // [port] #157 the fleet cohesion line is under the cursor
     // [port: Gabriel] fleet groups (#174): every member per header tab of the last build, and each drawn panel slot's
     // rectangle (centre, size, layer; size 0 = not drawn).

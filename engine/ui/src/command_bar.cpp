@@ -17,6 +17,7 @@ void CommandBar::bind(const ComponentTable& table, const TextureAtlas& atlas, Fo
     buttons_.bind(table);
     buttons_.apply_associated_text(text);
     dynamic_.assign(table.size(), 0);
+    next_hit_ = static_cast<int32_t>(table.size());
     pause_banner_ = {table.find("pause_shell"), table.find("text_attack"), table.find("attack_button")};
     for (const int32_t i : {pause_banner_.text, pause_banner_.resume})
         if (i >= 0) dynamic_[static_cast<size_t>(i)] = 1;
