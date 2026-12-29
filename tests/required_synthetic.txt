@@ -270,6 +270,7 @@ alamo_sim_world_queries_tests
 alamo_skills_check
 alamo_skills_selftest
 alamo_tactical_abilities_tests
+alamo_tactical_ability_classes_tests
 alamo_tactical_combat_tests
 alamo_tactical_fleet_placement_tests
 alamo_tactical_fog_save_tests

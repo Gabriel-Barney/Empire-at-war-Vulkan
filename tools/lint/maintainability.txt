@@ -34,8 +34,8 @@ members engine/render/include/alamo/render/world.hpp WorldRenderer 100
 members engine/render/particles/include/alamo/render/particles/particle_data.hpp EmitterDef 61
 members engine/render/src/renderer_core.hpp RendererCore 109
 members engine/shaderxlat/src/translate.cpp Emitter 61
-members engine/tactical/abilities/include/alamo/tactical/abilities/ability_data.hpp SpecialAbilityDesc 151
-members engine/tactical/abilities/include/alamo/tactical/abilities/ability_system.hpp AbilitySystem::Obj 77
+members engine/tactical/abilities/include/alamo/tactical/abilities/ability_data.hpp SpecialAbilityDesc 148
+members engine/tactical/abilities/include/alamo/tactical/abilities/ability_state.hpp AbilityObject 77
 members engine/tactical/combat/include/alamo/tactical/combat/combat_data.hpp HardpointDesc 61
 members engine/tactical/combat/include/alamo/tactical/combat/combat_data.hpp ProjectileDesc 76
 members engine/tactical/combat/include/alamo/tactical/combat/combat_data.hpp UnitDesc 115

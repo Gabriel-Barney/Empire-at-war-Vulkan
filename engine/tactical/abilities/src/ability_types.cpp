@@ -3,6 +3,7 @@
 #include <array>
 
 #include "alamo/core/hash.hpp"
+#include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -104,65 +105,11 @@ struct ClassName {
     SpecialClass cls;
 };
 constexpr ClassName kClasses[] = {
-    {"Tractor_Beam_Attack_Ability", SpecialClass::TractorBeam},
-    {"Ion_Cannon_Shot_Attack_Ability", SpecialClass::IonCannonShot},
-    {"Lucky_Shot_Attack_Ability", SpecialClass::LuckyShot},
-    {"Concentrate_Fire_Attack_Ability", SpecialClass::ConcentrateFire},
-    {"Energy_Weapon_Attack_Ability", SpecialClass::EnergyWeapon},
-    {"Stealth_Ability", SpecialClass::Stealth},
-    {"Sensor_Jamming_Ability", SpecialClass::SensorJamming},
-    {"Laser_Defense_Ability", SpecialClass::LaserDefense},
-    {"Redirect_Blaster_Ability", SpecialClass::RedirectBlaster},
-    {"Absorb_Blaster_Ability", SpecialClass::AbsorbBlaster},
-    {"Force_Sight_Ability", SpecialClass::ForceSight},  // fog follow-up (legacy docs/re/FOG_OF_WAR.md §3.3)
-    // OI abilities
-    {"Combat_Bonus_Ability", SpecialClass::CombatBonus},
-    {"Enhance_Defense_Ability", SpecialClass::EnhanceDefense},
-    {"Battlefield_Modifier_Ability", SpecialClass::BattlefieldModifier},
-    {"Force_Healing_Ability", SpecialClass::ForceHealing},
-    {"Berserker_Ability", SpecialClass::Berserker},
-    {"Proximity_Mines_Ability", SpecialClass::ProximityMines},
-    {"Earthquake_Attack_Ability", SpecialClass::Earthquake},
-    {"Force_Telekinesis_Ability", SpecialClass::Telekinesis},
-    {"Grenade_Attack_Ability", SpecialClass::GrenadeAttack},
-    {"Force_Lightning_Ability", SpecialClass::ForceLightning},
-    {"Force_Whirlwind_Ability", SpecialClass::ForceWhirlwind},
-    {"Stun_Ability", SpecialClass::StunWave},
-    {"Force_Confuse_Ability", SpecialClass::ForceConfuse},
-    {"Arc_Sweep_Attack_Ability", SpecialClass::ArcSweep},
-    {"Generic_Attack_Ability", SpecialClass::GenericAttack},
-    {"Eat_Attack_Ability", SpecialClass::EatAttack},
-    {"Super_Laser_Ability", SpecialClass::SuperLaser},
-    {"Drain_Life_Ability", SpecialClass::DrainLife},
-    {"Leech_Shields_Ability", SpecialClass::LeechShields},
-    {"Blast_Ability", SpecialClass::Blast},
-    {"Force_Cloak_Ability", SpecialClass::ForceCloak},
-    {"Hack_Ability", SpecialClass::Hack},
-    {"Repair_Ability", SpecialClass::Repair},
-    {"Vehicle_Thief_Ability", SpecialClass::VehicleThief},
-    {"Maximum_Firepower_Attack_Ability", SpecialClass::MaximumFirepower},
-    {"Enable_Ability", SpecialClass::EnableAbility},
-    {"Base_Power_Ability", SpecialClass::BasePower},
-    {"Retreat_Prevention_Ability", SpecialClass::RetreatPrevention},
-    {"Tactical_Bribe_Ability", SpecialClass::TacticalBribe},
-    {"Corrupt_Systems_Ability", SpecialClass::CorruptSystems},
-    {"Buzz_Droids_Ability", SpecialClass::BuzzDroids},
-    {"Summon_Ability", SpecialClass::Summon},
-    {"Spawn_Ability", SpecialClass::Spawn},
-    {"Cluster_Bomb_Ability", SpecialClass::ClusterBomb},
-    {"Remote_Bomb_Ability", SpecialClass::RemoteBomb},
-    {"Personal_Flame_Thrower_Ability", SpecialClass::FlameThrower},
-    {"Shield_Flare_Ability", SpecialClass::ShieldFlare},
-    {"Infection_Ability", SpecialClass::Infection},
-    {"Radioactive_Contaminate_Ability", SpecialClass::Radioactive},
-    {"Saber_Throw_Ability", SpecialClass::SaberThrow},
-    {"Permanent_Weapon_Swap_Ability", SpecialClass::WeaponSwap},
-    {"Weatherproof_Ability", SpecialClass::Weatherproof},
-    {"Cancel_Special_Ability", SpecialClass::CancelSpecial},
-    {"Cable_Ability", SpecialClass::Cable},
-    {"Starbase_Upgrade_Ability", SpecialClass::StarbaseUpgrade},
-    {"Garrison_Upgrade_Ability", SpecialClass::GarrisonUpgrade},  // tru3 t05
-    {"Find_Weakness_Ability", SpecialClass::FindWeakness},        // #1343
+#define ALAMO_SPECIAL_CLASS(name, tag) {tag, SpecialClass::name},
+#define ALAMO_SPECIAL_CLASS_OLD(name, tag) {tag, SpecialClass::name},
+#include "alamo/tactical/abilities/special_classes.inc"
+#undef ALAMO_SPECIAL_CLASS
+#undef ALAMO_SPECIAL_CLASS_OLD
 };
 
 }  // namespace
@@ -215,6 +162,7 @@ const char* special_class_name(SpecialClass c) {
 
 int32_t special_service_interval(SpecialClass c, uint32_t fps) {
     // OI abilities: vfunc +0x18 per class (TACTICAL_GAPS §1.4) [H].
+    if (const ClassRules* rules = class_rules(c)) return rules->service_frames;
     using S = SpecialClass;
     switch (c) {
         case S::Unsupported:  // galactic economy / corruption / political classes and unknown tags

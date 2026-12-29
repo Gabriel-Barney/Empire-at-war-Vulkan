@@ -2,6 +2,7 @@
 // (the type's <Abilities> list) and the per-object-type ability descriptor, plus their XML
 // parsers (legacy docs/re/ABILITIES_HARDPOINTS.md 2.2, 3.1-3.10, xml_field_tables.md).
 #pragma once
+#include <any>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -146,6 +147,8 @@ struct SpecialAbilityDesc {
     // leaves) = per class (special_service_interval with the battle's FPS, TACTICAL_GAPS §1.4: 0 / 1 / FPS / 10); >= 0
     // overrides it.
     int32_t service_interval = -1;
+    // The fields only this class reads: the struct of the class's module (src/classes/), through class_fields.
+    std::any fields;
 
     // ---- OI abilities: class fields (legacy docs/re/TACTICAL_GAPS.md §2.3; XML names in the comments) ----
     CubicCurve chance_curve;              // Activation_Chance with >= 2 values: (x, y) pairs (Whirlwind / Grenade)
@@ -182,8 +185,6 @@ struct SpecialAbilityDesc {
     // Force_Healing (§2.3.1)
     float heal_range = 0.0f, heal_percent = 0.0f, heal_amount = 0.0f, heal_interval = 0.0f;
     bool single_target_heal = false;
-    // Berserker (§2.3.2)
-    float berserker_speed = 0.0f, berserker_damage = 0.0f, berserker_damage_range = 0.0f, berserker_duration = 0.0f;
     // Saber_Throw (CU8F_T01_T02_T07_RE §2.6): Catch_Dist (+0x180) and the Saber_Name projectile type's Max_Speed
     // (per frame; 0 = unknown), for the thrown-saber flight stand-in (saber_flight_frames).
     float catch_dist = 0.0f;
@@ -287,6 +288,14 @@ struct SpecialAbilityDesc {
     std::string bribed_effect, bribed_effect_small;
     float effect_z_offset = 0.0f;
 };
+
+// `s`'s class fields; a record without any reads as the defaults.
+template <class Fields>
+const Fields& class_fields(const SpecialAbilityDesc& s) {
+    static const Fields kDefaults{};
+    const Fields* f = std::any_cast<Fields>(&s.fields);
+    return f ? *f : kDefaults;
+}
 
 // Ability description of one object type. Index = the host's ability-type index (for combat units
 // usually the same index as the UnitDesc).

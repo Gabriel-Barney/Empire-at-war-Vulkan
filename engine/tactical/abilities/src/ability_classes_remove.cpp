@@ -54,6 +54,12 @@ void AbilitySystem::spawn_object_removed(ObjectId id) {
 
 void AbilitySystem::class_remove(Obj& o, SpecialState& sp, uint32_t frame) {
     const SpecialAbilityDesc& s = data_->specials[sp.desc];
+    if (const ClassRules* rules = class_rules(s.cls)) {
+        ClassCall c{*this, o, sp, s, frame};
+        if (rules->remove) rules->remove(c);
+        else clear_effect(sp);
+        return;
+    }
     switch (s.cls) {
         case C::Spawn: spawn_detonate(o, sp, frame); return;
         case C::FindWeakness:  // #1343 [port]: the mark's entry goes with the ability (retail's removal not traced)
@@ -117,9 +123,6 @@ void AbilitySystem::class_remove(Obj& o, SpecialState& sp, uint32_t frame) {
             lock_pair(o, kLockRemoteBomb, false, frame);
             if (o.combat_unit && combat_->has_unit(o.id)) combat_->set_flag(o.id, combat::kUnitTargetingSuspended, false);  // S8 t25
             break;
-        case C::Berserker:  // r3h t03 (remove 0x713710, reason 3): no closing clip; the SpinMove loop runs on in the world
-            if (o.anim_type == kAnimBerserk) o.anim_type = -1;  // the record ends (the hold is over)
-            break;
         case C::Earthquake:  // §4.14 remove: FB_Release / FTK_Release one-shot, then the idle loop
         case C::Telekinesis:
             play_anim(o, s.cls == C::Earthquake ? kAnimFbRelease : kAnimFtkRelease, {}, kDrawVariant, false, 1.0f, kAnimIdleLoop0, frame,
@@ -127,10 +130,7 @@ void AbilitySystem::class_remove(Obj& o, SpecialState& sp, uint32_t frame) {
             break;
         default: break;
     }
-    sp.applied = 0;
-    sp.phase = 0;
-    sp.counter = 0;
-    sp.victims.clear();
+    clear_effect(sp);
 }
 
 // ================================================================================================

@@ -43,93 +43,6 @@ float wrap_deg(float d) {
 
 }  // namespace
 
-AbilitySystem::ClipTiming AbilitySystem::clip_timing(ObjectId id, int32_t anim_type, std::string_view anim_name,
-                                                     uint32_t variant) const {
-    ClipTiming t;
-    if (anim_type < 0 && anim_name.empty()) return t;
-    uint32_t count = 0;
-    float fps = 0.0f;
-    if (!world_->clip(id, anim_type, anim_name, variant, count, fps) || count == 0 || !(fps > 0.0f)) return t;
-    t.rate = fps / 30.0f;
-    t.count = static_cast<float>(count);
-    t.end = count >= 2 ? static_cast<float>(count - 2) : 0.0f;
-    return t;
-}
-
-// OI follow-up t01 (ABILITIES_HARDPOINTS §4.14 [port]): the owner's primary slot as far as the sim knows it. Only the
-// ability system's own plays (and non-overlay weapon shots of melee owners) are recorded; a play without clip data leaves
-// the record unchanged, so headless runs without models keep "none" and every gate passes.
-int32_t AbilitySystem::anim_type_of(std::string_view anim_name) const {
-    return (host_.anim_type && !anim_name.empty()) ? host_.anim_type(anim_name) : -1;
-}
-
-uint32_t AbilitySystem::variant_count(ObjectId id, int32_t type) const {
-    return type < 0 ? 0 : world_->clip_variants(id, type);
-}
-
-uint32_t AbilitySystem::resolve_variant(ObjectId id, int32_t type, uint32_t variant) {
-    // r3h t03 (§4.15): index 0xFFFF = one synced Get_Int(0, n - 1) when the model has n >= 2 variants (0x1ffb40 returns at
-    // once for one variant; no clip: no draw); an explicit index is kept.
-    if (variant != kDrawVariant) return variant;
-    const uint32_t n = variant_count(id, type);
-    return n >= 2 ? static_cast<uint32_t>(draw_int(0, static_cast<int32_t>(n) - 1)) : 0u;
-}
-
-uint32_t AbilitySystem::play_anim(Obj& o, int32_t type, std::string_view anim_name, uint32_t variant, bool loop, float speed,
-                                  uint8_t then, uint32_t frame, float blend, bool direct) {
-    // Returns the variant played (the drawn one for 0xFFFF), 0 when nothing played.
-    // r3h review: a closing play (FB / FTK release, Force_Revel_End) the model lacks ends the hold in the record - the
-    // world keeps its last clip, and a record still holding would gate the locomotor / IDLE for good.
-    const auto closing_failed = [&o, then, frame] {
-        if ((then == kAnimIdleLoop0 || then == kAnimIdleService) && o.anim_type >= 0 && o.anim_then == kAnimHoldLoop) {
-            o.anim_type = -1;
-            o.anim_start = frame;
-            o.anim_then = kAnimStay;
-        }
-        return 0u;
-    };
-    if (type < 0) type = anim_type_of(anim_name);
-    if (type < 0) return closing_failed();
-    if (variant == kDrawVariant && variant_count(o.id, type) == 0) return closing_failed();  // no clip: no draw
-    variant = resolve_variant(o.id, type, variant);
-    const ClipTiming ct = clip_timing(o.id, type, {}, variant);
-    if (ct.count <= 0.0f) return closing_failed();  // the model lacks the clip: the play returns 0, the record stays
-    o.anim_type = type;
-    o.anim_start = frame;
-    o.anim_rate = ct.rate * speed;
-    o.anim_end = ct.end;
-    o.anim_loop = loop ? 1 : 0;
-    o.anim_then = then;
-    if (then == kAnimWeaponShot) return variant;  // the host's weapon behaviour played it already
-    AbilityAnimPlay p;
-    p.id = o.id;
-    p.type = type;
-    p.variant = variant;
-    p.loop = loop ? 1 : 0;
-    p.direct = direct ? 1 : 0;
-    p.blend = blend;
-    p.speed = speed;
-    p.frame = frame;
-    anim_plays_.push_back(p);
-    return variant;
-}
-
-bool AbilitySystem::queue_play(ObjectId id, int32_t type, uint32_t variant, bool loop, float blend, float speed, uint32_t frame,
-                               bool only_from_idle) {
-    if (type < 0 || variant_count(id, type) == 0) return false;  // no clip: the play returns 0 (and draws nothing)
-    AbilityAnimPlay p;
-    p.id = id;
-    p.type = type;
-    p.variant = resolve_variant(id, type, variant);
-    p.loop = loop ? 1 : 0;
-    p.blend = blend;
-    p.speed = speed;
-    p.frame = frame;
-    p.only_from_idle = only_from_idle ? 1 : 0;
-    anim_plays_.push_back(p);
-    return true;
-}
-
 void AbilitySystem::anim_follow_ups(uint32_t frame, SimRng& rng) {
     // r3h t01 (§4.14 sequences, §4.15): a one-shot of the record that finishes at `frame` (the first frame its view reports
     // finished) gets what follows it - the hold loop (type + 1, 0xFFFF, blend 0.1), the Idle loop (FB / FTK release end) or
@@ -199,37 +112,18 @@ void AbilitySystem::external_play(ObjectId id, uint32_t frame) {
     // Attack_Animation" at their next update and abort (Generic / Eat: default idle and release; Arc: release only).
     Obj* o = obj(id);
     if (!o || o->anim_type < 0) return;
-    const bool spin = o->anim_type == kAnimBerserk;
+    const int32_t ended = o->anim_type;
     o->anim_type = -1;
     o->anim_start = frame;
     o->anim_then = kAnimStay;
     // r3h t03 (0x3a92f0): a request other than Idle / Attack / Attack Idle / SpinMove while the Berserker runs ends the
     // ability first (its removal with reason 3: no closing spin). The world played that clip in place of the SpinMove.
-    if (spin)
-        for (SpecialState& sp : o->specials)
-            if (sp.applied && data_->specials[sp.desc].cls == C::Berserker) {
-                remove_special(*o, sp, frame);
-                break;
-            }
-}
-
-AbilitySystem::AnimView AbilitySystem::anim_view(const Obj& o, uint32_t frame) const {
-    AnimView v;
-    if (o.anim_type < 0) return v;
-    v.type = o.anim_type;
-    if (o.anim_loop) return v;  // a loop never finishes
-    // One-shot: finished from the first advance with position >= count - 2 (a clip does not move in its play frame).
-    const float n = frame > o.anim_start ? static_cast<float>(frame - o.anim_start) : 0.0f;
-    if (!(n * o.anim_rate >= o.anim_end)) return v;
-    switch (o.anim_then) {
-        case kAnimIdle:  // the update that saw it finish played the idle
-        case kAnimIdleLoop0:
-        case kAnimIdleService:
-        case kAnimWeaponShot: v.type = -1; break;
-        case kAnimHoldLoop: v.type = o.anim_type + 1; break;  // begin -> hold loop
-        default: v.finished = true; break;
+    for (SpecialState& sp : o->specials) {
+        const ClassRules* rules = class_rules(desc(sp).cls);
+        if (!sp.applied || !rules || rules->ends_with_clip != ended) continue;
+        remove_special(*o, sp, frame);
+        break;
     }
-    return v;
 }
 
 bool AbilitySystem::class_state(const Obj& o, SpecialClass cls) const {
@@ -347,7 +241,7 @@ void AbilitySystem::lock_pair(Obj& o, uint8_t flag, bool lock, uint32_t frame) {
 // ================================================================================================
 
 bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame) const {
-    (void)frame;
+    if (const ClassRules* rules = class_rules(s.cls)) return !rules->accepts || rules->accepts(*this, o, s, target, frame);
     const bool live = alive_unit(target);
     const bool dummy = target != kNoObject && combat_->has_unit(target) && (combat_->flags(target) & combat::kUnitSkipTargeting);
     const bool foe = live && !dummy && enemy(o.owner, combat_->owner(target));
@@ -384,9 +278,6 @@ bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, Obj
         case C::VehicleThief:
         case C::Infection:
         case C::SaberThrow: return foe && target_filter(s, target);
-        case C::Berserker:  // enemy, not a projectile, has a locomotor, filter; "both 0, or pairing"
-            return foe && combat_->data().units[combat_->desc_index(target)].has_locomotor && target_filter(s, target) &&
-                   paired();
         case C::TacticalBribe: return bribe_accepts(o, target);  // 0x5b0f70: never the filter (§5.4.1)
         case C::Repair:  // [inferred]; 0x70ca40 pairing rule
             return live && !dummy && not_enemy(o.owner, combat_->owner(target)) && target_filter(s, target) && paired();
@@ -473,12 +364,6 @@ bool AbilitySystem::bribe_accepts(const Obj& o, ObjectId target) const {
     if (td.named_hero || xd.named_hero) return false;
     if (world_->pad_occupied(tid)) return false;
     return true;
-}
-
-bool AbilitySystem::range_ok(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, bool with_container) const {
-    if (target == kNoObject || target == o.id || !combat_->has_unit(target)) return true;
-    const Obj* x = with_container ? obj(target) : nullptr;
-    return in_range(o, s, target, x ? x->container : kNoObject);
 }
 
 }  // namespace alamo::tactical::abilities
