@@ -102,13 +102,30 @@ std::string_view story_ui_event_name(StoryUiEvent e) {
     const auto i = static_cast<size_t>(e);
     return i < std::size(kNames) ? kNames[i] : std::string_view("?");
 }
+// The story event of a UI notification that carries a name; nullptr for SelectUnit, which carries an object.
+static const lua::StoryEventType<lua::StoryName>* ui_name_event(StoryUiEvent e) {
+    using namespace lua::story_type;
+    switch (e) {
+        case StoryUiEvent::SelectPlanet: return &kSelectPlanet;
+        case StoryUiEvent::ZoomIntoPlanet: return &kZoomIntoPlanet;
+        case StoryUiEvent::ZoomOutPlanet: return &kZoomOutPlanet;
+        case StoryUiEvent::ClickGui: return &kClickGui;
+        case StoryUiEvent::SpeechDone: return &kSpeechDone;
+        case StoryUiEvent::MovieDone: return &kMovieDone;
+        case StoryUiEvent::Generic: return &kGeneric;
+        case StoryUiEvent::MissionLost: return &kMissionLost;
+        case StoryUiEvent::BuyBlackMarket: return &kBuyBlackMarket;
+        case StoryUiEvent::GalacticSabotage: return &kGalacticSabotage;
+        case StoryUiEvent::OpenCorruption: return &kOpenCorruption;
+        case StoryUiEvent::SelectUnit:
+        case StoryUiEvent::Count: break;
+    }
+    return nullptr;
+}
 std::string_view story_ui_event_type(StoryUiEvent e) {
-    static constexpr std::string_view kTypes[] = {
-        "STORY_SELECT_UNIT", "STORY_SELECT_PLANET", "STORY_ZOOM_INTO_PLANET", "STORY_ZOOM_OUT_PLANET",
-        "STORY_CLICK_GUI",   "STORY_SPEECH_DONE",   "STORY_MOVIE_DONE",       "STORY_GENERIC",
-        "STORY_MISSION_LOST", "STORY_BUY_BLACK_MARKET", "STORY_GALACTIC_SABOTAGE", "STORY_OPEN_CORRUPTION"};
-    const auto i = static_cast<size_t>(e);
-    return i < std::size(kTypes) ? kTypes[i] : std::string_view();
+    if (e == StoryUiEvent::SelectUnit) return lua::story_type::kSelectUnit.name;
+    const lua::StoryEventType<lua::StoryName>* type = ui_name_event(e);
+    return type ? type->name : std::string_view();
 }
 
 void StorySession::sync_gates() { sim_->set_story_gates(gates_); }
@@ -118,8 +135,8 @@ void StorySession::sync_gates() { sim_->set_story_gates(gates_); }
 void StorySession::notify_ui(const StoryUiNotification& n) {
     if (story_ui_event_type(n.kind).empty()) return;
     // --- P4 lua (L1P4_LUA_GAPS 2 / 2.5): BUY_BLACK_MARKET is raised by the host's black-market buy handler at click
-    // time (name = item Name, every plot set, route()); GALACTIC_SABOTAGE comes from the galactic stream
-    // (GalacticSabotage, notifications()), so its UI kind is ignored (no double fire).
+    // time (name = item Name, every plot set); GALACTIC_SABOTAGE comes from the galactic stream
+    // (GalacticSabotage, trigger_events()), so its UI kind is ignored (no double fire).
     if (n.kind == StoryUiEvent::GalacticSabotage) return;
     // --- end P4 lua ---
     // L1/S4 wave 1 (tactical, header): battle-screen SELECT_UNIT / CLICK_GUI / SPEECH_DONE -> the tactical plot set
@@ -369,9 +386,8 @@ void StorySession::load_pass(const std::vector<LoadConstruct>& forces) {
     for (size_t p = 0; p < players; ++p)
         for (size_t si = 0; si < sets_.size(); ++si) {
             if (sets_[si]->player != static_cast<int32_t>(p)) continue;
-            lua::StoryNotification n;
-            n.value = sim_->players()[p].tech_level;
-            sets_[si]->model.dispatch("STORY_TECH_LEVEL", n);
+            const auto player = static_cast<int32_t>(p);
+            sets_[si]->model.dispatch({lua::story_type::kTechLevel, {sim_->players()[p].tech_level}, player});
             collect_all("load");  // the reward spawns' CONSTRUCT may fire events of any plot set
             route_load_events();
         }
@@ -419,31 +435,24 @@ int32_t StorySession::planet_owner(PlanetIndex planet) const {
 // `owner` (never the creating player); then CONSTRUCT_LEVEL only for a starbase type (DUMMY_STAR_BASE; the port creates
 // no ground-base type, and 0x5B raises nothing), carrying the type's Base_Level, not the planet's level. A ground
 // structure raises CONSTRUCT only.
-void StorySession::construct_notifications(int32_t owner, PlanetIndex planet, uint32_t type,
-                                           std::vector<std::pair<std::string, lua::StoryNotification>>& out) const {
-    lua::StoryNotification n;
-    n.owner = owner;
-    n.owner_neutral = owner < 0 || owner == sim_->neutral_player();  // owner -1 resolves to the neutral faction
-    n.planet = planet_type_name(planet);
-    if (type < sim_->rules().types.size()) n.name = sim_->rules().types[type].name;
-    n.has_object = true;  // the planet
-    out.emplace_back("STORY_CONSTRUCT", n);
-    if (type < sim_->rules().types.size() && planet < sim_->planets().size() &&
-        sim_->rules().types[type].kind == galactic::UnitKind::StarBase) {
-        lua::StoryNotification lv = n;
-        lv.category = 1;  // SPACE
-        lv.value = sim_->rules().types[type].base_level;
-        out.emplace_back("STORY_CONSTRUCT_LEVEL", lv);
-    }
+std::vector<lua::StoryEvent> StorySession::construct_events(int32_t owner, PlanetIndex planet, uint32_t type) const {
+    using namespace lua::story_type;
+    const auto& types = sim_->rules().types;
+    const std::string name = type < types.size() ? types[type].name : std::string(), at = planet_type_name(planet);
+    const bool neutral = owner < 0 || owner == sim_->neutral_player();  // owner -1 resolves to the neutral faction
+    std::vector<lua::StoryEvent> out;
+    out.emplace_back(kConstruct, lua::StoryObject{name, at, owner, neutral});
+    if (type < types.size() && planet < sim_->planets().size() && types[type].kind == galactic::UnitKind::StarBase)
+        out.emplace_back(kConstructLevel, lua::StoryBaseLevel{at, types[type].base_level, true});
+    return out;
 }
 
 // Unscoped like the ProductionCompleted route: every galactic plot set in set order, CONSTRUCT then CONSTRUCT_LEVEL.
 // Nothing is collected here (a reward's nested call must not log the firing event under another cause).
 void StorySession::dispatch_construct(PlanetIndex planet, uint32_t type, int32_t owner) {
-    std::vector<std::pair<std::string, lua::StoryNotification>> list;
-    construct_notifications(owner, planet, type, list);
+    const std::vector<lua::StoryEvent> events = construct_events(owner, planet, type);
     for (size_t si = 0; si < sets_.size(); ++si)
-        for (const auto& [name, n] : list) sets_[si]->model.dispatch(name, n);
+        for (const lua::StoryEvent& e : events) sets_[si]->model.dispatch(e);
 }
 
 void StorySession::collect_all(std::string_view via) {
@@ -515,246 +524,166 @@ std::string StorySession::planet_type_name(uint32_t planet) const {
     return planet < names.size() ? names[planet] : std::string();
 }
 
-// Galactic event -> the story notifications the original raises for it (legacy docs/re/STORY.md §5 dispatch rows;
-// [port] where the doc gives no dispatcher). Planets are named by their TYPE name (CONQUER dispatch:
-// "name = conquered planet's type name"); FoC map planet names are the planet type names.
-std::vector<std::pair<std::string, lua::StoryNotification>> StorySession::notifications(const StoryTrigger& t) const {
+bool StorySession::neutral_owner(int32_t player) const { return player >= 0 && player == sim_->neutral_player(); }
+
+// A unit type's own name, then its Company_Units members [inferred].
+std::vector<std::string> StorySession::unit_type_names(std::string_view type) const {
+    std::vector<std::string> out{std::string(type)};
+    const uint32_t ty = sim_->rules().find_type(type);
+    if (same_type(*types_, sim_->rules(), ty))
+        for (const objects::TypeIndex m : types_->get_type_refs(ty, objects::tags::Company_Units))
+            if (m != objects::kNone && m < sim_->rules().types.size()) out.push_back(sim_->rules().types[m].name);
+    return out;
+}
+
+// The hero types of a destroyed galactic object: its own when it is a named hero, then the named heroes of its team.
+std::vector<std::string> StorySession::dead_heroes(uint32_t type) const {
+    std::vector<std::string> out;
+    if (!same_type(*types_, sim_->rules(), type)) return out;
+    const auto& types = sim_->rules().types;
+    const auto ty = static_cast<objects::TypeIndex>(type);
+    if (types_->get(ty, objects::tags::Is_Named_Hero)) out.push_back(types[type].name);
+    for (const objects::TypeIndex m : types_->get_type_refs(ty, objects::tags::Company_Units))
+        if (m != objects::kNone && m < types.size() && types_->get(m, objects::tags::Is_Named_Hero)) out.push_back(types[m].name);
+    return out;
+}
+
+// The story events the original raises for a trigger (legacy docs/re/STORY.md §5 dispatch rows; [port] where the doc gives no
+// dispatcher). Planets are named by their TYPE name (CONQUER dispatch: "name = conquered planet's type name"); FoC map
+// planet names are the planet type names.
+std::vector<lua::StoryEvent> StorySession::trigger_events(const StoryTrigger& t) const {
     using K = galactic::GalacticEventKind;
-    std::vector<std::pair<std::string, lua::StoryNotification>> out;
+    using namespace lua::story_type;
     const galactic::GalacticEvent& e = t.event;
-    if (t.kind == "TacticalStarted" || t.kind == "TacticalEnded") return out;  // SPACE/LAND_TACTICAL: no source yet
-    lua::StoryNotification n;
-    n.owner = e.player;
-    n.owner_neutral = e.player >= 0 && e.player == sim_->neutral_player();
-    n.planet = planet_type_name(e.planet);
-    if (t.kind == "PlanetDestroyed") {  // wave 1 poll: Enter family, planet = its type name
-        n.has_object = true;
-        n.no_fleet = true;  // no fleet comes with it [M]
-        orbit_names(e.planet, n.orbit_units);
-        out.emplace_back("STORY_PLANET_DESTROYED", n);
-        return out;
-    }
-    if (t.kind.rfind("Ui", 0) == 0) {  // wave 1 UI notification (notify_ui)
+    std::vector<lua::StoryEvent> out;
+    if (t.kind.rfind("Ui", 0) == 0) {  // notify_ui
+        // The UI notifications pass no player in retail (0x32e5f0 (mgr, type, 0, ...) for SELECT_PLANET 0x1a, ZOOM_INTO / OUT
+        // 0x1b / 0x1c, CLICK_GUI 0x1d (0x32e9b0), SPEECH_DONE 0x1e, GENERIC 0x21, SELECT_UNIT 0x24, MISSION_LOST 0x32,
+        // BUY_BLACK_MARKET 0x38, GALACTIC_SABOTAGE 0x39, OPEN_CORRUPTION 0x3c [H]) -> every plot set. Thrawn's Revenge hangs
+        // its build filter clicks (GCUtilityHandleClicks.xml) on the Independent_Forces plot set, not the human's.
         const auto kind = static_cast<StoryUiEvent>(e.value);
-        n.name = t.type;
-        n.planet = t.planet;
-        n.owner = e.other_player;
-        n.owner_neutral = e.other_player >= 0 && e.other_player == sim_->neutral_player();
-        switch (kind) {
-            case StoryUiEvent::SelectUnit: n.has_object = e.object != 0; break;
-            case StoryUiEvent::SelectPlanet:
-            case StoryUiEvent::ZoomIntoPlanet:
-            case StoryUiEvent::ZoomOutPlanet:
-            case StoryUiEvent::MovieDone:
-                if (!n.name.empty()) n.params.push_back(lua::StoryParam::of_text(n.name));  // generic rule, Param1
-                break;
-            default: break;  // String family: Param1 empty or names n.name
-        }
-        out.emplace_back(std::string(story_ui_event_type(kind)), n);
+        if (const auto* type = ui_name_event(kind)) out.emplace_back(*type, lua::StoryName{t.type, t.planet});
+        else if (kind == StoryUiEvent::SelectUnit)
+            out.emplace_back(kSelectUnit,
+                             lua::StoryObject{t.type, t.planet, e.other_player, neutral_owner(e.other_player), e.object != 0});
         return out;
     }
-    // Unit lists for the evaluators: each unit's type, then its Company_Units members [inferred].
-    auto expand = [this](std::vector<std::string>& v) {
-        std::vector<std::string> all;
-        for (const std::string& u : v) {
-            all.push_back(u);
-            const uint32_t ty = sim_->rules().find_type(u);
-            if (same_type(*types_, sim_->rules(), ty))
-                for (const objects::TypeIndex m : types_->get_type_refs(ty, objects::tags::Company_Units))
-                    if (m != objects::kNone && m < sim_->rules().types.size()) all.push_back(sim_->rules().types[m].name);
-        }
-        v = std::move(all);
-    };
-    n.units = t.units;
-    expand(n.units);
+    const std::string planet = planet_type_name(e.planet);
+    const bool neutral = neutral_owner(e.player);
+    if (t.kind == "PlanetDestroyed") {  // poll_planets; no fleet comes with it [M]
+        out.emplace_back(kPlanetDestroyed, lua::StoryFleet{.planet = planet, .orbit_units = orbit_names(e.planet), .no_fleet = true});
+        return out;
+    }
     switch (e.kind) {
         case K::PlanetOwnerChanged:
-            n.name = n.planet;
-            n.has_object = true;  // the planet; filter = its new owner
-            out.emplace_back("STORY_CONQUER", n);
-            out.emplace_back("STORY_CONQUER_COUNT", n);
+            out.emplace_back(kConquer, lua::StoryObject{planet, planet, e.player, neutral});  // filter = the new owner
+            out.emplace_back(kConquerCount, lua::StoryPlanet{planet});
             break;
         case K::ProductionCompleted:
             // filtered on the planet's owner now (the stream is routed at the start of T9, after the creation;
             // retail raises it inside the creation) [port].
-            construct_notifications(planet_owner(e.planet), e.planet, e.type, out);
-            break;
+            return construct_events(planet_owner(e.planet), e.planet, e.type);
         case K::FleetArrived:
         case K::FleetBounced: {
             if (e.kind == K::FleetArrived && e.value == galactic::kArrivePassThrough) break;  // [port] stopping arrivals only
-            n.has_object = true;
-            // the Enter-family fleet fields; the fleets are translate()'s (the same T9: the stream is routed as
-            // it is drained).
-            std::vector<uint32_t> fleets;
-            if (e.fleet < sim_->fleets().size() && sim_->fleets()[e.fleet].alive) fleets.push_back(e.fleet);
-            else if (e.planet < sim_->planets().size()) fleets = sim_->fleets_at(e.planet, e.player);
-            enter_fleet(n, fleets, e.player);
-            orbit_names(e.planet, n.orbit_units);
+            lua::StoryFleet fleet = arrived_fleet(e);
+            for (const std::string& u : t.units)
+                for (std::string& name : unit_type_names(u)) fleet.units.push_back(std::move(name));
             if (e.kind == K::FleetBounced) {
-                out.emplace_back("STORY_FLEET_BOUNCED", n);
+                out.emplace_back(kFleetBounced, std::move(fleet));
                 break;
             }
-            out.emplace_back("STORY_ENTER", n);
-            out.emplace_back("STORY_MOVE", n);
+            lua::StoryMove move{planet, fleet.units};
+            out.emplace_back(kEnter, std::move(fleet));
+            out.emplace_back(kMove, std::move(move));
             break;
         }
-        case K::UnitsLanded: {
-            // The landed units: the last `value` surface units of the player at the planet [port] (invade
-            // appends them in landing order; the stream is routed at the start of the next T9).
-            n.has_object = true;
-            if (e.planet < sim_->planets().size() && e.value > 0) {
-                std::vector<objects::ObjectHandle> mine;
-                for (const objects::ObjectHandle u : sim_->planets()[e.planet].surface)
-                    if (sim_->store().alive(u) && sim_->store().owner(u) == e.player) mine.push_back(u);
-                const size_t k = std::min(mine.size(), static_cast<size_t>(e.value));
-                for (size_t i = mine.size() - k; i < mine.size(); ++i) add_unit_names(mine[i], n.units);
-                n.fleet_direct = static_cast<int32_t>(k);  // the landed units stand for the fleet [port]
-            }
-            orbit_names(e.planet, n.orbit_units);
-            out.emplace_back("STORY_LAND_ON", n);
-            out.emplace_back("STORY_DEPLOY", n);  // wave 1: hero / team deployed to the surface (MOVE rule)
-            break;
-        }
+        // UnitsLanded: a hero / team deployed to the surface.
         // #252: a Ground_Activated apply raises LAND_ON (2) and DEPLOY (0xC) for the hero S at the planet X (0x3284c0;
         // legacy docs/re/P4_SIM_SYSTEMS.md §2.3 step 6 and §6.4, legacy docs/re/GALAB_ABILITIES_RE.md §1 step 4 and §7.6
         // step 6 [H]). The galactic sim emits SpecialApplied at exactly those points (special_apply, apply_neutralize),
         // before Neutralize_Hero's HeroNeutralized. [port] The payload mirrors UnitsLanded: the hero's type (the event's
         // `type`, read at the apply, so a hero that leaves at once still counts) and its Company_Units stand for a one-object
         // fleet.
-        case K::SpecialApplied:
-            n.has_object = true;
-            if (!t.type.empty()) {
-                n.units = {t.type};
-                expand(n.units);
-                n.fleet_direct = 1;
+        case K::UnitsLanded:
+        case K::SpecialApplied: {
+            lua::StoryFleet fleet{.planet = planet, .owner = e.player, .owner_neutral = neutral, .orbit_units = orbit_names(e.planet)};
+            if (e.kind == K::UnitsLanded) {
+                const std::vector<objects::ObjectHandle> landed = landed_units(e);
+                for (const objects::ObjectHandle u : landed) add_unit_names(u, fleet.units);
+                fleet.direct = static_cast<int32_t>(landed.size());  // the landed units stand for the fleet [port]
+            } else if (!t.type.empty()) {
+                fleet.units = unit_type_names(t.type);
+                fleet.direct = 1;
             }
-            orbit_names(e.planet, n.orbit_units);
-            out.emplace_back("STORY_LAND_ON", n);
-            out.emplace_back("STORY_DEPLOY", n);
+            lua::StoryMove move{planet, fleet.units};
+            out.emplace_back(kLandOn, std::move(fleet));
+            out.emplace_back(kDeploy, std::move(move));
             break;
-        case K::ObjectDestroyed: {
-            n.name = t.type;
-            n.has_object = true;
-            // Wave 2b (legacy docs/re/SCRIPT_GAPS.md §4.5): DESTROY only for objects inside a container chain reaching a planet;
-            // data2 = that planet (Param2 planet list, the filter tests the planet's owner).
+        }
+        case K::ObjectDestroyed:
+            // DESTROY only for objects inside a container chain reaching a planet (legacy docs/re/SCRIPT_GAPS.md §4.5).
             if (e.planet < sim_->planets().size()) {
-                lua::StoryNotification d = n;
-                d.has_planet = true;
-                d.planet_owner = sim_->planets()[e.planet].owner;
-                d.planet_owner_neutral = d.planet_owner >= 0 && d.planet_owner == sim_->neutral_player();
-                out.emplace_back("STORY_DESTROY", d);
+                const int32_t owner = sim_->planets()[e.planet].owner;
+                out.emplace_back(kDestroy, lua::StoryDeath{t.type, planet, true, owner, neutral_owner(owner)});
             }
-            // wave 1: a named hero (or a team carrying one) -> STORY_DEFEAT_HERO per hero type name; not for an
-            // auto-resolve kill (value 1: retail's Die skips 0x3a01f0, MCX4_GAL2_RE_ANSWERS Q4).
-            if (e.value != 1 && same_type(*types_, sim_->rules(), e.type)) {
-                std::vector<std::string> heroes;
-                auto hero = [this](objects::TypeIndex ty) { return types_->get(ty, objects::tags::Is_Named_Hero); };
-                if (hero(static_cast<objects::TypeIndex>(e.type))) heroes.push_back(t.type);
-                for (const objects::TypeIndex m : types_->get_type_refs(static_cast<objects::TypeIndex>(e.type), objects::tags::Company_Units))
-                    if (m != objects::kNone && m < sim_->rules().types.size() && hero(m)) heroes.push_back(sim_->rules().types[m].name);
-                for (const std::string& h : heroes) {
-                    lua::StoryNotification d = n;
-                    d.name = h;
-                    out.emplace_back("STORY_DEFEAT_HERO", d);
-                }
-            }
+            // not for an auto-resolve kill (value 1: retail's Die skips 0x3a01f0, MCX4_GAL2_RE_ANSWERS Q4).
+            if (e.value != 1)
+                for (const std::string& hero : dead_heroes(e.type))
+                    out.emplace_back(kDefeatHero, lua::StoryObject{hero, planet, e.player, neutral});
             break;
-        }
-        case K::CorruptionChanged:
-            n.name = t.type;  // corruption type name
-            n.value = e.value;  // wave 2b: the corruption type (§4.7 vf3 compares it with the Param2 keyword)
-            out.emplace_back("STORY_CORRUPTION_CHANGED", n);
-            break;
-        // the timed corruption transition began -> STORY_GENERIC "increase_corruption" / "decrease_corruption"
-        // (retail wrappers 0x3f6810 / 0x3f6770, GRC 4.3); routed like StoryUiEvent::Generic (String family, every plot set).
+        case K::CorruptionChanged: out.emplace_back(kCorruptionChanged, lua::StoryCorruption{planet, e.value}); break;
+        // the timed corruption transition began (retail wrappers 0x3f6810 / 0x3f6770, GRC 4.3)
         case K::CorruptionStarted:
-            n.name = e.value != 0 ? "increase_corruption" : "decrease_corruption";
-            out.emplace_back("STORY_GENERIC", n);
+            out.emplace_back(kGeneric, lua::StoryName{e.value != 0 ? "increase_corruption" : "decrease_corruption", planet});
             break;
-        // S10 battle results (BattleWon / BattleLost / BattleRetreat, posted by the conflict manager); routed
-        // player-scoped (route()): the winner's / loser's / retreating player's plot sets only [inferred].
-        // RETREAT: Retreat class, generic rule with Param1 = the planet's type name [inferred].
-        // WIN/LOSE_BATTLES (legacy docs/re/STORY.md §5): the location = the event's value (1 land / 2 space) and the orbit
-        // record's two Ship_Class lists with the local player (record_battle_composition; the dispatch itself passes
-        // no composition), for fought and auto-resolved battles alike.
+        // #65 t02: Neutralize_Hero's executor 0x616740 raises "hero_neutralized" for any player's neutralize and the siphon
+        // entry alike (legacy docs/re/STY1_GENERIC_AUTOSAVE.md §2, legacy docs/re/GALAB_ABILITIES_RE.md §7.6 step 6 [H]). Its
+        // LAND_ON / DEPLOY story call comes first (the SpecialApplied the sim emits before this event, #252).
+        case K::HeroNeutralized: out.emplace_back(kGeneric, lua::StoryName{"hero_neutralized", planet}); break;
+        // the structure type's name: the command executor and the SABOTAGE_STRUCTURE reward (L1P4_LUA_GAPS 2.5). BUY_BLACK_MARKET
+        // 0x38 is not derived from the executed BlackMarketPurchase: the dialog raises it at click time (L1P4_LUA_GAPS 2.1), so
+        // the host sends StoryUiEvent::BuyBlackMarket from its buy handler.
+        case K::GalacticSabotage: out.emplace_back(kGalacticSabotage, lua::StoryName{t.type, planet}); break;
+        // S10 battle results (posted by the conflict manager) for fought and auto-resolved battles alike: the winner's / loser's
+        // plot sets only [inferred].
         case K::BattleWon:
-        case K::BattleLost: {
-            n.has_object = true;
-            n.location = e.value;
-            n.local_classes = comp_local_;
-            n.other_classes = comp_other_;
-            n.local_player = sim_->local_player();
-            const bool snap = battle_ && battle_->planet == e.planet && battle_->kind == e.value;
-            out.emplace_back(e.kind == K::BattleWon ? "STORY_WIN_BATTLES" : "STORY_LOSE_BATTLES", n);
+        case K::BattleLost:
+            out.emplace_back(e.kind == K::BattleWon ? kWinBattles : kLoseBattles,
+                             lua::StoryBattleResult{planet, e.value, comp_local_, comp_other_, sim_->local_player()}, e.player);
             // INVASION_BOUNCED [inferred]: a land battle lost by the invader (the snapshot's attacker; without a
-            // snapshot, a loser that did not own the planet at the previous service). Enter family.
+            // snapshot, a loser that did not own the planet at the previous service).
             if (e.kind == K::BattleLost && e.value == 1 && e.player >= 0) {
-                bool invader = false;
-                if (snap) invader = battle_->attacker == e.player;
-                else if (e.planet < owner_seen_.size()) invader = owner_seen_[e.planet] != e.player;
-                if (invader) {
-                    lua::StoryNotification b;
-                    b.owner = e.player;
-                    b.owner_neutral = n.owner_neutral;
-                    b.planet = n.planet;
-                    b.has_object = true;
-                    if (snap)
-                        for (const auto& [owner, name] : battle_->names)
-                            if (owner == e.player) b.units.push_back(name);
-                    b.fleet_direct = static_cast<int32_t>(b.units.size());  // mcx6 t03 [port]
-                    orbit_names(e.planet, b.orbit_units);
-                    out.emplace_back("STORY_INVASION_BOUNCED", b);
-                }
+                const bool snap = battle_ && battle_->planet == e.planet && battle_->kind == e.value;
+                if (snap ? battle_->attacker != e.player : (e.planet >= owner_seen_.size() || owner_seen_[e.planet] == e.player)) break;
+                lua::StoryFleet fleet{.planet = planet, .owner = e.player, .owner_neutral = neutral, .orbit_units = orbit_names(e.planet)};
+                if (snap)
+                    for (const auto& [owner, name] : battle_->names)
+                        if (owner == e.player) fleet.units.push_back(name);
+                fleet.direct = static_cast<int32_t>(fleet.units.size());  // [port]
+                out.emplace_back(kInvasionBounced, std::move(fleet), e.player);
             }
             break;
-        }
-        case K::BattleRetreat:
-            out.emplace_back("STORY_GENERIC", [&] { lua::StoryNotification g = n; g.name = "retreat_complete"; return g; }());  // STY1 t03
-            n.name = n.planet;
-            n.params.push_back(lua::StoryParam::of_text(n.planet));
-            out.emplace_back("STORY_RETREAT", n);
-            break;
-        // --- P4 lua (P4_SIM_SYSTEMS 1.4 / 2.4, legacy docs/re/STORY.md String class: Param1 empty or names `name`) ---
-        // BUY_BLACK_MARKET 0x38 is not derived from the executed BlackMarketPurchase: the dialog raises it at click time
-        // (L1P4_LUA_GAPS 2.1), so the host sends StoryUiEvent::BuyBlackMarket from its buy handler.
-        // GALACTIC_SABOTAGE 0x39: the command executor and the SABOTAGE_STRUCTURE reward, structure type name; every plot
-        // set (L1P4_LUA_GAPS 2.5, route()).
-        case K::GalacticSabotage:
-            n.name = t.type;
-            out.emplace_back("STORY_GALACTIC_SABOTAGE", n);
-            break;
-        // --- end P4 lua ---
-        // #65 t02: Neutralize_Hero's executor 0x616740 raises STORY_GENERIC "hero_neutralized" for any player's neutralize
-        // and the siphon entry alike (legacy docs/re/STY1_GENERIC_AUTOSAVE.md §2, legacy docs/re/GALAB_ABILITIES_RE.md
-        // §7.6 step 6 [H]). Its LAND_ON / DEPLOY story call comes first (the SpecialApplied the sim emits before this
-        // event, #252). Every plot set (route()), like increase / decrease_corruption and retreat_complete.
-        case K::HeroNeutralized:
-            n.name = "hero_neutralized";
-            out.emplace_back("STORY_GENERIC", n);
+        case K::BattleRetreat:  // STY1 t03
+            out.emplace_back(kGenericRetreatComplete, lua::StoryName{"retreat_complete", planet}, e.player);
+            out.emplace_back(kRetreat, lua::StoryPlanet{planet}, e.player);
             break;
         default: break;
     }
     return out;
 }
 
-void StorySession::route(const StoryTrigger& t) {
-    const auto list = notifications(t);
-    // Player-scoped dispatches (legacy docs/re/STORY.md 1.3: the optional player argument): the S10 battle results go to
-    // the winning / losing / retreating player's plot sets only. The UI notifications pass no player in retail
-    // (0x32e5f0 (mgr, type, 0, ...) for SELECT_PLANET 0x1a, ZOOM_INTO / OUT 0x1b / 0x1c, CLICK_GUI 0x1d (0x32e9b0),
-    // SPEECH_DONE 0x1e, GENERIC 0x21, SELECT_UNIT 0x24, MISSION_LOST 0x32, BUY_BLACK_MARKET 0x38, GALACTIC_SABOTAGE 0x39,
-    // OPEN_CORRUPTION 0x3c [H]) -> every plot set. Thrawn's Revenge hangs its build filter clicks
-    // (GCUtilityHandleClicks.xml) on the Independent_Forces plot set, not the human's.
-    using K = galactic::GalacticEventKind;
-    const bool battle = t.event.kind == K::BattleWon || t.event.kind == K::BattleLost || t.event.kind == K::BattleRetreat;
-    const bool scoped = battle && t.event.player >= 0;
-    for (size_t si = 0; si < sets_.size(); ++si) {
-        if (scoped && sets_[si]->player != t.event.player) continue;
-        for (const auto& [type, n] : list) {
-            sets_[si]->model.dispatch(type, n);
-            collect(si, "trigger:" + t.kind + "#" + std::to_string(t.index));
+void StorySession::raise(const std::vector<lua::StoryEvent>& events, std::string_view via) {
+    for (size_t si = 0; si < sets_.size(); ++si)
+        for (const lua::StoryEvent& e : events) {
+            if (!e.heard_by(sets_[si]->player)) continue;
+            sets_[si]->model.dispatch(e);
+            collect(si, via);
         }
-    }
+}
+
+void StorySession::route(const StoryTrigger& t) {
+    raise(trigger_events(t), "trigger:" + t.kind + "#" + std::to_string(t.index));
 }
 
 // Player-scoped game notifications the galactic sim has no event for [port]: TECH_LEVEL every T9 with the
@@ -762,19 +691,16 @@ void StorySession::route(const StoryTrigger& t) {
 void StorySession::poll(size_t si) {
     Set& s = *sets_[si];
     if (s.player < 0 || static_cast<size_t>(s.player) >= sim_->players().size()) return;
-    lua::StoryNotification n;
-    n.value = sim_->players()[static_cast<size_t>(s.player)].tech_level;
-    s.model.dispatch("STORY_TECH_LEVEL", n);
+    const int32_t level = sim_->players()[static_cast<size_t>(s.player)].tech_level;
+    s.model.dispatch({lua::story_type::kTechLevel, {level}, s.player});
     collect(si, "poll");
-    s.model.dispatch("STORY_BEGIN_ERA", n);  // wave 1: same BeginEra evaluator (legacy docs/re/STORY.md 0.1 / 5)
+    s.model.dispatch({lua::story_type::kBeginEra, {level}, s.player});
     collect(si, "poll");
     const float credits = sim_->credits(s.player);
     if (!s.credits_seen || credits != s.last_credits) {
         s.credits_seen = true;
         s.last_credits = credits;
-        lua::StoryNotification a;
-        a.value = static_cast<double>(credits);
-        s.model.dispatch("STORY_ACCUMULATE", a);
+        s.model.dispatch({lua::story_type::kAccumulate, {static_cast<double>(credits)}, s.player});
         collect(si, "poll");
     }
 }

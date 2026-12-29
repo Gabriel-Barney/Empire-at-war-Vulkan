@@ -12,9 +12,9 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/core/frames.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#include "alamo/objects/type_fields.hpp"
 #include "alamo/sim/l1_loaders.hpp"
 #include "tactical_battle_common.hpp"
 
@@ -245,37 +245,17 @@ int32_t TacticalBattle::sk_pending_delivery(int32_t player, bool pop) {
 IncomeStreamDef parse_income_stream(const objects::GameObjectTypes& types, uint32_t type) {
     IncomeStreamDef out;
     if (type >= types.size()) return out;
-    const objects::ObjectTypeDatabase& raw = types.raw();
-    const objects::FieldColumns& fc = raw.fields();
     for (const objects::FieldIndex f : types.sub_objects(static_cast<objects::TypeIndex>(type), objects::tags::Abilities)) {
-        const std::string_view tag = raw.tag_name(f);
+        const objects::AbilityElement e(types.raw(), f, objects::AbilityValues::Every);
+        const std::string_view tag = e.tag();
         const bool stream = ascii_iequals(tag, "Income_Stream_Ability"), mod = ascii_iequals(tag, "Income_Stream_Mod_Ability");
         if (!stream && !mod) continue;
-        float value = 0.0f, interval = 0.0f, additive = 0.0f, multiplier = 1.0f, owner_pct = 0.0f, interval_mult = 1.0f;
-        int32_t category = 0;
-        bool split = false, favors = false, full = false, all_allied = false, reverse = false;
-        std::string_view target;
-        auto yes = [](std::string_view v) { return objects::parse_type_bool(ascii_trim(v)); };
-        for (objects::FieldIndex c = f + 1; c < fc.size() && fc.depth[c] > fc.depth[f]; ++c) {
-            if (fc.parent[c] != f) continue;
-            const std::string_view k = raw.tag_name(c);
-            if (ascii_iequals(k, "Base_Income_Value")) value = to_f(fc.text[c]);
-            else if (ascii_iequals(k, "Base_Interval_In_Secs")) interval = to_f(fc.text[c]);
-            else if (ascii_iequals(k, "Income_Additive_Value")) additive = to_f(fc.text[c]);
-            else if (ascii_iequals(k, "Income_Multiplier")) multiplier = to_f(fc.text[c]);
-            else if (ascii_iequals(k, "Interval_Multiplier")) interval_mult = to_f(fc.text[c]);
-            else if (ascii_iequals(k, "Stacking_Category")) category = static_cast<int32_t>(std::atoi(std::string(ascii_trim(fc.text[c])).c_str()));
-            else if (ascii_iequals(k, "Target_Stream_Source")) target = ascii_trim(fc.text[c]);
-            else if (ascii_iequals(k, "Affects_All_Allied_Sources")) all_allied = yes(fc.text[c]);
-            else if (ascii_iequals(k, "Reverse_Application_Logic")) reverse = yes(fc.text[c]);
-            else if (ascii_iequals(k, "Split_Income_With_Allies")) split = yes(fc.text[c]);
-            else if (ascii_iequals(k, "Split_Favors_Owner")) favors = yes(fc.text[c]);
-            else if (ascii_iequals(k, "Full_Amount_To_Everyone")) full = yes(fc.text[c]);
-            else if (ascii_iequals(k, "Owner_Income_Percentage")) owner_pct = to_f(fc.text[c]);
-        }
         if (stream) {
-            out.value = value;
-            out.interval = interval;
+            bool favors = e.bool_or("Split_Favors_Owner", false), full = e.bool_or("Full_Amount_To_Everyone", false);
+            const bool split = e.bool_or("Split_Income_With_Allies", false);
+            float owner_pct = e.float_or("Owner_Income_Percentage", 0.0f);
+            out.value = e.float_or("Base_Income_Value", 0.0f);
+            out.interval = e.float_or("Base_Interval_In_Secs", 0.0f);
             // MCX4_T09_RE_ANSWERS Q10 [H]: the validator 0x703d00 clears Split_Favors_Owner and Full_Amount_To_Everyone when
             // both are set, and Split_Favors_Owner with Owner_Income_Percentage when Split_Income_With_Allies is off; with
             // split on it clamps the percentage (< 0 -> 0, >= 1 -> 0.99). The create 0x703990 sets the mode (1 favors,
@@ -291,14 +271,16 @@ IncomeStreamDef parse_income_stream(const objects::GameObjectTypes& types, uint3
             out.owner_share = owner_pct >= 0.0f && owner_pct <= 1.0f ? owner_pct : 0.0f;
         } else {
             IncomeModDef m;
+            const std::string_view target = e.text("Target_Stream_Source");
             const objects::TypeIndex t = target.empty() ? objects::kNone : types.resolve_name(target);  // resolved at +0x190
             m.target_type = t == objects::kNone ? 0xFFFFFFFFu : static_cast<uint32_t>(t);
-            m.multiplier = multiplier;
-            m.additive = additive;
-            m.interval = interval_mult > 0.0f ? interval_mult : 1.0f;  // validator 0x704880: <= 0 is an error and becomes 1.0
-            m.category = category;
-            m.all_allied = all_allied;
-            m.reverse = reverse;
+            m.multiplier = e.float_or("Income_Multiplier", 1.0f);
+            m.additive = e.float_or("Income_Additive_Value", 0.0f);
+            m.interval = e.float_or("Interval_Multiplier", 1.0f);
+            if (!(m.interval > 0.0f)) m.interval = 1.0f;  // validator 0x704880: <= 0 is an error and becomes 1.0
+            m.category = e.int_or("Stacking_Category", 0);
+            m.all_allied = e.bool_or("Affects_All_Allied_Sources", false);
+            m.reverse = e.bool_or("Reverse_Application_Logic", false);
             out.mods.push_back(m);
         }
     }

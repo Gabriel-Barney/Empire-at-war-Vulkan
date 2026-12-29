@@ -2,9 +2,9 @@
 #include <algorithm>
 #include <string>
 
-#include "alamo/core/ascii.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/data/values.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #ifdef ALAMO_UI_HAVE_ABILITIES
@@ -18,37 +18,24 @@ namespace {
 void set_ability_slots([[maybe_unused]] const objects::GameObjectTypes& types, [[maybe_unused]] objects::TypeIndex t,
                        [[maybe_unused]] HudTypeInfo& h) {
 #ifdef ALAMO_UI_HAVE_ABILITIES
-    const objects::ObjectTypeDatabase& db = types.raw();
-    const objects::FieldColumns& fields = db.fields();
     const auto abilities = types.get_sub_objects(t, "Unit_Abilities_Data");
-    for (size_t k = 0; k < std::min<size_t>(abilities.size(), 2); ++k) {
-        const objects::FieldIndex a = abilities[k];
-        if (a >= fields.size()) continue;
-        const objects::FieldIndex end = db.types().field_end[fields.type[a]];
-        for (objects::FieldIndex f = a + 1; f < end && fields.depth[f] > fields.depth[a]; ++f)
-            if (fields.parent[f] == a && ascii_iequals(db.tag_name(f), "Type"))
-                h.ability_slots[k] = tactical::abilities::ability_type_from_name(ascii_trim(fields.text[f]));
-    }
+    for (size_t k = 0; k < std::min<size_t>(abilities.size(), 2); ++k)
+        h.ability_slots[k] = tactical::abilities::ability_type_from_name(
+            objects::ability_text(types.raw(), abilities[k], "Type", objects::AbilityValues::Every));
 #endif
 }
 
 void set_hero_glow(const objects::GameObjectTypes& types, objects::TypeIndex t, HudTypeInfo& h) {
-    const objects::ObjectTypeDatabase& db = types.raw();
-    const objects::FieldColumns& fields = db.fields();
+    using objects::ActivationStyle;
     for (const objects::FieldIndex ability : types.get_sub_objects(t, "Abilities")) {
-        if (ability >= fields.size()) continue;
-        std::string_view style;
-        bool enabled = true;  // Initially_Enabled, as the tactical ability table reads it
-        const objects::FieldIndex end = db.types().field_end[fields.type[ability]];
-        for (objects::FieldIndex f = ability + 1; f < end && fields.depth[f] > fields.depth[ability]; ++f) {
-            if (fields.parent[f] != ability) continue;
-            if (ascii_iequals(db.tag_name(f), "Activation_Style")) style = ascii_trim(fields.text[f]);
-            if (ascii_iequals(db.tag_name(f), "Initially_Enabled")) enabled = data::parse_bool_or(ascii_trim(fields.text[f]), enabled);
-        }
+        const objects::AbilityElement e(types.raw(), ability, objects::AbilityValues::Every);
+        const ActivationStyle style = objects::parse_activation_style(e.text("Activation_Style"));
+        bool enabled = true;  // "On" reads as true here, and a word that is no boolean changes nothing
+        for (std::string_view v : e.texts("Initially_Enabled")) enabled = data::parse_bool_or(v, enabled);
         if (!enabled) continue;
-        const bool both = ascii_iequals(style, "Combat_Automatic");
-        h.space_glow = h.space_glow || both || ascii_iequals(style, "Space_Automatic");
-        h.land_glow = h.land_glow || both || ascii_iequals(style, "Ground_Automatic");
+        const bool both = style == ActivationStyle::CombatAutomatic;
+        h.space_glow = h.space_glow || both || style == ActivationStyle::SpaceAutomatic;
+        h.land_glow = h.land_glow || both || style == ActivationStyle::GroundAutomatic;
     }
 }
 }  // namespace

@@ -1,7 +1,6 @@
 #include "story_session_impl.hpp"
 
 #include <algorithm>
-#include <cstdlib>
 #include <iterator>
 
 #include "alamo/core/dmath.hpp"
@@ -27,11 +26,16 @@ std::vector<std::string> hero_names(const objects::GameObjectTypes& types, objec
     return out;
 }
 
-double dist3(Vec3 a, Vec3 b) {
-    const double dx = static_cast<double>(a.x) - static_cast<double>(b.x);
-    const double dy = static_cast<double>(a.y) - static_cast<double>(b.y);
-    const double dz = static_cast<double>(a.z) - static_cast<double>(b.z);
-    return dmath::sqrt(dx * dx + dy * dy + dz * dz);
+// The story event of a tactical notification that carries only a name.
+const lua::StoryEventType<lua::StoryName>* tactical_name_event(TacticalStoryEvent e) {
+    using namespace lua::story_type;
+    switch (e) {
+        case TacticalStoryEvent::BaseDestroyed: return &kDestroyBase;
+        case TacticalStoryEvent::ClickGui: return &kClickGui;
+        case TacticalStoryEvent::SpeechDone: return &kSpeechDone;
+        case TacticalStoryEvent::Generic: return &kGeneric;
+        default: return nullptr;
+    }
 }
 
 }  // namespace
@@ -46,16 +50,6 @@ std::string_view tactical_story_event_name(TacticalStoryEvent e) {
     const auto i = static_cast<size_t>(e);
     return i < std::size(kNames) ? kNames[i] : std::string_view("?");
 }
-std::string_view tactical_story_event_type(TacticalStoryEvent e) {
-    static constexpr std::string_view kTypes[] = {
-        "STORY_TACTICAL_DESTROY", "STORY_ATTACK_HARDPOINT", "STORY_REINFORCE",     "STORY_UNIT_ARRIVED",
-        "STORY_FULL_STOP",        "STORY_GARRISON_UNIT",    "STORY_CAPTURE_HERO",  "STORY_CAPTURE_STRUCTURE",
-        "STORY_COMMAND_UNIT",     "STORY_GUARD_UNIT",       "STORY_DESTROY_BASE",  "STORY_LOAD_TACTICAL_MAP",
-        "STORY_SELECT_UNIT",      "STORY_CLICK_GUI",        "STORY_SPEECH_DONE",  "STORY_GENERIC"};
-    const auto i = static_cast<size_t>(e);
-    return i < std::size(kTypes) ? kTypes[i] : std::string_view();
-}
-
 bool StorySession::battle_attached() const { return tactical_ != nullptr; }
 
 // bkc1 t01 (BKC1_RE_ANSWERS Q1: controller key-down 0x2cbd00 / the Esc tail of 0x61fe0 -> 0x328440).
@@ -185,22 +179,20 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
     lines_.push_back(t.text());
     triggers_.push_back(t);
     const std::string via = "trigger:BattleStarted#" + std::to_string(t.index);
-    const std::string type = space ? "STORY_SPACE_TACTICAL" : "STORY_LAND_TACTICAL";
+    const auto& type = space ? lua::story_type::kSpaceTactical : lua::story_type::kLandTactical;
+    const std::string planet = planet_type_name(b->planet);
     const int32_t local = s.local_player >= 0 ? s.local_player : sim_->local_player();
     std::vector<TacticalPlots> plots;
     bool linked = false;  // the plots came from a LINK_TACTICAL reward (the story's linked battle, state 9)
     if (s.request) {
-        lua::StoryNotification n;
-        n.planet = planet_type_name(b->planet);
-        n.location = b->kind;
         // Wave 2b (legacy docs/re/SCRIPT_GAPS.md §4.1): single player only; Param2 planets or no battle planet; Param1 = the plots
         // file for the plot's player. Every active plot gets the event, also those of a player who does not fight, and every
         // file named loads, in the order of the plot table all players share (0x32e5f0, 0x455710 [H]).
         if (!s.multiplayer)
-            lua_->table.dispatch(type, n, [&](const lua::StoryTable::PlotRef& r, std::span<const lua::StoryFired> fired) {
+            lua_->table.dispatch({type, {planet}}, [&](const lua::StoryTable::PlotRef& r, std::span<const lua::StoryFired> fired) {
                 const Set& set = *sets_[r.set];
                 for (const lua::StoryFired& f : fired) {
-                    if (f.event_type != type) continue;
+                    if (f.event_type != type.name) continue;
                     const auto& ep = set.model.plot(f.plot).events[f.event].event_params;
                     const std::string_view file = ep.empty() ? std::string_view() : ascii_trim(ep[0].text);
                     if (!file.empty()) plots.push_back({set.player, std::string(file)});
@@ -214,7 +206,7 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
                 if (l.used || l.params.size() < 7 || ascii_trim(l.params[6]).empty()) continue;
                 const std::string_view where = ascii_trim(l.params[0]), kind = ascii_trim(l.params[1]);
                 const bool kind_ok = space ? ascii_iequals(kind, "SPACE") : (ascii_iequals(kind, "LAND") || ascii_iequals(kind, "GROUND"));
-                if (!kind_ok || !(ascii_iequals(where, n.planet) || ascii_iequals(where, t.planet))) continue;
+                if (!kind_ok || !(ascii_iequals(where, planet) || ascii_iequals(where, t.planet))) continue;
                 const bool set_known = l.plot_set >= 0 && static_cast<size_t>(l.plot_set) < sets_.size();
                 plots.push_back({local >= 0 || !set_known ? local : sets_[static_cast<size_t>(l.plot_set)]->player,
                                  std::string(ascii_trim(l.params[6]))});
@@ -339,18 +331,6 @@ bool StorySession::load_tactical(const std::vector<TacticalPlots>& files, int32_
     set->model.set_player(player);
     set->model.faction_of = faction_resolver(*sim_);  // wave 2b
     set->model.text_lookup = text_lookup_;            // Lua Add_Dialog_Text
-    // Wave 2b: COMMAND_UNIT (legacy docs/re/SCRIPT_GAPS.md §4.3) - a live object of that type strictly within range of the point.
-    set->model.objects_within = [this](std::string_view type, double x, double y, double z, double range) {
-        const objects::ObjectStore* st = tactical_ ? tactical_->store : nullptr;
-        if (!st) return false;
-        for (const objects::ObjectHandle h : st->all_objects()) {
-            if (!st->alive(h) || !ascii_iequals(type_name_of(*types_, st->type(h)), type)) continue;
-            const Vec3 p = st->position(h);
-            const double dx = p.x - x, dy = p.y - y, dz = p.z - z;
-            if (dmath::sqrt(dx * dx + dy * dy + dz * dz) < range) return true;
-        }
-        return false;
-    };
     Set* raw = set.get();
     set->model.on_reward = [this, raw](uint32_t plot, uint32_t, const std::string& type, const std::vector<lua::StoryParam>& params) {
         std::vector<std::string> rp;
@@ -423,9 +403,7 @@ void StorySession::end_battle(int32_t winner, uint64_t frame) {
         route_tactical(frame);
         const double secs = lua::StoryModel::t9_seconds(frame - tactical_->start_frame, static_cast<float>(tactical_->spf));
         s.model.set_clock(static_cast<uint32_t>(frame), secs, false);
-        lua::StoryNotification n;
-        n.name = t.faction;
-        s.model.dispatch("STORY_VICTORY", n);
+        s.model.dispatch({lua::story_type::kVictory, {t.faction}});
         collect_set(s, s.number, "trigger:BattleEnded#" + std::to_string(t.index));
         for (const Script& sc : s.scripts) {
             const auto& errors = sc.vm->errors();
@@ -470,19 +448,12 @@ void StorySession::route_corruption_mission(int32_t winner, uint64_t frame) {
     if (planet < names.size()) t.planet = names[planet];
     lines_.push_back(t.text());
     triggers_.push_back(t);
-    lua::StoryNotification n;
-    n.planet = planet_type_name(planet);
-    n.value = type;
-    n.owner = player;
-    const std::string kind = won ? "STORY_CORRUPTION_TACTICAL_COMPLETE" : "STORY_CORRUPTION_TACTICAL_FAILED";
-    for (size_t si = 0; si < sets_.size(); ++si) {
-        sets_[si]->model.dispatch(kind, n);
-        collect(si, "trigger:" + t.kind + "#" + std::to_string(t.index));
-    }
+    const auto& event = won ? lua::story_type::kCorruptionMissionWon : lua::story_type::kCorruptionMissionLost;
+    raise({{event, {planet_type_name(planet), type}}}, "trigger:" + t.kind + "#" + std::to_string(t.index));
 }
 
 void StorySession::notify_tactical(const TacticalStoryNotification& n) {
-    if (!tactical_ || !tactical_->set || tactical_story_event_type(n.kind).empty()) return;
+    if (!tactical_ || !tactical_->set || n.kind >= TacticalStoryEvent::Count) return;
     const objects::ObjectStore* st = tactical_->store;
     const objects::ObjectHandle h = (st && n.object != 0) ? st->find(n.object) : objects::ObjectHandle{};
     const bool live = st && h && st->exists(h);  // #21: h is set only with st
@@ -543,15 +514,51 @@ void StorySession::planet_destroyed_in_battle(PlanetIndex planet, int32_t destro
     t.faction = faction_name(destroyer);
     lines_.push_back(t.text());
     triggers_.push_back(t);
-    lua::StoryNotification n;
-    n.owner = destroyer;
-    n.owner_neutral = destroyer >= 0 && destroyer == sim_->neutral_player();
-    n.planet = planet_type_name(planet);
-    n.has_object = true;
-    n.no_fleet = true;  // mcx6 t03 [M]
-    orbit_names(planet, n.orbit_units);
-    s.model.dispatch("STORY_PLANET_DESTROYED", n);
+    // no fleet comes with it [M]
+    s.model.dispatch({lua::story_type::kPlanetDestroyed,
+                      {.planet = planet_type_name(planet), .orbit_units = orbit_names(planet), .no_fleet = true}});
     collect_set(s, s.number, "trigger:" + t.kind + "#" + std::to_string(t.index));
+}
+
+std::vector<lua::StoryEvent> StorySession::Tactical::events(const Pending& p, const StorySession& session) const {
+    using namespace lua::story_type;
+    const std::string& name = p.trigger.type;
+    if (const auto* type = tactical_name_event(p.kind)) return {{*type, {name}}};
+    const auto object = [&](const std::string& what) {
+        return lua::StoryObject{.name = what, .owner = p.owner, .owner_neutral = session.neutral_owner(p.owner), .has_object = p.owner >= 0};
+    };
+    switch (p.kind) {
+        case TacticalStoryEvent::Destroyed: {
+            std::vector<lua::StoryEvent> out;
+            out.emplace_back(kTacticalDestroy, lua::StoryDeath{name});
+            for (const std::string& hero : p.heroes) out.emplace_back(kDefeatHero, object(hero));
+            return out;
+        }
+        case TacticalStoryEvent::HardpointDestroyed: return {{kAttackHardpoint, object(name)}};
+        case TacticalStoryEvent::Reinforced: return {{kReinforce, object(name)}};
+        case TacticalStoryEvent::UnitArrived: return {{kUnitArrived, object(name)}};
+        case TacticalStoryEvent::FullStop: return {{kFullStop, object(name)}};
+        case TacticalStoryEvent::Garrisoned: return {{kGarrisonUnit, object(name)}};
+        case TacticalStoryEvent::SelectUnit: return {{kSelectUnit, object(name)}};
+        case TacticalStoryEvent::StructureCaptured: return {{kCaptureStructure, {name, session.faction_name(p.owner)}}};
+        case TacticalStoryEvent::UnitGuarding: return {{kGuardUnit, {name, p.target}}};
+        case TacticalStoryEvent::UnitCommanded: {
+            lua::StoryOrder order{.name = name, .target = p.target, .distance = p.distance};
+            if (p.has_position)
+                order.object_near = [st = store, types = session.types_, x = p.x, y = p.y, z = p.z](std::string_view type, double range) {
+                    if (!st) return false;
+                    for (const objects::ObjectHandle h : st->all_objects()) {
+                        if (!st->alive(h) || !ascii_iequals(type_name_of(*types, st->type(h)), type)) continue;
+                        const Vec3 at = st->position(h);
+                        const double dx = at.x - x, dy = at.y - y, dz = at.z - z;
+                        if (dmath::sqrt(dx * dx + dy * dy + dz * dz) < range) return true;
+                    }
+                    return false;
+                };
+            return {{kCommandUnit, std::move(order)}};
+        }
+        default: return {};  // HeroCaptured, LoadTacticalMap: logged, but no story event of a battle
+    }
 }
 
 // Queued notify_tactical() notifications -> the tactical plot set ("the running mode's story manager").
@@ -565,28 +572,9 @@ void StorySession::route_tactical(uint64_t frame) {
         p.trigger.index = static_cast<uint32_t>(triggers_.size());
         lines_.push_back(p.trigger.text());
         triggers_.push_back(p.trigger);
-        lua::StoryNotification n;
-        n.name = p.trigger.type;
-        n.owner = p.owner;
-        n.owner_neutral = p.owner >= 0 && p.owner == sim_->neutral_player();
-        n.has_object = p.owner >= 0;
-        n.target = p.target;
-        n.distance = p.distance;
-        n.has_position = p.has_position;
-        n.x = p.x;
-        n.y = p.y;
-        n.z = p.z;
         const std::string via = "trigger:" + p.trigger.kind + "#" + std::to_string(p.trigger.index);
-        // S4 (legacy docs/re/L1_S4_REMAINING.md §4.2): CAPTURE_STRUCTURE data1 = the structure, data2 = the new owner's faction.
-        if (p.kind == TacticalStoryEvent::StructureCaptured) n.faction = faction_name(p.owner);
-        if (p.kind == TacticalStoryEvent::BaseDestroyed || p.kind == TacticalStoryEvent::LoadTacticalMap)
-            n.params.push_back(lua::StoryParam::of_text(n.name));  // generic rule, Param1 = the name
-        s.model.dispatch(tactical_story_event_type(p.kind), n);
-        collect_set(s, s.number, via);
-        for (const std::string& hero : p.heroes) {  // a named hero died: DEFEAT_HERO (wave 1 rule)
-            lua::StoryNotification d = n;
-            d.name = hero;
-            s.model.dispatch("STORY_DEFEAT_HERO", d);
+        for (const lua::StoryEvent& e : tac.events(p, *this)) {
+            s.model.dispatch(e);
             collect_set(s, s.number, via);
         }
     }
@@ -851,123 +839,27 @@ void StorySession::build_sandbox_objectives(Set& s) {
     }
 }
 
-// UNIT_PROXIMITY (legacy docs/re/STORY.md 4.1 step 4) and CHECK_DESTROYED (step 5) polls - wave 2b: the original rules
-// (legacy docs/re/SCRIPT_GAPS.md §4.8), see the comments inside.
+// The types a battle's story service asks about itself: UNIT_PROXIMITY (legacy docs/re/STORY.md 4.1 step 4), CHECK_DESTROYED
+// (step 5), then the FOG reveals through the fog hooks.
 void StorySession::poll_tactical() {
+    using namespace lua::story_type;
     Tactical& tac = *tactical_;
     Set& s = *tac.set;
-    const objects::ObjectStore* st = tac.store;
-    if (!st) return;
+    if (!tac.store) return;
     const int32_t local = s.player;  // the battle's local player, whichever plot asks
-    auto upper_eq = [](std::string_view a, std::string_view b) { return ascii_iequals(a, b); };
-    auto in_list = [&](std::string_view list, std::string_view name) {
-        std::string_view rest = list;
-        while (!rest.empty()) {
-            while (!rest.empty() && (rest.front() == ',' || rest.front() == ' ' || rest.front() == '\t' || rest.front() == '\r' ||
-                                     rest.front() == '\n'))
-                rest.remove_prefix(1);
-            size_t k = 0;
-            while (k < rest.size() && rest[k] != ',' && rest[k] != ' ' && rest[k] != '\t' && rest[k] != '\r' && rest[k] != '\n') ++k;
-            if (k && upper_eq(rest.substr(0, k), name)) return true;
-            rest.remove_prefix(k);
-        }
-        return false;
-    };
-    auto param = [](const lua::StoryEventDef& d, size_t i) -> std::string_view {
-        return i < d.event_params.size() ? ascii_trim(d.event_params[i].text) : std::string_view();
-    };
-    // A copy: a fired event's reward / Story_Event_Trigger may create or destroy objects.
-    const auto span = st->all_objects();
+    const auto span = tac.store->all_objects();
     const std::vector<objects::ObjectHandle> all(span.begin(), span.end());
-    // UNIT_PROXIMITY (0x455480 / 0x452030), in the local player's plots only (0x3271d0): every local-player object
-    // without PROJECTILE is a candidate (Param1 empty: any; else its type must be listed); for each Param2 TYPE name (no
-    // hint lookup), every live object of that type: fire when the 3D distance is strictly below Param3.
-    s.model.poll("STORY_UNIT_PROXIMITY", [&](const lua::StoryEventDef& d) {
-        const std::string_view units = param(d, 0), targets = param(d, 1);
-        const double range = std::atof(std::string(param(d, 2)).c_str());
-        if (targets.empty()) return false;
-        for (const objects::ObjectHandle uh : all) {
-            if (!st->alive(uh) || st->owner(uh) != local || st->has_behavior(uh, objects::beh::Projectile)) continue;
-            if (!units.empty() && !in_list(units, type_name_of(*types_, st->type(uh)))) continue;
-            const Vec3 up = st->position(uh);
-            for (const objects::ObjectHandle th : all)
-                if (st->alive(th) && in_list(targets, type_name_of(*types_, st->type(th))) && dist3(up, st->position(th)) < range)
-                    return true;
-        }
-        return false;
-    }, local);
-    collect_set(s, s.number, "poll");
-    // CHECK_DESTROYED (vf2 0x463c90 / vf3 0x453ce0): Param1 = ONE faction name -> the first player of that faction
-    // (unknown: never fires); Param2 = DESTROY_ALL 1 / DESTROY_ALL_UNITS 2 / DESTROY_ALL_STRUCTURES 3 /
-    // DESTROY_ALL_INDIGENOUS_SPAWNERS 4; Param3 = the spawner type (4). Fire when:
-    //   1: the player has no live SELECTABLE object (counting type 0x372230 [M]: every type);
-    //   2: the same, DUMMY_LAND_BASE_LEVEL_COMPONENT objects ignored;
-    //   3: the player has no DUMMY_LAND_BASE_LEVEL_COMPONENT object, or exactly one and it is dying;
-    //   4: no live indigenous spawner (the global list 0x140a43690 [M]: objects with SPAWN_INDIGENOUS_UNITS) of type
-    //      Param3 (no Param3: any live spawner blocks).
-    static const objects::BehaviorTypeId kBaseComponent = objects::behavior_type_id("DUMMY_LAND_BASE_LEVEL_COMPONENT");
-    static const objects::BehaviorTypeId kSpawner = objects::behavior_type_id("SPAWN_INDIGENOUS_UNITS");
-    auto no_selectable = [&](int32_t player, bool units_only) {
-        if (tac.side_destroyed) return tac.side_destroyed(player, units_only);  // [port] host override
-        for (const objects::ObjectHandle h : all) {
-            if (!st->alive(h) || st->owner(h) != player || !st->has_behavior(h, objects::beh::Selectable)) continue;
-            if (units_only && st->has_behavior(h, kBaseComponent)) continue;
-            return false;
-        }
-        return true;
+    const lua::StoryField field{tac.store, all, types_};
+    const auto ask = [&](const lua::StoryEvent& e) {
+        s.model.dispatch(e);
+        collect_set(s, s.number, "poll");
     };
-    s.model.poll("STORY_CHECK_DESTROYED", [&](const lua::StoryEventDef& d) {
-        const std::string_view kw = param(d, 1);
-        const int32_t mode = ascii_iequals(kw, "DESTROY_ALL") ? 1 : ascii_iequals(kw, "DESTROY_ALL_UNITS") ? 2 : ascii_iequals(kw, "DESTROY_ALL_STRUCTURES") ? 3
-                             : ascii_iequals(kw, "DESTROY_ALL_INDIGENOUS_SPAWNERS")                                                 ? 4
-                                                                                                                             : 0;
-        if (mode == 4) {
-            const std::string_view type = param(d, 2);
-            for (const objects::ObjectHandle h : all)
-                if (st->alive(h) && st->has_behavior(h, kSpawner) && (type.empty() || ascii_iequals(type_name_of(*types_, st->type(h)), type)))
-                    return false;
-            return true;
-        }
-        const std::string_view faction = param(d, 0);
-        const int32_t player = faction.empty() ? -1 : sim_->player_of_faction(std::string(faction));
-        if (player < 0 || mode == 0) return false;
-        if (mode == 1 || mode == 2) return no_selectable(player, mode == 2);
-        uint32_t count = 0;
-        bool dying = false;
-        for (const objects::ObjectHandle h : all)
-            if (st->exists(h) && st->owner(h) == player && st->has_behavior(h, kBaseComponent)) {
-                ++count;
-                dying = !st->alive(h);
-            }
-        return count == 0 || (count == 1 && dying);
-    });
-    collect_set(s, s.number, "poll");
-    // Wave 2b: STORY_FOG_POSITION_REVEAL / STORY_FOG_OBJECT_REVEAL through the fog hooks (legacy docs/re/FOG_OF_WAR.md §6.6).
-    if (tac.fog_point_visible) {
-        s.model.poll("STORY_FOG_POSITION_REVEAL", [&](const lua::StoryEventDef& d) {
-            double v[3] = {0.0, 0.0, 0.0};
-            std::string_view rest = param(d, 0);
-            for (int k = 0; k < 3 && !rest.empty(); ++k) {
-                while (!rest.empty() && (rest.front() == ',' || rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
-                size_t n = 0;
-                while (n < rest.size() && rest[n] != ',' && rest[n] != ' ' && rest[n] != '\t') ++n;
-                v[k] = std::atof(std::string(rest.substr(0, n)).c_str());
-                rest.remove_prefix(n);
-            }
-            return tac.fog_point_visible(local, v[0], v[1], v[2]);
-        });
-        collect_set(s, s.number, "poll");
-    }
-    if (tac.fog_object_visible) {
-        s.model.poll("STORY_FOG_OBJECT_REVEAL", [&](const lua::StoryEventDef& d) {
-            const std::string_view type = param(d, 0);
-            for (const objects::ObjectHandle h : all)
-                if (st->alive(h) && ascii_iequals(type_name_of(*types_, st->type(h)), type) && tac.fog_object_visible(local, st->id(h)))
-                    return true;
-            return false;
-        });
-        collect_set(s, s.number, "poll");
-    }
+    ask({kUnitProximity, {field, local}, local});  // the local player's plots only (0x3271d0)
+    ask({kCheckDestroyed, {field, [this](const std::string& faction) { return sim_->player_of_faction(faction); }, tac.side_destroyed}});
+    if (tac.fog_point_visible)
+        ask({kFogPositionReveal, {[&](double x, double y, double z) { return tac.fog_point_visible(local, x, y, z); }}});
+    if (tac.fog_object_visible)
+        ask({kFogObjectReveal, {field, [&](int32_t object) { return tac.fog_object_visible(local, object); }}});
 }
 
 }  // namespace alamo::sim

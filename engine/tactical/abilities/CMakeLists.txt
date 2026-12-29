@@ -1,7 +1,7 @@
 # S9 - hardpoints & abilities (legacy docs/re/ABILITIES_HARDPOINTS.md): unit-ability info table, records and
 # XML parsers, countdowns, command 43/40/57/58 paths, special abilities (tractor, ion, lucky shot,
 # concentrate fire, energy weapon, stealth, jamming, laser defense, blaster listeners). Built on
-# the S8 CombatSystem (hooks); the XML parsers read engine/data.
+# the S8 CombatSystem (hooks); the XML parsers read engine/objects ability elements.
 if(NOT TARGET alamo_tactical_combat OR NOT TARGET alamo_data)
   message(STATUS "alamo_tactical_abilities skipped: needs alamo_tactical_combat and alamo_data")
   return()
@@ -33,7 +33,7 @@ add_library(alamo_tactical_abilities STATIC
 )
 add_library(alamo::tactical_abilities ALIAS alamo_tactical_abilities)
 target_include_directories(alamo_tactical_abilities PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(alamo_tactical_abilities PUBLIC alamo_tactical_combat alamo_tactical alamo_core alamo_engine_flags
+target_link_libraries(alamo_tactical_abilities PUBLIC alamo_tactical_combat alamo_tactical alamo_objects alamo_core alamo_engine_flags
                       PRIVATE alamo_data)
 
 # Tests: hand-computed rules (info table, countdown arithmetic, gates, Is_Active squad aggregation,

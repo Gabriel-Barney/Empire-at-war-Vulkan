@@ -30,12 +30,14 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/lua/story_events.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/scenario.hpp"
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/lua/presentation.hpp"  // #51 t03
 #include "alamo/sim/story_session.hpp"
 #include "alamo/test/support.hpp"
+#include "story_galaxy_fixture.hpp"
 #include "story_session_records.hpp"  // engine/apps/sim/src (#151)
 
 using namespace alamo;
@@ -45,98 +47,6 @@ using ::alamo::test::g_fail;
 using ::alamo::test::write_file;
 
 namespace story_test {
-using namespace alamo::galactic;
-enum : uint32_t { tPA, tPB, tPC, tPD, tSB1, tCorvette, tInfantry, tBarracks, tFighters, tCount };
-enum : PlanetIndex { rCore = 0, rA = 1, rB = 2, rC = 3, rD = 4 };
-enum : int32_t { pEmpire = 0, pUnder = 1, pNeutral = 2 };
-
-static GalacticRules rules() {
-    GalacticRules r;
-    FactionRules emp;
-    emp.name = "Empire";
-    emp.basic_ai = "BasicEmpire";
-    emp.can_control_planets = emp.is_playable = true;
-    FactionRules und;
-    und.name = "Underworld";
-    und.basic_ai = "AI_Player_Underworld";
-    und.can_control_planets = und.is_playable = und.benefits_from_corruption = true;
-    FactionRules neu;
-    neu.name = "Neutral";
-    neu.is_neutral = true;
-    emp.debug_switchable = und.debug_switchable = true;  // mcx6 SWITCH_SIDES (Is_Debug_Switchable_To)
-    r.factions = {emp, und, neu};
-    // mcx6 RANDOM_STORY constants (GameConstants Random_Story_*): one trigger type, at most 2 triggers, a credits reward.
-    r.constants.random_story_triggers = {"STORY_CONSTRUCT"};
-    r.constants.random_story_max_triggers = 2;
-    r.constants.random_story_rewards = {"CREDITS"};
-    r.constants.random_story_construction = {std::vector<std::string>{"Corvette"}, std::vector<std::string>{"Corvette"}};
-    r.difficulties = {{"Normal", 1.0f, 1.0f}};
-    r.types.resize(tCount);
-    const char* names[] = {"PlanetA", "PlanetB", "PlanetC", "PlanetD"};
-    for (uint32_t i = 0; i < 4; ++i) {
-        r.types[i].name = names[i];
-        r.types[i].kind = UnitKind::Planet;
-        r.types[i].credit_value = 10;
-        r.types[i].capture_bonus = 100;
-    }
-    auto unit = [&r](uint32_t id, const char* name, UnitKind k, int32_t cost, int32_t secs) -> TypeInfo& {
-        TypeInfo& t = r.types[id];
-        t.name = name;
-        t.kind = k;
-        t.build_cost = cost;
-        t.build_time_seconds = secs;
-        return t;
-    };
-    unit(tSB1, "SB1", UnitKind::StarBase, 1000, 15).base_level = 1;
-    TypeInfo& co = unit(tCorvette, "Corvette", UnitKind::SpaceUnit, 800, 10);
-    co.required_star_base = 1;
-    co.hyperspace = true;
-    co.hyperspace_speed = 2.0f;
-    co.ai_combat_power = 600.0f;
-    co.squadron_capacity = 2;
-    unit(tInfantry, "Infantry", UnitKind::GroundUnit, 300, 10).required_ground_base = 1;
-    unit(tBarracks, "Barracks", UnitKind::GroundStructure, 600, 20);
-    unit(tFighters, "Fighters", UnitKind::Squadron, 200, 2).required_star_base = 1;
-    return r;
-}
-
-static GalacticSetup setup() {
-    GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "StoryTest";
-    const char* names[] = {"Core", "A", "B", "C", "D"};
-    const Vec3 pos[] = {{500, 500, 0}, {0, 0, 0}, {60, 0, 0}, {120, 0, 0}, {60, 80, 0}};
-    for (uint32_t i = 0; i < 5; ++i) {
-        m.planets.add(names[i]);
-        m.planets.position[i] = pos[i];
-        m.planets.flags[i] = i == 0 ? 0u : static_cast<uint32_t>(kPlanetHasPlanetBehavior);
-    }
-    auto route = [&m](const char* n, PlanetIndex a, PlanetIndex b) {
-        const uint32_t r = m.routes.add(n);
-        m.routes.point_a[r] = a;
-        m.routes.point_b[r] = b;
-        m.routes.hs_speed_factor[r] = 8.0f;
-    };
-    route("A_B", rA, rB);
-    route("B_C", rB, rC);
-    route("B_D", rB, rD);
-    s.planet_type = {kNoIndex, tPA, tPB, tPC, tPD};
-    PlayerSetup e;
-    e.faction = 0;
-    e.human = true;
-    e.credits = 5000.0f;
-    PlayerSetup u;
-    u.faction = 1;
-    u.ai = true;
-    u.difficulty = 0;
-    u.credits = 5000.0f;
-    PlayerSetup n;
-    n.faction = 2;
-    s.players = {e, u, n};
-    s.forces = {{pEmpire, rA, tSB1}, {pEmpire, rA, tBarracks}, {pUnder, rD, tCorvette}, {pUnder, rD, tInfantry}};
-    return s;
-}
-
 
 static const char* kPlotsFile =
     "<Story_Mode_Plots><Active_Plot>Story_Sty1.xml</Active_Plot><Suspended_Plot /></Story_Mode_Plots>\n";
@@ -858,11 +768,7 @@ static void test_battle_plots_of_every_player() {
     if (!ss->tactical_model()) return;
     CHECK(running(*ss) == named && ss->tactical_player() == pEmpire);
     CHECK(pay(host, *ss) == std::pair(110.0f, 20.0f));  // the shared plot is the Empire's
-    lua::StoryNotification reinforced;
-    reinforced.name = "Any_Ship";
-    reinforced.has_object = true;
-    reinforced.owner = pUnder;
-    CHECK(ss->tactical_model()->dispatch("STORY_REINFORCE", reinforced) == 1);  // "friendly" is judged by the plot's player
+    CHECK(ss->tactical_model()->dispatch({lua::story_type::kReinforce, {.name = "Any_Ship", .owner = pUnder}}) == 1);  // "friendly" is judged by the plot's player
     StoryUiNotification spoken;
     spoken.kind = StoryUiEvent::SpeechDone;
     spoken.player = pEmpire;
@@ -1009,15 +915,16 @@ static void test_story_ledger() {
         CHECK(find_story_reward(ui) && find_story_reward(ui)->owner == StoryRewardOwner::Ui);
     CHECK(find_story_reward("ENABLE_OVERWHELMING_ODDS") && find_story_reward("ENABLE_OVERWHELMING_ODDS")->owner == StoryRewardOwner::Retail);
     CHECK(find_retail_story_reward("no_such_reward") == nullptr && find_retail_story_reward("credits") != nullptr);
+    const auto event_types = lua::story_event_types();
     std::set<uint8_t> codes;
-    for (const StoryEventRow& e : story_event_table()) CHECK(codes.insert(e.code).second);
-    CHECK(story_event_table().size() == 60);
-    const StoryEventRow* win = find_story_event("story_win_battles");
-    CHECK(win && win->state == StoryEventState::Full && win->note.empty());  // the orbit record
-    for (const StoryEventRow& e : story_event_table()) CHECK(e.state != StoryEventState::Partial);
-    const StoryEventRow* inc = find_story_event("STORY_CORRUPTION_INCREASED");
-    CHECK(inc && inc->state == StoryEventState::Retail);
-    std::printf("  story ledger: %zu retail rewards, %zu missing; %zu event types\n", retail, missing, story_event_table().size());
+    for (const lua::StoryEventInfo* e : event_types) CHECK(codes.insert(e->code).second);
+    CHECK(event_types.size() == 60);
+    const lua::StoryEventInfo* win = lua::find_story_event_type("story_win_battles");
+    CHECK(win && win->support == lua::StorySupport::Full && win->note.empty());  // the orbit record
+    for (const lua::StoryEventInfo* e : event_types) CHECK(e->support != lua::StorySupport::Partial);
+    const lua::StoryEventInfo* inc = lua::find_story_event_type("STORY_CORRUPTION_INCREASED");
+    CHECK(inc && inc->support == lua::StorySupport::Retail);
+    std::printf("  story ledger: %zu retail rewards, %zu missing; %zu event types\n", retail, missing, event_types.size());
 }
 
 // #151: the story save records and their one field list each (src/story_session_records.hpp). The save bytes are the

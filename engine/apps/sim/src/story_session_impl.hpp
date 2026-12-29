@@ -7,6 +7,7 @@
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/lua/presentation.hpp"
+#include "alamo/lua/story_events.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/lua/players.hpp"
@@ -87,6 +88,7 @@ struct StorySession::Tactical {
         bool has_position = false;        // wave 2b: UnitCommanded destination
         double x = 0.0, y = 0.0, z = 0.0;
     };
+    std::vector<lua::StoryEvent> events(const Pending& p, const StorySession& session) const;  // what `p` raises, in order
     std::unique_ptr<Set> set;  // nullptr: no tactical plots for this battle
     objects::ObjectStore* store = nullptr;
     lua::ObjectBridge* bridge = nullptr;

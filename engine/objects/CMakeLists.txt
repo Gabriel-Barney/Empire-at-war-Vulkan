@@ -12,6 +12,7 @@ add_library(alamo_objects STATIC
   src/object_store.cpp
   # tag ledger (generated/tag_ledger.inc from tools/gen_tag_ledger.py; read by the load report).
   src/tag_ledger.cpp
+  src/ability_element.cpp
 )
 add_library(alamo::objects ALIAS alamo_objects)
 target_include_directories(alamo_objects PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

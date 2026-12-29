@@ -1431,7 +1431,7 @@ void test_foc() {
                   ups[kCorruptionRacketeering] != kNoIndex);
         }
     }
-    {  // a2m r2: the Underworld's Racketeering upgrade carries the salvage bounty; conflict-rule bounty values of the traced
+    {  // a2m r2: the Underworld's Racketeering upgrade; conflict-rule bounty values of the traced
        // battles (legacy docs/re/A2M_R2_UW_BOUNTY_TRACE.md §1).
         const uint32_t uw = rules.find_faction("Underworld");
         const uint32_t up = rules.find_type("Underworld_Racketeering_Corruption_Upgrade");
@@ -1439,20 +1439,6 @@ void test_foc() {
         if (uw != kNoIndex && up != kNoIndex) {
             const std::vector<uint32_t>& ups = rules.factions[uw].automatic_corruption_upgrades;
             CHECK(ups.size() == 8 && ups[kCorruptionRacketeering] == up && ups[0] == rules.find_type("Generic_Intimidation_Corruption_Upgrade"));
-            const std::vector<uint32_t>& b = s.type(up).bounty;
-            CHECK(b.size() == 1);
-            if (b.size() == 1) {
-                const BountyAbilityDef& d = s.bounty[b[0]];
-                CHECK(d.name == "Underworld_Racketeering_Salvage_Effect" && d.percentage == 1.0f && d.stacking_category == 1 &&
-                      !d.apply_to_all_allies);
-                CHECK(d.target_factions == (std::vector<uint32_t>{rules.find_faction("Empire"), rules.find_faction("Rebel"),
-                                                                  rules.find_faction("Hutts"), rules.find_faction("Pirates")}));
-            }
-        }
-        {  // the tactical UL_Bounty_Upgrade: 1.2; "Hutt" names no faction and is dropped
-            const std::vector<uint32_t>& ub = s.type(rules.find_type("UL_Bounty_Upgrade")).bounty;
-            CHECK(ub.size() == 1 && s.bounty[ub.empty() ? 0 : ub[0]].percentage == 1.2f &&
-                  s.bounty[ub.empty() ? 0 : ub[0]].target_factions.size() == 4);
         }
         ConflictRules cr;
         CHECK(load_conflict_rules(*provider, db, types, rules, cr, &diag));

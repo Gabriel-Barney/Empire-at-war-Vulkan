@@ -9,6 +9,7 @@
 #include "alamo/data/xml.hpp"
 #include "alamo/data/xml_values.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"
 
@@ -88,22 +89,16 @@ constexpr SpyFlag kSpyFlags[] = {
 
 // One <Abilities> child element (raw field `f`) -> definition, with the class post-load rules.
 SpecialAbilityDef parse_ability(const objects::ObjectTypeDatabase& raw, objects::FieldIndex f, std::vector<std::string>* diag) {
-    const objects::FieldColumns& fc = raw.fields();
+    const objects::AbilityElement e(raw, f, objects::AbilityValues::NotEmpty);
     SpecialAbilityDef a;
-    a.tag = std::string(raw.tag_name(f));
+    a.tag = std::string(e.tag());
     a.cls = class_of(a.tag);
-    for (uint32_t i = 0; i < fc.attr_count[f]; ++i) {
-        const objects::XmlAttr& at = raw.attributes()[fc.attr_begin[f] + i];
-        if (ascii_iequals(at.name, "Name")) a.name = std::string(ascii_trim(at.value));
-    }
+    a.name = std::string(ascii_trim(e.last_name()));
     a.name_crc = special_name_crc(a.name);
     bool have_style = false, have_halt = false;
     std::vector<float> bm_min, bm_max;
-    for (objects::FieldIndex g = f + 1; g < fc.size() && fc.depth[g] > fc.depth[f]; ++g) {
-        if (fc.parent[g] != f) continue;
-        const std::string_view tag = raw.tag_name(g);
-        const std::string_view v = ascii_trim(fc.text[g]);
-        if (v.empty()) continue;  // empty value = no-op (OBJECT_TYPES field rule)
+    for (const objects::AbilityElement::Field& c : e.values()) {
+        const std::string_view tag = c.tag, v = c.text;
         if (ascii_iequals(tag, "Activation_Style")) {
             a.style = parse_activation_style(v);
             have_style = a.style != ActivationStyle::None;
@@ -363,41 +358,11 @@ SpecialAbilityDef parse_ability(const objects::ObjectTypeDatabase& raw, objects:
     return a;
 }
 
-// a2m r2: one Bounty_On_Faction_Ability element (BountyAbilityDef). Target names resolve through the loaded factions.
-BountyAbilityDef parse_bounty_ability(const objects::ObjectTypeDatabase& raw, objects::FieldIndex f, const GalacticRules& rules) {
-    const objects::FieldColumns& fc = raw.fields();
-    BountyAbilityDef a;
-    for (uint32_t i = 0; i < fc.attr_count[f]; ++i) {
-        const objects::XmlAttr& at = raw.attributes()[fc.attr_begin[f] + i];
-        if (ascii_iequals(at.name, "Name")) a.name = std::string(ascii_trim(at.value));
-    }
-    for (objects::FieldIndex g = f + 1; g < fc.size() && fc.depth[g] > fc.depth[f]; ++g) {
-        if (fc.parent[g] != f) continue;
-        const std::string_view tag = raw.tag_name(g);
-        const std::string_view v = ascii_trim(fc.text[g]);
-        if (v.empty()) continue;
-        if (ascii_iequals(tag, "Bounty_Percentage_Amount")) a.percentage = to_f(v);
-        else if (ascii_iequals(tag, "Stacking_Category")) a.stacking_category = static_cast<int32_t>(to_f(v));
-        else if (ascii_iequals(tag, "Apply_To_All_Allies")) a.apply_to_all_allies = objects::parse_type_bool(v);
-        else if (ascii_iequals(tag, "Target_Faction_Names")) {
-            a.target_factions.clear();
-            for (std::string_view n : objects::split_type_list(v)) {
-                const uint32_t fi = rules.find_faction(n);
-                if (fi != kNoIndex && std::find(a.target_factions.begin(), a.target_factions.end(), fi) == a.target_factions.end())
-                    a.target_factions.push_back(fi);
-            }
-        }
-    }
-    return a;
-}
-
 // The applicable set of a production ability (0x48d070 inputs): Applicable_Unit_Categories (GameObjectCategoryType mask,
 // "All" = every bit), Excluded_Unit_Categories (the same mask, taken out), Applicable_Unit_Types and Excluded_Unit_Types
 // (resolved type names; unknown names are dropped).
 void parse_production_targets(const objects::GameObjectTypes& types, objects::FieldIndex f, SpecialAbilityDef& a,
                               std::vector<std::string>* diag) {
-    const objects::ObjectTypeDatabase& raw = types.raw();
-    const objects::FieldColumns& fc = raw.fields();
     const auto names = [&](std::string_view v) {
         std::vector<uint32_t> out;
         for (std::string_view n : objects::split_type_list(v)) {
@@ -407,11 +372,9 @@ void parse_production_targets(const objects::GameObjectTypes& types, objects::Fi
         }
         return out;
     };
-    for (objects::FieldIndex g = f + 1; g < fc.size() && fc.depth[g] > fc.depth[f]; ++g) {
-        if (fc.parent[g] != f) continue;
-        const std::string_view tag = raw.tag_name(g);
-        const std::string_view v = ascii_trim(fc.text[g]);
-        if (v.empty()) continue;
+    const objects::AbilityElement e(types.raw(), f, objects::AbilityValues::NotEmpty);
+    for (const objects::AbilityElement::Field& c : e.values()) {
+        const std::string_view tag = c.tag, v = c.text;
         if (ascii_iequals(tag, "Applicable_Unit_Categories")) {
             const auto m = types.enums().get(objects::EnumId::GameObjectCategory).convert(v);
             if (m) a.applicable_categories = static_cast<uint64_t>(*m);
@@ -490,16 +453,6 @@ void load_items(const FileProvider& provider, GalacticRules& out, std::vector<st
 
 uint32_t special_name_crc(std::string_view name) { return crc32(name.data(), name.size()); }
 
-ActivationStyle parse_activation_style(std::string_view text) {
-    static constexpr const char* kNames[] = {"Global_Automatic", "Combat_Automatic", "Galactic_Automatic", "Space_Automatic",
-                                             "Ground_Automatic", "Ground_Activated", "Hero_Detected",      "Combat_Imminent",
-                                             "Special_Attack",   "Take_Damage",      "User_Input",         "Skirmish_Automatic"};
-    const std::string_view t = ascii_trim(text);
-    for (uint8_t i = 0; i < 12; ++i)
-        if (ascii_iequals(t, kNames[i])) return static_cast<ActivationStyle>(i + 1);
-    return ActivationStyle::None;
-}
-
 const TypeSpecial& SpecialRules::type(uint32_t t) const {
     static const TypeSpecial kDefault{};
     return t < types.size() ? types[t] : kDefault;
@@ -554,43 +507,23 @@ void load_special_rules(const FileProvider& provider, const data::GameDatabase& 
     const objects::ObjectTypeDatabase& raw = types.raw();
     const size_t n = types.size();
     s.types.assign(n, TypeSpecial{});
-    std::map<objects::FieldIndex, uint32_t> parsed, parsed_production, parsed_bounty, parsed_galab;  // lookup only
+    std::map<objects::FieldIndex, uint32_t> parsed, parsed_production, parsed_galab;  // lookup only
     for (objects::TypeIndex t = 0; t < n; ++t) {
         TypeSpecial& ts = s.types[t];
         for (objects::FieldIndex f : types.sub_objects(t, objects::tags::Abilities)) {
+            const objects::AbilityElement e(raw, f, objects::AbilityValues::Every);
+            const std::string_view tag = e.tag();
+            for (const std::string_view name : e.names()) ts.ability_entry_names.emplace_back(ascii_trim(name));  // Q6
             // OI galactic (STRATEGIC_GAPS 1.4 / 2.2): the galactic stealth / detection / planet destruction entries.
-            const std::string_view tag = raw.tag_name(f);
-            {  // every entry's Name (Q6)
-                const objects::FieldColumns& fa = raw.fields();
-                for (uint32_t i = 0; i < fa.attr_count[f]; ++i) {
-                    const objects::XmlAttr& at = raw.attributes()[fa.attr_begin[f] + i];
-                    if (ascii_iequals(at.name, "Name")) ts.ability_entry_names.emplace_back(ascii_trim(at.value));
-                }
-            }
             if (ascii_iequals(tag, "Galactic_Stealth_Ability")) {
                 if (parse_ability(raw, f, nullptr).initially_enabled) ts.galactic_stealth = true;
-                const objects::FieldColumns& fc = raw.fields();
-                for (objects::FieldIndex c = f + 1; c < fc.size() && fc.depth[c] > fc.depth[f]; ++c)
-                    if (fc.parent[c] == f && ascii_iequals(raw.tag_name(c), "Evade_Detection_Chance"))
-                        ts.evade_detection_chance = std::clamp(to_f(fc.text[c]), 0.0f, 1.0f);  // Q11: 0x3a86d0 clamps
+                // Q11: 0x3a86d0 clamps
+                ts.evade_detection_chance = std::clamp(e.float_or("Evade_Detection_Chance", ts.evade_detection_chance), 0.0f, 1.0f);
             } else if (ascii_iequals(tag, "Planet_Destruction_Ability")) {
                 if (t < out.types.size()) out.types[t].planet_destruction = true;
             } else if (ascii_iequals(tag, "Detect_Hero_Ability") || ascii_iequals(tag, "Hero_Detection_Ability")) {  // [M] tag name
-                ts.detection_chance = 0.0f;
-                const objects::FieldColumns& fc = raw.fields();
-                for (objects::FieldIndex c = f + 1; c < fc.size() && fc.depth[c] > fc.depth[f]; ++c)
-                    if (fc.parent[c] == f && ascii_iequals(raw.tag_name(c), "Detection_Chance")) ts.detection_chance = to_f(fc.text[c]);
-                    else if (fc.parent[c] == f && ascii_iequals(raw.tag_name(c), "Detect_Interval_In_Seconds"))
-                        ts.detect_interval = to_f(fc.text[c]);  // #245
-            }
-            if (ascii_iequals(tag, "Bounty_On_Faction_Ability")) {  // a2m r2
-                auto bit = parsed_bounty.find(f);
-                if (bit == parsed_bounty.end()) {
-                    bit = parsed_bounty.emplace(f, static_cast<uint32_t>(s.bounty.size())).first;
-                    s.bounty.push_back(parse_bounty_ability(raw, f, out));
-                }
-                ts.bounty.push_back(bit->second);
-                continue;
+                ts.detection_chance = e.float_or("Detection_Chance", 0.0f);
+                ts.detect_interval = e.float_or("Detect_Interval_In_Seconds", ts.detect_interval);  // #245
             }
             const SpecialAbilityClass cls = class_of(tag);
             if (cls == SpecialAbilityClass::Other) continue;
