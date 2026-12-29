@@ -199,6 +199,7 @@ alamo_pr_cache_selftest
 alamo_render_anim_tests
 alamo_render_appearance_tests
 alamo_render_beams_tests
+alamo_render_frame_graph_tests
 alamo_render_fsr_tests slow
 alamo_render_galactic_tests
 alamo_render_jam_tests

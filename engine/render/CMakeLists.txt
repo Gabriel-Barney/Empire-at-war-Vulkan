@@ -93,6 +93,7 @@ add_library(alamo_render STATIC
   src/renderer_xlat.cpp
   src/renderer_draw.cpp
   src/renderer_graph.cpp
+  src/frame_graph.cpp
   src/model_streamer.cpp
   src/lasers.cpp
   src/lens_flares.cpp
@@ -353,6 +354,11 @@ target_compile_definitions(alamo_render_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\
 alamo_shaderxlat_copy_dxc(alamo_render_tests)
 add_test(NAME alamo_render_tests COMMAND alamo_render_tests)
 set_tests_properties(alamo_render_tests PROPERTIES TIMEOUT 600)
+
+# The planned frame of every option combination, as a value: no GPU.
+add_executable(alamo_render_frame_graph_tests tests/test_frame_graph.cpp)
+target_link_libraries(alamo_render_frame_graph_tests PRIVATE alamo_render alamo_render_internal alamo_test_support)
+add_test(NAME alamo_render_frame_graph_tests COMMAND alamo_render_frame_graph_tests)
 
 # Space background scene order on real data (planets vs nebula domes, legacy docs/re/SPACE_AND_OPEN.md D.7 3); PNGs to logs\.
 add_executable(alamo_render_space_tests tests/test_render_space.cpp)

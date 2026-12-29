@@ -23,6 +23,7 @@
 #include "alamo/rhi/breadcrumbs.hpp"
 #include "render_internal.hpp"
 #include "fx2_reader.hpp"
+#include "frame_graph.hpp"
 #include "gamma.hpp"  // [port] output gamma
 #include "fsr.hpp"  // [port] FSR upscaling
 #include "xess.hpp"  // [port] XeSS upscaling
@@ -46,8 +47,7 @@ VkExtent2D render_scale_extent(VkExtent2D out, float scale) {
 }
 
 bool RendererCore::ensure_targets(VkExtent2D ext) {
-    if (tg_.ready && tg_.scene.extent().width == ext.width && tg_.scene.extent().height == ext.height) return true;
-    if (tg_.ready) ctx_->wait_idle();  // old images may still be in use by frames in flight
+    if (!detail::must_create(*ctx_, graph::resize({detail::size_of(tg_.scene)}, ext))) return true;
     const rhi::Format color = rhi::from_vk(desc_.color_format);
     auto make = [&](rhi::RenderTarget& t, rhi::Format depth, float scale, const char* name) {
         rhi::RenderTargetDesc d;
@@ -529,6 +529,20 @@ void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarg
     if (secondaries) ops.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
     begin_target(fn, cmd, t, ops);
 }
+rhi::RenderingOps rendering_ops(const graph::Pass& pass) {
+    rhi::RenderingOps ops;
+    ops.depth = pass.depth.image != graph::Image::None;
+    ops.color_load = pass.color.load;
+    ops.depth_load = pass.depth.load;
+    ops.store_color = pass.color.store;
+    ops.store_depth = pass.depth.store;
+    return ops;
+}
+VkExtent2D size_of(const rhi::RenderTarget& t) { return t.has_color() ? t.extent() : VkExtent2D{}; }
+bool must_create(const rhi::Context& ctx, const graph::Resize& resize) {
+    if (resize.wait_idle) ctx.wait_idle();
+    return resize.recreate;
+}
 rhi::CopyImage copy_of(const rhi::RenderTarget& t, rhi::ImageState after) {
     rhi::CopyImage c;
     c.image = t.color().handle;
@@ -656,9 +670,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // [port] MSAA (RecordOptions::msaa): the main scene's sample count, render pass class and multisampled target. Every
     // build of this frame for the main scene uses rp_main_; the world prepass switches to the single-sample rp_scene_.
     set_msaa(msaa_samples(opts.msaa));  // a failure falls back to one sample (logged)
-    if (msaa_ > 1 && (!tg_.scene_ms.has_color() || tg_.scene_ms.extent().width != scene_ext.width ||
-                      tg_.scene_ms.extent().height != scene_ext.height)) {
-        if (tg_.scene_ms.has_color()) ctx_->wait_idle();  // old images may still be in use by frames in flight
+    if (msaa_ > 1 && detail::must_create(*ctx_, graph::resize({detail::size_of(tg_.scene_ms)}, scene_ext))) {
         tg_.scene_ms.shutdown();
         rhi::RenderTargetDesc md;
         md.color = rhi::from_vk(desc_.color_format);
@@ -723,15 +735,6 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     out.set_color_state(rhi::ImageState::Undefined);
     out.set_depth_state(rhi::ImageState::Undefined);
     const bool depth = scene.has_depth();
-    bool cleared = false;  // the first scene pass clears the colour, the others load it
-    const auto next_scene_ops = [&](bool clear_depth) {
-        rhi::RenderingOps ops;
-        ops.color_load = cleared ? rhi::LoadOp::Load : rhi::LoadOp::Clear;
-        ops.depth_load = clear_depth ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
-        ops.clear = {{target.clear[0], target.clear[1], target.clear[2], 1.0f}};  // frame clear alpha is 0xFF
-        cleared = true;
-        return ops;
-    };
     // Space too: the "no stencil shadows" rule of space mode applies to the background scene only (legacy docs/re/SPACE_AND_OPEN.md A
     // item 2); the main space scene draws its shadow volumes, the darken and the soft-shadow resolve (legacy docs/re/RENDER.md 7.3:
     // ~20 volumes per frame in a space battle; g1f t06 Kuat frame order). The background build never draws Shadow items.
@@ -781,6 +784,89 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     const auto fans_out = [&](size_t begin, size_t end) {
         return opts.threads > 1 && desc_.js && end > begin && end - begin >= 2 * min_chunk;
     };
+
+    const bool world_on = world_ != nullptr && mode == DrawMode::Lit;
+    const bool space_fow = world_on && opts.space && world_->space() && world_->fow_enabled();
+    // Buckets Terrain .. Opaque-non-occluding, plus the Shadow bucket when shadows are on: items [0, m1_end). The shadow volumes
+    // continue the opaque pass; a timed frame records them as their own pass to time them.
+    const size_t m1_end = shadows_on ? s1 : s0;
+    const size_t opaque_end = gt ? s0 : m1_end;
+    const materials::MaterialEffect* const dk = m1_end > s0 ? post_effect(soft_on ? 1 : 0) : nullptr;
+    const bool merge_darken = dk && !fans_out(opaque_end < m1_end ? opaque_end : 0, m1_end);
+    list_scene_runs(b, s1, h0, mode, st);
+    const std::vector<Built::Run>& runs = b.runs;
+    // Consecutive runs share a pass; a mesh range large enough to fan out across secondary command buffers is one of its own.
+    const auto own_pass = [&](const Built::Run& r) { return r.kind == Built::Run::Kind::Meshes && fans_out(r.begin, r.end); };
+    size_t last_pass = runs.size();  // the first run of the last pass
+    while (last_pass > 0 && !own_pass(runs[last_pass - 1])) --last_pass;
+    if (last_pass > 0 && last_pass == runs.size()) --last_pass;
+
+    using graph::Step;
+    graph::FrameInputs in;
+    in.msaa = msaa;
+    in.timed = gt != nullptr;
+    in.world_views = in.terrain = world_on && !opts.space && !world_->space();
+    in.water = in.terrain && world_->has_water_pass();
+    in.background = !skyb.items.empty() || space_fow;
+    in.midground = hook && hook->has_layer(SceneLayer::Midground);
+    in.midforeground = hook && hook->has_layer(SceneLayer::Midforeground);
+    in.shadow_volumes = m1_end > s0;
+    in.darken = !dk ? graph::Darken::None : merge_darken ? graph::Darken::Merged : graph::Darken::Own;
+    in.soft_shadows = soft_on;
+    in.ssao = opts.ambient_occlusion && opts.ao_strength > 0.0f && depth && !opts.galactic && !opts.space && !opts.mirrored &&
+              !opts.coverage_alpha;
+    in.transparent_passes = runs.empty() ? 0 : last_pass == 0 ? 1 : 2;  // 2: or more
+    in.heat = heat_on;
+    in.bloom = bloom_on;
+    in.temporal = taa_on;
+    in.upscaler = fsr_on ? opts.upscaler : Upscaler::None;
+    in.smaa = opts.smaa;
+    in.native = W == target.extent.width && H == target.extent.height;
+    in.output_view = target.color_view != VK_NULL_HANDLE;
+    in.output_after = target.color_after;
+    const graph::FramePlan plan = graph::plan(in);
+
+    const auto at = [&](graph::Image image) -> rhi::RenderTarget& {
+        switch (image) {
+            case graph::Image::SceneMs: return tg_.scene_ms;
+            case graph::Image::SceneTexture: return tg_.scene_tex;
+            case graph::Image::Distortion: return tg_.distortion;
+            case graph::Image::BloomA: return tg_.bloom_a;
+            case graph::Image::BloomB: return tg_.bloom_b;
+            case graph::Image::Upscaled: return xess_on ? xess_->output() : fsr_->output();
+            case graph::Image::Scene:
+            case graph::Image::None:
+            case graph::Image::Output:
+            case graph::Image::PrevScene: break;
+        }
+        assert(image == graph::Image::Scene);
+        return tg_.scene;
+    };
+    const auto ops_of = [&](const graph::Pass& p) {
+        rhi::RenderingOps ops = detail::rendering_ops(p);
+        ops.clear = {{target.clear[0], target.clear[1], target.clear[2], 1.0f}};  // frame clear alpha is 0xFF
+        if (p.color.resolve != graph::Image::None) ops.resolve_color = &at(p.color.resolve);
+        if (p.depth.resolve != graph::Image::None) ops.resolve_depth = &at(p.depth.resolve);
+        return ops;
+    };
+    const auto begin = [&](const graph::Pass& p) { begin_target(fn, primary, at(p.color.image), ops_of(p)); };
+    const auto read = [&](const graph::Pass& p) {
+        for (const graph::Image image : p.sampled)
+            if (image != graph::Image::None) at(image).transition_color(fn, primary, rhi::ImageState::ShaderRead);
+    };
+    rhi::CopyImage output;  // the caller's image
+    output.image = target.color;
+    output.extent = target.extent;
+    output.format = desc_.color_format;
+    const auto copy = [&](const graph::Copy& c) {
+        const bool out_copy = c.to == graph::Image::Output;
+        rhi::CopyImage dst = out_copy ? output : copy_of(at(c.to), c.to_after);
+        dst.after = c.to_after;
+        rhi::cmd_stretch_rect(fn, primary, copy_of(at(c.from), c.from_after), dst, c.filter);
+        at(c.from).set_color_state(c.from_after);
+        if (!out_copy) at(c.to).set_color_state(c.to_after);
+    };
+
     // `pass`: the open scope's name, for the secondaries.
     auto record_pass = [&](const char* pass, size_t begin, size_t end, rhi::RenderingOps ops, auto&& after) -> bool {
         constexpr bool has_after = !std::is_same_v<std::decay_t<decltype(after)>, std::nullptr_t>;
@@ -858,11 +944,8 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
 
     // 0. Land world: sky cube, water reflection / refraction targets (legacy docs/re/TERRAIN_WATER_POST.md 3.5), before the
     //    main scene. They render into their own targets with their own builds.
-    const bool world_on = world_ != nullptr && mode == DrawMode::Lit;
-    const bool land_world = world_on && !opts.space && !world_->space();
-    const bool water_pass = land_world && world_->has_water_pass();
     const auto tw0 = clock::now();
-    if (land_world) {
+    if (plan.find(Step::WorldViews)) {
         const rhi::GpuPassScope world_scope(marks, primary, "world");
         render_pass_ = rp_world_ = rp_scene_;  // [port] MSAA: water / sky-cube targets are single-sample
         const bool wok = world_prepass(frame, primary, view, instances, sky, mode, opts);
@@ -874,15 +957,12 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     rhi::GpuPassScope background_scope(marks, primary, "scene.background");
     // 1. Background scene(s), then a depth clear (legacy docs/re/RENDER.md 1.2). Space: its Shadow / Bloom / Heat items are not drawn
     //    (no stencil shadows, no heat in the background scene) and the space FOW plane closes it (A.4).
-    const bool space_fow = world_on && opts.space && world_->space() && world_->fow_enabled();
     // Lens flares (lens_flares.hpp): the background objects' flare proxies, drawn last in the background scene (bucket 8,
     // Transparent) with its camera.
     const bool flares = mode == DrawMode::Lit && flares_init_;
     if (flares) collect_lens_flares(sky, view, opts.space);
-    if (!skyb.items.empty() || space_fow) {
-        rhi::RenderingOps background = next_scene_ops(true);
-        background.store_depth = false;  // the next scene pass clears it
-        begin_target(fn, primary, scene, background);
+    if (const graph::Pass* const background = plan.find(Step::Background)) {
+        begin(*background);
         if (opts.space) {
             const size_t k0 = bucket_begin(skyb.items, PhaseBucket::Shadow), k1 = bucket_begin(skyb.items, PhaseBucket::Water);
             // Background bucket mask 0xbbf (legacy docs/re/SPACE_AND_OPEN.md A.5) leaves out Shadow (bit 6) and Bloom (bit 10); Heat
@@ -902,12 +982,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // 1a. #733 the galactic midground, then midforeground scene (0x1402b6aa0 order [H]): the scene hook's renderables of
     //     each layer (In_Midground / In_Midforeground particle types: the corruption smoke), each scene with its own depth
     //     clear first, like the main scene after the background (legacy docs/re/RENDER.md 1.2).
-    if (hook)
-        for (const SceneLayer layer : {SceneLayer::Midground, SceneLayer::Midforeground}) {
-            if (!hook->has_layer(layer)) continue;
-            rhi::RenderingOps layer_ops = next_scene_ops(true);
-            layer_ops.store_depth = false;  // the next scene pass clears it
-            begin_target(fn, primary, scene, layer_ops);
+    for (const auto& [step, layer] : {std::pair{Step::Midground, SceneLayer::Midground},
+                                      std::pair{Step::Midforeground, SceneLayer::Midforeground}})
+        if (const graph::Pass* const layer_pass = plan.find(step)) {
+            begin(*layer_pass);
             SceneHookPass hp = scene_pass;
             hp.layer = layer;
             if (crumbs_) crumbs_->note_effect("(particles)");
@@ -917,28 +995,14 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     background_scope.close();
     // 1b. Terrain patches (bucket 0, the terrain render task precedes the bucket's mesh draws), then the
     //     terrain decorations 3, 2, 1, 0, 4 (legacy docs/re/DECORATIONS.md 0 item 2).
-    bool depth_cleared = false;
-    if (land_world) {
+    if (const graph::Pass* const terrain = plan.find(Step::Terrain)) {
         const rhi::GpuPassScope terrain_scope(marks, primary, "scene.terrain");
-        begin_target(fn, primary, scene, next_scene_ops(true));
+        begin(*terrain);
         world_draw_terrain(frame, primary, view, W, H, opts.tactical_overview ? TerrainView::Overview : TerrainView::Main);
         world_draw_decorations(frame, primary, view, W, H);
         scene.end_rendering(fn, primary);
-        depth_cleared = true;
     }
-    // 2. Buckets Terrain .. Opaque-non-occluding, plus the Shadow bucket when shadows are on.
-    const size_t m1_end = shadows_on ? s1 : s0;
-    // The shadow volumes continue the opaque pass; a timed frame records them as their own pass to time them.
-    const size_t opaque_end = gt ? s0 : m1_end;
-    // 3a below reads the depth these two leave (the darken and blur effects between them and it have depth writes off).
-    const bool ao_on = opts.ambient_occlusion && opts.ao_strength > 0.0f && depth && !opts.galactic && !opts.space && !opts.mirrored &&
-                       !opts.coverage_alpha;
-    const materials::MaterialEffect* const dk = (shadows_on && s1 > s0) ? post_effect(soft_on ? 1 : 0) : nullptr;
-    const size_t darken_pass_begin = opaque_end < m1_end ? opaque_end : 0;
-    const bool merge_darken = dk != nullptr && !fans_out(darken_pass_begin, m1_end);
-    rhi::RenderingOps opaque_ops = next_scene_ops(!depth_cleared), shadow_ops;
-    if (msaa && ao_on) (opaque_end < m1_end ? shadow_ops : opaque_ops).resolve_depth = &out;
-    if (merge_darken && soft_on && msaa) (opaque_end < m1_end ? shadow_ops : opaque_ops).resolve_color = &tg_.scene_tex;
+    // 2. The opaque buckets and the shadow volumes.
     bool darken_ok = false;
     auto run_darken = [&] {
         // Soft path [port]: the blur reads the frame's ALPHA as the shadow mask, but the port's passes write alpha
@@ -948,107 +1012,82 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         darken_ok = !soft_on || post_darken(frame, primary, *dk, W, H, true);
         if (darken_ok) darken_ok = post_darken(frame, primary, *dk, W, H);
     };
+    const graph::Pass* const shadow_pass = plan.find(Step::Shadows);
     {
         const rhi::GpuPassScope opaque_scope(marks, primary, "scene.opaque");
-        const bool ok_opaque = (merge_darken && opaque_end == m1_end)
-                                   ? record_pass("scene.opaque", 0, opaque_end, opaque_ops, run_darken)
-                                   : record_pass("scene.opaque", 0, opaque_end, opaque_ops, nullptr);
+        const rhi::RenderingOps ops = ops_of(*plan.find(Step::Opaque));
+        const bool ok_opaque = merge_darken && !shadow_pass ? record_pass("scene.opaque", 0, opaque_end, ops, run_darken)
+                                                            : record_pass("scene.opaque", 0, opaque_end, ops, nullptr);
         if (!ok_opaque) return false;
     }
-    if (opaque_end < m1_end || (shadows_on && s1 > s0)) {
+    if (m1_end > s0) {
         const rhi::GpuPassScope shadow_scope(marks, primary, "scene.shadows");
-        const bool ok_shadow = (merge_darken && opaque_end < m1_end)
-                                   ? record_pass("scene.shadows", opaque_end, m1_end, shadow_ops, run_darken)
-                                   : record_pass("scene.shadows", opaque_end, m1_end, shadow_ops, nullptr);
-        if (!ok_shadow) return false;
-        // 3. Stencil darken (after the Shadow bucket, only if volumes were drawn).
-        if (shadows_on && s1 > s0) {
-            bool ok = darken_ok;
-            if (!merge_darken && dk) {
-                rhi::RenderingOps darken;
-                if (soft_on && msaa) darken.resolve_color = &tg_.scene_tex;  // what the blur below reads
-                begin_target(fn, primary, scene, darken);
-                run_darken();
-                ok = darken_ok;
-                scene.end_rendering(fn, primary);
-            }
-            if (ok && soft_on) {
-                // StencilDarkenFinalBlur: back buffer -> SceneTexture, 4 taps, ZERO / SRCCOLOR (4.3). [port] MSAA: the darken pass
-                // resolved it.
-                if (msaa) {
-                    tg_.scene_tex.transition_color(fn, primary, rhi::ImageState::ShaderRead);
-                } else {
-                    tg_.scene_tex.copy_from(fn, primary, copy_of(scene, rhi::ImageState::ColorAttachment), VK_FILTER_NEAREST,
-                                            rhi::ImageState::ShaderRead);
-                    scene.set_color_state(rhi::ImageState::ColorAttachment);
-                }
-                const materials::MaterialEffect* fb = post_effect(2);
-                ok = false;
-                if (fb)
-                    for (const auto& p : fb->passes)
-                        if (!p.restore_only && p.program_status == materials::ProgramStatus::Translated) {
-                            const materials::TranslatedProgram* tp = translated_program(fx_post_[2], p);
-                            const uint8_t depthless_rp = render_pass_id(desc_.color_format, VK_FORMAT_UNDEFINED, msaa_);
-                            const bool blur_depthless = depthless_rp != 0 && !p.pso[0].depth_test && !p.pso[0].depth_write &&
-                                                        !p.pso[0].stencil_enable && (!tp || !tp->writes_depth);
-                            PostSpec ps;
-                            ps.fx = fx_post_[2];
-                            ps.pass = &p;
-                            ps.render_pass = blur_depthless ? depthless_rp : rp_main_;  // [port] MSAA: the main scene target
-                            ps.width = W;
-                            ps.height = H;
-                            ps.slot_default = tg_.scene_tex.color().view;  // samplers 0-3 = SceneTexture (alpha = shadow mask)
-                            ps.prim = true;  // shadow colour arrives as COLOR0 of the prim vertices
-                            rhi::RenderingOps blur_ops;
-                            blur_ops.depth = !blur_depthless;
-                            begin_target(fn, primary, scene, blur_ops);
-                            ok = post_translated(frame, primary, ps);
-                            scene.end_rendering(fn, primary);
-                            break;
-                        }
-                st.soft_shadows = ok;
-            }
-            st.darkened = ok;
-            if (!ok) ++st.post_pending;
+        if (shadow_pass) {
+            const rhi::RenderingOps ops = ops_of(*shadow_pass);
+            const bool ok_shadow = merge_darken ? record_pass("scene.shadows", opaque_end, m1_end, ops, run_darken)
+                                                : record_pass("scene.shadows", opaque_end, m1_end, ops, nullptr);
+            if (!ok_shadow) return false;
         }
+        // 3. Stencil darken (after the Shadow bucket, only if volumes were drawn).
+        if (const graph::Pass* const darken = plan.find(Step::Darken)) {
+            begin(*darken);
+            run_darken();
+            scene.end_rendering(fn, primary);
+        }
+        bool ok = darken_ok;
+        if (const graph::Pass* const blur = plan.find(Step::ShadowBlur); blur && ok) {
+            // StencilDarkenFinalBlur: back buffer -> SceneTexture, 4 taps, ZERO / SRCCOLOR (4.3). [port] MSAA: the darken pass
+            // resolved it.
+            if (const graph::Pass* const mask = plan.find(Step::ShadowCopy)) copy(mask->copy);
+            read(*blur);
+            const materials::MaterialEffect* fb = post_effect(2);
+            ok = false;
+            if (fb)
+                for (const auto& p : fb->passes)
+                    if (!p.restore_only && p.program_status == materials::ProgramStatus::Translated) {
+                        const materials::TranslatedProgram* tp = translated_program(fx_post_[2], p);
+                        const uint8_t depthless_rp = render_pass_id(desc_.color_format, VK_FORMAT_UNDEFINED, msaa_);
+                        const bool blur_depthless = depthless_rp != 0 && !p.pso[0].depth_test && !p.pso[0].depth_write &&
+                                                    !p.pso[0].stencil_enable && (!tp || !tp->writes_depth);
+                        PostSpec ps;
+                        ps.fx = fx_post_[2];
+                        ps.pass = &p;
+                        ps.render_pass = blur_depthless ? depthless_rp : rp_main_;  // [port] MSAA: the main scene target
+                        ps.width = W;
+                        ps.height = H;
+                        ps.slot_default = at(blur->sampled[0]).color().view;  // samplers 0-3 = SceneTexture (alpha = shadow mask)
+                        ps.prim = true;  // shadow colour arrives as COLOR0 of the prim vertices
+                        rhi::RenderingOps blur_ops = ops_of(*blur);
+                        blur_ops.depth = !blur_depthless;
+                        begin_target(fn, primary, scene, blur_ops);
+                        ok = post_translated(frame, primary, ps);
+                        scene.end_rendering(fn, primary);
+                        break;
+                    }
+            st.soft_shadows = ok;
+        }
+        st.darkened = ok;
+        if (!ok) ++st.post_pending;
     }
     count_items(b, 0, m1_end, st);
     if (!shadows_on) st.not_drawn += static_cast<uint32_t>(s1 - s0);
     // 3a. [port] Screen-space ambient occlusion over the opaque scene (ssao.hpp): not in galactic / space frames,
     //     mirrored or coverage-alpha renders. Depth is left sampled; the next pass makes it an attachment again.
-    if (ao_on) {
+    if (const graph::Pass* const ao = plan.find(Step::Ssao)) {
         if (!ssao_ && builtin_.warm) ssao_ = builtin_.warm->ssao.take();
         if (!ssao_) {
             ssao_ = std::make_unique<SsaoPass>();
             ssao_->init(*ctx_, *alloc_, builtin_.cache);  // a failure is logged once; record() then does nothing
         }
         // [port] MSAA: the AO reads the resolved depth (sample 0) and multiplies into the multisampled colour.
-        st.ssao = ssao_->record(frame, primary, scene, out, desc_.color_format, static_cast<VkSampleCountFlagBits>(msaa_), view,
-                                opts.ao_strength, opts.ao_radius, 1.0f, marks);
-        // Back to an attachment, as the next frame's first barrier on it assumes when nothing else uses it in this one (#1482).
-        if (msaa) out.transition_depth(fn, primary, rhi::ImageState::DepthAttachment);
+        st.ssao = ssao_->record(frame, primary, at(ao->color.image), at(ao->sampled_depth), ops_of(*ao), desc_.color_format,
+                                static_cast<VkSampleCountFlagBits>(msaa_), view, opts.ao_strength, opts.ao_radius, 1.0f, marks);
+        if (ao->depth_after != rhi::ImageState::Undefined) at(ao->sampled_depth).transition_depth(fn, primary, ao->depth_after);
     }
-    // The draws of step 4, listed first so that the scene's last pass is known when it begins.
-    list_scene_runs(b, s1, h0, mode, st);
-    const std::vector<Built::Run>& runs = b.runs;
-    // Consecutive runs share a pass; a mesh range large enough to fan out across secondary command buffers is one of its own.
-    const auto own_pass = [&](const Built::Run& r) { return r.kind == Built::Run::Kind::Meshes && fans_out(r.begin, r.end); };
-    size_t last_pass = runs.size();  // the first run of the last pass
-    while (last_pass > 0 && !own_pass(runs[last_pass - 1])) --last_pass;
-    if (last_pass > 0 && last_pass == runs.size()) --last_pass;
-    // The scene's last pass (the water's when step 4 is empty) resolves MSAA for the post chain (colour average, depth sample 0)
-    // and keeps only what is read again: the colour without MSAA (the heat pass clears the multisampled one), the depth for
-    // the heat pass and TAA / the upscalers.
-    rhi::RenderingOps last_ops;
-    last_ops.store_color = !msaa;
-    last_ops.store_depth = heat_on || (taa_on && !msaa);
-    if (msaa) last_ops.resolve_color = &out;
-    if (msaa && taa_on) last_ops.resolve_depth = &out;
-
     // 3b. Water patches (bucket 7, the water render task before the bucket's mesh draws).
-    if (water_pass) {
+    if (const graph::Pass* const water = plan.find(Step::Water)) {
         const rhi::GpuPassScope water_scope(marks, primary, "scene.water");
-        begin_target(fn, primary, scene, runs.empty() ? last_ops : rhi::RenderingOps{});
+        begin(*water);
         world_draw_water(frame, primary, view, W, H);
         world_draw_water_tracks(frame, primary, view, W, H);  // decoration type 5 right after the water
         scene.end_rendering(fn, primary);
@@ -1072,7 +1111,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     };
     for (size_t i = 0; i < runs.size(); ++i) {
         const Built::Run& run = runs[i];
-        const rhi::RenderingOps ops = i >= last_pass ? last_ops : rhi::RenderingOps{};
+        const rhi::RenderingOps ops = ops_of(*plan.find(i >= last_pass ? Step::LastTransparent : Step::Transparent));
         if (own_pass(run)) {
             close_inline();
             if (!record_pass("scene.transparent", run.begin, run.end, ops, nullptr)) return false;
@@ -1106,7 +1145,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                 break;
         }
     }
-    if (msaa && runs.empty() && !water_pass) open_inline(last_ops);  // no last pass to end with the resolve: one for it alone
+    if (const graph::Pass* const resolve = plan.find(Step::Resolve)) open_inline(ops_of(*resolve));
     close_inline();
     count_items(b, s1, h0, st);
     transparent_scope.close();
@@ -1115,31 +1154,23 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     const auto tp0 = clock::now();
     rhi::GpuPassScope post_scope(marks, primary, "post");
     // A full-screen quad replaces every pixel of its target unless the pass (a mod's effect may) blends, masks channels or
-    // discards. Only for callers that do not read the target when the quad could not be drawn.
-    const auto quad_ops = [&](const PostSpec& ps) {
+    // discards.
+    const auto quad_ops = [&](const graph::Pass& pass, const PostSpec& ps) {
         const materials::PsoKey& k = ps.pass->pso[0];
         const materials::TranslatedProgram* tp = translated_program(ps.fx, *ps.pass);
-        rhi::RenderingOps ops;
-        ops.depth = false;
-        if (tp && !tp->can_discard && !k.blend_enable && k.color_write_mask == 0xF && k.alpha_test == materials::CompareOp::Always)
-            ops.color_load = rhi::LoadOp::DontCare;
+        const bool replaces = tp && !tp->can_discard && !k.blend_enable && k.color_write_mask == 0xF &&
+                              k.alpha_test == materials::CompareOp::Always;
+        rhi::RenderingOps ops = ops_of(pass);
+        if (!replaces && ops.color_load == rhi::LoadOp::DontCare) ops.color_load = rhi::LoadOp::Load;
         return ops;
     };
-    if (heat_on || bloom_on) {
-        tg_.scene_tex.copy_from(fn, primary, copy_of(out, rhi::ImageState::ColorAttachment), VK_FILTER_NEAREST,
-                                rhi::ImageState::ShaderRead);
-        out.set_color_state(rhi::ImageState::ColorAttachment);
-    }
-    if (heat_on) {
+    if (const graph::Pass* const save = plan.find(Step::SceneCopy)) copy(save->copy);
+    if (const graph::Pass* const heat = plan.find(Step::Heat)) {
         // Heat bucket into the back buffer cleared to 0x008080FF (A 0, R G 128, B 255), scene depth kept. [port] MSAA: drawn
         // into the multisampled target (its pipelines are the scene's) and resolved into DistortionTexture.
-        rhi::RenderingOps heat;
-        heat.color_load = rhi::LoadOp::Clear;
-        heat.clear = {{128.0f / 255.0f, 128.0f / 255.0f, 1.0f, 0.0f}};
-        heat.store_color = !msaa;
-        heat.store_depth = taa_on && !msaa;
-        if (msaa) heat.resolve_color = &tg_.distortion;
-        begin_target(fn, primary, scene, heat);
+        rhi::RenderingOps heat_ops = ops_of(*heat);
+        heat_ops.clear = {{128.0f / 255.0f, 128.0f / 255.0f, 1.0f, 0.0f}};
+        begin_target(fn, primary, scene, heat_ops);
         record_range(primary, b, h0, b.items.size(), W, H, true);
         if (hook_heat) {  // R4: heat particles after the heat meshes
             SceneHookPass hp = scene_pass;
@@ -1149,14 +1180,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         }
         scene.end_rendering(fn, primary);
         count_items(b, h0, b.items.size(), st);
-        if (msaa) {
-            tg_.distortion.transition_color(fn, primary, rhi::ImageState::ShaderRead);
-        } else {
-            tg_.distortion.copy_from(fn, primary, copy_of(scene, rhi::ImageState::ColorAttachment), VK_FILTER_NEAREST,
-                                     rhi::ImageState::ShaderRead);
-            scene.set_color_state(rhi::ImageState::ColorAttachment);
-        }
+        if (const graph::Pass* const offsets = plan.find(Step::DistortionCopy)) copy(offsets->copy);
         // SceneHeat composite (DistortionAmount = FXO default 0.25 unless overridden).
+        const graph::Pass& composite = *plan.find(Step::HeatComposite);
+        read(composite);
         const materials::MaterialEffect* he = post_effect(4);
         bool ok = false;
         if (he)
@@ -1168,20 +1195,19 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                     ps.render_pass = rp_post_;
                     ps.width = W;
                     ps.height = H;
-                    const PostTexture heat_tex[2] = {{"SCENETEXTURE", tg_.scene_tex.color().view},
-                                                     {"DISTORTIONTEXTURE", tg_.distortion.color().view}};
+                    const PostTexture heat_tex[2] = {{"SCENETEXTURE", at(composite.sampled[0]).color().view},
+                                                     {"DISTORTIONTEXTURE", at(composite.sampled[1]).color().view}};
                     const float amount[1] = {opts.heat_amount};
                     const PostValue heat_val[1] = {{"DistortionAmount", amount}};
                     ps.textures = heat_tex;
                     if (opts.heat_amount >= 0.0f) ps.values = heat_val;
-                    begin_target(fn, primary, out, quad_ops(ps));
+                    begin_target(fn, primary, out, quad_ops(composite, ps));
                     ok = post_translated(frame, primary, ps);
                     out.end_rendering(fn, primary);
                     break;
                 }
         if (!ok) {  // composite not ready: put the pre-heat scene back
-            out.copy_from(fn, primary, copy_of(tg_.scene_tex, rhi::ImageState::ShaderRead), VK_FILTER_NEAREST,
-                            rhi::ImageState::ColorAttachment);
+            copy({graph::Image::SceneTexture, graph::Image::Scene, rhi::ImageState::ShaderRead, rhi::ImageState::ColorAttachment});
             ++st.post_pending;
         }
         st.heat = ok;
@@ -1199,44 +1225,35 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         bool ok = nbp >= 3;
         for (size_t k = 0; k < nbp; ++k) ok = ok && bp[k]->program_status == materials::ProgramStatus::Translated;
         const float cutoff[1] = {lighting_.bloom_cutoff}, strength[1] = {bloom_strength}, size[1] = {lighting_.bloom_size};
-        auto bloom_pass = [&](const materials::ResolvedPass* p, rhi::RenderTarget& dst, VkImageView src, float iteration,
-                              uint8_t rp) {
+        auto bloom_pass = [&](const graph::Pass& planned, const materials::ResolvedPass* p, float iteration) {
+            rhi::RenderTarget& dst = at(planned.color.image);
+            read(planned);
             PostSpec ps;
             ps.fx = fx_post_[3];
             ps.pass = p;
-            ps.render_pass = rp;
+            ps.render_pass = rp_post_;
             ps.width = dst.extent().width;
             ps.height = dst.extent().height;
-            const PostTexture tex[1] = {{"SCENETEXTURE", src}};
+            const PostTexture tex[1] = {{"SCENETEXTURE", at(planned.sampled[0]).color().view}};
             const float it[1] = {iteration};
             const PostValue vals[4] = {{"BloomCutoff", cutoff}, {"BloomStrength", strength}, {"BloomSize", size}, {"BloomIteration", it}};
             ps.textures = tex;
             ps.values = vals;
-            rhi::RenderingOps keep;
-            keep.depth = false;
-            begin_target(fn, primary, dst, &dst == &out ? keep : quad_ops(ps));  // the frame survives a combine not ready yet
+            begin_target(fn, primary, dst, quad_ops(planned, ps));
             const bool r = post_translated(frame, primary, ps);
             dst.end_rendering(fn, primary);
             return r;
         };
-        if (ok) ok = bloom_pass(bp[0], tg_.bloom_a, tg_.scene_tex.color().view, 0.0f, rp_post_);
-        rhi::RenderTarget* last = &tg_.bloom_a;
-        for (int i = 0; ok && i < 4; ++i) {  // iterations 0..3 write B, A, B, A
-            rhi::RenderTarget& src = (i % 2 == 0) ? tg_.bloom_a : tg_.bloom_b;
-            rhi::RenderTarget& dst = (i % 2 == 0) ? tg_.bloom_b : tg_.bloom_a;
-            src.transition_color(fn, primary, rhi::ImageState::ShaderRead);
-            ok = bloom_pass(bp[1], dst, src.color().view, static_cast<float>(i), rp_post_);
-            last = &dst;
-        }
-        if (ok) {
-            last->transition_color(fn, primary, rhi::ImageState::ShaderRead);
-            ok = bloom_pass(bp[2], out, last->color().view, 0.0f, rp_post_);
-        }
+        ok = ok && bloom_pass(*plan.find(Step::BloomBright), bp[0], 0.0f);
+        float iteration = 0.0f;
+        for (const graph::Pass& blur : plan.all(Step::BloomBlur)) ok = ok && bloom_pass(blur, bp[1], iteration++);
+        ok = ok && bloom_pass(*plan.find(Step::BloomCombine), bp[2], 0.0f);
         st.bloom = ok;
         if (!ok) ++st.post_pending;
     }
-    bool fsr_out = false;  // [port] FSR: the frame's image is fsr_->output() (display size)
-    if (taa_on) {  // [port] TAA resolve + sharpen / FSR at the end of the post chain (taa.cpp, fsr.cpp)
+    bool scene_out = false;  // SMAA or the upscaler could not be recorded: the scene as it is goes out
+    // [port] TAA resolve + sharpen / FSR at the end of the post chain (taa.cpp, fsr.cpp)
+    if (const graph::Pass* const temporal = plan.find(xess_on ? Step::Xess : fsr_on ? Step::Fsr : Step::Taa)) {
         const rhi::GpuPassScope taa_scope(marks, primary, xess_on ? "xess" : (fsr_on ? "fsr" : "taa"));
         // Object motion: the opaque draws of keyed instances (Instance::motion_id) that moved since the last TAA frame.
         // Alpha-tested / fading passes are left out (their cut-outs would write vectors over what shows through).
@@ -1279,63 +1296,44 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         // #1374 the reactive mask's draws: the scene hook's small additive / weather particles (the mask is cleared either way).
         SceneHook* const reactive = opts.taa_reactive ? hook : nullptr;
         if (xess_on) {  // [port] XeSS: the same inputs as FSR, then the upscale into xess_->output()
-            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0[kSceneCamera], reactive, &view) &&
+            st.xess = taa_->upscale_inputs(frame, primary, out, *temporal, b.set0[kSceneCamera], reactive, &view) &&
                       xess_->dispatch(primary, out, *taa_, taa_->history_reset());
-            st.xess = fsr_out;
-            st.taa_reset = fsr_out && taa_->history_reset();
+            st.taa_reset = st.xess && taa_->history_reset();
         } else if (fsr_on) {  // [port] FSR: motion vectors + depth of the resolved scene, then the upscale into fsr_->output()
-            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0[kSceneCamera], reactive, &view) &&
+            st.fsr = taa_->upscale_inputs(frame, primary, out, *temporal, b.set0[kSceneCamera], reactive, &view) &&
                       fsr_->dispatch(primary, out, *taa_, opts.fsr_sharpness, opts.frame_ms, taa_->history_reset());
-            st.fsr = fsr_out;
-            st.taa_reset = fsr_out && taa_->history_reset();
+            st.taa_reset = st.fsr && taa_->history_reset();
         } else {
-            st.taa = taa_->resolve(frame, primary, out, opts.taa_sharpen,
+            st.taa = taa_->resolve(frame, primary, out, *temporal, opts.taa_sharpen,
                                    opts.taa_weight >= 0.0f ? opts.taa_weight : kTaaCurrentWeight, b.set0[kSceneCamera], reactive, &view);
             st.taa_reset = st.taa && taa_->history_reset();
         }
+        scene_out = fsr_on && !st.xess && !st.fsr;
         st.taa_movers = taa_->last_movers();
         st.taa_reactive_draws = taa_->last_reactive_draws();
     }
-    const bool native = W == target.extent.width && H == target.extent.height;
-    rhi::CopyImage dst;  // the caller's image
-    dst.image = target.color;
-    dst.extent = target.extent;
-    dst.format = desc_.color_format;
-    dst.before = rhi::ImageState::Undefined;
-    dst.after = target.color_after;
-    rhi::RenderTarget* finished = &out;  // what step 6 copies out; null when SMAA wrote the caller's image itself
-    if (opts.smaa && !fsr_on) {  // [port] SMAA 1x on the finished frame (smaa.hpp; not on FSR frames); SceneTexture is free again here
+    if (const graph::Pass* const smaa = plan.find(Step::Smaa)) {  // [port] SMAA 1x on the finished frame (smaa.hpp)
         if (!smaa_ && builtin_.warm) smaa_ = builtin_.warm->smaa.take();
         if (!smaa_) {
             smaa_ = std::make_unique<SmaaPass>();
             smaa_->init(*ctx_, *alloc_, builtin_.cache);  // a failure is logged once; record() then does nothing
         }
         const rhi::GpuPassScope smaa_scope(marks, primary, "smaa");
-        if (native && target.color_view) {
-            st.smaa = smaa_->record(primary, out, dst, target.color_view);
-            if (st.smaa) finished = nullptr;
-        } else {  // still to be stretched
-            st.smaa = smaa_->record(primary, out, copy_of(tg_.scene_tex, rhi::ImageState::ColorAttachment), tg_.scene_tex.color().view);
-            if (st.smaa) {
-                tg_.scene_tex.set_color_state(rhi::ImageState::ColorAttachment);
-                finished = &tg_.scene_tex;
-            }
-        }
+        const bool direct = smaa->color.image == graph::Image::Output;
+        rhi::CopyImage dst = direct ? output : copy_of(at(smaa->color.image), smaa->color_after);
+        dst.after = smaa->color_after;
+        st.smaa = smaa_->record(primary, at(smaa->sampled[0]), dst, direct ? target.color_view : at(smaa->color.image).color().view);
+        if (st.smaa && !direct) at(smaa->color.image).set_color_state(smaa->color_after);
+        scene_out = !st.smaa;
     }
     post_scope.close();
     const auto tp1 = clock::now();
     const rhi::GpuPassScope blit_scope(marks, primary, "blit");
     // 6. Out to the caller's image (StretchRect, point filter; a render-scaled scene is stretched with a linear filter).
-    if (fsr_out) {  // [port] FSR / XeSS output (output size, General) -> the caller's image; the scene keeps its state
-        rhi::RenderTarget& up = xess_on ? xess_->output() : fsr_->output();
-        rhi::cmd_stretch_rect(fn, primary, copy_of(up, rhi::ImageState::General), dst, VK_FILTER_NEAREST);
-        up.set_color_state(rhi::ImageState::General);
-    } else if (finished) {
-        // A render-scaled scene (or an FSR frame whose upscale failed) is stretched up with a linear filter.
-        rhi::cmd_stretch_rect(fn, primary, copy_of(*finished, rhi::ImageState::ColorAttachment), dst,
-                              native ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-        finished->set_color_state(rhi::ImageState::ColorAttachment);
-    }
+    if (scene_out)
+        copy(graph::scene_blit(in));
+    else if (const graph::Pass* const blit = plan.find(Step::Blit))
+        copy(blit->copy);
     st.render_width = W;
     st.render_height = H;
     const auto t2 = clock::now();
