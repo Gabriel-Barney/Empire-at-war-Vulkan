@@ -87,7 +87,6 @@ struct Pass {
     Image storage = Image::None;         // written by a compute shader
     Copy copy;
     ImageState color_after = ImageState::ColorAttachment;
-    ImageState depth_after = ImageState::Undefined;  // of `sampled_depth` once read; Undefined: left in DepthRead
 };
 
 struct FramePlan {

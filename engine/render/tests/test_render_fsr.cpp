@@ -16,9 +16,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "alamo/assets/asset_cache.hpp"
@@ -140,6 +142,40 @@ public:
 private:
     static inline PFN_vkDeviceWaitIdle real = nullptr;
     static inline uint32_t n = 0;
+    rhi::DeviceFns& fn_;
+};
+
+// Checks, while it lives, that a barrier which drops an image's contents still waits for the image's last use: the stages the
+// barrier before it on the same image made it ready for. `skip`: an image whose frames never overlap.
+class DiscardCheck {
+public:
+    DiscardCheck(rhi::Context& ctx, VkImage skip) : fn_(const_cast<rhi::DeviceFns&>(ctx.vkd())) {
+        real = fn_.vkCmdPipelineBarrier2;
+        used.clear();
+        used[skip] = 0;
+        early = seen = 0;
+        fn_.vkCmdPipelineBarrier2 = [](VkCommandBuffer cmd, const VkDependencyInfo* di) {
+            for (const VkImageMemoryBarrier2& b : std::span(di->pImageMemoryBarriers, di->imageMemoryBarrierCount)) {
+                const auto last = used.find(b.image);
+                if (last != used.end() && last->second && b.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
+                    ++seen;
+                    early += (last->second & ~b.srcStageMask) != 0;
+                }
+                if (last == used.end() || last->second) used[b.image] = b.dstStageMask;
+            }
+            real(cmd, di);
+        };
+    }
+    ~DiscardCheck() { fn_.vkCmdPipelineBarrier2 = real; }
+    DiscardCheck(const DiscardCheck&) = delete;
+    DiscardCheck& operator=(const DiscardCheck&) = delete;
+    uint32_t discards() const { return seen; }
+    uint32_t too_early() const { return early; }
+
+private:
+    static inline PFN_vkCmdPipelineBarrier2 real = nullptr;
+    static inline std::map<VkImage, VkPipelineStageFlags2> used;
+    static inline uint32_t seen = 0, early = 0;
     rhi::DeviceFns& fn_;
 };
 
@@ -400,6 +436,27 @@ int run_gpu(const std::string& src_dir) {
             ro.upscaler = render::Upscaler::Fsr;
             ro.upscale_quality = render::UpscaleQuality::Quality;
             render::DrawStats st;
+            // Two frames of every way to end one: the second one's first use of the scene waits for the first one's last.
+            for (const char* const end : {"blit", "taa", "smaa", "smaa stretched", "ao", "ao msaa", "taa msaa", "fsr"}) {
+                const std::string_view name = end;
+                const auto has = [&](std::string_view part) { return name.find(part) != std::string_view::npos; };
+                render::RecordOptions eo;
+                eo.taa = has("taa");
+                eo.smaa = has("smaa");
+                eo.ambient_occlusion = has("ao");
+                eo.msaa = has("msaa") ? 4 : 1;
+                eo.render_scale = has("stretched") ? 0.5f : 1.0f;
+                if (has("fsr")) eo.upscaler = render::Upscaler::Fsr;
+                if (has("fsr") && !fsr) continue;
+                CHECK(frame(g, r, o, v, {}, eo, st, clear));  // creates its targets
+                const DiscardCheck check(g.ctx, o.color.handle);
+                CHECK(frame(g, r, o, v, {}, eo, st, clear) && frame(g, r, o, v, {}, eo, st, clear));
+                CHECK(st.taa == has("taa") && st.smaa == has("smaa") && st.ssao == has("ao") && st.fsr == has("fsr"));
+                if (check.discards() < 2 || check.too_early() != 0)
+                    std::printf("%s: %u of %u discards do not wait for the last use\n", end, check.too_early(), check.discards());
+                CHECK(check.discards() >= 2 && check.too_early() == 0);
+            }
+            r.reset_taa_history();
             if (!fsr) {
                 std::printf("%s FSR: %s\n", require ? "FAIL" : "SKIP", r.upscaler_status().c_str());
                 CHECK(!require);

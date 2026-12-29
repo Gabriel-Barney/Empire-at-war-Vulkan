@@ -730,10 +730,8 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     rhi::RenderTarget& scene = msaa ? tg_.scene_ms : tg_.scene;
     st.msaa = msaa_;
     const uint32_t W = scene.extent().width, H = scene.extent().height;
-    scene.set_color_state(rhi::ImageState::Undefined);  // contents of the last frame are discarded
-    scene.set_depth_state(rhi::ImageState::Undefined);
-    out.set_color_state(rhi::ImageState::Undefined);
-    out.set_depth_state(rhi::ImageState::Undefined);
+    scene.discard();
+    out.discard();
     const bool depth = scene.has_depth();
     // Space too: the "no stencil shadows" rule of space mode applies to the background scene only (legacy docs/re/SPACE_AND_OPEN.md A
     // item 2); the main space scene draws its shadow volumes, the darken and the soft-shadow resolve (legacy docs/re/RENDER.md 7.3:
@@ -1072,7 +1070,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     count_items(b, 0, m1_end, st);
     if (!shadows_on) st.not_drawn += static_cast<uint32_t>(s1 - s0);
     // 3a. [port] Screen-space ambient occlusion over the opaque scene (ssao.hpp): not in galactic / space frames,
-    //     mirrored or coverage-alpha renders. Depth is left sampled; the next pass makes it an attachment again.
+    //     mirrored or coverage-alpha renders. Depth is left sampled.
     if (const graph::Pass* const ao = plan.find(Step::Ssao)) {
         if (!ssao_ && builtin_.warm) ssao_ = builtin_.warm->ssao.take();
         if (!ssao_) {
@@ -1082,7 +1080,6 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         // [port] MSAA: the AO reads the resolved depth (sample 0) and multiplies into the multisampled colour.
         st.ssao = ssao_->record(frame, primary, at(ao->color.image), at(ao->sampled_depth), ops_of(*ao), desc_.color_format,
                                 static_cast<VkSampleCountFlagBits>(msaa_), view, opts.ao_strength, opts.ao_radius, 1.0f, marks);
-        if (ao->depth_after != rhi::ImageState::Undefined) at(ao->sampled_depth).transition_depth(fn, primary, ao->depth_after);
     }
     // 3b. Water patches (bucket 7, the water render task before the bucket's mesh draws).
     if (const graph::Pass* const water = plan.find(Step::Water)) {
@@ -1296,11 +1293,11 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         // #1374 the reactive mask's draws: the scene hook's small additive / weather particles (the mask is cleared either way).
         SceneHook* const reactive = opts.taa_reactive ? hook : nullptr;
         if (xess_on) {  // [port] XeSS: the same inputs as FSR, then the upscale into xess_->output()
-            st.xess = taa_->upscale_inputs(frame, primary, out, *temporal, b.set0[kSceneCamera], reactive, &view) &&
+            st.xess = taa_->upscale_inputs(frame, primary, out, b.set0[kSceneCamera], reactive, &view) &&
                       xess_->dispatch(primary, out, *taa_, taa_->history_reset());
             st.taa_reset = st.xess && taa_->history_reset();
         } else if (fsr_on) {  // [port] FSR: motion vectors + depth of the resolved scene, then the upscale into fsr_->output()
-            st.fsr = taa_->upscale_inputs(frame, primary, out, *temporal, b.set0[kSceneCamera], reactive, &view) &&
+            st.fsr = taa_->upscale_inputs(frame, primary, out, b.set0[kSceneCamera], reactive, &view) &&
                       fsr_->dispatch(primary, out, *taa_, opts.fsr_sharpness, opts.frame_ms, taa_->history_reset());
             st.taa_reset = st.fsr && taa_->history_reset();
         } else {

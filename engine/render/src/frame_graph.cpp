@@ -98,9 +98,6 @@ FramePlan plan(const FrameInputs& in) {
         Pass& ao = f.add(Step::Ssao);
         ao.color = {scene};
         ao.sampled_depth = Image::Scene;
-        // The next frame's first barrier on the scene depth expects an attachment (#1482). Without MSAA it is left to the
-        // next pass that attaches the depth; a frame without one ends in DepthRead.
-        if (in.msaa) ao.depth_after = ImageState::DepthAttachment;
     }
     if (in.water) draw(Step::Water);
     if (in.transparent_passes > 1) draw(Step::Transparent);
@@ -138,7 +135,6 @@ FramePlan plan(const FrameInputs& in) {
     if (in.temporal) {
         Pass& p = f.add(!upscaled ? Step::Taa : in.upscaler == Upscaler::Fsr ? Step::Fsr : Step::Xess);
         p.sampled[0] = p.sampled_depth = Image::Scene;
-        p.depth_after = ImageState::DepthAttachment;  // for the next frame, as above
         if (upscaled)
             p.storage = Image::Upscaled;
         else
