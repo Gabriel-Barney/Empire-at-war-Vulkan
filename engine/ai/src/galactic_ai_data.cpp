@@ -79,7 +79,7 @@ std::vector<GalacticAiTypeInfo> make_galactic_ai_type_info(const objects::GameOb
     // Potential_Indigenous_Power has the converter of the spawn lists (code 0x46, OBJECT_TYPES §3): (type, power) entries.
     static_assert(objects::tags::Starting_Spawned_Units.size() == kSpawnTechSlots);
     const auto type_count_list = [&types](objects::TypeIndex ti, const objects::ListTag& tag, std::vector<SpawnMember>& dst) {
-        for (const objects::TypeCount& e : types.get_type_counts(ti, tag))
+        for (const objects::TypeCount& e : types.get_type_counts(ti, tag, objects::CountRule::Integer))
             if (e.type != objects::kNone) dst.push_back({e.type, e.count});
     };
     for (size_t t = 0; t < out.size(); ++t) {

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <string_view>
 #include <vector>
 
@@ -53,6 +54,8 @@ constexpr const char* kTypes = R"(<R>
   <Starting_Spawned_Units_Tech_0>Fighter, 2</Starting_Spawned_Units_Tech_0>
   <Starting_Spawned_Units_Tech_1>Fighter, 0, Nobody, 3, Plain, -1</Starting_Spawned_Units_Tech_1>
   <Starting_Spawned_Units_Tech_2>Fighter, Plain, 4, 5, Both, 1x</Starting_Spawned_Units_Tech_2>
+  <Starting_Spawned_Units_Tech_3>Fighter, +2, Plain, 0000000003, Both, 1234567890</Starting_Spawned_Units_Tech_3>
+  <Starting_Spawned_Units_Tech_4>Fighter, -2147483648, Plain, 2147483648, Both, +-2</Starting_Spawned_Units_Tech_4>
   <Reserve_Spawned_Units_Tech_0>Fighter, 1</Reserve_Spawned_Units_Tech_0>
   <Reserve_Spawned_Units_Tech_0>Plain, 6</Reserve_Spawned_Units_Tech_0>
  </SpaceUnit>
@@ -127,18 +130,32 @@ void test_named_heroes(const World& w) {
 
 void test_type_counts(const World& w) {
     static constexpr const ListTag &kTech0 = tags::Starting_Spawned_Units[0], &kTech1 = tags::Starting_Spawned_Units[1],
-                                   &kTech2 = tags::Starting_Spawned_Units[2], &kReserve = tags::Reserve_Spawned_Units[0];
+                                   &kTech2 = tags::Starting_Spawned_Units[2], &kOdd = tags::Starting_Spawned_Units[3],
+                                   &kLimits = tags::Starting_Spawned_Units[4], &kReserve = tags::Reserve_Spawned_Units[0];
+    using enum CountRule;
+    const TypeIndex fighter = w["Fighter"], plain = w["Plain"], both = w["Both"];
     const struct {
         const char* type;
         const ListTag& tag;
+        CountRule rule;
         std::vector<TypeCount> entries;
-    } rows[] = {{"Plain", kTech0, {}},
-                {"Carrier", kTech0, {{w["Fighter"], 2}}},
-                {"Carrier", kTech1, {{w["Fighter"], 0}, {kNone, 3}, {w["Plain"], -1}}},
-                {"Carrier", kTech2, {{w["Plain"], 4}}},  // a name without a whole count, a count without a name
-                {"Carrier", kReserve, {{w["Fighter"], 1}, {w["Plain"], 6}}}};
+    } rows[] = {{"Plain", kTech0, Integer, {}},
+                {"Carrier", kTech0, Integer, {{fighter, 2}}},
+                {"Carrier", kTech0, Signed, {{fighter, 2}}},
+                {"Carrier", kTech0, NineDigits, {{fighter, 2}}},
+                {"Carrier", kTech1, Integer, {{fighter, 0}, {kNone, 3}, {plain, -1}}},
+                {"Carrier", kTech1, Signed, {{fighter, 0}, {kNone, 3}, {plain, -1}}},
+                {"Carrier", kTech1, NineDigits, {{fighter, 0}, {kNone, 3}}},
+                {"Carrier", kTech2, Integer, {{plain, 4}}},  // a name without a whole count, a count without a name
+                {"Carrier", kReserve, Integer, {{fighter, 1}, {plain, 6}}},
+                {"Carrier", kOdd, Integer, {{plain, 3}, {both, 1234567890}}},
+                {"Carrier", kOdd, Signed, {{fighter, 2}, {plain, 3}, {both, 1234567890}}},
+                {"Carrier", kOdd, NineDigits, {}},
+                {"Carrier", kLimits, Integer, {{fighter, std::numeric_limits<int32_t>::min()}}},
+                {"Carrier", kLimits, Signed, {}},
+                {"Carrier", kLimits, NineDigits, {}}};
     for (const auto& r : rows) {
-        const std::vector<TypeCount> got = w.types.get_type_counts(w[r.type], r.tag);
+        const std::vector<TypeCount> got = w.types.get_type_counts(w[r.type], r.tag, r.rule);
         CHECK(std::ranges::equal(got, r.entries, [](const TypeCount& a, const TypeCount& b) { return a.type == b.type && a.count == b.count; }));
     }
 }

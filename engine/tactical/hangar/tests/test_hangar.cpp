@@ -1199,7 +1199,7 @@ void test_foc_data() {
         HangarDesc d;
         const auto list = [&](const objects::ListTag& tag) {
             SpawnList out;
-            for (const objects::TypeCount& e : types.get_type_counts(t, tag))
+            for (const objects::TypeCount& e : types.get_type_counts(t, tag, objects::CountRule::Signed))
                 out.push_back({e.type == objects::kNone ? -1 : unit_of(e.type), e.count});
             return out;
         };

@@ -185,7 +185,7 @@ bool load_conflict_rules(const FileProvider& provider, const data::GameDatabase&
             }
         static_assert(objects::tags::Starting_Spawned_Units.size() == std::tuple_size_v<decltype(i.spawned)>);
         for (size_t k = 0; k < i.spawned.size(); ++k)  // #193
-            for (const objects::TypeCount& e : types.get_type_counts(t, objects::tags::Starting_Spawned_Units[k]))
+            for (const objects::TypeCount& e : types.get_type_counts(t, objects::tags::Starting_Spawned_Units[k], objects::CountRule::NineDigits))
                 // [port] a zero count adds no piece (none in the shipped data; tier 1, the auto-resolve parity refs)
                 if (e.type != objects::kNone && e.count > 0) i.spawned[k].emplace_back(e.type, e.count);
         i.space_map = trimmed(types.get(t, objects::tags::Space_Tactical_Map));

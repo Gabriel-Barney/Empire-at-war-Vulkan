@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <limits>
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/hash.hpp"
@@ -141,11 +142,12 @@ bool list_has(const std::vector<std::string_view>& l, std::string_view s) {
     return false;
 }
 
-// A whole decimal integer, blanks around it allowed.
-bool parse_count(std::string_view s, int32_t& out) {
-    s = ascii_trim(s);
+bool parse_count(std::string_view s, CountRule rule, int32_t& out) {
+    if (rule == CountRule::NineDigits && (s.size() > 9 || s.starts_with('-'))) return false;
+    if (rule == CountRule::Signed && s.starts_with('+') && !s.starts_with("+-")) s.remove_prefix(1);
     const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
-    return !s.empty() && r.ec == std::errc() && r.ptr == s.data() + s.size();
+    if (rule == CountRule::Signed && out == std::numeric_limits<int32_t>::min()) return false;
+    return r.ec == std::errc() && r.ptr == s.data() + s.size();
 }
 
 // Current mode type while the type database loads (§9.5): no mode exists yet -> -1.
@@ -924,18 +926,14 @@ std::vector<TypeIndex> GameObjectTypes::get_type_refs(TypeIndex t, std::string_v
     for (std::string_view n : get_list(t, tag)) out.push_back(resolve_name(n));
     return out;
 }
-std::vector<TypeCount> GameObjectTypes::get_type_counts(TypeIndex t, const ListTag& k) const {
+std::vector<TypeCount> GameObjectTypes::get_type_counts(TypeIndex t, const ListTag& k, CountRule rule) const {
     std::vector<TypeCount> out;
     const std::span<const std::string_view> words = get(t, k);
-    for (size_t i = 0; i < words.size(); ++i) {
-        std::string_view name = ascii_trim(words[i]);
-        size_t cut = name.find(',');
-        if (cut == std::string_view::npos) cut = name.find_last_of(" \t");
+    for (size_t i = 0; i + 1 < words.size(); ++i) {
         int32_t count = 0;
-        if (cut != std::string_view::npos && parse_count(name.substr(cut + 1), count)) name = ascii_trim(name.substr(0, cut));
-        else if (i + 1 < words.size() && parse_count(words[i + 1], count)) ++i;
-        else continue;
-        if (!name.empty()) out.push_back({resolve_name(name), count});
+        if (!parse_count(words[i + 1], rule, count)) continue;
+        out.push_back({resolve_name(words[i]), count});
+        ++i;
     }
     return out;
 }

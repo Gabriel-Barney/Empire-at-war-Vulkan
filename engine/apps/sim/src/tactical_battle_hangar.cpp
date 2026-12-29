@@ -316,7 +316,7 @@ void TacticalBattle::hg_use_reachable(std::vector<uint32_t>& used, uint32_t type
     if (hg_is_spawner(type))
         for (const auto* slots : {&objects::tags::Starting_Spawned_Units, &objects::tags::Reserve_Spawned_Units})
             for (const objects::ListTag& tag : *slots)
-                for (const objects::TypeCount& e : types.get_type_counts(ti, tag)) hg_use_spawnable(used, e.type);
+                for (const objects::TypeCount& e : types.get_type_counts(ti, tag, objects::CountRule::Signed)) hg_use_spawnable(used, e.type);
     const std::string_view next = hg_trim(types.get(ti, objects::tags::Next_Level_Base));
     if (!next.empty()) hg_use_type(used, types.resolve_name(next));
 }
@@ -377,9 +377,9 @@ std::vector<th::HangarDesc> TacticalBattle::hg_describe(size_t first) {
         th::HangarDesc d;
         if (t < galaxy_->rules().types.size()) d.name = galaxy_->rules().types[t].name;
         for (uint32_t k = 0; k < th::kTechSlots; ++k) {
-            for (const objects::TypeCount& e : types.get_type_counts(ti, objects::tags::Starting_Spawned_Units[k]))
+            for (const objects::TypeCount& e : types.get_type_counts(ti, objects::tags::Starting_Spawned_Units[k], objects::CountRule::Signed))
                 d.starting[k].push_back({static_cast<int32_t>(e.type), e.count});
-            for (const objects::TypeCount& e : types.get_type_counts(ti, objects::tags::Reserve_Spawned_Units[k]))
+            for (const objects::TypeCount& e : types.get_type_counts(ti, objects::tags::Reserve_Spawned_Units[k], objects::CountRule::Signed))
                 d.reserve[k].push_back({static_cast<int32_t>(e.type), e.count});
         }
         // The schema types it as an int; the value as written (default "5.0") is read as a float.
