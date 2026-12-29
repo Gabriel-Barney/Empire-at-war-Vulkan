@@ -779,7 +779,7 @@ void CampaignBattles::settle_battle(SimHost& host) {
     };
     actions.notify = [&](int32_t winner) {
         if (StorySession* s = host.story()) s->end_battle(winner, host.frame());  // L1/S4 wave 2a: VICTORY
-        mission = missions_->battle_ended(winner, direct_, host.story() != nullptr);
+        mission = missions_->battle_ended({.winner = winner, .direct = direct_, .story_applies = host.story() != nullptr});
         if (opt_.object_removed)  // battle host: every battle object leaves the mode (galactic AI survival learning)
             for (const TacticalBattle::RemovalRecord& r : battle_->removals()) opt_.object_removed(r.owner, r.object_type, r.original_type, r.survived);
         ai_end();  // A1 stage 2: plans released before the mode pops

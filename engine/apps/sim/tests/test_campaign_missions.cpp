@@ -23,7 +23,7 @@ namespace {
 
 enum TypeId : uint32_t { tPlanetA, tPlanetB, tPlanetC, tFrigate, tInfantry, tTypeCount };
 enum Row : PlanetIndex { rA = 0, rB = 1, rC = 2 };
-enum PlayerId : int32_t { pEmpire = 0, pUnder = 1 };
+enum PlayerId : int32_t { pEmpire = 0, pUnder = 1, pNeutral = 2 };
 constexpr int8_t kPiracy = 1, kMission = 2, kSpaceMission = 3;
 
 galactic::GalacticRules make_rules() {
@@ -79,6 +79,9 @@ galactic::ConflictRules make_conflict_rules() {
     return c;
 }
 
+enum class Orbit { Quiet, Contested, ThirdParty };  // frigates in B's orbit: none, the Empire's and the Underworld's, or
+                                                    // the Underworld's and the neutral player's with a human (local) Empire
+
 // The Empire (AI) holds A and B; the Underworld (human, so the local player) holds C.
 struct World {
     galactic::GalacticRules rules = make_rules();
@@ -95,7 +98,7 @@ struct World {
     std::vector<galactic::BattleRequest> started;
     CampaignMissions missions{sim, cm, crules, log, [this] { return battle_busy; }};
 
-    explicit World(bool contested_orbit = false) {
+    explicit World(Orbit orbit = Orbit::Quiet) {
         galactic::GalacticSetup s;
         alamo::test::GalaxySetupBuilder galaxy(s, "Missions");
         galaxy.planet("A", {0, 0, 0});
@@ -106,17 +109,19 @@ struct World {
         s.planet_type = {tPlanetA, tPlanetB, tPlanetC};
         s.players.resize(3);
         for (uint32_t i = 0; i < 3; ++i) s.players[i].faction = i;
-        s.players[pEmpire].ai = true;
+        const int32_t local = orbit == Orbit::ThirdParty ? pEmpire : pUnder;
+        s.players[pEmpire].ai = local != pEmpire;
+        s.players[pEmpire].human = local == pEmpire;
         s.players[pUnder].human = true;
         s.players[pEmpire].credits = s.players[pUnder].credits = 1000.0f;
         galaxy.forces(pEmpire, rA, {tInfantry});
         galaxy.forces(pEmpire, rB, {tInfantry, tInfantry});
         galaxy.forces(pUnder, rC, {tInfantry, tInfantry, tFrigate});
-        if (contested_orbit)
-            for (const int32_t p : {pEmpire, pUnder}) galaxy.forces(p, rB, {tFrigate});
+        if (orbit != Orbit::Quiet)
+            for (const int32_t p : {orbit == Orbit::ThirdParty ? pNeutral : pEmpire, pUnder}) galaxy.forces(p, rB, {tFrigate});
         std::vector<std::string> diag;
         CHECK(sim.start(s, &diag));
-        CHECK(sim.local_player() == pUnder && sim.planets()[rB].owner == pEmpire && sim.planets()[rC].owner == pUnder);
+        CHECK(sim.local_player() == local && sim.planets()[rB].owner == pEmpire && sim.planets()[rC].owner == pUnder);
         cm.attach();
         cm.start_battle = [this](const galactic::BattleRequest& r) {  // the host: the flag clears whether the battle is fought or not
             sim.clear_linked_battle();
@@ -137,7 +142,7 @@ struct World {
         missions.service(CampaignMissions::StoryFeed{links, triggers});
     }
     CampaignMissions::BattleEnd end(int32_t winner, bool story_applies = false) {
-        const CampaignMissions::BattleEnd e = missions.battle_ended(winner, false, story_applies);
+        const CampaignMissions::BattleEnd e = missions.battle_ended({.winner = winner, .story_applies = story_applies});
         galactic::BattleResult r;
         r.winner = winner;
         if (e.corruption) cm.finish_corruption_mission(r);
@@ -333,18 +338,18 @@ void test_linked_record() {
 
     // A battle without a conflict takes the resolution but leaves the dialog skip to the linked battle's end.
     CampaignMissions direct = w.missions;
-    direct.battle_ended(pUnder, true, false);
+    direct.battle_ended({.winner = pUnder, .direct = true});
     CHECK(direct.linked_resolution() == LinkedResolution::None && direct.linked_presentation().skip_battle_dialog);
     const CampaignMissions::BattleEnd e = w.end(pUnder);
     CHECK(!e.corruption && e.resolution == LinkedResolution::RetreatAi && w.missions.linked_resolution() == LinkedResolution::None);
     CHECK(p.last_battle_skipped_dialog && !p.skip_battle_dialog);
-    w.missions.battle_ended(pUnder, false, false);
+    w.missions.battle_ended({.winner = pUnder});
     CHECK(!p.last_battle_skipped_dialog);
 }
 
 // The normal conflict of the local player blocks the galaxy while a record waits; a mission's own conflict never does.
 void test_story_block() {
-    World w(true);
+    World w(Orbit::Contested);
     w.crules.queue_tactical_battles = true;
     w.cm.decide = [](const galactic::ConflictInfo&) { return galactic::BattleChoice::Pending; };
     CHECK(w.cm.initiate_space_conflict(rB, pUnder));
@@ -359,6 +364,45 @@ void test_story_block() {
     CHECK(m.missions.start_corruption(rB, pUnder, kMission) == Start::MissionQueued && m.cm.land_queue().size() == 1);
     CHECK(m.cm.in_queued_conflict(pUnder) && !m.missions.in_queued_conflict(pUnder) && !m.missions.in_queued_conflict(pEmpire));
     CHECK(m.sim.queue_linked_battle() && m.sim.story_block() && !m.missions.holds_conflicts());
+}
+
+// Another conflict is decided: a record waits for it, but under the story block (the local player is in it) it gives way to the
+// record and is decided again after the record's battle.
+void test_active_conflict() {
+    for (const Orbit orbit : {Orbit::ThirdParty, Orbit::Contested}) {
+        const bool blocked = orbit == Orbit::Contested;
+        World w(orbit);
+        int asked = 0;
+        w.cm.decide = [&asked](const galactic::ConflictInfo&) {
+            ++asked;
+            return galactic::BattleChoice::Pending;
+        };
+        CHECK(w.cm.initiate_space_conflict(rB, pUnder, blocked ? pEmpire : pNeutral));
+        w.cm.on_service_tail();
+        CHECK(asked == 1 && w.cm.vote_open() && w.sim.pause_count() == 1);
+        CampaignMissions::LinkedRecord r = land_record();
+        r.banner = false;
+        CHECK(w.missions.queue_linked(r) && w.sim.story_block() == blocked);
+        w.service();
+        CHECK(w.missions.linked_record() && w.started.empty() && w.cm.vote_open());  // an open vote never gives way
+
+        w.cm.choose(galactic::BattleChoice::Fight);
+        CHECK(!w.cm.vote_open() && w.cm.state() == galactic::ConflictState::Vote);
+        w.service();
+        CHECK((w.missions.linked_record() == nullptr) == blocked);
+        if (!blocked) {
+            CHECK(w.started.empty() && w.sim.pause_count() == 1);
+            w.cm.on_service_tail();
+            CHECK(asked == 1 && w.started.size() == 1 && !w.started[0].linked);  // the conflict goes on; the record still waits
+            CHECK(w.missions.linked_record());
+            continue;
+        }
+        CHECK(w.started.size() == 1 && w.started[0].linked && w.started[0].map == "Linked_Land" && w.sim.pause_count() == 0);
+        CHECK(w.cm.space_queue().size() == 1);
+        w.end(pEmpire);
+        w.cm.on_service_tail();
+        CHECK(asked == 2 && w.cm.vote_open());
+    }
 }
 
 // The flag of a record whose battle never came is released, but not while a conflict is queued.
@@ -515,6 +559,7 @@ int main() {
     test_banner();
     test_linked_record();
     test_story_block();
+    test_active_conflict();
     test_flag_release();
     test_story_links();
     test_saved_bytes();

@@ -303,6 +303,7 @@ private:
     const BattleCatalog* catalog_;
     MapLoader loader_;
     CampaignBattleOptions opt_;
+    std::vector<std::string> log_;
     std::unique_ptr<galactic::ConflictManager> cm_;
     std::unique_ptr<CampaignMissions> missions_;
     std::unique_ptr<TacticalBattle> battle_;
@@ -311,7 +312,6 @@ private:
     size_t upgrades_seen_ = 0;  // TacticalBattle::station_upgrades() passed to SimHost::station_replaced
     galactic::BattleRequest pending_req_;
     terrain::MapData pending_map_;
-    std::vector<std::string> log_;
     std::vector<BattleHostState::RemovalRecord> last_losses_;
     LastBattleEnd last_end_;  // ui3 t05 (presentation)
     uint32_t fought_ = 0;

@@ -343,18 +343,22 @@ bool ConflictManager::human(int32_t player) const {
     return player >= 0 && static_cast<size_t>(player) < sim_->players().size() && sim_->players()[static_cast<size_t>(player)].human;
 }
 
+void ConflictManager::pause_galaxy(bool raise) {
+    if (pause) pause(raise);
+    else if (raise) sim_->push_pause();
+    else sim_->pop_pause();
+}
+
 void ConflictManager::raise_pause() {
     if (pause_held_ > 0) return;  // 0x28bb80: only if not raised yet
     pause_held_ = 1;
-    if (pause) pause(true);
-    else sim_->push_pause();
+    pause_galaxy(true);
 }
 
 void ConflictManager::release_pause() {
     if (pause_held_ == 0) return;
     pause_held_ = 0;
-    if (pause) pause(false);
-    else sim_->pop_pause();
+    pause_galaxy(false);
 }
 
 // ---- participants ----

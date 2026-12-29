@@ -22,6 +22,7 @@
     REBUILT(catalog_, "the battle catalog handed to the constructor") \
     REBUILT(loader_, "map loader, made by the constructor") \
     REBUILT(opt_, "options handed to the constructor") \
+    SAVED(log_, unhashed) \
     SAVED(cm_, hashed) \
     SAVED(missions_, hashed) \
     SAVED(battle_, hashed) \
@@ -30,7 +31,6 @@
     SAVED(upgrades_seen_, unhashed) \
     SAVED(pending_req_, unhashed) \
     REBUILT(pending_map_, "loaded again from pending_req_'s map by read_state") \
-    SAVED(log_, unhashed) \
     DERIVED(last_losses_, "the last battle's removal records for the host, read in the frame the battle ends") \
     DERIVED(last_end_, "ui3 t05: presentation of the last battle end") \
     SAVED(fought_, unhashed) \

@@ -81,6 +81,12 @@ public:
         const std::vector<StoryLinkedTactical>& links;
         const std::vector<StoryTrigger>& triggers;
     };
+    struct FoughtBattle {
+        int32_t winner = -1;
+        // It had no conflict (CampaignBattles::start_map_battle), so the dialog-skip flag stays for the next one.
+        bool direct = false;
+        bool story_applies = false;  // a story session ran it and applied the corruption itself
+    };
     struct BattleEnd {
         bool corruption = false;  // the battle was a corruption mission's
         galactic::LinkedResolution resolution = galactic::LinkedResolution::None;  // its record's Reward_Param12 (GOM+0x61c)
@@ -110,8 +116,9 @@ public:
     commands::RejectReason corruption_command(uint8_t player, const commands::EventData& ev);
     CorruptionStart last_corruption_start() const { return last_corruption_; }
     // 0x28bd70: refused (false, nothing written) when a record is present, the planet / kind / attacker is invalid or the map
-    // or defender name is empty. Sets GalacticSim::queue_linked_battle (0x140b30545) and skip_battle_dialog.
-    bool queue_linked(LinkedRecord r);
+    // or defender name is empty. Sets GalacticSim::queue_linked_battle (0x140b30545) and skip_battle_dialog. `source` starts
+    // the record's log lines (empty: "linked battle").
+    bool queue_linked(LinkedRecord r, std::string source = {});
     // The banner's Begin (0x28c7e0; also ResumeGame 51 while the banner is up): the pause level is released and the record
     // starts at the next service(). False when no banner is up.
     bool linked_begin();
@@ -139,9 +146,7 @@ public:
     // waiting record, and once nothing starts forgets what the conflict queues dropped.
     void service(const std::optional<StoryFeed>& story);
     void battle_started(const galactic::ConflictInfo& conflict);  // before the story attaches its plots
-    // `direct`: the battle had no conflict (CampaignBattles::start_map_battle), so the dialog-skip flag stays for the next one.
-    // `story_applies`: a story session ran the battle and applied the corruption itself.
-    BattleEnd battle_ended(int32_t winner, bool direct, bool story_applies);
+    BattleEnd battle_ended(const FoughtBattle& battle);
 
     // ---- reads ----
     const LinkedRecord* linked_record() const { return record_ ? &*record_ : nullptr; }
@@ -164,17 +169,15 @@ public:
     void hash(StateHasher& h) const;  // no bytes while the linked state is at its defaults
 
 private:
-    // NoRecord / Refused: nothing waits. Waiting: a normal conflict's pending vote is open, or another conflict is active and
-    // does not give way (a1j t05 story block rule) [port: the original takes over], or a battle is busy.
-    enum class LinkedStart : uint8_t { NoRecord, Waiting, Banner, Started, Refused };
-    // 0x28f590 (BT §2.9.3). Banner (P13, first pass): with a decide callback that answers Pending (the game's battle dialog)
-    // the banner is up, one galactic pause level is raised and the record waits for linked_begin(); otherwise (headless) the
-    // banner is answered at once [port]. Started: the record is consumed, GOM+0x61c := P12, P9-P11 applied,
-    // ConflictManager::start_linked (land units = the last-invade vector, then cleared). Refused: consumed and dropped
-    // (invalid record, unknown defender, ConflictManager refusal; logged).
-    LinkedStart start_linked_record();
+    // 0x28f590 (BT §2.9.3). The record waits while a battle is busy, a normal conflict's pending vote is open, or another
+    // conflict is active and does not give way (a1j t05 story block rule) [port: the original takes over]. Banner (P13, first
+    // pass): with a decide callback that answers Pending (the game's battle dialog) the banner is up, one galactic pause level
+    // is raised and the record waits for linked_begin(); otherwise (headless) the banner is answered at once [port]. At the
+    // start the record is consumed, GOM+0x61c := P12, P9-P11 applied, ConflictManager::start_linked (land units = the
+    // last-invade vector, then cleared). False: consumed and dropped (invalid record, unknown defender, ConflictManager
+    // refusal; logged).
+    bool start_linked_record();
     bool waits_banner(const LinkedRecord& r) const;
-    void pause_galaxy(bool raise);
     bool human(int32_t player) const;
     void take_landings(const std::vector<StoryTrigger>& triggers);  // human UnitsLanded triggers -> last_invade_
     void take_links(const std::vector<StoryLinkedTactical>& links);
