@@ -513,8 +513,10 @@ galactic Hor+ always applies above 4:3, and the frame is always drawn in 16 bits
 - **UNORM, not the `RGBA16F` that #1955 names:** the original's 8-bit target clamps to 0..1 after every blend and every
   MSAA resolve. Clamping in the shaders does not restore that for a float target: additive stacks add up past 1 inside a
   pass, and later alpha blends and resolves average the excess in. On the busy space battles that made pixels up to 75 of
-  255 brighter than the 8-bit scene; UNORM stayed within 5, which is the 8-bit scene's own accumulated rounding. To
-  reverse the choice, change `pick_scene_color_format`; tone mapping or HDR output would need float.
+  255 brighter than the 8-bit scene; UNORM stayed within 5, which is the 8-bit scene's own accumulated rounding. Single
+  pixels move further where a later pass amplifies that rounding, with either format: under heat haze (up to 23) and at
+  thin edges with SMAA, TAA, FSR or XeSS. To reverse the choice, change `pick_scene_color_format`; tone mapping or HDR
+  output would need float.
 - **10-bit output, on a monitor that takes it** (decided during the same run, pending Gabriel's review): the swapchain
   is `A2B10G10R10_UNORM_PACK32` with `SRGB_NONLINEAR` when the surface offers it and Windows does not drive the window's
   monitor at fewer than 10 bits per channel; else 8 bits as before. A surface offers 10 bits on an 8-bit monitor too, where
