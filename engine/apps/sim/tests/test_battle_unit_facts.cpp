@@ -6,10 +6,15 @@
 // The load derives the share groups, the pair gates and the hero clash pairs, and reads the speeds, targets and combat
 // mirrors from the save. The contact info is neither: the loaded battle has none until its first movement tick, the only
 // reader. Each fact must also be set on some unit, so a feed that no longer runs in either battle fails too.
+// Not compared: a squad's spread and has-a-target, the attack target of a flying unit without a squadron, and the
+// out-of-combat defence.
 //
 //   land    a squad walks to a garrison vehicle, sits in it and is ordered out, while two heroes duel; then a squad's last
 //           member outside dies in the combat tick (the end-of-tick gates)
 //   space   a fighter squadron attacks a frigate
+//
+// Two moments write what a later moment of the same or the next tick writes again, so a script callback looks inside the
+// tick: the share groups the tick starts with, and a jetpack that swaps back after the combat tick.
 #include "battle_test_fixture.hpp"
 
 #include "tactical_battle_test_access.hpp"
@@ -20,7 +25,7 @@ namespace mv = alamo::tactical::movement;
 namespace tc = alamo::tactical::combat;
 using TA = TacticalBattleTestAccess;
 
-// two heroes for a duel, and troopers that burn to death
+// two heroes for a duel, a jet trooper, and troopers that burn to death
 std::string land_types(std::string t) {
     const std::string trooper = "<GroundInfantry Name=\"S10_Trooper\">";
     t.insert(t.find(trooper) + trooper.size(), "<Is_Combustible>Yes</Is_Combustible><Burning_Damage_Per_Second>200000</Burning_Damage_Per_Second>");
@@ -29,6 +34,11 @@ std::string land_types(std::string t) {
              "<Is_Named_Hero>Yes</Is_Named_Hero></GroundInfantry>\n"
              " <GroundInfantry Name=\"UF_HeroB\"><Variant_Of_Existing_Type>S10_Trooper</Variant_Of_Existing_Type><Create_Team>No</Create_Team>"
              "<Is_Named_Hero>Yes</Is_Named_Hero></GroundInfantry>\n"
+             " <GroundInfantry Name=\"UF_Jet\"><Variant_Of_Existing_Type>S10_Trooper</Variant_Of_Existing_Type><Create_Team>No</Create_Team>"
+             "<Uses_Multiple_Locomotors>Yes</Uses_Multiple_Locomotors><Primary_Locomotor_Name>WALK_LOCOMOTOR</Primary_Locomotor_Name>"
+             "<Secondary_Locomotor_Name>JETPACK_LOCOMOTOR</Secondary_Locomotor_Name><Alternate_Max_Speed>2.5</Alternate_Max_Speed>"
+             "<Hover_Offset>30</Hover_Offset></GroundInfantry>\n"
+             " <GroundCompany Name=\"UF_Jet_Co\"><Company_Units>UF_Jet</Company_Units><Population_Value>1</Population_Value></GroundCompany>\n"
              " <GroundCompany Name=\"UF_HeroA_Co\"><Company_Units>UF_HeroA</Company_Units><Population_Value>1</Population_Value></GroundCompany>\n"
              " <GroundCompany Name=\"UF_HeroB_Co\"><Company_Units>UF_HeroB</Company_Units><Population_Value>1</Population_Value></GroundCompany>\n");
     return t;
@@ -92,7 +102,7 @@ Facts read_facts(TacticalBattle& b, const TacticalMode& tm) {
             CHECK(m.collision_info(id, ci));
             out.add(kContact, ci.attack_range > 0.0f,
                     join(id, ci.target, ci.target_pos.x, ci.target_pos.y, ci.attack_range, ci.target_radius, ci.short_range, ci.hero_clash));
-            out.add(kSpeed, m.speed_factor(id) != 1.0f, join(id, m.speed_factor(id), m.speed_override(id)));
+            out.add(kSpeed, m.speed_factor(id) != 1.0f, join(id, m.speed_factor(id), m.speed_override(id), m.view(id).team_speed));
         }
         if (const mv::FighterSquad* s = m.fighter_squad(id)) {
             const mv::FighterTarget& t = s->target;
@@ -125,6 +135,7 @@ struct Session {
         if (land) {
             setup.forces.push_back({0, 1, type_of(d, "S10_Walker_Co")});
             setup.forces.push_back({0, 1, type_of(d, "UF_HeroA_Co")});
+            setup.forces.push_back({0, 1, type_of(d, "UF_Jet_Co")});
             setup.forces.insert(setup.forces.begin(), {1, 2, type_of(d, "UF_HeroB_Co")});
         } else {
             setup.forces.push_back({0, 1, type_of(d, "S10_TIE_Squadron")});
@@ -293,6 +304,60 @@ void test_land_last_outside(const Data& d) {
     check_load(d, true, a, "land, the last outside died", {kPairGate, kClashPair});
 }
 
+// FactMoment::TickEndSwaps: a jetpack trooper with a queued move swaps back to its walk after the combat tick (a script's
+// movement lock callback does it, called when the queues advance). The weapons and signal 0x29 follow in the same tick.
+void test_land_late_swap(const Data& d) {
+    LandScene l(d);
+    if (l.squad.empty()) return;
+    Session& a = l.s;
+    const std::vector<objects::ObjectId> jets = a.units_of(type_of(d, "UF_Jet"), 0);
+    CHECK(jets.size() == 1);
+    if (jets.size() != 1) return;
+    const objects::ObjectId jet = jets[0];
+    mv::MovementSystem& m = TA::movement(a.battle());
+    tc::CombatSystem& c = TA::combat(a.battle());
+    const Vec3 at = a.store().position(a.store().find(jet));
+    const auto move = [&](float dx, bool queued) {
+        CHECK(a.battle().order_move(a.mode(), 0, {&jet, 1}, at.x + dx, at.y, a.rng(), mv::kNoFacing, false, queued, 0, true) ==
+              commands::RejectReason::None);
+    };
+    move(200.0f, false);
+    move(300.0f, true);
+    CHECK(a.run_until(60, [&] { return m.view(jet).airborne; }) && (c.flags(jet) & tc::kUnitWeaponsSuspended) != 0);
+    // the combat tick's mirror sets the flag again, so the callback knows it is past it
+    c.set_flag(jet, tc::kUnitWeaponsSuspended, false);
+    bool swapped = false;
+    const int key = 0;
+    a.battle().set_script_movement_lock(&key, [&](objects::ObjectId id) {
+        if (id == jet && !swapped && (c.flags(jet) & tc::kUnitWeaponsSuspended) != 0) swapped = m.use_secondary_locomotor(jet, false);
+        return false;
+    });
+    CHECK(a.tick());
+    a.battle().set_script_movement_lock(&key, {});
+    const auto finished = a.battle().records().ability_finished_events();
+    CHECK(swapped && !m.view(jet).secondary_locomotor);
+    CHECK((c.flags(jet) & tc::kUnitWeaponsSuspended) == 0 && std::count(finished.begin(), finished.end(), jet) == 1);
+}
+
+// FactMoment::TickStart: the share groups are there before the movement tick, whatever the last tick left. The script
+// control callback is asked first with the speeds.
+void check_tick_start_groups(Session& a, std::span<const objects::ObjectId> fighters) {
+    tc::CombatSystem& c = TA::combat(a.battle());
+    const tc::ObjectId squad = c.share_group(fighters[0]);
+    CHECK(squad != tc::kNoObject);
+    for (const objects::ObjectId id : fighters) c.set_share_group(id, tc::kNoObject);
+    std::vector<tc::ObjectId> first;
+    const int key = 0;
+    a.battle().set_script_unit_control(&key, [&](objects::ObjectId) {
+        if (first.empty())
+            for (const objects::ObjectId id : fighters) first.push_back(c.share_group(id));
+        return TacticalBattle::ScriptUnitControl{};
+    });
+    CHECK(a.tick());
+    a.battle().set_script_unit_control(&key, {});
+    CHECK(first == std::vector<tc::ObjectId>(fighters.size(), squad));
+}
+
 void test_space(const Data& d) {
     Session a(d, false, true);
     CHECK(a.run_until(6000, [&] { return a.battle().frame() >= 3; }));
@@ -300,6 +365,7 @@ void test_space(const Data& d) {
     const std::vector<objects::ObjectId> fighters = a.units_of(type_of(d, "S10_TIE"), 0), ships = a.units_of(type_of(d, "S10_Frigate"), 1);
     CHECK(fighters.size() == 3 && !ships.empty());
     if (ships.empty()) return;
+    check_tick_start_groups(a, fighters);
     CHECK(a.battle().order_attack(a.mode(), 0, fighters, ships[0], a.rng()) == commands::RejectReason::None);
     for (int i = 0; i < 5; ++i) CHECK(a.tick());
     check_load(d, false, a, "space, a squadron attacks", {kShareGroup, kAttackTarget, kMirror});
@@ -313,6 +379,7 @@ int main() {
     const std::unique_ptr<Data> land = make_data({.squad_garrison = true}, {.types = land_types});
     test_land_garrison(*land);
     test_land_last_outside(*land);
+    test_land_late_swap(*land);
     g_temp_prefix = "alamo_sim_unit_facts_tests_space";
     test_space(*make_data({.fighters = true}));
     if (g_fail) {

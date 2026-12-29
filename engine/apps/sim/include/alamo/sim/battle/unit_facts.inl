@@ -9,14 +9,15 @@
         MovementSpeeds,   // the movement tick, step 1: before the fleet groups scale the speeds
         MovementContacts, // step 2: after them
         MovementTargets,  // step 3: after fighter_sync registered the new squadrons
-        CombatTick,       // after the movement tick, before the combat tick
-        TickEndSwaps,     // the end of the tick, step 1: after the queues, before victory
+        CombatTick,       // after the movement tick, before the combat tick; also raises signal 0x29 (a jetpack swap)
+        TickEndSwaps,     // the end of the tick, step 1: after the queues, before victory; also raises signal 0x29
         TickEnd,          // step 2: after this tick's deaths and retreats
         GarrisonChange,   // after a batch of garrison events (s4_apply), in a tick or between two
         HeroClashChange,  // a hero clash started or ended
         AfterLoad,        // every part of a save is read (finalize_load)
     };
-    // The tick's moments read the running tick's mode and worker pool; the last three also run between ticks.
+    // The tick's moments read the running tick's mode and worker pool; GarrisonChange also runs between
+    // two ticks, AfterLoad only there.
     void refresh_unit_facts(FactMoment moment);
 
     // The derivations, called by refresh_unit_facts only: tactical_battle_movement_tick.cpp (into the movement system),
@@ -29,9 +30,10 @@
     // "short-range" and hero-clash state, before each movement tick (the tick is its only reader).
     void feed_collision_info(const objects::ObjectStore& store);
     void feed_attack_targets(const objects::ObjectStore& store);
-    void feed_fighter_target(const Unit& u, const objects::ObjectStore& store);  // tactical_battle_fighter_targets.cpp
     void combat_sync(const objects::ObjectStore& store);  // SP5 / S10: positions, facings, movement flags into combat
     void late_swap_back_signals();  // signal 0x29 for a jetpack swap back after the combat_pre loop
-    objects::ObjectId share_group_of(const Unit& u) const;  // its fighter squadron's container, or none
     void share_groups_sync();
     void hero_clash_sync();  // the running pairs -> CombatSystem::set_hero_clashes
+    // Helpers of the derivations.
+    void feed_fighter_target(const Unit& u, const objects::ObjectStore& store);  // tactical_battle_fighter_targets.cpp
+    objects::ObjectId share_group_of(const Unit& u) const;  // its fighter squadron's container, or none

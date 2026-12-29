@@ -1,7 +1,7 @@
 // #2315: the one exchange of unit facts between the movement, combat and ability systems (battle/unit_facts.inl).
 //
-// Which fact is derived at which moment. "Load" says how a loaded battle has the fact before its first tick; #931, #974
-// and #976 each repaired a load that lacked one, so a new fact needs a row here and one in alamo_sim_unit_facts_tests.
+// The facts, their moments, and how a loaded battle has each one before its first tick. #931, #974 and #976 each repaired a
+// load that lacked one, so a new fact needs a row here and one in alamo_sim_unit_facts_tests.
 //
 //   fact (from -> to)                              derived at                     Load
 //   speed factor, override, team speed,            MovementSpeeds                 saved with the movement units (a command
@@ -23,22 +23,25 @@
 //   hero clash pairs                               HeroClashChange                AfterLoad (#952)
 //     (clash manager -> combat)
 //
-// What a moment leaves stale, as it was before #2315:
+// What a moment leaves stale:
 //   - TickEnd: speeds, contact info, targets and the combat mirrors describe the units as they were before the movement or
 //     combat tick. Every reader but a command runs after the next derivation, and a save holds the same values, so a
 //     loaded battle meets them too.
-//   - TickEnd, share group: a squadron launched after CombatTick joins the movement system in the next fighter_sync, so it
-//     has no group after a load either. One registered at once (fighter_hold) would have none until the next TickStart
-//     but one after a load: unexplained.
+//   - TickEnd, share group: a hangar launch comes after CombatTick. A squadron whose TEAM container has a TEAM_LOCOMOTOR
+//     (the shipped Team type) is adopted and registered at the launch (fighter_hold), so it has no group until the next
+//     TickStart, while AfterLoad gives it one at once: measured on the launch tick, unexplained. Without that locomotor
+//     fighter_sync registers it in the next tick, and neither battle has the group.
 //   - A unit removed between two ticks (a script's damage or despawn): unexplained. No moment is named for it, so
 //     its squad's gate and "hidden" stay until the next MovementSpeeds, while AfterLoad derives them at once.
-//   - GarrisonChange: only who is inside or walking in changed, so only the gates follow; s4_apply writes the entered and
-//     left units' position, flags and garrison counts itself, event by event.
+//   - GarrisonChange: only who is inside or walking in changed, so only the gates follow.
 //
-// Written elsewhere, because the write is part of a service's own sequence: the land scan flags (land_engage_service: between
-// dropping the dead formation records and changing the live ones), the deploy state (oi_deploy_sync drains events), the
-// garrisoned units' positions (s4_positions), the land teams' positions (combat_team_positions: set and cleared around the
-// combat tick), and the gate of a squad that leaves its host (s4_squad_leave: the walk-out order of the same batch needs it).
+// The main writes elsewhere, each part of a service's own sequence: the fleet regulator (it scales the speed factors of a
+// group after MovementSpeeds), a garrison event's own unit (s4_apply: position, flags, garrison counts), the walk out of a
+// host (MovementSystem::set_garrison_exit), the gate of a squad that leaves its host (s4_squad_leave: the walk-out order of
+// the same batch needs it), the garrisoned units' positions (s4_positions), the land scan flags (land_engage_service:
+// between dropping the dead formation records and changing the live ones), the deploy state (oi_deploy_sync drains events),
+// the land teams' positions (combat_team_positions: set and cleared around the combat tick), and the base shields
+// (bt_shield_stamps: the combat shield state into the movement grid).
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {
@@ -72,8 +75,7 @@ objects::ObjectId TacticalBattle::share_group_of(const Unit& u) const {
 }
 
 // S8 t17 (FIGHTER_FLYING §4.10 B): each combat unit's squadron for the shared team target. Derived state (not saved):
-// refreshed at the tick start and in the load finalize step (finalize_load), so a command applied before the first tick
-// after a load sees the same groups as an uninterrupted run.
+// a command applied before the first tick after a load must see the same groups as in an uninterrupted run.
 void TacticalBattle::share_groups_sync() {
     if (!space_ || !movement_ || !combat_) return;
     for (const Unit& u : units_)
