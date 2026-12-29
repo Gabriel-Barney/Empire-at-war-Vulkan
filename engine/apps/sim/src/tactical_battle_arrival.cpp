@@ -31,7 +31,7 @@ TacticalBattle::ArrivalPolicy TacticalBattle::arrival_policy(ArrivalCause cause,
             return {.motion = member ? M::BeforeCombat : M::Fixed};
         case ArrivalCause::Spawn:  // also self-registers SimpleSpace ships and checks stationary land mine obstacles
             return {.motion = M::AfterRegistration, .single_spawn = true};
-        case ArrivalCause::GarrisonExit:  // already in combat. Zero yaw and owner -1 on re-entry remain unexplained.
+        case ArrivalCause::GarrisonExit:  // already in combat. Zero yaw on re-entry remains unexplained.
             return {.motion = M::Restore};
     }
     return {.motion = M::Fixed};
@@ -63,7 +63,9 @@ void TacticalBattle::add_arrival_mover(const Unit& u, const ArrivalPolicy& p, Ve
 }
 
 void TacticalBattle::restore_garrison_mover(TacticalMode& mode, const Unit& u, Vec3 at, objects::ObjectId holder) {
-    add_arrival_mover(u, arrival_policy(ArrivalCause::GarrisonExit), at, {});
+    mv::UnitDesc md = arrival_mover(u.type);
+    md.owner = mode.primary().owner(u.h);  // crush hostility. The participant keeps the owner the unit arrived with
+    add_arrival_mover(u, arrival_policy(ArrivalCause::GarrisonExit), at, {}, md);
     (void)movement_->restore_deploy(u.id, frame_);  // s78n t26.1 review: deployed on entry -> deployed on exit
     s4_rejoin_squad(mode, u, at);
     // s78n t18 (MOVEMENT §5.3 "Garrison host id"): the host id lasts until the unit's next order - standing beside its
