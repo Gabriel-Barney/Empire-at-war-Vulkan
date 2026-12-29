@@ -462,16 +462,6 @@ void load_items(const FileProvider& provider, GalacticRules& out, std::vector<st
 
 uint32_t special_name_crc(std::string_view name) { return crc32(name.data(), name.size()); }
 
-ActivationStyle parse_activation_style(std::string_view text) {
-    static constexpr const char* kNames[] = {"Global_Automatic", "Combat_Automatic", "Galactic_Automatic", "Space_Automatic",
-                                             "Ground_Automatic", "Ground_Activated", "Hero_Detected",      "Combat_Imminent",
-                                             "Special_Attack",   "Take_Damage",      "User_Input",         "Skirmish_Automatic"};
-    const std::string_view t = ascii_trim(text);
-    for (uint8_t i = 0; i < 12; ++i)
-        if (ascii_iequals(t, kNames[i])) return static_cast<ActivationStyle>(i + 1);
-    return ActivationStyle::None;
-}
-
 const TypeSpecial& SpecialRules::type(uint32_t t) const {
     static const TypeSpecial kDefault{};
     return t < types.size() ? types[t] : kDefault;

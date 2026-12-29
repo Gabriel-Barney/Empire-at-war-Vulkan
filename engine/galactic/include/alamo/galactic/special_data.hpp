@@ -15,19 +15,15 @@
 #include <vector>
 
 #include "alamo/galactic/economy.hpp"
+#include "alamo/objects/activation_style.hpp"
 
 namespace alamo::galactic {
 
 // CRC-32 (IEEE) over the bytes as written, no case folding (P4 1.1). Ability / item name CRCs, income source tags.
 uint32_t special_name_crc(std::string_view name);
 
-// Activation_Style enum (ABILITIES_HARDPOINTS 3.1) [H]: 0 = unset.
-enum class ActivationStyle : uint8_t {
-    None = 0, GlobalAutomatic = 1, CombatAutomatic = 2, GalacticAutomatic = 3, SpaceAutomatic = 4, GroundAutomatic = 5,
-    GroundActivated = 6, HeroDetected = 7, CombatImminent = 8, SpecialAttack = 9, TakeDamage = 10, UserInput = 11,
-    SkirmishAutomatic = 12
-};
-ActivationStyle parse_activation_style(std::string_view text);  // case-insensitive, None if unknown
+using objects::ActivationStyle;
+using objects::parse_activation_style;
 
 enum class SpecialAbilityClass : uint8_t {
     Other = 0,          // any other <Abilities> entry (kept for list order, never applied by the galactic sim)
