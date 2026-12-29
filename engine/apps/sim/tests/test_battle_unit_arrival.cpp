@@ -1,5 +1,5 @@
 // #2307: characterise registration order at each battle unit entry point.
-// These are the port's current rows. In particular the movement owner after leaving a garrison is unexplained.
+// These are the port's current rows.
 #include "battle_test_fixture.hpp"
 
 namespace {
@@ -34,9 +34,8 @@ Id find(const objects::ObjectStore& st, objects::TypeIndex type, int32_t owner) 
     return objects::kNoObjectId;
 }
 
-// #2307: drive the same enemy crusher over the tile twice. Only the second pass gives the
-// returned mover the owner it still has in the store. The movement tick reports, but does not apply, a crush.
-void check_crush(TacticalBattle& b, Id victim, int32_t owner) {
+// #2307: drive an enemy crusher over a unit that left a garrison. The movement tick reports, but does not apply, a crush.
+void check_crush(TacticalBattle& b, Id victim) {
     namespace mv = tactical::movement;
     auto& movement = TA::movement(b);
     movement.set_scatters_fn([](int32_t) { return false; });
@@ -52,26 +51,21 @@ void check_crush(TacticalBattle& b, Id victim, int32_t owner) {
     crusher.crusher = true;
     SimRng rng(3);
     uint32_t frame = 1;
-    for (const bool restore_owner : {false, true}) {
-        CHECK(movement.teleport(victim, mv::cell_center(20, 20), 0.0f, 0.0f, frame));
-        if (restore_owner) CHECK(movement.set_owner(victim, owner));
-        CHECK(movement.add_unit(crusher));
-        mv::MoveOrder order;
-        order.units = {crusher.id};
-        order.destination = mv::cell_center(40, 20);
-        movement.move(order, rng, frame);
-        movement.coordinator_update(frame, frame, rng);
-        bool crushed = false;
-        for (uint32_t i = 0; i < 400 && movement.view(crusher.id).has_goal; ++i) {
-            movement.tick(frame++, rng, serial_for);
-            for (const auto& e : movement.crush_events())
-                if (e.crusher == crusher.id && e.victim == victim) crushed = true;
-        }
-        CHECK(movement.view(crusher.id).pos.x > mv::cell_center(20, 20).x);
-        std::printf("  garrison exit movement owner %d, crush event %s\n", restore_owner ? owner : -1, crushed ? "yes" : "no");
-        CHECK(crushed == restore_owner);
-        CHECK(movement.remove_unit(crusher.id));
+    CHECK(movement.teleport(victim, mv::cell_center(20, 20), 0.0f, 0.0f, frame));
+    CHECK(movement.add_unit(crusher));
+    mv::MoveOrder order;
+    order.units = {crusher.id};
+    order.destination = mv::cell_center(40, 20);
+    movement.move(order, rng, frame);
+    movement.coordinator_update(frame, frame, rng);
+    bool crushed = false;
+    for (uint32_t i = 0; i < 400 && movement.view(crusher.id).has_goal; ++i) {
+        movement.tick(frame++, rng, serial_for);
+        for (const auto& e : movement.crush_events())
+            if (e.crusher == crusher.id && e.victim == victim) crushed = true;
     }
+    CHECK(movement.view(crusher.id).pos.x > mv::cell_center(20, 20).x);
+    CHECK(crushed);
 }
 
 void arrivals(const Data& d) {
@@ -180,14 +174,20 @@ void arrivals(const Data& d) {
     CHECK(TA::board(b, mode, bunker, deployed));
     CHECK(!TA::movement(b).has_unit(deployed));
     CHECK(b.eject_garrison(mode, bunker) == 1);
-    check({"garrison exit", deployed, -1, {S::Movement}});
+    check({"garrison exit", deployed, st.owner(st.find(deployed)), {S::Movement}});
     CHECK(TA::combat(b).is_enemy(1, st.owner(st.find(deployed))));
-    CHECK(!TA::combat(b).is_enemy(1, -1));  // the movement crush test asks this relation with the new mover's owner
     CHECK(rng.draws() == 27);
     check({"wingman joining team", TA::wingman(b, mode, team, rng), 1, early});
     CHECK(rng.draws() == 29);
+    check_crush(b, deployed);
+
+    // a unit that changed sides leaves with its new owner
+    CHECK(b.change_owner(mode, st.find(deployed), 1));
+    trace.clear();
+    CHECK(TA::board(b, mode, bunker, deployed));
+    CHECK(b.eject_garrison(mode, bunker) == 1);
+    check({"garrison exit after an owner change", deployed, 1, {S::Movement}});
     TA::set_arrival_trace(b, nullptr);
-    check_crush(b, deployed, st.owner(st.find(deployed)));
 }
 
 }  // namespace
