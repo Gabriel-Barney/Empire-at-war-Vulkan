@@ -505,6 +505,7 @@ UnitView MovementSystem::view(ObjectId id) const {
     v.speed = u->m.speed;
     v.max_speed = loco_max_speed(*u);  // S10-int; the jetpack's Alternate_Max_Speed in its airborne kind
     v.has_goal = u->has_goal;
+    v.steered = u->flight == Flight::Steered;
     v.arrived = u->arrived;
     v.failed = u->failed;
     v.pushed = u->pushed;  // a1k t03

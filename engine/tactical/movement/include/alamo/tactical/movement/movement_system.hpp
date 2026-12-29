@@ -611,9 +611,7 @@ private:
         return c.d.crusher && !c.d.no_locomotor && !v.d.no_locomotor && hostile(c.d.owner, v.d.owner) &&
                ((v.d.squashable_by_supercrusher && c.d.supercrusher) || v.d.squashable);
     }
-    void tick_space(uint32_t frame, const ParallelFor& pf);
-    void start_space_turn(Unit& u, float to, uint32_t frame) const;
-    static SpacePose space_turn_pose(const Unit& u, uint32_t frame);
+#include "alamo/tactical/movement/movement_system/space_flight.inl"
     void idle_drift_pass(uint32_t frame, SimRng& rng);  // #714: after tick_space, serial, ascending index
     void plan_land(uint32_t frame, const ParallelFor& pf);
     // S7 collision layer (TACTICAL_GAPS §6.7)
@@ -982,7 +980,7 @@ private:
     uint32_t form_serial_ = 0;                // the last Unit::form_id given (saved, version 18)
     uint32_t coord_serial_ = 0;               // the last Unit::coord_id given (saved, version 34)
     uint32_t cohesion_serial_ = 0;            // [port] #157: the last Unit::cohesion_group given (saved, version 41)
-    // [port] #157: this tick's playback advance (frames) of every space unit, before the pose pass (tick_space)
+    // [port] #157: this tick's playback advance (frames) of every space unit, before either model flies
     void cohesion_pace(std::vector<float>& advance) const;
     FighterFormationHooks fhooks_;          // s78f t02 (not saved: the loader re-sets them)
     FlyingHooks fly_hooks_;  // FIGHTER_FLYING §6
