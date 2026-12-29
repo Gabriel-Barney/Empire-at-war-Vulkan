@@ -6,7 +6,6 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/lua/gc_schedule.hpp"  // OPT2 t04
 #include "alamo/lua/script_remaining.hpp"  // Int-final: attach_global_values
-#include "alamo/lua/story_events.hpp"
 
 #include <lua.h>
 

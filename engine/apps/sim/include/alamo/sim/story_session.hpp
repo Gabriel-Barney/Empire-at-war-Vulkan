@@ -291,28 +291,27 @@ struct StoryBattleStart {
     std::function<bool(int32_t player, int32_t object)> fog_object_visible;
 };
 
-// Tactical notifications the battle host feeds (notify_tactical). Story type (SingleObjectName family unless
-// noted; name = the subject's type name unless `name` is given; filter owner = the subject's owner):
-//   Destroyed          STORY_TACTICAL_DESTROY (Destroy: Param1 type names, empty = any; Param3 count) + a named
-//                      hero (or a team carrying one) STORY_DEFEAT_HERO
+// Tactical notifications the battle host feeds (notify_tactical) and the story type each raises (rules: lua/story_events.hpp;
+// name = the subject's type name unless `name` is given; filter owner = the subject's owner):
+//   Destroyed          STORY_TACTICAL_DESTROY + a named hero (or a team carrying one) STORY_DEFEAT_HERO
 //   HardpointDestroyed STORY_ATTACK_HARDPOINT (name = the hardpoint's name; filter owner = the attacker's: `other`
 //                      object or `player`)  [S9 CombatSystem::hardpoint_events / AbilitySystem hardpoint_offline]
 //   Reinforced         STORY_REINFORCE        UnitArrived  STORY_UNIT_ARRIVED     FullStop  STORY_FULL_STOP
-//   Garrisoned         STORY_GARRISON_UNIT    HeroCaptured STORY_CAPTURE_HERO
-//   StructureCaptured  STORY_CAPTURE_STRUCTURE (generic rule, Param1 = type name)
+//   Garrisoned         STORY_GARRISON_UNIT    HeroCaptured none (no call site in 1.121)
+//   StructureCaptured  STORY_CAPTURE_STRUCTURE
 //   UnitCommanded      STORY_COMMAND_UNIT (name = unit type, target = `other`'s type, distance)
 //   UnitGuarding       STORY_GUARD_UNIT (name = guarding unit type, target = guarded `other`'s type)
-//   BaseDestroyed      STORY_DESTROY_BASE (generic rule, Param1 = type name)
-//   LoadTacticalMap    STORY_LOAD_TACTICAL_MAP (generic rule, Param1 = name)
+//   BaseDestroyed      STORY_DESTROY_BASE
+//   LoadTacticalMap    none (the galactic story hears the map load: load_tactical_map)
 //   SelectUnit         STORY_SELECT_UNIT (L1/S4 wave 1 tactical UI, from notify_ui with `tactical`; filter = its owner)
-//   ClickGui           STORY_CLICK_GUI  } String class: name = the HUD component / speech event; filter owner = the
-//   SpeechDone         STORY_SPEECH_DONE} acting player
+//   ClickGui           STORY_CLICK_GUI    } name = the HUD component / speech event / generic name
+//   SpeechDone         STORY_SPEECH_DONE  }
+//   Generic            STORY_GENERIC      }
 enum class TacticalStoryEvent : uint8_t {
     Destroyed = 0, HardpointDestroyed, Reinforced, UnitArrived, FullStop, Garrisoned, HeroCaptured, StructureCaptured,
     UnitCommanded, UnitGuarding, BaseDestroyed, LoadTacticalMap, SelectUnit, ClickGui, SpeechDone, Generic, Count
 };
 std::string_view tactical_story_event_name(TacticalStoryEvent e);  // "Destroyed", ...
-std::string_view tactical_story_event_type(TacticalStoryEvent e);  // "STORY_TACTICAL_DESTROY", ...
 
 struct TacticalStoryNotification {
     TacticalStoryEvent kind = TacticalStoryEvent::Count;

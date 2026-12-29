@@ -30,6 +30,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/lua/story_events.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/scenario.hpp"
 #include "alamo/sim/story_rewards.hpp"
@@ -767,11 +768,7 @@ static void test_battle_plots_of_every_player() {
     if (!ss->tactical_model()) return;
     CHECK(running(*ss) == named && ss->tactical_player() == pEmpire);
     CHECK(pay(host, *ss) == std::pair(110.0f, 20.0f));  // the shared plot is the Empire's
-    lua::StoryNotification reinforced;
-    reinforced.name = "Any_Ship";
-    reinforced.has_object = true;
-    reinforced.owner = pUnder;
-    CHECK(ss->tactical_model()->dispatch("STORY_REINFORCE", reinforced) == 1);  // "friendly" is judged by the plot's player
+    CHECK(ss->tactical_model()->dispatch({lua::story_type::kReinforce, {.name = "Any_Ship", .owner = pUnder}}) == 1);  // "friendly" is judged by the plot's player
     StoryUiNotification spoken;
     spoken.kind = StoryUiEvent::SpeechDone;
     spoken.player = pEmpire;
