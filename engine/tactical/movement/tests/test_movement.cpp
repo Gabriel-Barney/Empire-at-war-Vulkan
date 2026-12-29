@@ -2614,11 +2614,12 @@ static uint32_t run_space(MovementSystem& sys, uint32_t first, uint32_t max_fram
 
 // #1242 (ObjectTrackingSystemClass 0x53a900 / 0x53acf0 -> 0x539470 [H]): in space a Use_Special_Submit_Rules object keeps
 // no tracking record - parked, on its path or parked again - so the other units' planning does not see it; the same
-// ship without the flag is seen. Its own move is unchanged.
-static void test_space_special_submit() {
+// ship without the flag is seen. Its own move is unchanged. The same for a planned and a steered ship.
+static void test_space_special_submit(bool steering) {
     for (const bool special : {false, true}) {
         MovementConfig cfg;
         cfg.mode = MoveMode::Space;
+        cfg.space_steering = steering;
         MovementSystem sys(cfg);
         sys.space().set_box({-5000.0f, -5000.0f}, {5000.0f, 5000.0f});
         UnitDesc t;
@@ -2653,7 +2654,7 @@ static void test_space_special_submit() {
         CHECK(sys.view(1).arrived && distance(sys.view(1).pos, V2{0.0f, 1500.0f}) < 1.0f);  // its own move as before
         CHECK(on_path_seen == !special);  // the path submit
         CHECK(seen(sys.view(1).pos, f + 1) == !special);  // parked again
-        std::printf("space special submit %s: arrived at frame %u\n", special ? "on" : "off", f);
+        std::printf("%s space special submit %s: arrived at frame %u\n", steering ? "steered" : "planned", special ? "on" : "off", f);
     }
 }
 
@@ -5473,7 +5474,7 @@ int main() {
     test_land_group();
     test_push_search();
     test_space();
-    test_space_special_submit();  // #1242
+    for (const bool steering : {false, true}) test_space_special_submit(steering);  // #1242
     test_stable_rows();
     test_space_index();
     test_space_bank();
