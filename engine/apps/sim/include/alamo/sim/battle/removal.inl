@@ -26,13 +26,5 @@
                      const std::function<void()>& before_container);
     void remove_unit(TacticalMode& mode, Unit& u, RemovalCause cause) { remove_unit(mode, u, cause, nullptr, nullptr); }
     // S10-int steps
-    void apply_speed_factors();
     std::vector<float> retreat_pursue_factors() const;  // per player (MOVEMENT §3.4 item 6)
-    // s78n t18 review: the movement system's pair gates / "hidden" from the garrison state (tactical_battle_movement_tick.cpp): every
-    // tick, after garrison events, at the tick end and after a load.
-    void feed_pair_gates();
-    // s78n t20 (MOVEMENT §5.4.3 - §5.4.5, MovementSystem::set_collision_info): every land mover's current target (a squad
-    // member's target counts for its container; a target inside a squad is named by its container), attack range,
-    // "short-range" and hero-clash state, before each movement tick (the tick is its only reader).
-    void feed_collision_info(const objects::ObjectStore& store);
     void drop_locked(std::vector<objects::ObjectId>& ids) const;  // OI follow-up t03: group moves skip locked units

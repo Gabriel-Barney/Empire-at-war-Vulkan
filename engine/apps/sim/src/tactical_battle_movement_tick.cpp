@@ -138,7 +138,6 @@ void TacticalBattle::apply_speed_factors() {
     };
     if (n >= services_.parallel_min) pf(nc, kSvcParallelGrain / 4, container_fill);
     else container_fill(0, nc);
-    feed_pair_gates();
 }
 
 // s78n t18 (MOVEMENT §5.3 "Pair gates"): the garrison-host gate and "hidden" of the land contact tests
@@ -148,8 +147,8 @@ void TacticalBattle::apply_speed_factors() {
 // has left is kept by set_garrison_exit (s4_leave / s4_apply) until its next order.
 // s78n t18 review: the movement system does not save these, and its move() reads "hidden" in the command phase. They are
 // a function of saved state only (units, containers, the garrison system), so they are set before the movement tick
-// (apply_speed_factors), after every batch of garrison events (s4_apply), at the end of the battle tick (a death or a
-// retreat changes who is "every live member") and after a load (finalize_load, #952): an order given right after a load
+// (FactMoment::MovementSpeeds), after every batch of garrison events (s4_apply), at the end of the battle tick (a death or
+// a retreat changes who is "every live member") and after a load (finalize_load, #952): an order given right after a load
 // meets the same gates as it would have in the saving run.
 void TacticalBattle::feed_pair_gates() {
     if (space_ || !movement_) return;

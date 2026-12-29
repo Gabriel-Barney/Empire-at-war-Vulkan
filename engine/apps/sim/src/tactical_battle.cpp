@@ -775,18 +775,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     tables_state_.build->pf = serial_for;
 }
 
-// S8 t17 (FIGHTER_FLYING §4.10 B): each combat unit's squadron for the shared team target. Derived state (not saved):
-// refreshed at the tick start and in the load finalize step (finalize_load), so a command applied before the first tick after a load sees the same
-// groups as an uninterrupted run.
-void TacticalBattle::share_groups_sync() {
-    if (!space_ || !movement_ || !combat_) return;
-    for (const Unit& u : units_)
-        if (combat_->has_unit(u.id))
-            combat_->set_share_group(u.id, u.container < teams_.containers.size() && movement_->fighter_squad(teams_.containers[u.container].id)
-                                               ? teams_.containers[u.container].id
-                                               : tc::kNoObject);
-}
-
 void TacticalBattle::attach_rocket_terrain() {
     // refixf t01 (legacy docs/re/S9_DEATH_CLONE_SHIELDS.md §2.4.5 mode 1, §2.4.6): land spline rockets follow the heightmap and stay
     // inside its extent box (0x1320d0: centre (W c / 2, H c / 2), half sizes W c / 2, H c / 2). [M] W c, H c are taken as

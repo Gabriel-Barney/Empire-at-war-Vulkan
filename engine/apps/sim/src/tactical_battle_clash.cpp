@@ -231,11 +231,7 @@ void TacticalBattle::hero_clash_tick(TacticalMode& mode, SimRng& rng, uint64_t g
     // HERO_CLASH §2.1: land only (the mode's manager is null in space); 0x56ce20(manager, global frame).
     if (space_ || !clash_.data || !combat_ || !movement_) return;
     BattleClashHost host(*this, mode, rng, global_frame);
-    if (clash_.update(static_cast<uint32_t>(global_frame), host, rng)) hero_clash_sync();
-}
-
-void TacticalBattle::hero_clash_sync() {
-    if (combat_) combat_->set_hero_clashes(clash_.manager.pairs());
+    if (clash_.update(static_cast<uint32_t>(global_frame), host, rng)) refresh_unit_facts(FactMoment::HeroClashChange);
 }
 
 void TacticalBattle::hero_clash_apply_hits(uint32_t frame) {

@@ -259,6 +259,7 @@ alamo_sim_tests
 alamo_sim_trl2_tests
 alamo_sim_tru1_tests
 alamo_sim_unit_arrival_tests
+alamo_sim_unit_facts_tests
 alamo_sim_unit_removal_tests
 alamo_sim_world_queries_tests
 alamo_skills_check

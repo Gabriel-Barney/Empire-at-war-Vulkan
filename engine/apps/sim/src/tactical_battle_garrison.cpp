@@ -366,8 +366,8 @@ Vec3 TacticalBattle::s4_squad_leave(TacticalMode& mode, const tg::GarrisonEvent&
         so.to = e.position;
         so.walk = e.kind == tg::GarrisonEventKind::Exited;
         (void)teleport(mode, c.id, so.at, so.walk ? store.facing(ch) : hf);
-        // s78n t18 (exit 0x444dd0 -> 0x37a8d0): the container is unhidden with its squad, at once (the per-tick feed of
-        // apply_speed_factors comes later; a hidden container would refuse the walk-out order)
+        // s78n t18 (exit 0x444dd0 -> 0x37a8d0): the container is unhidden with its squad, at once (the gates of
+        // FactMoment::GarrisonChange come later; a hidden container would refuse the walk-out order)
         (void)movement_->set_pair_gate(c.id, static_cast<mv::ObjectId>(e.holder), false);
         outs.push_back(so);
         if (so.walk) {  // the squad's other members inside the same host leave with it
@@ -585,7 +585,7 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
     }
     // s78n t18 review: who is inside / walking in changed - the movement pair gates and "hidden" follow at once (a
     // command right after this batch, or a save and load, meets the same gates)
-    if (!events.empty()) feed_pair_gates();
+    if (!events.empty()) refresh_unit_facts(FactMoment::GarrisonChange);
 }
 
 void TacticalBattle::s4_tick(TacticalMode& mode, SimRng& rng) {
