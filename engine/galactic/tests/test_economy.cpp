@@ -3999,6 +3999,16 @@ void test_production_excluded_categories_699() {
     CHECK(SpecialRules::production_applies(a, 2, kUpgrade));
 }
 
+void test_named_heroes() {
+    GalacticRules r = make_rules();
+    r.types[tFrigate].named_hero = true;
+    CHECK(r.is_named_hero(tFrigate) && !r.is_named_hero(tCorvette));  // rules built by hand: no special rules
+    CHECK(!r.is_named_hero(tTypeCount));
+    r.special.types.resize(tTypeCount);
+    r.special.types[tInfantry].named_hero = true;  // a company whose first member is one
+    CHECK(r.is_named_hero(tInfantry) && r.is_named_hero(tFrigate) && !r.is_named_hero(tCorvette));
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash keeps the output so far
     std::string only;
@@ -4011,6 +4021,7 @@ int main(int argc, char** argv) {
     }
     const bool all = only.empty();
     if (all || only == "units") {
+        test_named_heroes();
         test_formulas();
         test_income();
         test_production();

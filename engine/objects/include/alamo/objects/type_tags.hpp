@@ -9,6 +9,7 @@
 // tools/lint/check_tag_reads.py keeps the string reads in sim code from growing (target 0). New tags: add a row to
 // ALAMO_TYPE_TAGS (one tag family per commit).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <string_view>
 
@@ -624,6 +625,13 @@ namespace tags {
 #define ALAMO_TYPE_TAG_DECL(kind, name, def) ALAMO_TYPE_TAG_DECL_##kind(name, def)
 ALAMO_TYPE_TAGS(ALAMO_TYPE_TAG_DECL)
 #undef ALAMO_TYPE_TAG_DECL
+// The (type, count) lists of what a type spawns, by tech level (GameObjectTypes::get_type_counts).
+inline constexpr std::array<ListTag, 6> Starting_Spawned_Units = {
+    Starting_Spawned_Units_Tech_0, Starting_Spawned_Units_Tech_1, Starting_Spawned_Units_Tech_2,
+    Starting_Spawned_Units_Tech_3, Starting_Spawned_Units_Tech_4, Starting_Spawned_Units_Tech_5};
+inline constexpr std::array<ListTag, 6> Reserve_Spawned_Units = {
+    Reserve_Spawned_Units_Tech_0, Reserve_Spawned_Units_Tech_1, Reserve_Spawned_Units_Tech_2,
+    Reserve_Spawned_Units_Tech_3, Reserve_Spawned_Units_Tech_4, Reserve_Spawned_Units_Tech_5};
 }  // namespace tags
 
 }  // namespace alamo::objects

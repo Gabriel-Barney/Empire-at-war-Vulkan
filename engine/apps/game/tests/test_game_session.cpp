@@ -2924,7 +2924,7 @@ void hero_roster_real_test() {
     size_t at_corellia = 0;  // named heroes of the player in Corellia's orbit fleets or on its surface
     const objects::ObjectStore& st = g->store();
     auto count = [&](objects::ObjectHandle h) {
-        if (st.alive(h) && st.owner(h) == s.local_player() && game::is_named_hero(*g, static_cast<uint32_t>(st.type(h)))) ++at_corellia;
+        if (st.alive(h) && st.owner(h) == s.local_player() && g->rules().is_named_hero(static_cast<uint32_t>(st.type(h)))) ++at_corellia;
     };
     for (const uint32_t fi : g->fleets_at(corellia, s.local_player()))
         for (const objects::ObjectHandle m : g->fleets()[fi].contents) count(m);

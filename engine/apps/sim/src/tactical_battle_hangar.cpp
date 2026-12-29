@@ -58,16 +58,7 @@ objects::BehaviorTypeId star_base_behavior() {
 bool hg_same(std::string_view a, std::string_view b) {
     return ascii_iequals(ascii_trim(a), ascii_trim(b));
 }
-// Starting / Reserve_Spawned_Units_Tech_0..5, one handle per tech slot.
-constexpr const objects::ListTag* kStartingTech[] = {
-    &objects::tags::Starting_Spawned_Units_Tech_0, &objects::tags::Starting_Spawned_Units_Tech_1,
-    &objects::tags::Starting_Spawned_Units_Tech_2, &objects::tags::Starting_Spawned_Units_Tech_3,
-    &objects::tags::Starting_Spawned_Units_Tech_4, &objects::tags::Starting_Spawned_Units_Tech_5};
-constexpr const objects::ListTag* kReserveTech[] = {
-    &objects::tags::Reserve_Spawned_Units_Tech_0, &objects::tags::Reserve_Spawned_Units_Tech_1,
-    &objects::tags::Reserve_Spawned_Units_Tech_2, &objects::tags::Reserve_Spawned_Units_Tech_3,
-    &objects::tags::Reserve_Spawned_Units_Tech_4, &objects::tags::Reserve_Spawned_Units_Tech_5};
-static_assert(std::size(kStartingTech) == th::kTechSlots && std::size(kReserveTech) == th::kTechSlots);
+static_assert(objects::tags::Starting_Spawned_Units.size() == th::kTechSlots);
 }  // namespace
 
 // #822: the live host of BattleHangarGlue (battle_hangar_glue.hpp): reads through the battle's own members. #882: also
@@ -323,15 +314,9 @@ void TacticalBattle::hg_use_reachable(std::vector<uint32_t>& used, uint32_t type
     const auto ti = static_cast<objects::TypeIndex>(type);
     for (const std::string_view tok : types.get(ti, buildable_list_tag())) hg_use_spawnable(used, types.resolve_name(hg_trim(tok)));
     if (hg_is_spawner(type))
-        for (const auto* slots : {kStartingTech, kReserveTech})
-            for (uint32_t k = 0; k < th::kTechSlots; ++k) {
-                const th::SpawnList list = th::parse_spawn_list(types.get(ti, *slots[k]), [&types](std::string_view n) {
-                    const objects::TypeIndex x = types.resolve_name(n);
-                    return x == objects::kNone ? -1 : static_cast<int32_t>(x);
-                });
-                for (const th::SpawnEntry& e : list)
-                    if (e.type >= 0) hg_use_spawnable(used, static_cast<objects::TypeIndex>(e.type));
-            }
+        for (const auto* slots : {&objects::tags::Starting_Spawned_Units, &objects::tags::Reserve_Spawned_Units})
+            for (const objects::ListTag& tag : *slots)
+                for (const objects::TypeCount& e : types.get_type_counts(ti, tag, objects::CountRule::Signed)) hg_use_spawnable(used, e.type);
     const std::string_view next = hg_trim(types.get(ti, objects::tags::Next_Level_Base));
     if (!next.empty()) hg_use_type(used, types.resolve_name(next));
 }
@@ -385,10 +370,6 @@ std::vector<th::HangarDesc> TacticalBattle::hg_describe(size_t first) {
     const objects::GameObjectTypes& types = catalog_->types();
     std::vector<th::HangarDesc> descs;
     const size_t have = hangar_runtime_.hg_land_bones.size();
-    auto resolve = [&types](std::string_view n) {
-        const objects::TypeIndex x = types.resolve_name(n);
-        return x == objects::kNone ? -1 : static_cast<int32_t>(x);
-    };
     for (size_t i = first; i < tables_state_.types_used.size(); ++i) {
         const uint32_t t = tables_state_.types_used[i];
         if (!hg_is_spawner(t) || hangar_runtime_.hangar_desc[t] >= 0) continue;
@@ -396,8 +377,10 @@ std::vector<th::HangarDesc> TacticalBattle::hg_describe(size_t first) {
         th::HangarDesc d;
         if (t < galaxy_->rules().types.size()) d.name = galaxy_->rules().types[t].name;
         for (uint32_t k = 0; k < th::kTechSlots; ++k) {
-            d.starting[k] = th::parse_spawn_list(types.get(ti, *kStartingTech[k]), resolve);
-            d.reserve[k] = th::parse_spawn_list(types.get(ti, *kReserveTech[k]), resolve);
+            for (const objects::TypeCount& e : types.get_type_counts(ti, objects::tags::Starting_Spawned_Units[k], objects::CountRule::Signed))
+                d.starting[k].push_back({static_cast<int32_t>(e.type), e.count});
+            for (const objects::TypeCount& e : types.get_type_counts(ti, objects::tags::Reserve_Spawned_Units[k], objects::CountRule::Signed))
+                d.reserve[k].push_back({static_cast<int32_t>(e.type), e.count});
         }
         // The schema types it as an int; the value as written (default "5.0") is read as a float.
         const std::string delay(hg_trim(types.get(ti, objects::tags::Spawned_Squadron_Delay_Seconds)));

@@ -314,24 +314,13 @@ const objects::GameObjectTypes* self_types(Call& c, TypeIndex& t) {
     return (ty && t < ty->size()) ? ty : nullptr;
 }
 // Get_Combat_Rating() (legacy docs/re/MCX8_BINDINGS_OBJECTS.md §GameObjectTypeWrapper.Get_Combat_Rating) [H]: AI_Combat_Power at
-// run time (0x370e60, A1_READINGS §29.3). In a tactical mode a type whose first Company_Units (else Squadron_Units) entry
-// has Create_Team is scaled by clamp(Max_Squad_Size / entry count, 0, 1) (the rule of battle_ai.cpp's perception types).
+// run time (0x370e60, A1_READINGS §29.3).
 int m_type_combat_rating(Call& c) {
     TypeIndex t = 0;
     const auto* ty = self_types(c, t);
     if (!ty) return push_num(c, 0.0);
-    float power = ty->columns().ai_combat_power[t];
-    if (store(c) && store(c)->mode() != objects::ModeKind::Galactic) {
-        std::vector<TypeIndex> list = ty->get_type_refs(t, objects::tags::Company_Units);
-        if (list.empty()) list = ty->get_type_refs(t, objects::tags::Squadron_Units);
-        const TypeIndex first = list.empty() ? objects::kNone : list.front();
-        if (first != objects::kNone && first < ty->size() && ty->get(first, objects::tags::Create_Team)) {
-            float r = static_cast<float>(ty->get(t, objects::tags::Max_Squad_Size)) / static_cast<float>(list.size());
-            r = r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r);
-            power = power * r;
-        }
-    }
-    return push_num(c, static_cast<double>(power));
+    const bool tactical = store(c) && store(c)->mode() != objects::ModeKind::Galactic;
+    return push_num(c, static_cast<double>(tactical ? ty->tactical_combat_power(t) : ty->columns().ai_combat_power[t]));
 }
 int m_type_tech_level(Call& c) {
     TypeIndex t = 0;
@@ -379,9 +368,9 @@ int m_type_is_hero(Call& c) {
     TypeIndex t = 0;
     const auto* ty = self_types(c, t);
     if (!ty) return push_bool(c, false);
-    std::vector<TypeIndex> list = ty->get_type_refs(t, objects::tags::Company_Units);
-    if (list.empty()) list = ty->get_type_refs(t, objects::tags::Squadron_Units);
-    const TypeIndex h = !list.empty() && list.front() != objects::kNone && list.front() < ty->size() ? list.front() : t;
+    const auto members = ty->member_names(t);
+    const TypeIndex first = members.empty() ? objects::kNone : ty->resolve_name(members.front());
+    const TypeIndex h = first != objects::kNone ? first : t;
     return push_bool(c, ty->get(h, objects::tags::Is_Named_Hero) || ty->get(h, objects::tags::Is_Special_Weapon_In_Space));
 }
 int m_type_base_level(Call& c) {

@@ -33,6 +33,12 @@ target_link_libraries(alamo_objects_tests PRIVATE $<TARGET_NAME_IF_EXISTS:alamo_
 target_compile_definitions(alamo_objects_tests PRIVATE $<$<TARGET_EXISTS:alamo_anim>:ALAMO_OBJECTS_HAVE_ANIM=1>)
 add_test(NAME alamo_objects_tests COMMAND alamo_objects_tests)
 
+# The questions about a type that several systems ask (game_object_types.hpp), over synthetic types.
+add_executable(alamo_objects_type_facts_tests tests/test_type_facts.cpp)
+target_link_libraries(alamo_objects_type_facts_tests PRIVATE alamo_objects alamo_test_support)
+add_test(NAME alamo_objects_type_facts_tests COMMAND alamo_objects_type_facts_tests)
+set_tests_properties(alamo_objects_type_facts_tests PROPERTIES TIMEOUT 60)
+
 # the tag ledger's lookup, and the ledger lint (tools/lint/check_tag_ledger.py: tag_ledger.inc and the
 # Lua binding table's effect column match the code); it runs as the ctest entry alamo_objects_tag_ledger_lint.
 add_executable(alamo_objects_tag_ledger_tests tests/test_tag_ledger.cpp)

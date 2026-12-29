@@ -59,6 +59,12 @@ tc::HardpointKind hardpoint_kind(std::string_view type) {
     return tc::HardpointKind::DummyArt;
 }
 
+// The mode's behaviour list for BuildState::model_mode; without a mode every list counts.
+objects::BehaviorSet mode_behaviors(int32_t model_mode) {
+    if (model_mode < 0) return objects::BehaviorSet::Union;
+    return model_mode == 1 ? objects::BehaviorSet::Space : objects::BehaviorSet::Land;
+}
+
 // every <File> entry is opened (an empty one fails to); a missing or unparsable file is noted as not found.
 data::ListedXmlOptions battle_list_options() {
     data::ListedXmlOptions o;
@@ -608,7 +614,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
         // data) leaves -1: the radius stands in (CombatSystem::footprint_extents).
         if (s.model_mode >= 0) {
             const bool space = s.model_mode == 1;
-            if (ascii_trim(ty.get(t, space ? objects::tags::Space_Model_Name : objects::tags::Land_Model_Name)).empty()) {
+            if (!ty.has_model(t, space ? objects::ModeKind::Space : objects::ModeKind::Land)) {
                 u.model_x_extent = u.model_y_extent = 0.0f;
             } else if (const tactical::movement::AvoidModel* am = avoid_model(t, space)) {
                 u.model_x_extent = std::fabs(am->bound_h.y) * sc;
@@ -653,11 +659,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
     // M1_Repulsor_Tank (WEAPON + HP_2M_Tank_00, which excludes Air / Vehicle / Structure) fires its
     // Proj_M1_Laser_Cannon at vehicles through this weapon.
     const auto projs = ty.get(t, objects::tags::Projectile_Types);
-    const bool weapon_behavior =
-        s.model_mode < 0 ? ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Weapon)
-                         : ty.has_behavior(t, objects::BehaviorSet::Generic, objects::beh::Weapon) ||
-                               ty.has_behavior(t, s.model_mode == 1 ? objects::BehaviorSet::Space : objects::BehaviorSet::Land,
-                                               objects::beh::Weapon);
+    const bool weapon_behavior = ty.object_has_behavior(t, mode_behaviors(s.model_mode), objects::beh::Weapon);
     if (!projs.empty()) {  // the list's first entry for the host's special weapons (UnitDesc::listed_projectile)
         const objects::TypeIndex pt = ty.resolve_name(ascii_trim(projs.front()));
         if (pt != objects::kNone) u.listed_projectile = projectile(static_cast<uint32_t>(pt), s);
@@ -757,12 +759,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
     u.destroy_when_stunned_over_water = ty.get(t, objects::tags::Destroy_When_Stunned_Over_Water);  // t04
     {
         static const objects::BehaviorTypeId kSurfaceFxBeh = objects::behavior_type_id("SURFACE_FX");
-        const objects::BehaviorSet mode_set = s.model_mode < 0    ? objects::BehaviorSet::Union
-                                              : s.model_mode == 1 ? objects::BehaviorSet::Space
-                                                                  : objects::BehaviorSet::Land;
-        const bool has = kSurfaceFxBeh != objects::kNoBehavior &&
-                         (ty.has_behavior(t, mode_set, kSurfaceFxBeh) || ty.has_behavior(t, objects::BehaviorSet::Generic, kSurfaceFxBeh));
-        if (has)
+        if (ty.object_has_behavior(t, mode_behaviors(s.model_mode), kSurfaceFxBeh))
             for (const std::string_view item : ty.get(t, objects::tags::SurfaceFX_Name)) {
                 size_t at = 0;
                 while (at <= item.size()) {  // "A, B" in one item: split (every entry, no cap)
@@ -813,8 +810,7 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
     u.named_hero = ty.get(t, objects::tags::Is_Named_Hero);
     u.has_locomotor = ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Locomotor);
     // cu8g t05 (obj +0x2a0, the infection spread candidate test): a model is named for the battle's mode.
-    if (s.model_mode >= 0)
-        u.has_model = !ascii_trim(ty.get(t, s.model_mode == 1 ? objects::tags::Space_Model_Name : objects::tags::Land_Model_Name)).empty();
+    if (s.model_mode >= 0) u.has_model = ty.has_model(t, s.model_mode == 1 ? objects::ModeKind::Space : objects::ModeKind::Land);
     // Death_Clone: (key name, type) pairs (legacy docs/re/S9_DEATH_CLONE_SHIELDS.md §1.4): the static tDamageType enum first, else
     // 0x18 + the name's index in GameConstants Damage_Types (e.g. Damage_Disruptor_Hand). S9 t04.
     const auto clones = ty.get(t, objects::tags::Death_Clone);
@@ -869,14 +865,8 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
     u.tactical_respawn_secs = ty.get(t, objects::tags::Tactical_Respawn_Time_In_Secs);
     static const objects::BehaviorTypeId kStunnable = objects::behavior_type_id("STUNNABLE");
     u.stunnable = kStunnable != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kStunnable);
-    {  // #92: the object's ION_STUN_EFFECT (0x45) behaviour - the object holds the type's generic and mode behaviours
-        static const objects::BehaviorTypeId kIonStunEffect = objects::behavior_type_id("ION_STUN_EFFECT");
-        const objects::BehaviorSet mode_set = s.model_mode < 0    ? objects::BehaviorSet::Union
-                                              : s.model_mode == 1 ? objects::BehaviorSet::Space
-                                                                  : objects::BehaviorSet::Land;
-        u.ion_stun_effect = kIonStunEffect != objects::kNoBehavior &&
-                            (ty.has_behavior(t, mode_set, kIonStunEffect) || ty.has_behavior(t, objects::BehaviorSet::Generic, kIonStunEffect));
-    }
+    static const objects::BehaviorTypeId kIonStunEffect = objects::behavior_type_id("ION_STUN_EFFECT");  // #92 (0x45)
+    u.ion_stun_effect = ty.object_has_behavior(t, mode_behaviors(s.model_mode), kIonStunEffect);
     // trl2 t03 (TACTICAL_GAPS §2.3.4): Earthquake_Attack / Force_Telekinesis targets need these behaviours
     static const objects::BehaviorTypeId kEarthquakeTarget = objects::behavior_type_id("EARTHQUAKE_TARGET");
     static const objects::BehaviorTypeId kTelekinesisTarget = objects::behavior_type_id("TELEKINESIS_TARGET");
@@ -913,7 +903,7 @@ ta::AbilityObjectDesc BattleCatalog::ability_desc(uint32_t t, BuildState& s) con
     d.category_mask = ty.get(t, objects::tags::CategoryMask);
     d.countdown = kAbilityCountdown != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kAbilityCountdown);
     d.team_container = ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Team);
-    d.hero = ty.get(t, objects::tags::Is_Named_Hero) || ty.get(t, objects::tags::Is_Generic_Hero);
+    d.hero = ty.is_hero(t);
     d.passive_missile_shield_radius = ty.get(t, objects::tags::Passive_Missile_Shield_Radius);
     // s78l t05 (TACTICAL_COMBAT §5.4.1): Tactical_Bribe acceptance / cost. [port] every desc (a TEAM container too) reads
     // its own type: the FoC containers carry their own Tactical_Bribe_Cost (Stormtrooper_Team 25, its member 10), and
@@ -1393,8 +1383,7 @@ bool BattleCatalog::muzzle_bones(uint32_t type, bool space, std::vector<tactical
     if (!m) return false;
     std::string base = ascii_upper(ascii_trim(types_->get(type, objects::tags::Muzzle_Bone_Name)));
     if (base.empty()) base = "MUZZLEA";  // type +0x580 default
-    float scale = types_->columns().scale_factor[type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(type);
     for (uint32_t i = 0; i < 100; ++i) {
         const char nn[3] = {static_cast<char>('0' + i / 10), static_cast<char>('0' + i % 10), 0};
         const int32_t b = m->find(base + "_" + nn);
@@ -1413,8 +1402,7 @@ bool BattleCatalog::target_bones(uint32_t type, bool space, std::vector<tactical
     if (names.empty()) return true;
     const ModelInfo* m = model_info(type, space, false);
     if (!m) return false;
-    float scale = types_->columns().scale_factor[type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(type);
     for (const std::string_view n : names) {
         const std::string name = ascii_upper(ascii_trim(n));
         if (name.empty()) continue;
@@ -1433,8 +1421,7 @@ bool BattleCatalog::entry_bones(uint32_t type, bool space, std::vector<tactical:
     if (names.empty()) return true;
     const ModelInfo* m = model_info(type, space, false);
     if (!m) return false;
-    float scale = types_->columns().scale_factor[type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(type);
     for (const std::string_view n : names) {
         const std::string name = ascii_upper(ascii_trim(n));
         if (name.empty()) continue;
@@ -1465,8 +1452,7 @@ bool BattleCatalog::garrison_bones(uint32_t type, bool space, int32_t guns,
     const ModelInfo* m = model_info(type, space, false);
     if (!m) return false;
     if (guns <= 0) return true;
-    float scale = types_->columns().scale_factor[type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(type);
     constexpr float kRadToDeg = 57.295779513082320876f;
     for (int32_t a = 0; a < m->max_alt; ++a) {  // M = the highest _ALT index: ALT M itself has no entry
         std::vector<tactical::combat::GarrisonBone> entry(static_cast<size_t>(guns));
@@ -1513,8 +1499,7 @@ int32_t BattleCatalog::hardpoint_on_model(int32_t base, uint32_t unit_type, Buil
     }
     if (ba < 0) ba = at;  // [port] fire bone not in the unit model: the attachment bone
     if (bb < 0) bb = ba;
-    float scale = types_->columns().scale_factor[unit_type];
-    if (!(scale > 0.0f)) scale = 1.0f;
+    const float scale = types_->scale_factor(unit_type);
     tc::HardpointDesc h = s.d->hardpoints[static_cast<size_t>(base)];
     auto pos = [&](int32_t b, decltype(h.attach_offset) fallback) {
         if (b < 0) return fallback;

@@ -183,43 +183,11 @@ bool load_conflict_rules(const FileProvider& provider, const data::GameDatabase&
                     }
                 if (!found) i.members.emplace_back(static_cast<uint32_t>(mt), 1);
             }
-        // #193: Starting_Spawned_Units_Tech_0..5, read as the AI's spawn lists (galactic_ai.cpp type_count_list): "Type, N"
-        // or "Type N" in one token, else "Type" "N" as two tokens (the count token consumed only when it parses).
-        static constexpr const objects::ListTag* kSpawnedTech[] = {
-            &objects::tags::Starting_Spawned_Units_Tech_0, &objects::tags::Starting_Spawned_Units_Tech_1,
-            &objects::tags::Starting_Spawned_Units_Tech_2, &objects::tags::Starting_Spawned_Units_Tech_3,
-            &objects::tags::Starting_Spawned_Units_Tech_4, &objects::tags::Starting_Spawned_Units_Tech_5};
-        static_assert(std::size(kSpawnedTech) == std::tuple_size_v<decltype(i.spawned)>);
-        for (size_t k = 0; k < std::size(kSpawnedTech); ++k) {
-            const auto toks = types.get(t, *kSpawnedTech[k]);
-            const auto parse_count = [](std::string_view s, int32_t& out) {  // a whole decimal integer, no overflow
-                s = ascii_trim(s);
-                if (s.empty() || s.size() > 9) return false;
-                int32_t n = 0;
-                for (const char ch : s) {
-                    if (ch < '0' || ch > '9') return false;
-                    n = n * 10 + (ch - '0');
-                }
-                out = n;
-                return true;
-            };
-            for (size_t q = 0; q < toks.size(); ++q) {
-                std::string_view name = ascii_trim(toks[q]);
-                int32_t n = 0;
-                bool ok = false;
-                const size_t cut = name.find(',') != std::string_view::npos ? name.find(',') : name.find_last_of(" \t");
-                if (cut != std::string_view::npos) {
-                    ok = parse_count(name.substr(cut + 1), n);
-                    name = ascii_trim(name.substr(0, cut));
-                } else if (q + 1 < toks.size()) {
-                    ok = parse_count(toks[q + 1], n);
-                    if (ok) ++q;
-                }
-                const objects::TypeIndex mt = ok && !name.empty() ? types.resolve_name(name) : objects::kNone;
+        static_assert(objects::tags::Starting_Spawned_Units.size() == std::tuple_size_v<decltype(i.spawned)>);
+        for (size_t k = 0; k < i.spawned.size(); ++k)  // #193
+            for (const objects::TypeCount& e : types.get_type_counts(t, objects::tags::Starting_Spawned_Units[k], objects::CountRule::NineDigits))
                 // [port] a zero count adds no piece (none in the shipped data; tier 1, the auto-resolve parity refs)
-                if (mt != objects::kNone && n > 0) i.spawned[k].emplace_back(static_cast<uint32_t>(mt), n);
-            }
-        }
+                if (e.type != objects::kNone && e.count > 0) i.spawned[k].emplace_back(e.type, e.count);
         i.space_map = trimmed(types.get(t, objects::tags::Space_Tactical_Map));
         i.land_map = trimmed(types.get(t, objects::tags::Land_Tactical_Map));
         const std::string terrain = trimmed(types.get(t, objects::tags::Terrain));
