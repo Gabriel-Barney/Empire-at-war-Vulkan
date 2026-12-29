@@ -297,71 +297,6 @@ constexpr RetailStoryReward kRetailRewards[] = {
     {"ENABLE_CAMPAIGN_VICTORY_MOVIE", 0x8e},
 };
 
-// retail's story event types (legacy docs/re/STORY.md §0.1) and how far the port dispatches each.
-using E = StoryEventState;
-constexpr StoryEventRow kEvents[] = {
-    {"STORY_ENTER", 0x1, E::Full, ""},
-    {"STORY_LAND_ON", 0x2, E::Full, ""},
-    {"STORY_CONQUER", 0x3, E::Full, ""},
-    {"STORY_CONSTRUCT", 0x4, E::Full, ""},
-    {"STORY_CONSTRUCT_LEVEL", 0x5, E::Full, ""},
-    {"STORY_DESTROY", 0x6, E::Full, ""},
-    {"STORY_DESTROY_BASE", 0x7, E::Full, ""},
-    {"STORY_TACTICAL_DESTROY", 0x8, E::Full, ""},
-    {"STORY_BEGIN_ERA", 0x9, E::Full, ""},
-    {"STORY_TECH_LEVEL", 0xa, E::Full, ""},
-    {"STORY_DEPLOY", 0xc, E::Full, ""},
-    {"STORY_MOVE", 0xd, E::Full, ""},
-    {"STORY_ACCUMULATE", 0xe, E::Full, ""},
-    {"STORY_CONQUER_COUNT", 0xf, E::Full, ""},
-    {"STORY_ELAPSED", 0x10, E::Full, ""},
-    {"STORY_CAPTURE_HERO", 0x11, E::Full, ""},
-    {"STORY_DEFEAT_HERO", 0x12, E::Full, ""},
-    {"STORY_WIN_BATTLES", 0x13, E::Full, ""},
-    {"STORY_LOSE_BATTLES", 0x14, E::Full, ""},
-    {"STORY_RETREAT", 0x15, E::Full, ""},
-    {"STORY_REINFORCE", 0x16, E::Full, ""},
-    {"STORY_PLANET_DESTROYED", 0x17, E::Full, ""},
-    {"STORY_SPACE_TACTICAL", 0x18, E::Full, ""},
-    {"STORY_LAND_TACTICAL", 0x19, E::Full, ""},
-    {"STORY_SELECT_PLANET", 0x1a, E::Full, ""},
-    {"STORY_ZOOM_INTO_PLANET", 0x1b, E::Full, ""},
-    {"STORY_ZOOM_OUT_PLANET", 0x1c, E::Full, ""},
-    {"STORY_CLICK_GUI", 0x1d, E::Full, ""},
-    {"STORY_SPEECH_DONE", 0x1e, E::Full, ""},
-    {"STORY_FOG_OBJECT_REVEAL", 0x1f, E::Full, ""},
-    {"STORY_FOG_POSITION_REVEAL", 0x20, E::Full, ""},
-    {"STORY_GENERIC", 0x21, E::Full, ""},
-    {"STORY_TRIGGER", 0x22, E::Full, ""},
-    {"STORY_AI_NOTIFICATION", 0x23, E::Full, ""},
-    {"STORY_SELECT_UNIT", 0x24, E::Full, ""},
-    {"STORY_COMMAND_UNIT", 0x25, E::Full, ""},
-    {"STORY_UNIT_ARRIVED", 0x26, E::Full, ""},
-    {"STORY_FULL_STOP", 0x27, E::Full, ""},
-    {"STORY_ATTACK_HARDPOINT", 0x28, E::Full, ""},
-    {"STORY_GUARD_UNIT", 0x29, E::Full, ""},
-    {"STORY_UNIT_PROXIMITY", 0x2a, E::Full, ""},
-    {"STORY_DIFFICULTY_LEVEL", 0x2b, E::Full, ""},
-    {"STORY_FLAG", 0x2c, E::Full, ""},
-    {"STORY_LOAD_TACTICAL_MAP", 0x2d, E::Full, ""},
-    {"STORY_CHECK_DESTROYED", 0x2e, E::Full, ""},
-    {"STORY_VICTORY", 0x2f, E::Full, ""},
-    {"STORY_MOVIE_DONE", 0x30, E::Full, ""},
-    {"STORY_FLEET_BOUNCED", 0x31, E::Full, ""},
-    {"STORY_MISSION_LOST", 0x32, E::Full, ""},
-    {"STORY_INVASION_BOUNCED", 0x33, E::Full, ""},
-    {"STORY_OBJECTIVE_TIMEOUT", 0x34, E::Full, ""},
-    {"STORY_CAPTURE_STRUCTURE", 0x35, E::Full, ""},
-    {"STORY_CORRUPTION_CHANGED", 0x36, E::Full, ""},
-    {"STORY_GARRISON_UNIT", 0x37, E::Full, ""},
-    {"STORY_BUY_BLACK_MARKET", 0x38, E::Full, ""},
-    {"STORY_GALACTIC_SABOTAGE", 0x39, E::Full, ""},
-    {"STORY_CORRUPTION_TACTICAL_COMPLETE", 0x3a, E::Full, ""},
-    {"STORY_CORRUPTION_TACTICAL_FAILED", 0x3b, E::Full, ""},
-    {"STORY_OPEN_CORRUPTION", 0x3c, E::Full, ""},
-    {"STORY_CORRUPTION_INCREASED", 0x3d, E::Retail, "no factory case: retail drops the event with STORY MODE ERROR (legacy docs/re/STORY.md §0.1)"},
-};
-
 bool same_upper(std::string_view a, std::string_view upper_name) {
     if (a.size() != upper_name.size()) return false;
     for (size_t i = 0; i < a.size(); ++i)
@@ -374,14 +309,6 @@ std::span<const RetailStoryReward> retail_story_rewards() { return kRetailReward
 
 const RetailStoryReward* find_retail_story_reward(std::string_view name) {
     for (const RetailStoryReward& r : kRetailRewards)
-        if (same_upper(name, r.name)) return &r;
-    return nullptr;
-}
-
-std::span<const StoryEventRow> story_event_table() { return kEvents; }
-
-const StoryEventRow* find_story_event(std::string_view name) {
-    for (const StoryEventRow& r : kEvents)
         if (same_upper(name, r.name)) return &r;
     return nullptr;
 }

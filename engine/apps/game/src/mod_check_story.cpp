@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/lua/story_events.hpp"
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/vfs/vfs.hpp"
 
@@ -80,12 +81,12 @@ void check_story(const GameData& d, ModCheckReport& r) {
         }
     }
     for (auto& [name, u] : events) {
-        const sim::StoryEventRow* row = sim::find_story_event(name);
-        if (row && row->state == sim::StoryEventState::Partial) {
-            u.note = std::string(row->note);
+        const lua::StoryEventInfo* type = lua::find_story_event_type(name);
+        if (type && type->support == lua::StorySupport::Partial) {
+            u.note = std::string(type->note);
             r.story.events_partial.push_back(u);
-        } else if (!row || row->state == sim::StoryEventState::Retail) {
-            std::string why = row ? std::string(row->note) : std::string("not a retail event type: retail creates no event for it");
+        } else if (!type || type->support == lua::StorySupport::Retail) {
+            std::string why = type ? std::string(type->note) : std::string("not a retail event type: retail creates no event for it");
             r.retail_equivalent.push_back({"dropped_event", name, u.uses, u.first_file, u.in_mod, std::move(why)});
         }
     }

@@ -12,7 +12,7 @@
 // game::StoryPresenter::reward_names and game::story_reward_media_names); test_reward_handlers_registered (Session, Model) and
 // alamo_game_story_present_tests (Ui) fail for a row whose owner has no handler for it.
 // mcx0 t05 (story ledger, docs/MODS.md "Story ledger"): the table also has a row for every name of retail's enum
-// (retail_story_rewards()), and story_event_table() lists retail's event types with how far the port dispatches each.
+// (retail_story_rewards()); lua::story_event_types() lists retail's event types with how far the port raises each.
 // The load report (alamo_mod_check v4 `story`) reads both: a mod's Missing reward is a reward_missing issue, a name in
 // neither table is retail-equivalent (retail's dispatcher ignores it too).
 #pragma once
@@ -42,17 +42,5 @@ struct RetailStoryReward {
 };
 std::span<const RetailStoryReward> retail_story_rewards();
 const RetailStoryReward* find_retail_story_reward(std::string_view name);  // case-insensitive; nullptr if not retail's
-
-// Story event types (legacy docs/re/STORY.md §0.1): Full = dispatched as retail does; Partial = dispatched with a documented
-// gap (note); Retail = retail drops the event too.
-enum class StoryEventState : uint8_t { Full, Partial, Retail };
-struct StoryEventRow {
-    std::string_view name;  // "STORY_ENTER", ...
-    uint8_t code = 0;
-    StoryEventState state = StoryEventState::Full;
-    std::string_view note;
-};
-std::span<const StoryEventRow> story_event_table();
-const StoryEventRow* find_story_event(std::string_view name);  // case-insensitive
 
 }  // namespace alamo::sim

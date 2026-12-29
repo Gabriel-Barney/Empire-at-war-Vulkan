@@ -358,7 +358,7 @@ void StoryModel::arm(uint32_t p, uint32_t e) {
     st.armed = true;
     st.activation_time = time_;
     st.timeout_at = def.timeout > 0.0 ? time_ + def.timeout : -1.0;
-    if (def.type == "STORY_TRIGGER") {
+    if (def.type == story_type::kTrigger.name) {
         fire(p, e);
     } else if (is_timer(def)) {
         st.timer_init = true;
@@ -465,7 +465,7 @@ bool StoryModel::fire(uint32_t p, uint32_t e, bool forced) {
         StoryEventState& st = plots_[p].state[e];
         st.fired = false;
         reset_event(p, e);
-        if (plots_[p].events[e].type != "STORY_TRIGGER") {
+        if (plots_[p].events[e].type != story_type::kTrigger.name) {
             st.armed = true;
             st.activation_time = time_;
         }

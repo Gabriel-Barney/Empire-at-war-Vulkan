@@ -915,15 +915,16 @@ static void test_story_ledger() {
         CHECK(find_story_reward(ui) && find_story_reward(ui)->owner == StoryRewardOwner::Ui);
     CHECK(find_story_reward("ENABLE_OVERWHELMING_ODDS") && find_story_reward("ENABLE_OVERWHELMING_ODDS")->owner == StoryRewardOwner::Retail);
     CHECK(find_retail_story_reward("no_such_reward") == nullptr && find_retail_story_reward("credits") != nullptr);
+    const auto event_types = lua::story_event_types();
     std::set<uint8_t> codes;
-    for (const StoryEventRow& e : story_event_table()) CHECK(codes.insert(e.code).second);
-    CHECK(story_event_table().size() == 60);
-    const StoryEventRow* win = find_story_event("story_win_battles");
-    CHECK(win && win->state == StoryEventState::Full && win->note.empty());  // the orbit record
-    for (const StoryEventRow& e : story_event_table()) CHECK(e.state != StoryEventState::Partial);
-    const StoryEventRow* inc = find_story_event("STORY_CORRUPTION_INCREASED");
-    CHECK(inc && inc->state == StoryEventState::Retail);
-    std::printf("  story ledger: %zu retail rewards, %zu missing; %zu event types\n", retail, missing, story_event_table().size());
+    for (const lua::StoryEventInfo* e : event_types) CHECK(codes.insert(e->code).second);
+    CHECK(event_types.size() == 60);
+    const lua::StoryEventInfo* win = lua::find_story_event_type("story_win_battles");
+    CHECK(win && win->support == lua::StorySupport::Full && win->note.empty());  // the orbit record
+    for (const lua::StoryEventInfo* e : event_types) CHECK(e->support != lua::StorySupport::Partial);
+    const lua::StoryEventInfo* inc = lua::find_story_event_type("STORY_CORRUPTION_INCREASED");
+    CHECK(inc && inc->support == lua::StorySupport::Retail);
+    std::printf("  story ledger: %zu retail rewards, %zu missing; %zu event types\n", retail, missing, event_types.size());
 }
 
 // #151: the story save records and their one field list each (src/story_session_records.hpp). The save bytes are the

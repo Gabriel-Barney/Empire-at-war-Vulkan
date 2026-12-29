@@ -621,8 +621,9 @@ code.
 
 ### Story ledger
 
-Story event and reward types have the same kind of table (`engine/apps/sim/include/alamo/sim/story_rewards.hpp`:
-`retail_story_rewards()`, `story_event_table()`), including a row for every name of retail's reward enum. A reward
+Story event and reward types have the same kind of table (`retail_story_rewards()` in
+`engine/apps/sim/include/alamo/sim/story_rewards.hpp`, `story_event_types()` in
+`engine/lua/include/alamo/lua/story_events.hpp`), including a row for every name of retail's reward enum. A reward
 name not in retail's enum is skipped and reported retail-equivalent (retail ignores it too); a retail reward the port
 lacks is `reward_missing`; an event type dispatched with a documented gap is listed in `story.events_partial`.
 

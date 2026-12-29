@@ -408,4 +408,25 @@ bool object_revealed(const StoryMatch& m, const StoryFogObject& e) {
     });
 }
 
+std::span<const StoryEventInfo* const> story_event_types() {
+    using namespace story_type;
+    static constexpr const StoryEventInfo* kTypes[] = {
+        &kEnter, &kLandOn, &kConquer, &kConstruct, &kConstructLevel, &kDestroy, &kDestroyBase, &kTacticalDestroy, &kBeginEra,
+        &kTechLevel, &kDeploy, &kMove, &kAccumulate, &kConquerCount, &kElapsed, &kCaptureHero, &kDefeatHero, &kWinBattles,
+        &kLoseBattles, &kRetreat, &kReinforce, &kPlanetDestroyed, &kSpaceTactical, &kLandTactical, &kSelectPlanet,
+        &kZoomIntoPlanet, &kZoomOutPlanet, &kClickGui, &kSpeechDone, &kFogObjectReveal, &kFogPositionReveal, &kGeneric,
+        &kTrigger, &kAiNotification, &kSelectUnit, &kCommandUnit, &kUnitArrived, &kFullStop, &kAttackHardpoint, &kGuardUnit,
+        &kUnitProximity, &kDifficultyLevel, &kFlag, &kLoadTacticalMap, &kCheckDestroyed, &kVictory, &kMovieDone,
+        &kFleetBounced, &kMissionLost, &kInvasionBounced, &kObjectiveTimeout, &kCaptureStructure, &kCorruptionChanged,
+        &kGarrisonUnit, &kBuyBlackMarket, &kGalacticSabotage, &kCorruptionMissionWon, &kCorruptionMissionLost,
+        &kOpenCorruption, &kCorruptionIncreased};
+    return kTypes;
+}
+
+const StoryEventInfo* find_story_event_type(std::string_view name) {
+    for (const StoryEventInfo* t : story_event_types())
+        if (ascii_iequals(name, t->name)) return t;
+    return nullptr;
+}
+
 }  // namespace alamo::lua

@@ -29,12 +29,18 @@ struct StoryEventState;
 enum class StoryAudience : uint8_t {
     EveryPlot,     // every player's
     PlayersPlots,  // those of the player the event is about; every player's when it names none
+    Nobody,        // the game never raises the type
 };
+
+// How far the port raises the type as retail does: Partial = with a gap, Retail = retail drops the event too (`note` says why).
+enum class StorySupport : uint8_t { Full, Partial, Retail };
 
 struct StoryEventInfo {
     std::string_view name;  // Event_Type, upper case
     uint8_t code = 0;       // retail's number (§0.1)
     StoryAudience audience = StoryAudience::EveryPlot;
+    StorySupport support = StorySupport::Full;
+    std::string_view note = {};
 };
 
 // The waiting plot event a rule looks at.
@@ -71,6 +77,10 @@ struct StoryEvent {
     std::string planet;  // the facts' planet: a reward without a planet of its own takes it (STATISTIC_CHANGE)
     std::function<bool(const StoryMatch&)> matches;
 };
+
+// Every type, in the order of retail's codes.
+std::span<const StoryEventInfo* const> story_event_types();
+const StoryEventInfo* find_story_event_type(std::string_view name);  // case-insensitive; nullptr: not a retail type
 
 // ---- facts and rules -------------------------------------------------------------------------------------------------
 
@@ -350,6 +360,15 @@ inline constexpr StoryEventType<StoryMessage> kAiNotification{{"STORY_AI_NOTIFIC
 inline constexpr StoryEventType<StoryClock> kElapsed{{"STORY_ELAPSED", 0x10, EveryPlot}, time_elapsed};
 inline constexpr StoryEventType<StoryClock> kObjectiveTimeout{{"STORY_OBJECTIVE_TIMEOUT", 0x34, EveryPlot}, time_elapsed};
 inline constexpr StoryEventType<StoryFlags> kFlag{{"STORY_FLAG", 0x2c, EveryPlot}, flag_compares};
+
+// never raised. STORY_TRIGGER fires as its prerequisites arm it (§1.3); no call site of 1.121 raises the next two (legacy
+// docs/re/L1_S4_REMAINING.md §4.3, legacy docs/re/SCRIPT_GAPS.md §4.6).
+inline constexpr StoryEventInfo kTrigger{"STORY_TRIGGER", 0x22, Nobody};
+inline constexpr StoryEventInfo kCaptureHero{"STORY_CAPTURE_HERO", 0x11, Nobody};
+inline constexpr StoryEventInfo kDifficultyLevel{"STORY_DIFFICULTY_LEVEL", 0x2b, Nobody};
+inline constexpr StoryEventInfo kCorruptionIncreased{
+    "STORY_CORRUPTION_INCREASED", 0x3d, Nobody, StorySupport::Retail,
+    "no factory case: retail drops the event with STORY MODE ERROR (legacy docs/re/STORY.md §0.1)"};
 }  // namespace story_type
 
 }  // namespace alamo::lua
