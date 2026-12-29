@@ -14,10 +14,12 @@
         TickEnd,          // step 2: after this tick's deaths and retreats
         GarrisonChange,   // after a batch of garrison events (s4_apply), in a tick or between two
         HeroClashChange,  // a hero clash started or ended
+        ScriptRemoval,    // a script killed or despawned a unit, mostly between two ticks
+        SquadronAdopted,  // a new squadron joined the movement system at its creation (fighter_hold)
         AfterLoad,        // every part of a save is read (finalize_load)
     };
-    // The tick's moments read the running tick's mode and worker pool; GarrisonChange also runs between
-    // two ticks, AfterLoad only there.
+    // The tick's moments read the running tick's mode and worker pool; GarrisonChange, ScriptRemoval and SquadronAdopted
+    // also run between two ticks, AfterLoad only there.
     void refresh_unit_facts(FactMoment moment);
 
     // The derivations, called by refresh_unit_facts only: tactical_battle_movement_tick.cpp (into the movement system),

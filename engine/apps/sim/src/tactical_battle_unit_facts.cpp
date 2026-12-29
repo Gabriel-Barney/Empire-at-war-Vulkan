@@ -8,7 +8,7 @@
 //     squad spread / has-a-target                                                 before the first tick reads them)
 //     (combat, abilities, script -> movement)
 //   pair gate, "hidden"                            MovementSpeeds, TickEnd,       AfterLoad (#952)
-//     (garrison -> movement)                       GarrisonChange
+//     (garrison -> movement)                       GarrisonChange, ScriptRemoval
 //   contact info: target, range, hero clash        MovementContacts               not derived: the collision pass of the
 //     (combat -> movement)                                                        movement tick is its only reader
 //   flying / fighter attack target                 MovementTargets                saved with the movement units and squads
@@ -18,8 +18,8 @@
 //     (store, movement, abilities, script -> combat)
 //   weapons suspended by a jetpack                 CombatTick, TickEndSwaps       saved with the combat units
 //     (movement -> combat)
-//   squadron share group                           TickStart, CombatTick          AfterLoad (#915)
-//     (movement -> combat)
+//   squadron share group                           TickStart, CombatTick,         AfterLoad (#915)
+//     (movement -> combat)                         SquadronAdopted
 //   hero clash pairs                               HeroClashChange                AfterLoad (#952)
 //     (clash manager -> combat)
 //
@@ -27,12 +27,11 @@
 //   - TickEnd: speeds, contact info, targets and the combat mirrors describe the units as they were before the movement or
 //     combat tick. Every reader but a command runs after the next derivation, and a save holds the same values, so a
 //     loaded battle meets them too.
-//   - TickEnd, share group: a hangar launch comes after CombatTick. A squadron whose TEAM container has a TEAM_LOCOMOTOR
-//     (the shipped Team type) is adopted and registered at the launch (fighter_hold), so it has no group until the next
-//     TickStart, while AfterLoad gives it one at once: measured on the launch tick, unexplained. Without that locomotor
-//     fighter_sync registers it in the next tick, and neither battle has the group.
-//   - A unit removed between two ticks (a script's damage or despawn): unexplained. No moment is named for it, so
-//     its squad's gate and "hidden" stay until the next MovementSpeeds, while AfterLoad derives them at once.
+//   - TickEnd, share group: a squadron launched after CombatTick has its group from SquadronAdopted. Only one whose TEAM
+//     container has no TEAM_LOCOMOTOR (the shipped Team type has it) is not adopted: fighter_sync registers it in the next
+//     tick, and until then a loaded battle has no group for it either.
+//   - ScriptRemoval: a squad is hidden when its last member outside goes. Only the gates follow, as a load derives them;
+//     the deaths of a tick wait for its TickEnd.
 //   - GarrisonChange: only who is inside or walking in changed, so only the gates follow.
 //
 // The main writes elsewhere, each part of a service's own sequence: the fleet regulator (it scales the speed factors of a
@@ -48,7 +47,8 @@ namespace alamo::sim {
 
 void TacticalBattle::refresh_unit_facts(FactMoment moment) {
     switch (moment) {
-        case FactMoment::TickStart: share_groups_sync(); break;
+        case FactMoment::TickStart:
+        case FactMoment::SquadronAdopted: share_groups_sync(); break;
         case FactMoment::MovementSpeeds:
             apply_speed_factors();
             feed_pair_gates();
@@ -58,7 +58,8 @@ void TacticalBattle::refresh_unit_facts(FactMoment moment) {
         case FactMoment::CombatTick: combat_sync(services_.tick.mode->primary()); break;  // the share groups too
         case FactMoment::TickEndSwaps: late_swap_back_signals(); break;
         case FactMoment::TickEnd:
-        case FactMoment::GarrisonChange: feed_pair_gates(); break;
+        case FactMoment::GarrisonChange:
+        case FactMoment::ScriptRemoval: feed_pair_gates(); break;
         case FactMoment::HeroClashChange: hero_clash_sync(); break;
         case FactMoment::AfterLoad:
             share_groups_sync();

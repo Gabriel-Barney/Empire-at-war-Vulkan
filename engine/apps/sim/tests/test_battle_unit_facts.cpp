@@ -10,8 +10,8 @@
 // out-of-combat defence.
 //
 //   land    a squad walks to a garrison vehicle, sits in it and is ordered out, while two heroes duel; then a squad's last
-//           member outside dies in the combat tick (the end-of-tick gates)
-//   space   a fighter squadron attacks a frigate
+//           member outside dies in the combat tick (the end-of-tick gates), or between two ticks by a script
+//   space   a carrier launches a squadron; a fighter squadron attacks a frigate
 //
 // Two moments write what a later moment of the same or the next tick writes again, so a script callback looks inside the
 // tick: the share groups the tick starts with, and a jetpack that swaps back after the combat tick.
@@ -41,6 +41,13 @@ std::string land_types(std::string t) {
              " <GroundCompany Name=\"UF_Jet_Co\"><Company_Units>UF_Jet</Company_Units><Population_Value>1</Population_Value></GroundCompany>\n"
              " <GroundCompany Name=\"UF_HeroA_Co\"><Company_Units>UF_HeroA</Company_Units><Population_Value>1</Population_Value></GroundCompany>\n"
              " <GroundCompany Name=\"UF_HeroB_Co\"><Company_Units>UF_HeroB</Company_Units><Population_Value>1</Population_Value></GroundCompany>\n");
+    return t;
+}
+
+// the shipped Team container's locomotor: a launched squadron is adopted, so it joins the movement system at once
+std::string space_types(std::string t) {
+    const std::string team = "<Team Name=\"Team\">";
+    t.insert(t.find(team) + team.size(), "<SpaceBehavior>TEAM_LOCOMOTOR</SpaceBehavior>");
     return t;
 }
 
@@ -139,6 +146,7 @@ struct Session {
             setup.forces.insert(setup.forces.begin(), {1, 2, type_of(d, "UF_HeroB_Co")});
         } else {
             setup.forces.push_back({0, 1, type_of(d, "S10_TIE_Squadron")});
+            setup.forces.push_back({0, 1, type_of(d, "S10_Carrier")});
         }
         gs = host->start_galactic(d.rules, setup);
         CampaignBattleOptions opt;
@@ -257,6 +265,14 @@ struct LandScene {
     ptrdiff_t inside() const {
         return std::count_if(squad.begin(), squad.end(), [&](objects::ObjectId id) { return s.battle().garrison_holder_of(id) == walker; });
     }
+    // all but one member go inside; returns the one outside
+    objects::ObjectId board_all_but_last() {
+        const objects::ObjectId last = squad.back();
+        for (const objects::ObjectId id : squad)
+            if (id != last) CHECK(TA::garrison_board(s.battle(), s.mode(), walker, id));
+        CHECK(inside() == std::ssize(squad) - 1 && !squad_hidden());
+        return last;
+    }
     bool squad_hidden() const {
         mv::ObjectId host = -1;
         bool hidden = false;
@@ -291,10 +307,7 @@ void test_land_last_outside(const Data& d) {
     LandScene l(d);
     if (l.squad.empty()) return;
     Session& a = l.s;
-    const objects::ObjectId last = l.squad.back();
-    for (const objects::ObjectId id : l.squad)
-        if (id != last) CHECK(TA::garrison_board(a.battle(), a.mode(), l.walker, id));
-    CHECK(l.inside() == std::ssize(l.squad) - 1 && !l.squad_hidden());
+    const objects::ObjectId last = l.board_all_but_last();
     tc::DamageRequest fire;  // it burns to death within 30 combat ticks
     fire.victim = last;
     fire.amount = 1.0f;
@@ -302,6 +315,18 @@ void test_land_last_outside(const Data& d) {
     TA::combat(a.battle()).take_damage(fire, a.battle().frame());
     CHECK(a.run_until(40, [&] { return !a.battle().combat().alive(last); }) && l.squad_hidden());
     check_load(d, true, a, "land, the last outside died", {kPairGate, kClashPair});
+}
+
+// The same, but a script kills or despawns the last one between two ticks: the squad is hidden at once.
+void test_land_script_removal(const Data& d, bool despawn) {
+    LandScene l(d);
+    if (l.squad.empty()) return;
+    Session& a = l.s;
+    const objects::ObjectId last = l.board_all_but_last();
+    if (despawn) CHECK(a.battle().script_despawn(a.mode(), a.store().find(last)));
+    else CHECK(a.battle().script_damage(a.mode(), last, 1.0e9f, false));
+    CHECK(!a.battle().combat().alive(last) && l.squad_hidden());
+    check_load(d, true, a, despawn ? "land, the last one despawned" : "land, the last one killed", {kPairGate, kClashPair});
 }
 
 // FactMoment::TickEndSwaps: a jetpack trooper with a queued move swaps back to its walk after the combat tick (a script's
@@ -360,10 +385,19 @@ void check_tick_start_groups(Session& a, std::span<const objects::ObjectId> figh
 
 void test_space(const Data& d) {
     Session a(d, false, true);
-    CHECK(a.run_until(6000, [&] { return a.battle().frame() >= 3; }));
-    if (g_fail) return;
-    const std::vector<objects::ObjectId> fighters = a.units_of(type_of(d, "S10_TIE"), 0), ships = a.units_of(type_of(d, "S10_Frigate"), 1);
-    CHECK(fighters.size() == 3 && !ships.empty());
+    std::vector<objects::ObjectId> fighters;
+    const auto count = [&] {
+        fighters = a.units_of(type_of(d, "S10_TIE"), 0);
+        return fighters.size();
+    };
+    CHECK(a.run_until(6000, [&] { return count() == 6; }));  // the tick the carrier launches its squadron
+    if (fighters.size() != 6) return;
+    for (const objects::ObjectId id : fighters) CHECK(a.battle().combat().share_group(id) != tc::kNoObject);
+    check_load(d, false, a, "space, a launch", {kShareGroup});
+
+    const std::vector<objects::ObjectId> ships = a.units_of(type_of(d, "S10_Frigate"), 1);
+    fighters.resize(3);  // the squadron that came with the fleet
+    CHECK(!ships.empty());
     if (ships.empty()) return;
     check_tick_start_groups(a, fighters);
     CHECK(a.battle().order_attack(a.mode(), 0, fighters, ships[0], a.rng()) == commands::RejectReason::None);
@@ -379,9 +413,11 @@ int main() {
     const std::unique_ptr<Data> land = make_data({.squad_garrison = true}, {.types = land_types});
     test_land_garrison(*land);
     test_land_last_outside(*land);
+    test_land_script_removal(*land, false);
+    test_land_script_removal(*land, true);
     test_land_late_swap(*land);
     g_temp_prefix = "alamo_sim_unit_facts_tests_space";
-    test_space(*make_data({.fighters = true}));
+    test_space(*make_data({.fighters = true}, {.types = space_types}));
     if (g_fail) {
         std::printf("alamo_sim_unit_facts_tests: %d failure(s)\n", g_fail);
         return 1;

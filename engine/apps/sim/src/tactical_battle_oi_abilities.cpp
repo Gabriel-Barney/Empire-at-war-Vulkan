@@ -504,6 +504,7 @@ bool TacticalBattle::script_despawn(TacticalMode& mode, objects::ObjectHandle h)
     story_state_.despawning = true;  // retail's Despawn is no loss or kill (MCX8_BINDINGS_OBJECTS §GameObjectWrapper.Despawn)
     bt_kill_silently(mode, h);
     story_state_.despawning = false;
+    refresh_unit_facts(FactMoment::ScriptRemoval);
     return true;
 }
 
@@ -561,6 +562,7 @@ bool TacticalBattle::script_hardpoint_damage(TacticalMode& mode, objects::Object
     // survivor (Die step 7: Tactical_Respawn, Destruction_Survivors, TACTICAL_GAPS §1.9 [H]) events, in consume_events'
     // order. Between ticks the next combat tick would clear the hardpoint and survivor lists unread.
     consume_kill_events(mode, *bt_.synced_rng());
+    refresh_unit_facts(FactMoment::ScriptRemoval);
     return true;
 }
 
