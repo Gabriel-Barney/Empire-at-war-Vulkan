@@ -1,8 +1,10 @@
 #include "alamo/objects/game_object_types.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 
+#include "alamo/core/ascii.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/data/values.hpp"
@@ -137,6 +139,13 @@ bool list_has(const std::vector<std::string_view>& l, std::string_view s) {
     for (std::string_view x : l)
         if (iequals(x, s)) return true;
     return false;
+}
+
+// A whole decimal integer, blanks around it allowed.
+bool parse_count(std::string_view s, int32_t& out) {
+    s = ascii_trim(s);
+    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+    return !s.empty() && r.ec == std::errc() && r.ptr == s.data() + s.size();
 }
 
 // Current mode type while the type database loads (§9.5): no mode exists yet -> -1.
@@ -913,6 +922,21 @@ TypeIndex GameObjectTypes::get_type_ref(TypeIndex t, std::string_view tag) const
 std::vector<TypeIndex> GameObjectTypes::get_type_refs(TypeIndex t, std::string_view tag) const {
     std::vector<TypeIndex> out;
     for (std::string_view n : get_list(t, tag)) out.push_back(resolve_name(n));
+    return out;
+}
+std::vector<TypeCount> GameObjectTypes::get_type_counts(TypeIndex t, const ListTag& k) const {
+    std::vector<TypeCount> out;
+    const std::span<const std::string_view> words = get(t, k);
+    for (size_t i = 0; i < words.size(); ++i) {
+        std::string_view name = ascii_trim(words[i]);
+        size_t cut = name.find(',');
+        if (cut == std::string_view::npos) cut = name.find_last_of(" \t");
+        int32_t count = 0;
+        if (cut != std::string_view::npos && parse_count(name.substr(cut + 1), count)) name = ascii_trim(name.substr(0, cut));
+        else if (i + 1 < words.size() && parse_count(words[i + 1], count)) ++i;
+        else continue;
+        if (!name.empty()) out.push_back({resolve_name(name), count});
+    }
     return out;
 }
 std::span<const std::string_view> GameObjectTypes::member_names(TypeIndex t) const {

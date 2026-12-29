@@ -111,6 +111,12 @@ struct BehaviorBits {
 // inversion: engine/anim depends on engine/objects).
 using AnimTypeLookup = int32_t (*)(std::string_view xml_name);
 
+// One entry of a (type, count) list; the type is kNone when no type has the name.
+struct TypeCount {
+    TypeIndex type = kNone;
+    int32_t count = 0;
+};
+
 class GameObjectTypes {
 public:
     // `raw` must outlive this object. `provider` (optional) supplies HardPointDataFiles.xml,
@@ -187,6 +193,9 @@ public:
     TypeIndex get_type_ref(TypeIndex t, std::string_view tag) const;
     std::vector<TypeIndex> get_type_refs(TypeIndex t, std::string_view tag) const;
     TypeIndex resolve_name(std::string_view name) const;
+    // A (type, count) list (converter 0x46), list order: "Type, 2" or "Type 2" in one word, or "Type" "2" as two words.
+    // A word without a whole count is skipped.
+    std::vector<TypeCount> get_type_counts(TypeIndex t, const ListTag& k) const;
     // The member names of a company (Company_Units), else of a squadron (Squadron_Units); empty for a single unit.
     std::span<const std::string_view> member_names(TypeIndex t) const;
     // AI_Combat_Power outside the galactic mode (0x370e60): a company or squadron whose first member has Create_Team

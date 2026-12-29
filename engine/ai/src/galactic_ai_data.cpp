@@ -1,7 +1,5 @@
 #include "galactic_ai_impl.hpp"
 
-#include <charconv>
-#include <span>
 #include "alamo/data/xml.hpp"
 #include "alamo/data/xml_values.hpp"
 
@@ -27,15 +25,6 @@ std::vector<GalacticAiDifficulty> load_ai_difficulties(const FileProvider& files
     }
     return out;
 }
-
-namespace {
-bool parse_count(std::string_view s, int32_t& out) {  // a whole decimal integer (surrounding blanks allowed)
-    s = ai_trim(s);
-    if (s.empty()) return false;
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
-    return r.ec == std::errc() && r.ptr == s.data() + s.size();
-}
-}  // namespace
 
 std::vector<GalacticAiTypeInfo> make_galactic_ai_type_info(const objects::GameObjectTypes& types) {
     std::vector<GalacticAiTypeInfo> out(types.raw().type_count());
@@ -87,36 +76,15 @@ std::vector<GalacticAiTypeInfo> make_galactic_ai_type_info(const objects::GameOb
             o.company_first_create_team = types.get(cu.front(), objects::tags::Create_Team);
         }
     }
-    // Starting_Spawned_Units_Tech_0..5: (type, count) lists, repeated tags appended (the hangar / tactical reading).
-    // Potential_Indigenous_Power has the same converter (code 0x46, OBJECT_TYPES §3): (type, power) entries.
-    static constexpr const objects::ListTag* kStartingTech[] = {
-        &objects::tags::Starting_Spawned_Units_Tech_0, &objects::tags::Starting_Spawned_Units_Tech_1,
-        &objects::tags::Starting_Spawned_Units_Tech_2, &objects::tags::Starting_Spawned_Units_Tech_3,
-        &objects::tags::Starting_Spawned_Units_Tech_4, &objects::tags::Starting_Spawned_Units_Tech_5};
-    static_assert(std::size(kStartingTech) == kSpawnTechSlots);
-    const auto type_count_list = [&types, &out](objects::TypeIndex ti, const objects::ListTag& tag, std::vector<SpawnMember>& dst) {
-        const std::span<const std::string_view> toks = types.get(ti, tag);
-        for (size_t i = 0; i < toks.size(); ++i) {
-            std::string_view name = ai_trim(toks[i]);
-            int32_t count = 0;
-            const size_t cut = name.find(',') != std::string_view::npos ? name.find(',') : name.find_last_of(" \t");
-            bool ok = false;
-            if (cut != std::string_view::npos) {  // "Type, N" in one token
-                ok = parse_count(name.substr(cut + 1), count);
-                name = ai_trim(name.substr(0, cut));
-            } else if (i + 1 < toks.size()) {  // "Type" "N" as two tokens
-                ok = parse_count(toks[i + 1], count);
-                if (ok) ++i;
-            }
-            if (!ok || name.empty()) continue;
-            const objects::TypeIndex m = types.resolve_name(name);
-            if (m != objects::kNone && static_cast<size_t>(m) < out.size()) dst.push_back({static_cast<uint32_t>(m), count});
-        }
+    // Potential_Indigenous_Power has the converter of the spawn lists (code 0x46, OBJECT_TYPES §3): (type, power) entries.
+    static_assert(objects::tags::Starting_Spawned_Units.size() == kSpawnTechSlots);
+    const auto type_count_list = [&types](objects::TypeIndex ti, const objects::ListTag& tag, std::vector<SpawnMember>& dst) {
+        for (const objects::TypeCount& e : types.get_type_counts(ti, tag))
+            if (e.type != objects::kNone) dst.push_back({e.type, e.count});
     };
     for (size_t t = 0; t < out.size(); ++t) {
         const auto ti = static_cast<objects::TypeIndex>(t);
-        for (size_t n = 0; n < kSpawnTechSlots; ++n)
-            type_count_list(ti, *kStartingTech[n], out[t].spawn_tech[n]);
+        for (size_t n = 0; n < kSpawnTechSlots; ++n) type_count_list(ti, objects::tags::Starting_Spawned_Units[n], out[t].spawn_tech[n]);
         type_count_list(ti, objects::tags::Potential_Indigenous_Power, out[t].indigenous_power);
     }
     fill_category_masks(out, &types.enums().get(objects::EnumId::GameObjectCategory));  // the loaded enum

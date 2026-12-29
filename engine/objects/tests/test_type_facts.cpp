@@ -1,4 +1,5 @@
 // The questions about a type that several systems ask (GameObjectTypes), each as a table over synthetic types.
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <string_view>
@@ -45,6 +46,13 @@ constexpr const char* kTypes = R"(<R>
  <GroundCompany Name="Team_Not_First"><Company_Units>Loner, Teamed</Company_Units><Max_Squad_Size>1</Max_Squad_Size></GroundCompany>
  <GroundCompany Name="Unknown_First"><Company_Units>Nobody, Teamed</Company_Units><Max_Squad_Size>1</Max_Squad_Size></GroundCompany>
  <Squadron Name="Team_Squadron"><Squadron_Units>Teamed, Loner</Squadron_Units><Max_Squad_Size>1</Max_Squad_Size></Squadron>
+ <SpaceUnit Name="Carrier">
+  <Starting_Spawned_Units_Tech_0>Fighter, 2</Starting_Spawned_Units_Tech_0>
+  <Starting_Spawned_Units_Tech_1>Fighter, 0, Nobody, 3, Plain, -1</Starting_Spawned_Units_Tech_1>
+  <Starting_Spawned_Units_Tech_2>Fighter, Plain, 4, 5, Both, 1x</Starting_Spawned_Units_Tech_2>
+  <Reserve_Spawned_Units_Tech_0>Fighter, 1</Reserve_Spawned_Units_Tech_0>
+  <Reserve_Spawned_Units_Tech_0>Plain, 6</Reserve_Spawned_Units_Tech_0>
+ </SpaceUnit>
 </R>)";
 
 void test_members(const World& w) {
@@ -92,6 +100,24 @@ void test_tactical_combat_power(const World& w) {
     for (const auto& r : kRows) CHECK(w.types.tactical_combat_power(w[r.type]) == r.power);
 }
 
+void test_type_counts(const World& w) {
+    static constexpr const ListTag &kTech0 = tags::Starting_Spawned_Units[0], &kTech1 = tags::Starting_Spawned_Units[1],
+                                   &kTech2 = tags::Starting_Spawned_Units[2], &kReserve = tags::Reserve_Spawned_Units[0];
+    const struct {
+        const char* type;
+        const ListTag& tag;
+        std::vector<TypeCount> entries;
+    } rows[] = {{"Plain", kTech0, {}},
+                {"Carrier", kTech0, {{w["Fighter"], 2}}},
+                {"Carrier", kTech1, {{w["Fighter"], 0}, {kNone, 3}, {w["Plain"], -1}}},
+                {"Carrier", kTech2, {{w["Plain"], 4}}},  // a name without a whole count, a count without a name
+                {"Carrier", kReserve, {{w["Fighter"], 1}, {w["Plain"], 6}}}};
+    for (const auto& r : rows) {
+        const std::vector<TypeCount> got = w.types.get_type_counts(w[r.type], r.tag);
+        CHECK(std::ranges::equal(got, r.entries, [](const TypeCount& a, const TypeCount& b) { return a.type == b.type && a.count == b.count; }));
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -108,6 +134,7 @@ int main() {
     test_heroes(w);
     test_member_names(w);
     test_tactical_combat_power(w);
+    test_type_counts(w);
     fs::remove_all(root, ec);
     std::printf(g_fail ? "FAILED\n" : "ok\n");
     return g_fail ? 1 : 0;

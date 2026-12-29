@@ -99,11 +99,6 @@ struct HangarDesc {
     bool garrison_on_load = false;
 };
 
-// Flattened 0x46 list tokens ("Type", "2", "Type", "1", ...) or "Type, 2" pairs -> entries in list order. `resolve`
-// maps a type name to the host TypeIndex (-1 unknown; the entry is kept).
-SpawnList parse_spawn_list(std::span<const std::string_view> tokens, const std::function<int32_t(std::string_view)>& resolve);
-// "Type, 2" or "Type 2" (one pair) -> true.
-bool parse_type_count(std::string_view text, std::string& type, int32_t& count);
 // Tech slot (§2.1): the highest N <= tech whose list is not empty; -1 when none (tech > 5 gives none).
 int32_t tech_slot(const std::array<SpawnList, kTechSlots>& lists, int32_t tech);
 
