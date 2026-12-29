@@ -9,6 +9,7 @@ struct TacticalBattle::ArrivalPolicy {
     Motion motion;
     bool map = false;
     bool damage_tracking = false;
+    bool in_roster = false;  // place_member already put it in units_; the hangar adopts it before its range is read
     bool single_spawn = false;
 };
 
@@ -18,9 +19,8 @@ TacticalBattle::ArrivalPolicy TacticalBattle::arrival_policy(ArrivalCause cause,
     // is unknown. Late movers miss the s4_register occupant check because they are still immobile then.
     using M = ArrivalPolicy::Motion;
     switch (cause) {
-        case ArrivalCause::Start:
-        case ArrivalCause::Reserve:  // deploy builds all movers before the team helper (0x2a5a60)
-            return {.motion = M::BeforeTeams, .damage_tracking = true};
+        case ArrivalCause::Deployment:  // deploy builds all movers before the team helper (0x2a5a60)
+            return {.motion = M::BeforeTeams, .damage_tracking = true, .in_roster = true};
         case ArrivalCause::Map:  // §3.1: map units of any owner (#334) can move and may be third parties
             return {.motion = M::BeforeCombat, .map = true};
         case ArrivalCause::Pad:  // [port] pad objects are structures, never registered with movement
@@ -71,7 +71,7 @@ void TacticalBattle::restore_garrison_mover(TacticalMode& mode, const Unit& u, V
     if (holder != objects::kNoObjectId) (void)movement_->set_garrison_exit(u.id, holder);
 }
 
-void TacticalBattle::place_member(TacticalMode& mode, ArrivalCause cause, uint32_t pi, const objects::SpawnParams& sp,
+void TacticalBattle::place_member(TacticalMode& mode, uint32_t pi, const objects::SpawnParams& sp,
                                   objects::ObjectHandle h, mv::UnitDesc& md) {
     Participant& P = parts_[pi];
     Unit u;
@@ -83,7 +83,7 @@ void TacticalBattle::place_member(TacticalMode& mode, ArrivalCause cause, uint32
     u.movable = mode.movable(h) && !P.starbase && !P.structure;
     const auto& ti = galaxy_->rules().types;
     u.power = u.type < ti.size() ? ti[u.type].ai_combat_power : 0.0f;
-    if (u.movable) add_arrival_mover(u, arrival_policy(cause), sp.position, sp.facing, md);
+    if (u.movable) add_arrival_mover(u, arrival_policy(ArrivalCause::Deployment), sp.position, sp.facing, md);
     if (P.side < kMaxSides && u.movable && !P.reserve && !P.built && !stats_.start_placed[P.side]) {  // s78n t20 (stats only)
         stats_.start_placed[P.side] = true;
         stats_.first_start[P.side] = sp.position;
@@ -95,8 +95,8 @@ void TacticalBattle::place_member(TacticalMode& mode, ArrivalCause cause, uint32
     if (P.reserve) records_.story_reinforced_.push_back(u.id);  // L1/S4 wave 2b story hook (STORY_REINFORCE)
 }
 
-void TacticalBattle::register_members(TacticalMode& mode, ArrivalCause cause, size_t first, SimRng& rng) {
-    const ArrivalPolicy policy = arrival_policy(cause);
+void TacticalBattle::register_members(TacticalMode& mode, size_t first, SimRng& rng) {
+    const ArrivalPolicy policy = arrival_policy(ArrivalCause::Deployment);
     for (size_t i = first; i < units_.size(); ++i) {
         Unit& u = units_[i];
         const bool leader = i == first || units_[i - 1].container != u.container;
@@ -134,16 +134,15 @@ TacticalBattle::Unit& TacticalBattle::register_arrival(TacticalMode& mode, Unit&
         arrival_note(u.id, ArrivalStep::Range);
         u.range = combat_->attack_range(u.id);
     };
-    const bool deployed = policy.motion == ArrivalPolicy::Motion::BeforeTeams;
-    Unit* placed = &u;
-    if (!deployed) {
+    Unit* placed = &u;  // no step below adds to units_, so the pointer and the returned reference stay valid
+    if (!policy.in_roster) {
         set_range();
         const auto it = std::lower_bound(units_.begin(), units_.end(), u.id, [](const Unit& a, objects::ObjectId v) { return a.id < v; });
         placed = &*units_.insert(it, u);
     }
     arrival_note(placed->id, ArrivalStep::Hangar);
     hg_adopt(*placed, rng);  // engine mode enter, SPAWN_SQUADRON add_carrier (attach order)
-    if (deployed) {
+    if (policy.in_roster) {
         set_range();
     } else {
         ++stats_.spawned;
@@ -196,7 +195,7 @@ uint32_t TacticalBattle::adopt_unit(TacticalMode& mode, objects::ObjectHandle h,
     u.type = t;
     u.side = p.side;
     u.movable = policy.motion == ArrivalPolicy::Motion::BeforeCombat && mode.movable(h);
-    bool leader = false;  // the first member of an empty team leads it (bt_spawn_company's rule)
+    bool leader = false;  // the first member of an empty team leads it
     if (member) {
         u.container = container;
         leader = teams_.containers[container].alive == 0;
