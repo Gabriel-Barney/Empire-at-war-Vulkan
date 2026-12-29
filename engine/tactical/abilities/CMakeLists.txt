@@ -1,7 +1,7 @@
 # S9 - hardpoints & abilities (legacy docs/re/ABILITIES_HARDPOINTS.md): unit-ability info table, records and
 # XML parsers, countdowns, command 43/40/57/58 paths, special abilities (tractor, ion, lucky shot,
 # concentrate fire, energy weapon, stealth, jamming, laser defense, blaster listeners). Built on
-# the S8 CombatSystem (hooks); the XML parsers read engine/data.
+# the S8 CombatSystem (hooks); the XML parsers read engine/objects ability elements.
 if(NOT TARGET alamo_tactical_combat OR NOT TARGET alamo_data)
   message(STATUS "alamo_tactical_abilities skipped: needs alamo_tactical_combat and alamo_data")
   return()

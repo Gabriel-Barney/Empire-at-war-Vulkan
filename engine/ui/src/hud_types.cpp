@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <string>
 
-#include "alamo/core/ascii.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/objects/ability_element.hpp"
