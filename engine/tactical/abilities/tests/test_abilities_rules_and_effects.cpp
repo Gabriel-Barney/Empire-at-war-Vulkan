@@ -1129,7 +1129,7 @@ void test_jamming_visual_fields() {
         "<Tractor_Beam_Attack_Ability Name=\"T\"><Blob_Material_Name>Ignored</Blob_Material_Name>"
         "<Target_Particle_Effect>Force_Telekinesis_Particles</Target_Particle_Effect>"
         "<Target_Particle_Bone_Name>Turret_00, B_Turret_00, ROOT</Target_Particle_Bone_Name>"
-        "<Stunned_Effect>Stunned_Particle_Effect</Stunned_Effect><Infection_Particle>Infection_Particle_Effect</Infection_Particle>"
+        "<Infection_Particle>Infection_Particle_Effect</Infection_Particle>"
         "</Tractor_Beam_Attack_Ability>"
         "<Drain_Life_Ability Name=\"D\"><Drain_Effect_Name> Drain_Life_Effect </Drain_Effect_Name>"
         "<Drain_Source_Bone_Name>HP_Drain</Drain_Source_Bone_Name><Drain_Target_Bone_Name>B_Chest</Drain_Target_Bone_Name>"
@@ -1169,8 +1169,8 @@ void test_jamming_visual_fields() {
     // the target / status particle names (any class; presentation only)
     CHECK(other.look.target_particle_effect == "Force_Telekinesis_Particles" && other.look.target_particle_bones.size() == 3 &&
           other.look.target_particle_bones[0] == "Turret_00" && other.look.target_particle_bones[2] == "ROOT");
-    CHECK(other.look.stunned_effect == "Stunned_Particle_Effect" && other.look.infection_particle == "Infection_Particle_Effect");
-    CHECK(part.look.target_particle_effect.empty() && part.look.target_particle_bones.empty() && part.look.stunned_effect.empty());
+    CHECK(other.look.infection_particle == "Infection_Particle_Effect");
+    CHECK(part.look.target_particle_effect.empty() && part.look.target_particle_bones.empty());
     // Drain_Life's lightning and bones, Force_Healing's range blob (presentation only)
     const data::XmlNode dn = block.first_child().next_sibling().next_sibling().next_sibling();
     const SpecialAbilityDesc drain = parse_special_ability(dn, r, nullptr);
@@ -1390,12 +1390,14 @@ void test_oi_tables() {
     for (data::XmlNode e = doc.root().first_child(); e; e = e.next_sibling()) v.push_back(parse_special_ability(e, r, nullptr));
     CHECK(v.size() == 4);
     if (v.size() == 4) {
-        CHECK(v[0].cls == S::ForceWhirlwind && !v[0].chance_curve.empty() && v[0].damage_amount == 45.0f && v[0].damage_range == 75.0f &&
-              v[0].travel_time == 1.0f);
+        const auto& ww = class_fields<ForceWhirlwindFields>(v[0]);
+        CHECK(v[0].cls == S::ForceWhirlwind && !ww.chance.curve.empty() && ww.damage == 45.0f && ww.wave.range == 75.0f &&
+              ww.wave.travel_secs == 1.0f);
         CHECK(v[1].cls == S::CombatBonus && class_fields<CombatBonusFields>(v[1]).bonus[static_cast<size_t>(ModList::Damage)] == 0.15f &&
               class_fields<CombatBonusFields>(v[1]).bonus[static_cast<size_t>(ModList::MaxSpeed)] == 0.06f && v[1].stacking_category == 3);
         CHECK(v[2].spawn_type == 42 && v[2].spawn_count == 6 && v[2].trigger_radius == 10.0f && v[2].activation_time == 0.5f);
-        CHECK(v[3].activation_chance == 1.0f && v[3].damage_percentage == 0.02f && v[3].damage_interval == 0.5f);
+        const auto& eq = class_fields<GripFields>(v[3]);
+        CHECK(eq.chance == 1.0f && eq.damage_percentage == 0.02f && eq.interval_secs == 0.5f);
     }
 }
 }  // namespace bo3split
@@ -1608,13 +1610,13 @@ void test_oi_waves_and_confuse() {
     // §2.3.7 (land): Stun - STUNNABLE victims for int(Stun_Time x 30.0) frames; Confuse - 2 synced draws per victim.
     OiWorld w;
     SpecialAbilityDesc st = oi_special("Stun", SpecialClass::StunWave, ActivationStyle::UserInput);
-    st.wave_range = 100.0f;
-    st.wave_time = 2.0f;
+    edit_fields<StunWaveFields>(st).wave.range = 100.0f;
+    edit_fields<StunWaveFields>(st).stun_secs = 2.0f;
     st.look.stunned_effect = "Stunned_Particle_Effect";  // vis1 t06
     const uint32_t sts = add_special(w.ad, st);
     SpecialAbilityDesc cf = oi_special("Confuse", SpecialClass::ForceConfuse, ActivationStyle::UserInput);
-    cf.wave_range = 100.0f;
-    cf.wave_time = 4.0f;
+    edit_fields<ForceConfuseFields>(cf).wave.range = 100.0f;
+    edit_fields<ForceConfuseFields>(cf).confuse_secs = 4.0f;
     const uint32_t cfs = add_special(w.ad, cf);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kStun, 0.0f, 20.0f, "Stun"), oi_gui(kForceConfuse, 0.0f, 20.0f, "Confuse")};
@@ -1658,9 +1660,9 @@ void test_oi_melee_and_chance() {
     OiWorld w;
     SpecialAbilityDesc g = oi_special("Pound", SpecialClass::GenericAttack, ActivationStyle::UserInput);
     g.max_range = 100.0f;
-    g.activation_chance = 0.0f;
-    g.damage_amount = 30.0f;
-    g.damage_frame = 10;
+    edit_fields<GenericAttackFields>(g).attack.chance = 0.0f;
+    edit_fields<GenericAttackFields>(g).attack.damage_amount = 30.0f;
+    edit_fields<GenericAttackFields>(g).damage_frame = 10;
     const uint32_t gs = add_special(w.ad, g);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kTargetedHack, 0.0f, 0.0f, "Pound")};  // any targeted slot forwarding to the class
@@ -1675,7 +1677,7 @@ void test_oi_melee_and_chance() {
     const uint64_t d0 = w.rng.draws();
     for (int i = 0; i < 5; ++i) w.tick();
     CHECK(w.rng.draws() == d0 && w.ab->pending_type(1) == kTargetedHack);  // chance 0: no draw, stays pending
-    w.ad.specials[gs].activation_chance = 1.0f;
+    edit_fields<GenericAttackFields>(w.ad.specials[gs]).attack.chance = 1.0f;
     SimRng pred = w.rng;
     CHECK(pred.inline_unit_float() <= 1.0f);
     w.tick();  // one draw <= 1.0, applies; the hit at animation frame 10
@@ -2320,8 +2322,8 @@ void test_oi_class_bodies() {
         OiWorld w;
         SpecialAbilityDesc l = oi_special("Lightning", SpecialClass::ForceLightning, ActivationStyle::UserInput);
         l.max_range = 200.0f;
-        l.max_targets = 2;
-        l.targets_radius = 100.0f;
+        edit_fields<ForceLightningFields>(l).victims.max = 2;
+        edit_fields<ForceLightningFields>(l).victims.radius = 100.0f;
         l.look.target_particle_effect = "Force_Lightning_Smoke";  // vis1 t06
         const uint32_t ls = add_special(w.ad, l);
         AbilityObjectDesc a;
@@ -2352,10 +2354,10 @@ void test_oi_class_bodies() {
         auto run = [](bool fx, OiWorld& w, uint32_t& ds) {
             SpecialAbilityDesc d = oi_special("Drain", SpecialClass::DrainLife, ActivationStyle::UserInput);
             d.max_range = 200.0f;
-            d.max_targets = 2;
-            d.targets_radius = 100.0f;
-            d.duration_secs = 5.0f;
-            d.damage_per_second = 3.0f;
+            edit_fields<DrainLifeFields>(d).victims.max = 2;
+            edit_fields<DrainLifeFields>(d).victims.radius = 100.0f;
+            edit_fields<DrainLifeFields>(d).duration_secs = 5.0f;
+            edit_fields<DrainLifeFields>(d).damage_per_second = 3.0f;
             if (fx) {
                 d.look.drain_effect = "Drain_Life_Effect";
                 d.look.drain_source_bone = "HP_Drain";

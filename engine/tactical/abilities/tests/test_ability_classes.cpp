@@ -11,7 +11,9 @@ using namespace alamo::tactical;
 using namespace alamo::tactical::abilities;
 using combat::GameMode;
 
-void test_automatic_classes();  // test_automatic_classes.cpp
+void test_class_parse();             // test_class_parse.cpp
+void test_automatic_classes();       // test_automatic_classes.cpp
+void test_force_and_melee_classes();  // test_force_and_melee_classes.cpp
 
 namespace {
 
@@ -80,6 +82,8 @@ void test_berserker() {
 int main() {
     test_class_list();
     test_berserker();
+    test_class_parse();
     test_automatic_classes();
+    test_force_and_melee_classes();
     return alamo::test::report("ability classes");
 }

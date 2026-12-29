@@ -82,12 +82,12 @@ void heal_pass(ClassCall& c, const ForceHealingFields& f) {
         if (damaged(c.o.id)) heal(cs, c.o.id, f);
         return;
     }
-    reach(c, f, c.h.scratch, [&](ObjectId u) -> std::optional<float> {
+    reach(c, f, c.h.scratch(), [&](ObjectId u) -> std::optional<float> {
         // s78n t07 (TACTICAL_GAPS §2.3.1): the candidate is allied (0x39a230: relation 0, `friendly`; not a neutral).
         if (!c.h.friendly(c.o.owner, cs.owner(u)) || (cs.flags(u) & combat::kUnitConverted)) return std::nullopt;
         return damaged(u);
     });
-    for (const ObjectId u : c.h.scratch) {
+    for (const ObjectId u : c.h.scratch()) {
         heal(cs, u, f);
         show(c, u);
     }
@@ -97,12 +97,12 @@ void heal_pass(ClassCall& c, const ForceHealingFields& f) {
 void harm_pass(ClassCall& c, const ForceHealingFields& f) {
     combat::CombatSystem& cs = c.h.combat();
     if (!(f.range > 0.0f)) return;
-    reach(c, f, c.h.scratch, [&](ObjectId u) -> std::optional<float> {
+    reach(c, f, c.h.scratch(), [&](ObjectId u) -> std::optional<float> {
         if (!c.h.enemy(c.o.owner, cs.owner(u)) || (cs.flags(u) & combat::kUnitGarrisoned)) return std::nullopt;
         const float mh = cs.max_health(u);
         return mh > 0.0f ? cs.health(u) / mh : 0.0f;  // the hull fraction
     });
-    for (const ObjectId u : c.h.scratch) {
+    for (const ObjectId u : c.h.scratch()) {
         combat::DamageRequest r;
         r.victim = u;
         r.amount = -f.amount;
@@ -114,7 +114,7 @@ void harm_pass(ClassCall& c, const ForceHealingFields& f) {
     }
     // r3h t01 (TACTICAL_GAPS §2.3.1 "Animation state 0x76 when present"): a harm pass that hits someone plays Heal (0x76)
     // on the owner [M: the owner; 0xFFFF, blend 0, one-shot].
-    if (!c.h.scratch.empty()) c.h.queue_play(c.o.id, kAnimHeal, kDrawVariant, false, 0.0f, 1.0f, c.frame);
+    if (!c.h.scratch().empty()) c.h.queue_play(c.o.id, kAnimHeal, kDrawVariant, false, 0.0f, 1.0f, c.frame);
 }
 
 void update(ClassCall& c) {

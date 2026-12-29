@@ -195,16 +195,9 @@ struct SpecialAbilityDesc {
     std::any fields;
 
     // ---- OI abilities: class fields (legacy docs/re/TACTICAL_GAPS.md §2.3; XML names in the comments) ----
-    CubicCurve chance_curve;              // Activation_Chance with >= 2 values: (x, y) pairs (Whirlwind / Grenade)
     float activation_chance = 1.0f;       // Activation_Chance (one value)
     float damage_amount = 0.0f;           // Damage_Amount
-    float damage_percentage = 0.0f;       // Damage_Percentage
-    float damage_interval = 0.0f;         // Damage_Interval_In_Secs
-    uint16_t damage_type = combat::kNoTypeId;  // Damage_Type (DamageArmorTable row)
-    float damage_range = 0.0f;            // Damage_Range (Whirlwind) / Damage_Radius (Shield_Flare, Buzz)
-    float travel_time = 0.0f;             // Travel_Time_In_Secs / Stun_ / Confuse_Travel_Time_In_Secs
-    float wave_range = 0.0f;              // Stun_Range / Confuse_Range
-    float wave_time = 0.0f;               // Stun_Time_In_Secs / Confuse_Time_In_Secs
+    float damage_range = 0.0f;            // Damage_Radius (Shield_Flare, Buzz)
     // Saber_Throw (CU8F_T01_T02_T07_RE §2.6): Catch_Dist (+0x180) and the Saber_Name projectile type's Max_Speed
     // (per frame; 0 = unknown), for the thrown-saber flight stand-in (saber_flight_frames).
     float catch_dist = 0.0f;
@@ -230,19 +223,9 @@ struct SpecialAbilityDesc {
     float recharge_time_in_seconds = 1.0f;
     float fuse_time = 0.0f;               // Grenade_Explode_Timer_In_Secs / Detonation_Time_In_Secs
     bool requires_direct_command = false; // Requires_Direct_Player_Command
-    // Force_Lightning / Hack / Repair (§2.3.6)
-    int32_t max_targets = 0;              // Lightning_Max_Targets / Max_Drain_Victims / Max_Targets
-    float targets_radius = 0.0f;          // Lightning_Targets_Radius / Drain_Radius
-    // melee (§2.3.8)
-    float arc_width = 0.0f, arc_min = 0.0f, arc_max = 0.0f, sweep_time = 0.0f, anim_speedup = 1.0f;
-    bool right_to_left = false;
-    std::string attack_anim;              // Attack_Animation (animation type name; t03 clip timing, empty = none)
-    std::string grabbed_anim;             // Target_Grabbed_Animation (Eat +0x1d0: the held victim's loop; empty = none)
-    // Arc_Sweep Attack_Animation_Subindex (+0x198) / Super_Laser Attack_Anim_Sub_Index (+0x188): the explicit variant
+    // Super_Laser Attack_Anim_Sub_Index (+0x188): the explicit variant
     // of the attack clip (OI follow-up t01, §4.14); 0 elsewhere.
     int32_t anim_sub_index = 0;
-    int32_t damage_frame = 0, begin_damage_frame = 0, attachment_frame = 0, destruction_frame = 0;
-    float health_per_victim = 0.0f;
     // Super_Laser (§2.3.9)
     int32_t fire_frame = 0;
     // cu8f t06 (CU8F_T04_T06_RE §3.4 [H]; ctor defaults Turn_Rate 10, Firing_Cone 45): Face_Target with
@@ -251,10 +234,9 @@ struct SpecialAbilityDesc {
     // after the target is dropped the beam runs until now + int(FPS x value) with no damage.
     bool face_target = false;
     float turn_rate = 10.0f, firing_cone = 45.0f, fire_delay = 0.0f, fire_continuation = 0.0f;
-    // Drain_Life / Leech_Shields / Blast / Corrupt_Systems / Flame thrower (§2.3.10, §2.3.12)
+    // Leech_Shields / Blast / Corrupt_Systems / Flame thrower (§2.3.10, §2.3.12)
     float damage_per_second = 0.0f;       // Damage_Per_Second / Shield_Damage_Per_Second / Shield_Drain_Per_Second
     float charging_time = 0.0f;           // Charging_Time_In_Seconds / Charge_Up_Seconds
-    bool should_heal = false;
     float damage_multiplier = 1.0f;       // Damage_Multiplier (Leech_Shields / Blast) [L: application not traced]
     float max_damage_per_victim = 0.0f;   // Max_Damage_Per_Victim (Shield_Flare)
     float damage_arc = 0.0f;              // Damage_Arc_In_Degrees (flame thrower)
@@ -264,8 +246,6 @@ struct SpecialAbilityDesc {
     // Infection_CategoryMask (CU8F_T04_T06_RE §3.5 [H]): the spread's victim filter only (candidate type
     // CategoryMask & mask != 0; 0 = nothing catches it by proximity); a direct Causes_Infection hit is not filtered.
     uint64_t infection_categories = 0;
-    // Cancel_Special
-    uint32_t ability_name_crc = 0;        // Ability_Name / Special_Ability_Name
     AbilityLook look;
 };
 

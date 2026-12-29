@@ -1,0 +1,26 @@
+#include "class_tools.hpp"
+
+namespace alamo::tactical::abilities {
+
+Vec3 facing_of(const ClassHost& h, const AbilityObject& o) {
+    return o.combat_unit ? h.combat().facing(o.id) : Vec3{1.0f, 0.0f, 0.0f};
+}
+
+bool facing_target(const ClassHost& h, const AbilityObject& o, ObjectId target, float deg) {
+    return !o.combat_unit || facing_within(h.combat().facing(o.id), h.position(o), h.combat().position(target), deg);
+}
+
+bool is_dummy(const ClassHost& h, ObjectId target) {
+    return target != kNoObject && h.combat().has_unit(target) && (h.combat().flags(target) & combat::kUnitSkipTargeting);
+}
+
+bool accepts_enemy(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target, uint32_t) {
+    return h.alive_unit(target) && !is_dummy(h, target) && h.enemy(user.owner, h.combat().owner(target)) && h.target_filter(s, target);
+}
+
+bool accepts_paired_enemy(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target,
+                          uint32_t frame) {
+    return accepts_enemy(h, user, s, target, frame) && h.combat().clash_allows(user.id, target);
+}
+
+}  // namespace alamo::tactical::abilities

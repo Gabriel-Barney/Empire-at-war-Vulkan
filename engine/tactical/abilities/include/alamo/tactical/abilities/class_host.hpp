@@ -28,10 +28,13 @@ public:
     virtual AbilityObject* obj(ObjectId id) = 0;
     virtual const AbilityObject* obj(ObjectId id) const = 0;
     virtual std::span<AbilityObject> objects() = 0;  // ascending id
+    virtual std::span<const AbilityObject> objects() const = 0;
+    virtual bool direct_order() const = 0;  // the apply comes from a direct order, not from autofire
     virtual std::vector<PlayerEntry>& player_entries() = 0;
     virtual std::vector<SourceEntry>& source_entries() = 0;
     virtual int32_t named_faction(const SpecialState& sp) const = 0;  // the resolved ClassRules::faction_name, -1 = none
     virtual std::vector<AbilityEvent>& event_log() = 0;
+    virtual std::vector<ObjectId>& scratch() = 0;  // the units of one pass: a class fills it and reads it back in the same call
     virtual std::vector<AbilityAnimPlay>& clip_plays() = 0;  // clips waiting for the host's animation world
 
     // ---- what the ability system does for a class ----
@@ -41,6 +44,8 @@ public:
 
     virtual void visual(AbilityVisualKind k, uint32_t frame, ObjectId owner, ObjectId target, uint32_t special) = 0;
     virtual uint32_t request_spawn(SpawnRequest r) = 0;  // the request's serial
+    virtual void break_stealth(AbilityObject& o, uint32_t frame) = 0;
+    virtual void confuse(AbilityObject& victim, float secs, uint32_t frame) = 0;  // the CONFUSE behaviour, two synced draws
     // The player's use of the named special ability (AbilitySystem::set_special_enabled).
     virtual void set_special_enabled(int32_t player, uint32_t ability_name_crc, bool enabled) = 0;
 
@@ -61,6 +66,16 @@ public:
     // relation-2 player is not allied).
     bool friendly(int32_t a, int32_t b) const { return world().allied(a, b); }
     void move_order(ObjectId id, Vec3 p, uint32_t frame, uint8_t type = 0);  // type: the ability issuing it (event)
+    void stop_order(ObjectId id, uint32_t frame, int32_t hold = kStopPlain);  // AbilityEventKind::StopOrder
+
+    // ---- special abilities ----
+    int32_t interval_of(const SpecialAbilityDesc& s) const;  // frames between updates, unless overridden per class (§1.4)
+    bool applied(const AbilityObject& o, SpecialClass cls) const;  // a special ability of that class is applied on it
+    // An applied effect of that class from any user but `except` is aimed at `target` (0x6331b0 / 0x63efa0: its EARTHQUAKE_TARGET
+    // / TELEKINESIS_TARGET state is neither 0 nor 3). [port] The state lives on the user's SpecialState.
+    bool target_affected(ObjectId target, SpecialClass cls, ObjectId except) const;
+    // 0x39a350: OR of the user's abilities' tests (ClassRules::keeps_busy); the mode of the clip is ignored.
+    bool anim_busy(const AbilityObject& o, uint32_t frame) const;
 
     // ---- targets ----
     bool target_filter(const SpecialAbilityDesc& s, ObjectId target) const;
@@ -93,8 +108,6 @@ public:
     AnimView anim_view(const AbilityObject& o, uint32_t frame) const;
     // Apply gates read the previous frame's advance (Object Service advances the model before the SAP update).
     AnimView anim_before(const AbilityObject& o, uint32_t frame) const { return anim_view(o, frame > 0 ? frame - 1 : 0); }
-
-    std::vector<ObjectId> scratch;  // the units of one pass: a class fills it and reads it back in the same call
 
 protected:
     ~ClassHost() = default;

@@ -8,7 +8,7 @@ lines engine/shaderxlat/src/translate.cpp 1657 # The opcode emitters share regis
 lines engine/ui/src/galactic_hud.cpp 1907 # Panel construction and input routing share the same per-frame control layout.
 lines engine/ui/src/gui_dialog.cpp 1970 # Control input and drawing share the dialog geometry and scroll state.
 lines engine/ui/src/tactical_hud.cpp 1608 # Command buttons, panels and fleet tabs are built from the same tactical frame.
-members AbilitySystem 27
+members AbilitySystem 28
 members App 47
 members BattleAi 52
 members CampaignBattles 40
@@ -34,7 +34,7 @@ members engine/render/include/alamo/render/world.hpp WorldRenderer 100
 members engine/render/particles/include/alamo/render/particles/particle_data.hpp EmitterDef 61
 members engine/render/src/renderer_core.hpp RendererCore 109
 members engine/shaderxlat/src/translate.cpp Emitter 61
-members engine/tactical/abilities/include/alamo/tactical/abilities/ability_data.hpp SpecialAbilityDesc 106
+members engine/tactical/abilities/include/alamo/tactical/abilities/ability_data.hpp SpecialAbilityDesc 82
 members engine/tactical/abilities/include/alamo/tactical/abilities/ability_state.hpp AbilityObject 77
 members engine/tactical/combat/include/alamo/tactical/combat/combat_data.hpp HardpointDesc 61
 members engine/tactical/combat/include/alamo/tactical/combat/combat_data.hpp ProjectileDesc 76

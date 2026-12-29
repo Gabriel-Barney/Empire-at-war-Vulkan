@@ -429,6 +429,8 @@ private:
     Obj* obj(ObjectId id) override;
     const Obj* obj(ObjectId id) const override;
     std::span<AbilityObject> objects() override { return objs_; }
+    std::span<const AbilityObject> objects() const override { return objs_; }
+    bool direct_order() const override { return direct_ctx_ != 0; }
     std::vector<PlayerEntry>& player_entries() override { return player_entries_; }
     std::vector<SourceEntry>& source_entries() override { return source_entries_; }
     int32_t named_faction(const SpecialState& sp) const override {
@@ -436,6 +438,7 @@ private:
     }
     std::vector<AbilityEvent>& event_log() override { return events_; }
     std::vector<AbilityAnimPlay>& clip_plays() override { return anim_plays_; }
+    std::vector<ObjectId>& scratch() override { return scratch_; }
     const AbilityTypeInfo& info(uint32_t t) const { return ability_type_info(t); }
     bool has(const Obj& o, uint32_t t) const;
     bool active_state(const Obj& o, uint32_t t) const;
@@ -478,20 +481,16 @@ private:
     void try_pending(Obj& o, uint32_t frame);
     void apply_automatic(Obj& o, uint32_t frame);
     void interdict(Obj& o, bool on, uint32_t frame);
-    void break_stealth(Obj& o, uint32_t frame);
+    void break_stealth(Obj& o, uint32_t frame) override;
     void refresh_stealth_flag(const Obj& o, uint32_t frame);
     bool stealthed_now(const Obj& o, uint32_t frame) const;
     void detect(Obj& o, uint32_t frame);
     void shot_units(Obj& o, std::array<Obj*, 64>& out, uint32_t& n);  // the owner itself or its members
 
     // ---- OI abilities (ability_behaviors.cpp / ability_classes.cpp) ----
-    int32_t interval_of(const SpecialAbilityDesc& s) const {  // §1.4 per class unless overridden
-        return s.service_interval >= 0 ? s.service_interval : special_service_interval(s.cls, cfg_.fps);
-    }
     void sap_init(Obj& o, uint32_t frame, SimRng* rng);         // §4.3 first-due stagger draws
     void active_by_default(Obj& o, uint32_t frame);             // §1.2
     void autofire_driver(Obj& o, ObjectId target, uint32_t frame);  // §1.3
-    void stop_order(ObjectId id, uint32_t frame, int32_t hold = kStopPlain);
     void stop_hold(ObjectId id, uint32_t frame);  // 0x3a9880 in this call (stop_hold_now); the event without a host
     void change_owner(Obj& o, int32_t owner, uint32_t frame);
     uint32_t request_spawn(SpawnRequest r) override;
@@ -532,7 +531,7 @@ private:
     // Firing_Cone test.
     void super_laser_turn(Obj& o, const SpecialAbilityDesc& s, ObjectId target);
     bool super_laser_in_cone(const Obj& o, const SpecialAbilityDesc& s, ObjectId target) const;
-    void confuse(Obj& v, float secs, uint32_t frame);
+    void confuse(Obj& v, float secs, uint32_t frame) override;
     void mines_update(uint32_t frame);
     // special-ability class bodies (ability_classes.cpp)
     bool class_accepts(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame) const;
@@ -547,16 +546,8 @@ private:
     ObjectId remote_bomb_range_target(ObjectId target) const;
     bool remote_bomb_toss(Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame);
     Vec3 remote_bomb_launch(Obj& o, const SpecialAbilityDesc& s, ObjectId target);
-    uint32_t wave_victims(Obj& o, SpecialState& sp, float radius, std::vector<ObjectId>& out);
     void anim_follow_ups(uint32_t frame, SimRng& rng);  // plays that follow a one-shot finishing at `frame`
     std::vector<AbilityAnimPlay> anim_plays_;          // plays waiting for the host (saved, not hashed)
-    bool anim_busy(const Obj& o, uint32_t frame) const;  // 0x39a350
-    bool class_state(const Obj& o, SpecialClass cls) const;  // a special of that class is applied on the owner
-    // trl2 t03 (TACTICAL_GAPS §2.3.4): `target`'s EARTHQUAKE_TARGET / TELEKINESIS_TARGET state is 1 or 2 - an applied
-    // effect of that class from any user other than `except` holds it (Earthquake's accepts: kNoObject; Telekinesis's
-    // apply: the user, whose own effect was removed just before).
-    bool target_affected(ObjectId target, SpecialClass cls, ObjectId except) const;
-    bool class_has(const Obj& o, SpecialClass cls) const;    // the owner lists a special of that class
     bool locked(const Obj& o) const;  // 0x39ad40: this system's share or the host's (script lock, forced move)
     // mcx4 (§15): the member that acts for Hack / Repair (Team_Member_With_Ability), else `o` itself.
     ObjectId acting_member(const Obj& o, const SpecialAbilityDesc& s) const;
@@ -565,7 +556,6 @@ private:
                        SimRng& rng);
     void snap_face(Obj& o, ObjectId target);  // 0x20acd0 + 0x3a8710 at a thrown ability's apply (LOB_SOLVER §3.5)
     void lock_pair(Obj& o, uint8_t flag, bool lock, uint32_t frame);  // a 0x3a8e50 lock / unlock pair of one caller
-    void lightning_targets(Obj& o, const SpecialAbilityDesc& s, ObjectId primary, std::vector<ObjectId>& out);
 
     AbilityHost host_;
     const WorldQueries* world_ = &no_world();
@@ -580,6 +570,7 @@ private:
     std::vector<PlayerEntry> player_entries_;
     std::vector<SourceEntry> source_entries_;
     std::vector<RemoteBomb> remote_bombs_;
+    std::vector<ObjectId> scratch_;        // the units of one pass
     std::vector<int32_t> member_scratch_;  // §5.2 company member types (host query output)
     uint8_t direct_ctx_ = 1;         // activate_by_name: the apply comes from a direct order (not autofire)
 

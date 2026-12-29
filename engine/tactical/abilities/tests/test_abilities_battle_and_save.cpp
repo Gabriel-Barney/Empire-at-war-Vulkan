@@ -673,8 +673,8 @@ namespace bo3split {
 void oi_gate_world(OiWorld& w, bool clips, const bool* script_lock) {
     SpecialAbilityDesc l = oi_special("Lightning", SpecialClass::ForceLightning, ActivationStyle::UserInput);
     l.max_range = 300.0f;
-    l.max_targets = 1;
-    l.targets_radius = 10.0f;
+    edit_fields<ForceLightningFields>(l).victims.max = 1;
+    edit_fields<ForceLightningFields>(l).victims.radius = 10.0f;
     const uint32_t ls = add_special(w.ad, l);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kForceLightning, 0.0f, 30.0f, "Lightning"), rec(kForceSight, 0.0f, 0.0f), rec(kHunt, 0.0f, 0.0f)};

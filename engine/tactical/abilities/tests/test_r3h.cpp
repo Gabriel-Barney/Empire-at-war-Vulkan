@@ -65,10 +65,10 @@ void r3h_generic(bool interrupt) {
     OiWorld w;
     SpecialAbilityDesc g = oi_special("Pound", SpecialClass::GenericAttack, ActivationStyle::UserInput);
     g.max_range = 100.0f;
-    g.damage_amount = 30.0f;
-    g.damage_frame = 10;
-    g.anim_speedup = 1.0f;
-    g.attack_anim = "POUND_ATTACK";
+    edit_fields<GenericAttackFields>(g).attack.damage_amount = 30.0f;
+    edit_fields<GenericAttackFields>(g).damage_frame = 10;
+    edit_fields<GenericAttackFields>(g).attack.anim_speedup = 1.0f;
+    edit_fields<GenericAttackFields>(g).attack.attack_anim = "POUND_ATTACK";
     const uint32_t gs = add_special(w.ad, g);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kTargetedHack, 0.0f, 0.0f, "Pound")};
@@ -123,10 +123,10 @@ GenericRun r3h_generic_variant(uint32_t seed) {
     OiWorld w;
     SpecialAbilityDesc g = oi_special("Pound", SpecialClass::GenericAttack, ActivationStyle::UserInput);
     g.max_range = 100.0f;
-    g.damage_amount = 30.0f;
-    g.damage_frame = 10;
-    g.anim_speedup = 1.0f;
-    g.attack_anim = "POUND_ATTACK";
+    edit_fields<GenericAttackFields>(g).attack.damage_amount = 30.0f;
+    edit_fields<GenericAttackFields>(g).damage_frame = 10;
+    edit_fields<GenericAttackFields>(g).attack.anim_speedup = 1.0f;
+    edit_fields<GenericAttackFields>(g).attack.attack_anim = "POUND_ATTACK";
     const uint32_t gs = add_special(w.ad, g);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kTargetedHack, 0.0f, 0.0f, "Pound")};
@@ -178,16 +178,58 @@ void r3h_generic_variants() {
     CHECK(v0.health == 70.0f && v1.health == 70.0f);
 }
 
+// OI follow-up t01 (§4.14): a melee owner's weapon plays Attack in the primary slot, and its melee does not start while that clip
+// runs; a type whose attack is an overlay plays nothing there.
+template <class Fields>
+bool r3h_starts_after_a_shot(SpecialClass cls, bool overlay) {
+    OiWorld w;
+    SpecialAbilityDesc g = oi_special("Melee", cls, ActivationStyle::UserInput);
+    g.max_range = 100.0f;
+    edit_fields<Fields>(g).attack.attack_anim = "ATTACK";
+    const uint32_t gs = add_special(w.ad, g);
+    AbilityObjectDesc a;
+    a.unit_abilities = {oi_gui(kTargetedHack, 0.0f, 0.0f, "Melee")};
+    a.specials = {gs};
+    const uint32_t ud = push(w.cd, w.ad, oi_unit("Rancor", 1000.0f), a);
+    const uint32_t td = push(w.cd, w.ad, oi_unit("Victim", 100.0f), AbilityObjectDesc{});
+    w.make(GameMode::Land);
+    AbilityHost h;
+    h.attack_overlay = [overlay](ObjectId) { return overlay; };
+    h.anim_type = [](std::string_view) { return 5; };  // Attack; Generic_Attack waits only for its own animation
+    ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId, int32_t, std::string_view, uint32_t, uint32_t& n, float& f) {
+        n = 40;
+        f = 30.0f;
+        return true;
+    };
+    w.ab->set_host(std::move(h));
+    w.add(1, ud, 0, {0, 0, 0});
+    w.add(2, td, 1, {50, 0, 0});
+    w.ab->shot_fired(1, 2, -1, -1, w.frame);
+    const ObjectId one[] = {1};
+    w.ab->targeted_ability(one, kTargetedHack, 2, -1, w.frame);
+    w.tick();
+    return w.ab->special_applied(1, name_crc("Melee"));
+}
+
+void r3h_shot_clip_holds_the_melee() {
+    CHECK(r3h_starts_after_a_shot<GenericAttackFields>(SpecialClass::GenericAttack, true));
+    CHECK(r3h_starts_after_a_shot<ArcSweepFields>(SpecialClass::ArcSweep, true));
+    CHECK(r3h_starts_after_a_shot<EatAttackFields>(SpecialClass::EatAttack, true));
+    CHECK(!r3h_starts_after_a_shot<GenericAttackFields>(SpecialClass::GenericAttack, false));
+    CHECK(!r3h_starts_after_a_shot<ArcSweepFields>(SpecialClass::ArcSweep, false));
+    CHECK(!r3h_starts_after_a_shot<EatAttackFields>(SpecialClass::EatAttack, false));
+}
+
 // Eat_Attack (§4.14): the owner plays Attack_Animation (blend 0.2); at Attachment_Frame the victim loops its
 // Target_Grabbed_Animation (EATEN_DIE 65, blend 0); it is destroyed at Target_Destruction_Frame.
 void r3h_eat() {
     OiWorld w;
     SpecialAbilityDesc e = oi_special("Eat", SpecialClass::EatAttack, ActivationStyle::UserInput);
     e.max_range = 100.0f;
-    e.attack_anim = "EAT_ATTACK";
-    e.grabbed_anim = "EATEN_DIE";
-    e.attachment_frame = 14;
-    e.destruction_frame = 110;
+    edit_fields<EatAttackFields>(e).attack.attack_anim = "EAT_ATTACK";
+    edit_fields<EatAttackFields>(e).grabbed_anim = "EATEN_DIE";
+    edit_fields<EatAttackFields>(e).attachment_frame = 14;
+    edit_fields<EatAttackFields>(e).destruction_frame = 110;
     const uint32_t es = add_special(w.ad, e);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kTargetedHack, 0.0f, 0.0f, "Eat")};
@@ -301,6 +343,7 @@ void test_r3h_anim_plays() {
     r3h_generic(false);
     r3h_generic(true);
     r3h_generic_variants();  // r3h review
+    r3h_shot_clip_holds_the_melee();
     r3h_eat();
     // Berserker: one variant (no draws) - 38 frames: restarts every 35 frames, 25 passes; 36 frames: every 33, 22 passes.
     const int p38 = r3h_berserker_passes(777u, nullptr, {38u});

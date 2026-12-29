@@ -26,17 +26,32 @@ add_library(alamo_tactical_abilities STATIC
   src/class_host.cpp
   src/class_parse.cpp
   src/class_rules.cpp
+  src/classes/arc_sweep.cpp
   src/classes/base_power.cpp
   src/classes/battlefield_modifier.cpp
   src/classes/berserker.cpp
+  src/classes/class_tools.cpp
   src/classes/combat_bonus.cpp
+  src/classes/drain_life.cpp
+  src/classes/earthquake.cpp
+  src/classes/eat_attack.cpp
   src/classes/enable_ability.cpp
   src/classes/enhance_defense.cpp
   src/classes/find_weakness.cpp
+  src/classes/force_confuse.cpp
   src/classes/force_healing.cpp
+  src/classes/force_lightning.cpp
+  src/classes/force_whirlwind.cpp
   src/classes/garrison_upgrade.cpp
+  src/classes/generic_attack.cpp
+  src/classes/grip.cpp
+  src/classes/melee.cpp
   src/classes/retreat_prevention.cpp
   src/classes/starbase_upgrade.cpp
+  src/classes/stun_wave.cpp
+  src/classes/telekinesis.cpp
+  src/classes/victim_group.cpp
+  src/classes/waves.cpp
   src/classes/weapon_swap.cpp
   src/classes/weatherproof.cpp
   src/ability_classes_apply.cpp
@@ -78,7 +93,9 @@ set_tests_properties(alamo_tactical_abilities_tests PROPERTIES TIMEOUT 300)
 # The special-ability classes, each on a fake host: no ability system.
 add_executable(alamo_tactical_ability_classes_tests
   tests/test_ability_classes.cpp
-  tests/test_automatic_classes.cpp)
+  tests/test_automatic_classes.cpp
+  tests/test_class_parse.cpp
+  tests/test_force_and_melee_classes.cpp)
 target_include_directories(alamo_tactical_ability_classes_tests PRIVATE src)
 target_link_libraries(alamo_tactical_ability_classes_tests PRIVATE alamo_tactical_abilities alamo_test_support)
 add_test(NAME alamo_tactical_ability_classes_tests COMMAND alamo_tactical_ability_classes_tests)
