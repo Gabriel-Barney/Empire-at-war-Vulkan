@@ -11,6 +11,7 @@ struct TacticalBattleTestAccess {
     static void set_sandbox(TacticalBattle& b, bool sandbox) { b.req_.sandbox = sandbox; }
     // #1841: the relation table (0 friendly, 1 enemy, 2 neutral)
     static int32_t relation(const TacticalBattle& b, int32_t p, int32_t q) { return b.bt_relation(p, q); }
+    static bool owner_neutral(const TacticalBattle& b, int32_t p) { return b.bt_owner_neutral(p); }
     // #418: the BOMBARD_DELAY story reward's override (TacticalBattle::reward_bombard_delay; 0 = none)
     static float bombard_delay_override(const TacticalBattle& b) { return b.story_state_.bombard_delay_override; }
     static tactical::abilities::AbilitySystem& abilities(TacticalBattle& b) { return *b.abilities_; }
