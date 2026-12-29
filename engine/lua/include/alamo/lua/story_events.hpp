@@ -74,6 +74,8 @@ struct StoryName {
 bool name_listed(const StoryMatch& m, const StoryName& e);
 // P1 empty or the name; any further parameter never matches.
 bool name_is_first_param(const StoryMatch& m, const StoryName& e);
+// The same for a UI event, which hands over no Param1 while it has no name: any Param1 text, even blank, then fails.
+bool ui_name_is_first_param(const StoryMatch& m, const StoryName& e);
 // legacy docs/re/SCRIPT_GAPS.md §4.2: P1 = one faction, compared with `name`. Empty never matches.
 bool winner_matches(const StoryMatch& m, const StoryName& e);
 
@@ -221,12 +223,12 @@ inline constexpr StoryEventType<StoryCorruption> kCorruptionMissionLost{{"STORY_
 
 // the player's screen: every plot hears it, not only the local player's (#1459)
 inline constexpr StoryEventType<StoryObject> kSelectUnit{{"STORY_SELECT_UNIT", 0x24, EveryPlot}, object_counted};
-inline constexpr StoryEventType<StoryName> kSelectPlanet{{"STORY_SELECT_PLANET", 0x1a, EveryPlot}, name_is_first_param};
-inline constexpr StoryEventType<StoryName> kZoomIntoPlanet{{"STORY_ZOOM_INTO_PLANET", 0x1b, EveryPlot}, name_is_first_param};
-inline constexpr StoryEventType<StoryName> kZoomOutPlanet{{"STORY_ZOOM_OUT_PLANET", 0x1c, EveryPlot}, name_is_first_param};
+inline constexpr StoryEventType<StoryName> kSelectPlanet{{"STORY_SELECT_PLANET", 0x1a, EveryPlot}, ui_name_is_first_param};
+inline constexpr StoryEventType<StoryName> kZoomIntoPlanet{{"STORY_ZOOM_INTO_PLANET", 0x1b, EveryPlot}, ui_name_is_first_param};
+inline constexpr StoryEventType<StoryName> kZoomOutPlanet{{"STORY_ZOOM_OUT_PLANET", 0x1c, EveryPlot}, ui_name_is_first_param};
 inline constexpr StoryEventType<StoryName> kClickGui{{"STORY_CLICK_GUI", 0x1d, EveryPlot}, name_listed};
 inline constexpr StoryEventType<StoryName> kSpeechDone{{"STORY_SPEECH_DONE", 0x1e, EveryPlot}, name_listed};
-inline constexpr StoryEventType<StoryName> kMovieDone{{"STORY_MOVIE_DONE", 0x30, EveryPlot}, name_is_first_param};
+inline constexpr StoryEventType<StoryName> kMovieDone{{"STORY_MOVIE_DONE", 0x30, EveryPlot}, ui_name_is_first_param};
 inline constexpr StoryEventType<StoryName> kMissionLost{{"STORY_MISSION_LOST", 0x32, EveryPlot}, name_listed};
 inline constexpr StoryEventType<StoryName> kBuyBlackMarket{{"STORY_BUY_BLACK_MARKET", 0x38, EveryPlot}, name_listed};
 inline constexpr StoryEventType<StoryName> kOpenCorruption{{"STORY_OPEN_CORRUPTION", 0x3c, EveryPlot}, name_listed};
