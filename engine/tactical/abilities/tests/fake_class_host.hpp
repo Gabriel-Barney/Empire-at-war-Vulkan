@@ -37,8 +37,9 @@ inline SpecialAbilityDesc class_test_special(SpecialClass cls, float max_range) 
     return s;
 }
 
-class FakeClassHost final : public ClassHost {
+class FakeClassHost : public ClassHost {
 public:
+    virtual ~FakeClassHost() = default;
     combat::CombatData units;
     AbilityData abilities;
     AbilityConfig cfg;
@@ -53,6 +54,9 @@ public:
     std::vector<SourceEntry> sources;
     std::vector<std::pair<int32_t, bool>> enabled;  // set_special_enabled: player, on
     std::vector<ObjectId> confused;
+    std::vector<Mine> mine_list;
+    std::vector<BuzzCloud> clouds;
+    std::vector<RemoteBomb> bombs;
     int32_t faction = -1;                           // named_faction
     bool direct = true;                             // direct_order
     uint32_t frame = 1;
@@ -156,6 +160,10 @@ public:
     void ticks(ObjectId user, int n) {
         for (int i = 0; i < n; ++i) tick(user);
     }
+    // `n` frames of what the classes keep in the battle, without the special ability itself.
+    void serve(int n) {
+        for (int i = 0; i < n; ++i) service_classes(*this, ++frame);
+    }
     // Every type's model has every clip: `frames` long at 30 per second, one variant. Names resolve to `named`.
     void give_clips(uint32_t frames, int32_t named) {
         battle.clip_fn = [frames](int32_t, int32_t, std::string_view, uint32_t, uint32_t& count, float& fps) {
@@ -187,6 +195,9 @@ public:
     bool direct_order() const override { return direct; }
     std::vector<PlayerEntry>& player_entries() override { return player_lists; }
     std::vector<SourceEntry>& source_entries() override { return sources; }
+    std::vector<Mine>& mines() override { return mine_list; }
+    std::vector<BuzzCloud>& buzz_clouds() override { return clouds; }
+    std::vector<RemoteBomb>& remote_bombs() override { return bombs; }
     int32_t named_faction(const SpecialState&) const override { return faction; }
     std::vector<AbilityEvent>& event_log() override { return events; }
     std::vector<AbilityAnimPlay>& clip_plays() override { return plays; }

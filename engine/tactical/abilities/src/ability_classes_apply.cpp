@@ -21,66 +21,6 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
     const Vec3 me = position(o);
     auto chance_roll_lt = [&](float chance) { return draw_unit() < chance; };
     switch (s.cls) {
-        case C::ProximityMines: {  // 2.3.3 apply 0x71a4d0 + spawn 0x71a650
-            if (target != kNoObject && combat_->has_unit(target) && !range_ok(o, s, target)) return false;
-            const Vec3 at = (target != kNoObject && combat_->has_unit(target)) ? combat_->position(target) : me;
-            stop_order(o.id, frame, kStopHold);  // stop-and-hold 0x3a9880 (0x71a517, CU8K_T02_T06_RE §2)
-            start_recharge(o, kProximityMines);
-            for (ObjectId m : o.members)
-                if (Obj* mo = obj(m)) start_recharge(*mo, kProximityMines);
-            const UnitAbilityRecord* r67 = record_of(o, kProximityMines);
-            const float R = r67 ? r67->area_effect_decal_distance : 0.0f;
-            for (int32_t i = 0; i < s.spawn_count; ++i) {
-                const float ang = draw_float(0.0f, 360.0f) * kDegToRad;  // angle Get_Float(0, 360) degrees
-                const float rad = draw_float(-R, R);                      // radius Get_Float(-R, R)
-                float sn = 0.0f, cs = 1.0f;
-                dmath::sincos(ang, sn, cs);
-                Vec3 p{at.x + cs * rad, at.y + sn * rad, at.z};
-                p.z = world_->ground_height(p.x, p.y);
-                if (s.spawn_type < 0) continue;  // [port] unknown Mine_Type: draws consumed, nothing created
-                SpawnRequest q;
-                q.purpose = SpawnPurpose::Mine;
-                q.object_type = s.spawn_type;
-                q.position = p;
-                q.facing = combat_->has_unit(o.id) ? combat_->facing(o.id) : Vec3{1.0f, 0.0f, 0.0f};
-                q.owner = o.owner;
-                q.source = o.id;
-                q.ability_type = kProximityMines;
-                Mine mine;
-                mine.serial = request_spawn(q);
-                mine.owner = o.owner;
-                mine.pos = p;
-                mine.trigger = s.trigger_radius;
-                mine.arm = frame + static_cast<uint32_t>(frames_of(s.activation_time, fps)) + 1u;
-                mines_.push_back(mine);
-            }
-            event(AbilityEventKind::EffectOn, kProximityMines, o.id, target, frame);
-            return true;
-        }
-
-        case C::GrenadeAttack: {  // 2.3.5
-            if (!alive_unit(target)) return false;
-            if (s.requires_direct_command && !direct_ctx_ && combat_->ai_player(o.owner)) return false;
-            if (!range_ok(o, s, target) || s.projectile < 0) return false;
-            // S8 t04 (LOB_SOLVER §3.4): Grenade_Type is a category-3 projectile with a lob solution from the unit's
-            // position to the target's position (no z adjust); otherwise refused (the ability is not consumed).
-            if (!combat_->lob_solution(static_cast<uint32_t>(s.projectile), me, combat_->position(target))) return false;
-            // S8 t10 follow-up (LOB_SOLVER §3.5 "Facing at apply", last item): with ABILITY_COUNTDOWN and unit ability 22's
-            // counter > 0 the apply returns 1 WITHOUT the face / stop / lock / pending block: the request is consumed (a
-            // pending order is not retried) and nothing is thrown [M on the meaning; the port applies the flow as read].
-            if (desc(o).countdown && o.cd.counter[kStickyBomb] > 0) return true;
-            snap_face(o, target);  // yaw snapped to the target's raw position
-            stop_order(o.id, frame, kStopHold);  // stop-and-hold 0x3a9880 (0x7009de, CU8K_T02_T06_RE §2)
-            lock_pair(o, kLockGrenade, true, frame);  // stop, lock (0x3a8e50 1; A1_READINGS §28.9)
-            sp.applied = 1;
-            sp.target = target;
-            sp.phase = 0;
-            sp.next = frame;  // toss starts once not moving / turning
-            // Disable TARGETING (slot 9) only - the targets are kept (was clear_targets).
-            if (o.combat_unit) combat_->set_flag(o.id, combat::kUnitTargetingSuspended, true);
-            return true;
-        }
-
         case C::SuperLaser: {  // 2.3.9; apply 0x714fa0 (CU8F_T04_T06_RE §3.4)
             if (!alive_unit(target) || !range_ok(o, s, target) || !has(o, kSuperLaser)) return false;
             sp.applied = 1;
@@ -262,128 +202,6 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
             return true;
         }
 
-        case C::Spawn: {
-            // mcx4 t06 (Spawn_Ability apply 0x71db50 [H], MCX4_RE_ANSWERS_TACTICAL §14). State in the SpecialState [port]:
-            // phase 0 idle / 1 creation countdown (`next` = the creation frame) / 2 bomber requested / 3 bomber bound /
-            // 4 bomber ordered (`next` = that frame); `cooldown` = the frame the recharge ends; `frames` = the last
-            // release frame (+0x3b4); `victims` = {the tracked bomber}.
-            if (!alive_unit(target) || !enemy(o.owner, combat_->owner(target)) || !range_ok(o, s, target)) return false;
-            if (s.spawn_type < 0) return false;  // [port] no Object_Type: nothing could be created
-            if (sp.phase != 0 || !sp.victims.empty()) return false;         // a bomber is pending or tracked
-            if (static_cast<int64_t>(frame) < sp.cooldown) return false;    // the recharge countdown is > 0
-            if (sp.frames > 0 && frame < static_cast<uint32_t>(sp.frames) + fps) return false;  // < 1 s since the last release
-            // 1. hold the user ([port] the stop-and-hold), Attack (5) blend 0.1 speed 1, the yaw snapped to the target
-            stop_order(o.id, frame, kStopHold);
-            queue_play(o.id, kAnimAttack, kDrawVariant, false, 0.1f, 1.0f, frame);
-            snap_face(o, target);
-            // 2. creation countdown max(1, int(FPS x delay)); recharge int(FPS x Recharge_Time_In_Seconds) from now.
-            // [port] the creation runs on frame + countdown (retail counts it down in the per-frame update).
-            sp.next = frame + static_cast<uint32_t>(std::max(1, frames_of(s.creation_delay, fps)));
-            sp.cooldown = static_cast<int32_t>(frame) + std::max(0, frames_of(s.recharge_time_in_seconds, fps));
-            // 3. [port] the Target_Particle_Effect at the bone is presentation: not created.
-            sp.applied = 1;
-            sp.phase = 1;
-            sp.target = target;
-            event(AbilityEventKind::EffectOn, sp.trigger, o.id, target, frame);
-            return true;
-        }
-
-        case C::BuzzDroids: {
-            // mcx4 (MCX4_T10_RE_ANSWERS §15, apply 0x71c430): the cloud (Object_Type) is created at once at the target's
-            // position; its pack: active from now + int(FPS x Activation_Time_In_Seconds), Chase_Radius, Damage_Radius,
-            // Own_ / Enemy_Damage_Per_Second and the target position (buzz_update runs it).
-            if (target != kNoObject && combat_->has_unit(target) && !range_ok(o, s, target)) return false;
-            stop_order(o.id, frame, kStopHold);  // cu8l t02 (CU8K_T02_T06_RE §2 row 0x71c4b2)
-            const Vec3 at = (target != kNoObject && combat_->has_unit(target)) ? combat_->position(target) : me;
-            if (s.spawn_type >= 0) {
-                SpawnRequest q;
-                q.purpose = SpawnPurpose::Summon;
-                q.object_type = s.spawn_type;
-                q.position = at;
-                q.facing = o.combat_unit ? combat_->facing(o.id) : Vec3{1.0f, 0.0f, 0.0f};
-                q.owner = o.owner;
-                q.source = o.id;
-                q.ability_type = kBuzzDroids;
-                BuzzCloud c;
-                c.serial = request_spawn(q);
-                c.made = frame;
-                c.end = frame + static_cast<uint32_t>(std::max(0, frames_of(s.activation_time, fps)));
-                c.chase = s.chase_radius;
-                c.radius = s.damage_range;
-                c.own = s.own_damage_per_second;
-                c.enemy = s.enemy_damage_per_second;
-                c.point = at;
-                buzz_.push_back(c);
-            }
-            start_recharge(o, kBuzzDroids);
-            event(AbilityEventKind::EffectOn, kBuzzDroids, o.id, target, frame);
-            return true;
-        }
-
-        case C::Summon:
-        case C::Radioactive: {  // create Object_Type (one id) after Creation_Delay / Spray_Time
-            if (target != kNoObject && combat_->has_unit(target) && !range_ok(o, s, target)) return false;
-            // cu8l t02 (CU8K_T02_T06_RE §2 rows 0x71c4b2 / 0x71ce72 / 0x712727): Buzz_Droids, Summon and Radioactive_
-            // Contaminate stop and hold the user (one draw when not a squad member). [port] Radioactive's hold is at the
-            // apply (retail: when the throw starts, anim 0x70).
-            stop_order(o.id, frame, kStopHold);
-            // r3h t01 (CU8K_T02_T06_RE §2 row 0x712727): Radioactive_Contaminate's throw plays Contaminate_Attack (0x70) on
-            // the user. [port] at the apply, 0xFFFF, blend 0, one-shot; the IDLE behaviour follows.
-            if (s.cls == C::Radioactive) queue_play(o.id, kAnimContaminate, kDrawVariant, false, 0.0f, 1.0f, frame);
-            sp.applied = 1;
-            sp.point = (target != kNoObject && combat_->has_unit(target)) ? combat_->position(target) : me;
-            sp.next = frame + static_cast<uint32_t>(std::max(0, frames_of(s.creation_delay, fps)));
-            const uint8_t t = s.cls == C::Radioactive ? kRadioactiveContaminate : kSummon;
-            start_recharge(o, t);
-            event(AbilityEventKind::EffectOn, t, o.id, target, frame);
-            return true;
-        }
-
-        case C::ClusterBomb: {  // 12 x Bomb_Type armed with Detonation_Time_In_Secs; recharge 0x3d
-            if (s.projectile < 0) return false;
-            const int32_t n = s.spawn_count > 0 ? s.spawn_count : 12;
-            for (int32_t i = 0; i < n; ++i) {  // [port] scatter of the bombs not traced: all at the user
-                combat::ProjectileLaunch l;
-                l.shooter = o.combat_unit ? o.id : kNoObject;
-                l.owner = o.owner;
-                l.projectile = static_cast<uint32_t>(s.projectile);
-                l.from = me;
-                l.point = me;
-                l.fuse_seconds = s.fuse_time;
-                combat_->launch_projectile(l, frame);
-            }
-            start_recharge(o, kClusterBomb);
-            event(AbilityEventKind::EffectOn, kClusterBomb, o.id, kNoObject, frame);
-            return true;
-        }
-
-        case C::RemoteBomb: {  // apply 0x719c90 (LOB_SOLVER §3.5); DETONATE_REMOTE_BOMB (65) sets the bombs off (0x280ec0)
-            if (s.projectile < 0) return false;
-            if (sp.applied) return false;  // [port] a toss is running (retail would overwrite the pending pack)
-            const bool has_target = target != kNoObject && combat_->has_unit(target);
-            // Range tests 0x48d820 / 0x48e100 against the target's garrison host when it is garrisoned (0x39b1a0); the solve
-            // uses the target itself: Bomb_Type needs a lob solution from the unit's position to the target's position +
-            // Ranged_Target_Z_Adjust (0x398440).
-            if (has_target && !range_ok(o, s, remote_bomb_range_target(target))) return false;
-            if (has_target && !combat_->lob_solution(static_cast<uint32_t>(s.projectile), me, combat_->target_point(target)))
-                return false;
-            // face (the yaw snapped to the target's raw position, LOB_SOLVER §3.5 "Facing at apply"), stop,
-            // movement lock, TARGETING disabled [port: its targets cleared, as Grenade_Attack]; pending "waiting to stop" with
-            // the target. No toss and no recharge yet (class_update). [port] Without a target object the bomb is placed at the
-            // unit at the toss.
-            if (has_target) snap_face(o, target);
-            stop_order(o.id, frame, kStopHold);  // stop-and-hold 0x3a9880 (0x719db2, CU8K_T02_T06_RE §2)
-            lock_pair(o, kLockRemoteBomb, true, frame);
-            if (o.combat_unit) combat_->set_flag(o.id, combat::kUnitTargetingSuspended, true);  // TARGETING disabled
-            sp.applied = 1;
-            sp.target = has_target ? target : kNoObject;
-            sp.phase = 0;
-            sp.next = frame;
-            sp.counter = 0;
-            event(AbilityEventKind::EffectOn, kPlaceRemoteBomb, o.id, target, frame);  // the presentation (0x48e4d0)
-            return true;
-        }
-
         case C::FlameThrower: {  // cone Damage_Arc, Damage_Amount over Fire_Time after Damage_Delay; recharge 16
             if (!alive_unit(target) || !range_ok(o, s, target)) return false;
             sp.applied = 1;
@@ -403,44 +221,17 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
             return true;
         }
 
-        case C::Infection: {  // throws Infection_Projectile (Causes_Infection: combat attaches INFECTION on the hit)
-            if (!alive_unit(target) || !range_ok(o, s, target) || s.projectile < 0) return false;
-            // cu8l t02 (CU8K_T02_T06_RE §2 row 0x6cc6eb): stop-and-hold the user (IG-88: one draw). [port] its movement
-            // lock is not modelled (no release traced); after the hold it would draw nothing.
-            stop_order(o.id, frame, kStopHold);
-            combat::ProjectileLaunch l;
-            l.shooter = o.combat_unit ? o.id : kNoObject;
-            l.owner = o.owner;
-            l.projectile = static_cast<uint32_t>(s.projectile);
-            l.from = me;
-            l.target = target;
-            combat_->launch_projectile(l, frame);
-            start_recharge(o, kInfection);
-            event(AbilityEventKind::EffectOn, kInfection, o.id, target, frame);
-            return true;
-        }
-
-        case C::SaberThrow:
-        case C::Cable: {  // recharge (+ the cable circling start)
+        case C::Cable: {  // recharge and the cable circling start
             if (!alive_unit(target) || !range_ok(o, s, target)) return false;
-            start_recharge(o, s.cls == C::SaberThrow ? kSaberThrow : kCableAttack);
-            if (s.cls == C::Cable && host_.cable_attack) host_.cable_attack(o.id, target, s.min_range, s.max_range);  // §6.5
-            if (s.cls == C::Cable) {  // the cable phases run in the update (state 3: drop + pull)
-                if (sp.applied) class_remove(o, sp, frame);  // a cable still on another walker lets it go first
-                sp.applied = 1;
-                sp.target = target;
-                sp.phase = kCablePulling;
-                sp.counter = 0;
-            }
+            start_recharge(o, kCableAttack);
+            if (host_.cable_attack) host_.cable_attack(o.id, target, s.min_range, s.max_range);  // §6.5
+            // the cable phases run in the update (state 3: drop + pull)
+            if (sp.applied) class_remove(o, sp, frame);  // a cable still on another walker lets it go first
+            sp.applied = 1;
+            sp.target = target;
+            sp.phase = kCablePulling;
+            sp.counter = 0;
             event(AbilityEventKind::Unhandled, sp.trigger, o.id, target, frame);
-            // cu8k t01 (CU8F_T01_T02_T07_RE §2.7 item 1): a saber throw records the target point at the apply (0x398440:
-            // position + Ranged_Target_Z_Adjust) in the event's point and value 1; the host throws the Saber_Name
-            // projectile kSaberThrowDelay frames later (SWORD_THROW past its half) and runs the thrower's
-            // SWORD_CONTROL / SWORD_CATCH machine from the projectile (TacticalBattle saber service).
-            if (s.cls == C::SaberThrow) {
-                events_.back().point = combat_->target_point(target);
-                events_.back().value = 1;
-            }
             return true;
         }
 

@@ -23,4 +23,12 @@ bool accepts_paired_enemy(const ClassHost& h, const AbilityObject& user, const S
     return accepts_enemy(h, user, s, target, frame) && h.combat().clash_allows(user.id, target);
 }
 
+bool accepts_point(const ClassHost& h, const AbilityObject&, const SpecialAbilityDesc&, ObjectId target, uint32_t) {
+    return target == kNoObject || is_dummy(h, target) || h.alive_unit(target);
+}
+
+bool accepts_self(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc&, ObjectId target, uint32_t) {
+    return target == kNoObject || target == user.id || is_dummy(h, target);
+}
+
 }  // namespace alamo::tactical::abilities

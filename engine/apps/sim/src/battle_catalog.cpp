@@ -948,14 +948,6 @@ ta::AbilityObjectDesc BattleCatalog::ability_desc(uint32_t t, BuildState& s) con
         const int32_t pt = type_or_none(name);
         return pt < 0 ? -1 : projectile(static_cast<uint32_t>(pt), s);
     };
-    r.type_max_speed = [types](std::string_view name) -> float {  // Saber_Throw's Saber_Name speed
-        const objects::TypeIndex x = types->resolve_name(ascii_trim(name));
-        return x == objects::kNone ? -1.0f : types->columns().max_speed[x];
-    };
-    r.type_max_flight_distance = [types](std::string_view name) -> float {  // Saber_Name's max travel base
-        const objects::TypeIndex x = types->resolve_name(ascii_trim(name));
-        return x == objects::kNone ? -1.0f : types->get(x, objects::tags::Projectile_Max_Flight_Distance);
-    };
     r.armor = [this](std::string_view name) -> uint16_t { return damage_.armor_index(ascii_trim(name)); };
     // OI abilities: melee Damage_Type and the projectile test for Spawned_Object_Type (instant effects).
     r.damage = [this](std::string_view name) -> uint16_t { return damage_.damage_index(ascii_trim(name)); };
@@ -1068,7 +1060,6 @@ void BattleCatalog::build_units(const std::vector<uint32_t>& unit_types, size_t 
             for (size_t ls = 0; ls < lb.tables.abilities.specials.size(); ++ls) {
                 ta::SpecialAbilityDesc& sp = lb.tables.abilities.specials[ls];
                 sp.projectile = remap_p(sp.projectile);
-                sp.saber_projectile = remap_p(sp.saber_projectile);
                 const auto ci = static_cast<uint32_t>(s.full->abilities.specials.size());
                 s.full->abilities.specials.push_back(std::move(sp));
                 s.full->special_disable_reinforcement_vulnerability.push_back(lb.tables.special_disable_reinforcement_vulnerability[ls]);
