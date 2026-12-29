@@ -5,7 +5,9 @@
 
 #include "alamo/core/dmath.hpp"
 #include "class_rules.hpp"
+#include "classes/blast.hpp"
 #include "classes/class_tools.hpp"
+#include "classes/corrupt_systems.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -111,37 +113,13 @@ void AbilitySystem::shot_fired(ObjectId shooter, ObjectId target, int32_t /*targ
         play_anim(*u, kAnimAttack, {}, 0, false, 1.0f, kAnimWeaponShot, frame);
 }
 
-SpecialState* AbilitySystem::blast_state(Obj& o) {
-    for (SpecialState& sp : o.specials)
-        if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::Blast) return &sp;
-    return nullptr;
-}
-
 bool AbilitySystem::fire_gate(ObjectId shooter, const combat::HardpointDesc* hp, int32_t& projectile, float& damage_scale) {
-    // REMAINING_GAPS §5.5 [H] (Fire_At 0x3825b0 steps 1 / 4): the special-weapon state counter (SAP pack +0x394).
-    //   > 0 charging: every hard point and weapon of the unit refuses;
-    //   < 0 charged: only WEAPON_SPECIAL (type 10) hard points fire, with Blast_Ability_Fire_Projectile_Type (+0x220)
-    //       when set (else Fire_Projectile_Type +0x210), damage x Damage_Multiplier (special +0x17c).
-    Obj* u = obj(shooter);
-    if (!u || u->specials.empty()) return true;
-    const SpecialState* sp = blast_state(*u);
-    if (!sp || sp->counter == 0) return true;
-    if (sp->counter > 0) return false;
-    if (!hp || hp->kind != HardpointKind::WeaponSpecial) return false;
-    if (hp->blast_projectile >= 0) projectile = hp->blast_projectile;
-    damage_scale = data_->specials[sp->desc].damage_multiplier;
-    return true;
+    const Obj* u = obj(shooter);
+    return !u || blast_fire_gate(*this, *u, hp, projectile, damage_scale);
 }
 
 void AbilitySystem::fire_done(ObjectId shooter, const combat::HardpointDesc* hp, uint32_t frame) {
-    // §5.5: each charged shot does counter += 1; at 0 the charged state ends (meshes hidden, charged particle killed,
-    // +0x398 := 0x3fffff) and normal fire resumes.
-    Obj* u = obj(shooter);
-    if (!u || u->specials.empty() || !hp || hp->kind != HardpointKind::WeaponSpecial) return;
-    SpecialState* sp = blast_state(*u);
-    if (!sp || sp->counter >= 0) return;
-    sp->counter += 1;
-    if (sp->counter == 0) remove_special(*u, *sp, frame);
+    if (Obj* u = obj(shooter)) blast_shot_fired(*this, *u, hp, frame);
 }
 
 float AbilitySystem::lucky_shot(ObjectId source, ObjectId victim, int32_t& hardpoint, Vec3 impact, bool has_impact) {
@@ -288,23 +266,7 @@ bool AbilitySystem::damage_listener(ObjectId victim, ObjectId source, const comb
     return false;
 }
 
-// ledger: consumes Tractor_Beam_Attack_Ability.Inaccuracy_Radius
-bool AbilitySystem::corrupt_inaccuracy(ObjectId shooter, float& radius) const {
-    // MCX4_T10_RE_ANSWERS §15: Corrupt_Systems' apply 0x71d4a0 copies Inaccuracy_Radius into the victim's pack +0x14; the
-    // own-weapon inaccuracy 0x549f80 reads it while the victim is corrupted. [port] The pack is the applied
-    // SpecialState of the corrupting user; with several, the lowest user id (retail keeps the last apply's pack).
-    const Obj* v = obj(shooter);
-    if (!v || !v->corrupted) return false;
-    for (const Obj& o : objs_)
-        for (const SpecialState& sp : o.specials) {
-            const SpecialAbilityDesc& s = data_->specials[sp.desc];
-            if (s.cls == SpecialClass::CorruptSystems && sp.applied && sp.target == shooter) {
-                radius = s.inaccuracy_radius;
-                return true;
-            }
-        }
-    return false;
-}
+bool AbilitySystem::corrupt_inaccuracy(ObjectId shooter, float& radius) const { return corrupted_inaccuracy(*this, shooter, radius); }
 
 void AbilitySystem::move_ordered(ObjectId id, uint32_t frame) {
     // MCX4_T10_RE_ANSWERS §13 [H]: a new move order (0x4f6b60 -> 0x37ca30 -> slot 22 0x48e3c0) ends at once the applied

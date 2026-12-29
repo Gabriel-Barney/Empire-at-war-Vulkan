@@ -13,15 +13,19 @@
 #include "classes/arc_sweep.hpp"
 #include "classes/battlefield_modifier.hpp"
 #include "classes/berserker.hpp"
+#include "classes/blast.hpp"
 #include "classes/buzz_droids.hpp"
+#include "classes/cable.hpp"
 #include "classes/cluster_bomb.hpp"
 #include "classes/combat_bonus.hpp"
+#include "classes/corrupt_systems.hpp"
 #include "classes/delayed_creation.hpp"
 #include "classes/drain_life.hpp"
 #include "classes/eat_attack.hpp"
 #include "classes/enable_ability.hpp"
 #include "classes/enhance_defense.hpp"
 #include "classes/find_weakness.hpp"
+#include "classes/flame_thrower.hpp"
 #include "classes/force_confuse.hpp"
 #include "classes/force_healing.hpp"
 #include "classes/force_lightning.hpp"
@@ -31,11 +35,16 @@
 #include "classes/grenade_attack.hpp"
 #include "classes/grip.hpp"
 #include "classes/infection.hpp"
+#include "classes/leech_shields.hpp"
 #include "classes/proximity_mines.hpp"
 #include "classes/remote_bomb.hpp"
 #include "classes/saber_throw.hpp"
+#include "classes/shield_flare.hpp"
 #include "classes/spawn.hpp"
 #include "classes/stun_wave.hpp"
+#include "classes/super_laser.hpp"
+#include "classes/team_action.hpp"
+#include "classes/vehicle_thief.hpp"
 #include "classes/weapon_swap.hpp"
 #include "classes/weatherproof.hpp"
 
@@ -80,6 +89,8 @@ std::string wave(const WaveFields& w) { return text(w.range, w.travel_secs); }
 
 const std::map<S, Show>& shows() {
     static const Show grip = FIELDS(GripFields, f.chance, f.damage_amount, f.damage_percentage, f.interval_secs);
+    static const Show team_action = FIELDS(TeamActionFields, f.member_type, s.look.lightning_effect, s.look.lightning_source_bone,
+                                           s.look.lightning_target_bone, s.look.start_lightning_frame);
     static const Show delayed = FIELDS(DelayedCreationFields, s.spawn_type, f.delay_secs);
     static const std::map<S, Show> all = {
         {S::CombatBonus, FIELDS(CombatBonusFields, std::vector<float>(f.bonus.begin(), f.bonus.end()), f.specific_faction)},
@@ -122,6 +133,20 @@ const std::map<S, Show>& shows() {
                               f.damage_per_second, f.categories)},
         {S::Spawn, FIELDS(SpawnFields, s.spawn_type, s.projectile, f.creation_delay_secs, f.recharge_secs, f.bone)},
         {S::SaberThrow, FIELDS(SaberThrowFields, s.projectile, f.catch_dist)},
+        {S::SuperLaser, FIELDS(SuperLaserFields, f.damage_per_frame, f.anim_variant, f.fire_frame, f.fire_delay_secs, f.face_target,
+                               f.turn_rate, f.firing_cone, f.continuation_secs)},
+        {S::LeechShields, FIELDS(LeechShieldsFields, f.duration_secs, f.drain_per_second, f.damage_multiplier, s.look.leech_effect)},
+        {S::Blast, FIELDS(BlastFields, f.charge_secs, f.damage_multiplier, s.look.blast_charging_effect, s.look.blast_charged_effect)},
+        {S::Hack, team_action},
+        {S::Repair, team_action},
+        {S::TacticalBribe,
+         [](const SpecialAbilityDesc& s) { return text(s.look.bribed_effect, s.look.bribed_effect_small, s.look.effect_z_offset); }},
+        {S::VehicleThief, FIELDS(VehicleThiefFields, f.chance)},
+        {S::CorruptSystems, FIELDS(CorruptSystemsFields, f.duration_secs, f.drain_per_second, f.inaccuracy_radius)},
+        {S::FlameThrower, FIELDS(FlameThrowerFields, f.damage_amount, f.damage_arc, f.fire_delay_secs, f.fire_secs, f.damage_delay_secs,
+                                 f.emitter_model)},
+        {S::ShieldFlare, FIELDS(ShieldFlareFields, f.charge_secs, f.damage_radius, f.max_damage_per_victim)},
+        {S::Cable, FIELDS(CableFields, f.drop_phase, f.pull_phase, f.paralyze_phase)},
     };
     return all;
 }
@@ -250,6 +275,7 @@ const Case kCases[] = {
     {S::BuzzDroids, "<Damage_Radius>90</Damage_Radius><Chase_Radius>30</Chase_Radius>", "-1 0 30 90 0 0"},  // swapped
     {S::Summon, "", "-1 0"},
     {S::Summon, "<Object_Type>Type_B</Object_Type><Creation_Delay_In_Seconds>1.5</Creation_Delay_In_Seconds>", "2 1.5"},
+    {S::Radioactive, "", "-1 0"},
     {S::Radioactive,
      "<Contamination_Object_Name>Type_B</Contamination_Object_Name><Spray_Time_In_Secs>1.5</Spray_Time_In_Secs>", "2 1.5"},
     {S::GrenadeAttack, "", "-1  0  0 0"},
@@ -279,6 +305,51 @@ const Case kCases[] = {
     {S::Spawn, "<Object_Type>Nobody</Object_Type><Recharge_Time_In_Seconds>-3</Recharge_Time_In_Seconds>", "-1 -1 0 0 "},
     {S::SaberThrow, "", "-1 0"},
     {S::SaberThrow, "<Saber_Name>Type_A</Saber_Name><Catch_Dist>15</Catch_Dist>", "1 15"},
+    {S::SuperLaser, "", "0 0 0 0 0 10 45 0"},
+    {S::SuperLaser,
+     "<Damage_Per_Frame>5</Damage_Per_Frame><Attack_Anim_Sub_Index>2</Attack_Anim_Sub_Index><Fire_Frame>12</Fire_Frame>"
+     "<Fire_Delay>1.5</Fire_Delay><Face_Target>Yes</Face_Target><Turn_Rate>0</Turn_Rate><Firing_Cone>90</Firing_Cone>"
+     "<Fire_Continuation>3</Fire_Continuation>",
+     "5 2 12 1.5 1 0 90 3"},
+    {S::LeechShields, "", "0 0 1 "},
+    {S::LeechShields,
+     "<Duration_In_Secs>6</Duration_In_Secs><Shield_Damage_Per_Second>7</Shield_Damage_Per_Second>"
+     "<Damage_Multiplier>0.5</Damage_Multiplier><Leech_Effect>Leech</Leech_Effect>",
+     "6 7 0.5 Leech"},
+    {S::Blast, "", "0 1  "},
+    {S::Blast,
+     "<Charging_Time_In_Seconds>2</Charging_Time_In_Seconds><Charge_Up_Seconds>9</Charge_Up_Seconds>"
+     "<Damage_Multiplier>5</Damage_Multiplier><Charging_Effect>Up</Charging_Effect><Charged_Effect>Full</Charged_Effect>",
+     "2 5 Up Full"},
+    {S::Hack, "", "-1    0"},
+    {S::Hack,
+     "<Team_Member_With_Ability>Type_A</Team_Member_With_Ability><Lightning_Effect_Name>Arc</Lightning_Effect_Name>"
+     "<Lightning_Source_Bone_Name>Hand</Lightning_Source_Bone_Name><Lightning_Target_Bone_Name>Root</Lightning_Target_Bone_Name>"
+     "<Start_Lightning_Frame_Number>8</Start_Lightning_Frame_Number>",
+     "1 Arc Hand Root 0"},
+    {S::Repair, "<Team_Member_With_Ability>Type_B</Team_Member_With_Ability><Lightning_Effect_Name>Arc</Lightning_Effect_Name>", "2 Arc   0"},
+    {S::TacticalBribe,
+     "<Bribed_Effect>Coins</Bribed_Effect><Bribed_Effect_Small>Coin</Bribed_Effect_Small><Effect_Z_Offset>35</Effect_Z_Offset>", "Coins Coin 35"},
+    {S::VehicleThief, "", "1"},
+    {S::VehicleThief, "<Activation_Chance>0.4</Activation_Chance>", "0.4"},
+    {S::CorruptSystems, "", "0 0 0"},
+    {S::CorruptSystems,
+     "<Duration_In_Secs>6</Duration_In_Secs><Shield_Drain_Per_Second>7</Shield_Drain_Per_Second><Inaccuracy_Radius>40</Inaccuracy_Radius>",
+     "6 7 40"},
+    {S::FlameThrower, "", "0 0 0 0 0.2 "},
+    {S::FlameThrower,
+     "<Damage_Amount>90</Damage_Amount><Damage_Arc_In_Degrees>45</Damage_Arc_In_Degrees><Fire_Delay>0.5</Fire_Delay>"
+     "<Fire_Time_In_Secs>3</Fire_Time_In_Secs><Damage_Delay_In_Secs>0.7</Damage_Delay_In_Secs>"
+     "<Flame_Emitter_Model_Name>p_flame</Flame_Emitter_Model_Name>",
+     "90 45 0.5 3 0.7 p_flame"},
+    {S::ShieldFlare, "", "0 0 0"},
+    {S::ShieldFlare,
+     "<Charge_Up_Seconds>2</Charge_Up_Seconds><Damage_Radius>30</Damage_Radius><Max_Damage_Per_Victim>200</Max_Damage_Per_Victim>", "2 30 200"},
+    {S::Cable, "", "0 0 0"},
+    {S::Cable,
+     "<Drop_Phase_Duration>110</Drop_Phase_Duration><Pull_Phase_Duration>140</Pull_Phase_Duration>"
+     "<Paralyze_Phase_Duration>300</Paralyze_Phase_Duration>",
+     "110 140 300"},
 };
 
 AbilityResolvers resolvers() {

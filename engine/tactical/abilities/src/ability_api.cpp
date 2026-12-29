@@ -5,6 +5,8 @@
 
 #include "alamo/core/dmath.hpp"
 #include "class_rules.hpp"
+#include "classes/blast.hpp"
+#include "classes/flame_thrower.hpp"
 #include "classes/saber_throw.hpp"
 
 namespace alamo::tactical::abilities {
@@ -143,10 +145,7 @@ std::span<const ObjectId> AbilitySystem::troopers(ObjectId id) const {
 }
 int32_t AbilitySystem::blast_counter(ObjectId id) const {
     const Obj* o = obj(id);
-    if (!o) return 0;
-    for (const SpecialState& sp : o->specials)
-        if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::Blast) return sp.counter;
-    return 0;
+    return o ? abilities::blast_counter(*this, *o) : 0;
 }
 float AbilitySystem::speed_override(ObjectId id) const {
     const Obj* o = obj(id);
@@ -223,19 +222,9 @@ float AbilitySystem::anim_clip_frame(ObjectId id, uint32_t frame) const {
     if (!o || o->anim_type < 0) return -1.0f;
     return frame > o->anim_start ? static_cast<float>(frame - o->anim_start) * o->anim_rate : 0.0f;
 }
-const SpecialAbilityDesc* AbilitySystem::spent_flame(ObjectId id) const {
+std::string_view AbilitySystem::spent_flame_emitter(ObjectId id) const {
     const Obj* o = obj(id);
-    if (!o || o->dead) return nullptr;
-    for (const SpecialState& sp : o->specials) {
-        const SpecialAbilityDesc& d = data_->specials[sp.desc];
-        if (d.cls != SpecialClass::FlameThrower) continue;
-        if (sp.applied) return nullptr;  // still flaming
-        // never flamed: the activate sets the fire frame (`next`), which the end keeps [port: a flame started on frame 0
-        // with no Fire_Delay is not told apart]
-        if (sp.next == 0) continue;
-        if (!d.look.flame_emitter_model_name.empty()) return &d;
-    }
-    return nullptr;
+    return o && !o->dead ? abilities::spent_flame_emitter(*this, *o) : std::string_view{};
 }
 bool AbilitySystem::lock_movement(ObjectId id, bool lock, uint32_t frame) {
     Obj* o = obj(id);
@@ -287,7 +276,9 @@ void AbilitySystem::applied_specials(ObjectId id, std::vector<AppliedSpecialView
 ObjectId AbilitySystem::special_actor(ObjectId id, uint32_t special) const {
     const Obj* o = obj(id);
     if (!o || special >= data_->specials.size()) return kNoObject;
-    return acting_member(*o, data_->specials[special]);
+    const SpecialAbilityDesc& s = data_->specials[special];
+    const ClassRules* rules = class_rules(s.cls);
+    return rules && rules->actor ? rules->actor(*this, *o, s) : id;
 }
 void AbilitySystem::visual(AbilityVisualKind k, uint32_t frame, ObjectId owner, ObjectId target, uint32_t special) {
     if (!visuals_.empty() && visuals_.front().frame + kVisualKeepFrames < frame)
@@ -352,9 +343,10 @@ float AbilitySystem::targeting_bribe_cost(std::span<const ObjectId> users, uint8
         const SpecialState* sp = r ? special_by_crc(*o, r->gui_name_crc) : nullptr;
         if (!sp) continue;
         const SpecialAbilityDesc& s = data_->specials[sp->desc];
-        if (s.cls != SpecialClass::TacticalBribe) continue;
+        const ClassRules* rules = class_rules(s.cls);
+        if (!rules || !rules->credits) continue;
         if (!allowed(s) || !enabled(*o, s) || !accepts(*o, s, target, frame)) continue;
-        return bribe_cost(*o, target);
+        return rules->credits(*this, *o, target);
     }
     return -1.0f;
 }

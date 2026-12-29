@@ -39,15 +39,19 @@
 #include "classes/arc_sweep.hpp"
 #include "classes/battlefield_modifier.hpp"
 #include "classes/berserker.hpp"
+#include "classes/blast.hpp"
 #include "classes/buzz_droids.hpp"
+#include "classes/cable.hpp"
 #include "classes/cluster_bomb.hpp"
 #include "classes/combat_bonus.hpp"
+#include "classes/corrupt_systems.hpp"
 #include "classes/delayed_creation.hpp"
 #include "classes/drain_life.hpp"
 #include "classes/eat_attack.hpp"
 #include "classes/enable_ability.hpp"
 #include "classes/enhance_defense.hpp"
 #include "classes/find_weakness.hpp"
+#include "classes/flame_thrower.hpp"
 #include "classes/force_confuse.hpp"
 #include "classes/force_healing.hpp"
 #include "classes/force_lightning.hpp"
@@ -57,11 +61,16 @@
 #include "classes/grenade_attack.hpp"
 #include "classes/grip.hpp"
 #include "classes/infection.hpp"
+#include "classes/leech_shields.hpp"
 #include "classes/proximity_mines.hpp"
 #include "classes/remote_bomb.hpp"
 #include "classes/saber_throw.hpp"
+#include "classes/shield_flare.hpp"
 #include "classes/spawn.hpp"
 #include "classes/stun_wave.hpp"
+#include "classes/super_laser.hpp"
+#include "classes/team_action.hpp"
+#include "classes/vehicle_thief.hpp"
 #include "classes/weapon_swap.hpp"
 #include "classes/weatherproof.hpp"
 #ifdef ALAMO_ABILITIES_TESTS_HAVE_VFS
@@ -896,6 +905,7 @@ struct MineScene {
     }
 };
 void test_save_load_mines();
+void test_save_load_ownerless_mine_and_cloud();
 void walk(const data::XmlNode& n, const std::function<void(const data::XmlNode&)>& fn);
 void test_foc_data();
 void test_hero_clash_accepts();
@@ -2592,10 +2602,11 @@ inline void test_cu8f_parse_defaults() {
     CHECK(lure.target_types == std::vector<int32_t>({7, 9}) && lure.particle_effect == "Lure_FX" && lure.effective_radius == 350.0f);
     CHECK(cap.max_spawned_objects == 2 && nocap.max_spawned_objects == -1);
     const SpecialAbilityDesc sl = parse_special_ability(e[3], r, nullptr);
-    CHECK(sl.cls == SpecialClass::SuperLaser && sl.face_target && sl.turn_rate == 10.0f && sl.firing_cone == 45.0f &&
-          sl.fire_continuation == 1.5f);
+    const auto& f = class_fields<SuperLaserFields>(sl);
+    CHECK(sl.cls == SpecialClass::SuperLaser && f.face_target && f.turn_rate == 10.0f && f.firing_cone == 45.0f && f.continuation_secs == 1.5f);
     const SpecialAbilityDesc sl2 = parse_special_ability(e[4], r, nullptr);
-    CHECK(sl2.turn_rate == 0.0f && sl2.firing_cone == 90.0f && !sl2.face_target);
+    const auto& f2 = class_fields<SuperLaserFields>(sl2);
+    CHECK(f2.turn_rate == 0.0f && f2.firing_cone == 90.0f && !f2.face_target);
     const SpecialAbilityDesc bm = parse_special_ability(e[5], r, nullptr);
     CHECK(bm.cls == SpecialClass::BattlefieldModifier && class_fields<BattlefieldModifierFields>(bm).bombing_runs && class_fields<BattlefieldModifierFields>(bm).special_weapons &&
           class_fields<BattlefieldModifierFields>(bm).bombardment && class_fields<BattlefieldModifierFields>(bm).reverse);
@@ -2952,11 +2963,11 @@ inline void test_cu8f_super_laser() {
         OiWorld& w = r.w;
         SpecialAbilityDesc s = oi_special("SuperLaser", SpecialClass::SuperLaser, ActivationStyle::UserInput);
         s.max_range = 5000.0f;
-        s.face_target = true;
-        s.turn_rate = rate;
-        s.firing_cone = cone;
-        s.fire_continuation = cont;
-        s.damage_per_frame = 5.0f;
+        edit_fields<SuperLaserFields>(s).face_target = true;
+        edit_fields<SuperLaserFields>(s).turn_rate = rate;
+        edit_fields<SuperLaserFields>(s).firing_cone = cone;
+        edit_fields<SuperLaserFields>(s).continuation_secs = cont;
+        edit_fields<SuperLaserFields>(s).damage_per_frame = 5.0f;
         const uint32_t ss = add_special(w.ad, s);
         r.sl = w.ad.specials[ss].name_crc;
         AbilityObjectDesc a;

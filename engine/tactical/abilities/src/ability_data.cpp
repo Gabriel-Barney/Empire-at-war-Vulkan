@@ -73,32 +73,6 @@ bool is_projectile_name(std::string_view n, const AbilityResolvers& r) {
     if (r.is_projectile) return r.is_projectile(n);
     return n.size() >= 4 && iequals(n.substr(0, 4), "Proj");  // [port] naming convention fallback
 }
-void parse_class_fields(const ClassParse& p, SpecialAbilityDesc& s) {
-    const AbilityElement& e = p.e;
-    s.damage_amount = e.float_or("Damage_Amount", 0.0f);
-    s.activation_chance = p.activation_chance().value;
-    s.damage_range = p.damage_range();
-    s.anim_sub_index = p.anim_variant();
-    s.fire_frame = e.int_or("Fire_Frame", 0);
-    s.face_target = e.bool_or("Face_Target", false);
-    s.turn_rate = e.float_or("Turn_Rate", 10.0f);      // ctor 0x714e30 defaults
-    s.firing_cone = e.float_or("Firing_Cone", 45.0f);
-    s.fire_delay = e.float_or("Fire_Delay", 0.0f);
-    s.fire_continuation = e.float_or("Fire_Continuation", 0.0f);
-    s.damage_per_second = p.damage_per_second();
-    s.charging_time = p.charging_time();
-    s.damage_multiplier = e.float_or("Damage_Multiplier", 1.0f);
-    s.max_damage_per_victim = e.float_or("Max_Damage_Per_Victim", 0.0f);
-    s.damage_arc = e.float_or("Damage_Arc_In_Degrees", 0.0f);
-    // mcx4 (MCX4_T10_RE_ANSWERS §15): Hack / Repair acting member, flame-thrower damage delay, Corrupt_Systems
-    // scatter radius.
-    s.team_member_type = p.object_type("Team_Member_With_Ability");
-    s.flame_damage_delay = e.float_or("Damage_Delay_In_Secs", 0.2f);
-    if (s.cls == SpecialClass::FlameThrower) s.look.flame_emitter_model_name = e.text("Flame_Emitter_Model_Name");  // #1294
-    s.inaccuracy_radius = e.float_or("Inaccuracy_Radius", 0.0f);
-    s.duration_secs = p.duration();
-}
-
 }  // namespace
 
 SaberFlight saber_flight(float out_dist, float back_dist, float max_travel, float speed, float catch_dist) {
@@ -316,9 +290,6 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
     s.excluded_types = p.object_types("Excluded_Unit_Types");
     s.min_range = e.float_or("Activation_Min_Range", 0.0f);
     s.max_range = e.float_or("Activation_Max_Range", 0.0f);
-    s.cable_drop_phase = e.float_or("Drop_Phase_Duration", 0.0f);  // r3g t04 (Cable_Ability)
-    s.cable_pull_phase = e.float_or("Pull_Phase_Duration", 0.0f);
-    s.cable_paralyze_phase = e.float_or("Paralyze_Phase_Duration", 0.0f);
     s.target_speed_decrease = e.float_or("Target_Speed_Decrease_Percent", 0.0f);
     s.target_damage_increase = e.float_or("Target_Damage_Increase_Percent", 0.0f);
     s.stacking_category = e.int_or("Stacking_Category", 0);
@@ -363,7 +334,7 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
     if (s.damage_absorb_percentage < 0.0f || s.damage_absorb_percentage > 1.0f) s.damage_absorb_percentage = 0.0f;
     s.damage_absorb_amount = e.float_or("Damage_Absorb_Amount", 0.0f);
     if (s.damage_absorb_amount < 0.0f) s.damage_absorb_amount = 0.0f;
-    parse_class_fields(p, s);  // OI abilities (service_interval stays -1: per class)
+    s.duration_secs = p.duration();
     if (const ClassRules* rules = class_rules(s.cls); rules && rules->parse) rules->parse(p, s);
     // R5 jamming visual (presentation only): Blob_* / Owner_Particle_* of Sensor_Jamming_Ability.
     if (s.cls == SpecialClass::SensorJamming) {
@@ -378,18 +349,6 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
     s.look.target_particle_effect = e.text("Target_Particle_Effect");
     for (std::string_view b : p.names("Target_Particle_Bone_Name")) s.look.target_particle_bones.emplace_back(b);
     s.look.infection_particle = e.text("Infection_Particle");
-    // #1241 (presentation only): +0x180, readers 0x7013d0 / 0x70c580 [H]
-    if (s.cls == SpecialClass::Hack || s.cls == SpecialClass::Repair) p.lightning(s.look);
-    if (s.cls == SpecialClass::LeechShields) s.look.leech_effect = e.text("Leech_Effect");  // #1294 (presentation only)
-    if (s.cls == SpecialClass::Blast) {  // #1294 (presentation only)
-        s.look.blast_charging_effect = e.text("Charging_Effect");
-        s.look.blast_charged_effect = e.text("Charged_Effect");
-    }
-    if (s.cls == SpecialClass::TacticalBribe) {  // #1294 (presentation only)
-        s.look.bribed_effect = e.text("Bribed_Effect");
-        s.look.bribed_effect_small = e.text("Bribed_Effect_Small");
-        s.look.effect_z_offset = e.float_or("Effect_Z_Offset", 0.0f);
-    }
     return s;
 }
 

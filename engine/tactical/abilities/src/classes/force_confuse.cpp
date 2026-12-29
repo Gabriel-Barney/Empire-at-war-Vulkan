@@ -9,7 +9,7 @@ bool apply(ClassCall& c, ObjectId target, int32_t) {
 }
 
 void strike(ClassCall& c, ObjectId victim) {
-    if (AbilityObject* v = c.h.obj(victim)) c.h.confuse(*v, class_fields<ForceConfuseFields>(c.s).confuse_secs, c.frame);
+    c.h.start_behavior(victim, UnitBehavior::Confuse, class_fields<ForceConfuseFields>(c.s).confuse_secs, c.frame);
 }
 
 void update(ClassCall& c) { wave_step<strike>(c, class_fields<ForceConfuseFields>(c.s).wave); }

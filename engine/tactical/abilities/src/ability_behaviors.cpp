@@ -22,25 +22,6 @@ using combat::CombatSystem;
 // helpers
 // ================================================================================================
 
-void AbilitySystem::change_owner(Obj& o, int32_t owner, uint32_t frame) {
-    // 0x38e5a0 (Hack / Tactical_Bribe / convert): the object and, for a team member, its container.
-    auto one = [&](Obj& x) {
-        if (x.dead || x.owner == owner) return;
-        x.owner = owner;
-        if (x.combat_unit) combat_->set_owner(x.id, owner);
-        AbilityEvent e;
-        e.kind = AbilityEventKind::OwnerChanged;
-        e.id = x.id;
-        e.value = owner;
-        e.frame = frame;
-        events_.push_back(e);
-    };
-    const ObjectId cid = o.container;
-    one(o);
-    if (cid != kNoObject)
-        if (Obj* c = obj(cid)) one(*c);
-}
-
 uint32_t AbilitySystem::request_spawn(SpawnRequest r) {
     r.serial = spawn_serial_++;
     spawns_.push_back(r);

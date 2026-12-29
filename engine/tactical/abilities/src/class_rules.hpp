@@ -33,7 +33,8 @@ struct ClassRules {
     // Whether the user, listing this ability and in a land battle (else `clip` is -1), is busy with it while its primary slot
     // shows `clip` (0x39a350). Null: never.
     bool (*keeps_busy)(const ClassHost& h, const SpecialAbilityDesc& s, const SpecialState& sp, int32_t clip) = nullptr;
-    // The object the user asked for (SpawnRequest::source) was created. Returns whether this ability takes it. Null: never.
+    // The bomber the user asked for (SpawnPurpose::Bomber, the only purpose offered here; the system binds the others itself)
+    // was created. Returns whether this ability takes it. Null: never.
     bool (*bound)(SpecialState& sp, ObjectId id) = nullptr;
     // Any object is leaving the battle, whether or not the effect is applied. Null: not told.
     void (*object_removed)(SpecialState& sp, ObjectId id) = nullptr;
@@ -41,6 +42,10 @@ struct ClassRules {
     void (*service)(ClassHost& h, uint32_t frame) = nullptr;
     // The faction the ability names, "" = none; the host resolves it (ClassHost::named_faction).
     std::string_view (*faction_name)(const SpecialAbilityDesc& s) = nullptr;
+    // The object that acts for `user` (its clip and effects; Team_Member_With_Ability). Null: the user.
+    ObjectId (*actor)(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s) = nullptr;
+    // What an apply at `target` costs the player, -1 = unknown. Null: nothing.
+    float (*credits)(const ClassHost& h, const AbilityObject& user, ObjectId target) = nullptr;
     // vfunc +0x18 (TACTICAL_GAPS §1.4): frames between updates, 0 = never served.
     int32_t service_frames = 1;
     int32_t services_per_second = 0;  // > 0: every FPS / this frames instead

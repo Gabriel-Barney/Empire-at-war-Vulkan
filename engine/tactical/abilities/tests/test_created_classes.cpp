@@ -85,6 +85,32 @@ void test_buzz_droids() {
     CHECK(h.clouds.empty());
 }
 
+// The mines are served before the clouds, and neither needs the user that made it: the cloud would kill the one enemy first.
+void test_service_order() {
+    static_assert(SpecialClass::ProximityMines < SpecialClass::BuzzDroids);
+    FakeClassHost h;
+    const uint32_t foe = h.add_type(class_test_unit("Foe", 1.0f));
+    const uint32_t cloud = h.add_type(class_test_unit("Cloud", 100.0f));
+    h.abilities.objects[cloud].special_weapon_valid_targets = 1;
+    h.start(combat::GameMode::Space);
+    h.add(2, foe, 1, {0, 0, 0});
+    h.add(5, cloud, 0, {10, 0, 0});
+    Mine mine;
+    mine.owner = 0;
+    mine.trigger = 50.0f;
+    h.mine_list = {mine};
+    BuzzCloud c;
+    c.id = 5;
+    c.chase = 300.0f;
+    c.radius = 50.0f;
+    c.enemy = 3000.0f;
+    h.clouds = {c};
+    h.frame = 4;
+    h.serve(1);
+    CHECK(h.count(AbilityEventKind::MineTriggered) == 1 && h.events.back().target == 2 && h.mine_list.empty());
+    CHECK(!h.alive_unit(2) && h.clouds.size() == 1);
+}
+
 void test_delayed_creation() {
     for (const bool summon : {true, false}) {
         SpecialAbilityDesc s = creator(summon ? SpecialClass::Summon : SpecialClass::Radioactive);
@@ -253,6 +279,7 @@ void test_saber_throw() {
 void test_created_classes() {
     test_proximity_mines();
     test_buzz_droids();
+    test_service_order();
     test_delayed_creation();
     test_grenade_attack();
     test_remote_bomb();
