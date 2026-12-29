@@ -320,7 +320,7 @@ struct Result {
     const char* signals;  // R: signal 0xb raised, F: the AI's object follow dropped
 };
 
-// What each order leaves, as the engine does it today. A row that changes here is a change in behaviour.
+// What each order leaves. A row that changes here is a change in behaviour.
 const std::vector<Result> on_land = {
     {"move", "----------", "R"},
     {"move, locked unit", "--QG--O-LF", ""},
@@ -332,38 +332,38 @@ const std::vector<Result> on_land = {
     {"move to object", "----------", "R"},
     {"move to object, queued", "HMQGTBO-LF", ""},
     {"move to object, queued on an idle unit", "HM--------", "R"},
-    {"attack", "-M-G--O---", "R"},
-    {"attack, locked unit", "-M-G--O--F", "R"},
+    {"attack", "-M----O---", "R"},
+    {"attack, locked unit", "-M----O--F", "R"},
     {"attack, queued", "-MQG--O-LF", ""},
-    {"attack, queued on an idle unit", "-M-G------", "R"},
-    {"face", "-MQG--O-L-", "R"},
+    {"attack, queued on an idle unit", "-M--------", "R"},
+    {"face", "-MQ---O-L-", "R"},
     {"face, locked unit", "-MQG--O-LF", ""},
-    {"stop", "HM-G------", ""},
+    {"stop", "HM--------", ""},
     {"queue starts a move", "HM--------", ""},
     {"queue starts an attack-move", "HM----O---", ""},
     {"queue starts a move to object", "HM--------", ""},
-    {"queue starts an attack", "HM-GT-O---", ""},
+    {"queue starts an attack", "HM--T-O---", ""},
     {"garrison", "HM-G------", "R"},
     {"leave garrison", "HMQ-TBO-LF", "R"},
     {"ability command", "HM-GTBO-LF", ""},
     {"stop and hold by an ability", "HMQG--O-LF", ""},
-    {"AI move", "H-QG------", "F"},
+    {"AI move", "H-Q-------", "F"},
     {"AI move, locked unit", "HMQGTBO-LF", ""},
-    {"AI move to object", "H-QG------", "F"},
-    {"AI move to object, group", "H-QG------", "F"},
-    {"AI attack", "HMQG--O---", "F"},
-    {"AI face", "-MQG--O-L-", "R"},
-    {"Lua Stop", "HMQG------", "F"},
-    {"Lua Move_To", "H-QG------", "F"},
-    {"Lua Move_To, group", "H-QG------", "F"},
+    {"AI move to object", "H-Q-------", "F"},
+    {"AI move to object, group", "H-Q-------", "F"},
+    {"AI attack", "HMQ---O---", "F"},
+    {"AI face", "-MQ---O-L-", "R"},
+    {"Lua Stop", "HMQ-------", "F"},
+    {"Lua Move_To", "H-Q-------", "F"},
+    {"Lua Move_To, group", "H-Q-------", "F"},
     {"Lua Move_To, locked group", "H-QG--O--F", "F"},
-    {"Lua Move_To object", "H-QG------", "F"},
-    {"Lua Attack_Move", "H-QG--O---", "F"},
-    {"Lua Attack_Move, group", "H-QG--O---", "F"},
-    {"Lua Attack_Move object", "HMQG--O---", "F"},
-    {"task force Attack_Move object", "HMQG--O---", "F"},
-    {"Lua Guard_Target point", "H-QG------", "F"},
-    {"Lua Guard_Target object", "HMQG------", "F"},
+    {"Lua Move_To object", "H-Q-------", "F"},
+    {"Lua Attack_Move", "H-Q---O---", "F"},
+    {"Lua Attack_Move, group", "H-Q---O---", "F"},
+    {"Lua Attack_Move object", "HMQ---O---", "F"},
+    {"task force Attack_Move object", "HMQ---O---", "F"},
+    {"Lua Guard_Target point", "H-Q-------", "F"},
+    {"Lua Guard_Target object", "HMQ-------", "F"},
 };
 
 const std::vector<Result> space_ship = {
@@ -479,6 +479,27 @@ void run(const Data& d, const char* world, bool land, bool squadron, const char*
     CHECK(checked == results.size());
 }
 
+// A unit on its way into a garrison gets another order: it stays out, whoever gave the order.
+void garrison_entry(const Data& d) {
+    std::printf("garrison entry\n");
+    for (const Order& order : orders()) {
+        if (order.idle || order.locked || std::string_view(order.name) == "garrison") continue;
+        World w(d, true, false);
+        CHECK(w.b->order_garrison(*w.mode, 0, w.actors, w.bunker, w.rng()) == R::None);
+        CHECK(w.b->garrison().pending_holder(w.actors[0]) == w.bunker);
+        CHECK(order.issue(w) == R::None);
+        bool inside = false;
+        for (int i = 0; i < 900 && !inside; ++i) {
+            w.b->tick(*w.mode, w.rng(), serial_for, 0.0);
+            inside = w.b->garrison_holder_of(w.actors[0]) != objects::kNoObjectId;
+        }
+        const std::string_view name = order.name;  // a queued order waits, and what an ability does is not an order
+        const bool waits = name.ends_with(", queued") || name == "ability command" || name == "stop and hold by an ability";
+        std::printf("  %-32s %s\n", order.name, inside ? "goes in" : "stays out");
+        CHECK(inside == waits);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -487,6 +508,7 @@ int main() {
     {
         const auto d = make_data({}, {.types = land_types});
         run(*d, "land", true, false, "HMQGTBO-LF", "HM-G------", on_land);
+        garrison_entry(*d);
     }
     const auto d = make_data({.fighters = true}, {.types = space_types});
     run(*d, "space ship", false, false, "HMQ-T-O-L-", "HM-----A--", space_ship);
