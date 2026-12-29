@@ -165,7 +165,7 @@ public:
         return r ? special_target(id, r->gui_name_crc) : objects::kNoObjectId;
     }
     virtual float bribe_cost(std::span<const uint32_t> users, ObjectId target) const = 0;
-    virtual const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId id) const = 0;
+    virtual std::string_view spent_flame_emitter(ObjectId id) const = 0;
 
     // --- sidebar and garrison ---
     virtual void sidebar_feed(int32_t player, SidebarFeed& out) const = 0;
@@ -420,7 +420,7 @@ public:
     std::vector<QueuedOrder> queued_orders(ObjectId unit) const override;
     std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const override;
     float bribe_cost(std::span<const uint32_t> users, ObjectId target) const override;
-    const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId id) const override;
+    std::string_view spent_flame_emitter(ObjectId id) const override;
     void sidebar_feed(int32_t player, SidebarFeed& out) const override;
     float garrison_respawn(int32_t player) const override;
     std::vector<Reserve> reserves(int32_t player) const override;

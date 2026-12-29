@@ -137,10 +137,6 @@ struct AbilityLook {
     // its model top) raised by Effect_Z_Offset.
     std::string bribed_effect, bribed_effect_small;
     float effect_z_offset = 0.0f;
-    // #1294: Personal_Flame_Thrower_Ability Flame_Emitter_Model_Name (+0x198): when the flaming stops
-    // (0x7060e0 -> 0x7061b0 with no target [H]) the model's particle proxy of this name stops emitting and is hidden; the
-    // FLAME_ATTACK clip turns it on [M]. FoC p_flamethrower00.
-    std::string flame_emitter_model_name;
 };
 
 struct SpecialAbilityDesc {
@@ -175,12 +171,6 @@ struct SpecialAbilityDesc {
     bool turn_to_face_unblockable = false;
     // mcx4 (Ability_Base +0x42, MCX4_T10_RE_ANSWERS §13): a move order of the owner ends this ability's effects at once.
     bool terminate_on_move = false;
-    // mcx4 (MCX4_T10_RE_ANSWERS §15): Hack / Repair Team_Member_With_Ability (host TypeIndex, -1 none): the team member
-    // of that type acts for a user inside a team. Personal_Flame_Thrower Damage_Delay_In_Secs (ctor 0.2): the target is
-    // hit only after that much of Fire_Time_In_Secs.
-    int32_t team_member_type = -1;
-    float flame_damage_delay = 0.2f;
-    float inaccuracy_radius = 0.0f;  // Corrupt_Systems Inaccuracy_Radius (+0x188)
     // mcx4 t06 (Absorb_Blaster_Ability +0x17c / +0x180, MCX4_RE_ANSWERS_TACTICAL §7): the heal of an absorbed shot =
     // Projectile_Damage x percentage + amount. Load checks: a percentage outside [0, 1] and a negative amount read as 0.
     float damage_absorb_percentage = 0.0f, damage_absorb_amount = 0.0f;
@@ -195,31 +185,6 @@ struct SpecialAbilityDesc {
     int32_t projectile = -1, spawn_type = -1;
     // The fields only this class reads: the struct of the class's module (src/classes/), through class_fields.
     std::any fields;
-
-    // ---- OI abilities: class fields (legacy docs/re/TACTICAL_GAPS.md §2.3; XML names in the comments) ----
-    float activation_chance = 1.0f;       // Activation_Chance (one value)
-    float damage_amount = 0.0f;           // Damage_Amount
-    float damage_range = 0.0f;            // Damage_Radius (Shield_Flare)
-    // Cable (CableAttackAbilityClass record +0x184 / +0x188 / +0x18c, frames): Drop_Phase_Duration,
-    // Pull_Phase_Duration, Paralyze_Phase_Duration (FoC: 110 / 140 / 300).
-    float cable_drop_phase = 0.0f, cable_pull_phase = 0.0f, cable_paralyze_phase = 0.0f;
-    // Super_Laser Attack_Anim_Sub_Index (+0x188): the explicit variant
-    // of the attack clip (OI follow-up t01, §4.14); 0 elsewhere.
-    int32_t anim_sub_index = 0;
-    // Super_Laser (§2.3.9)
-    int32_t fire_frame = 0;
-    // cu8f t06 (CU8F_T04_T06_RE §3.4 [H]; ctor defaults Turn_Rate 10, Firing_Cone 45): Face_Target with
-    // TACTICAL_SUPER_WEAPON turns the owner's yaw toward the target by at most Turn_Rate degrees per update (<= 0: the
-    // type's turn rate) and starts the attack clip once |yaw error| <= Firing_Cone (>= 90 reads as 0.01); Fire_Continuation:
-    // after the target is dropped the beam runs until now + int(FPS x value) with no damage.
-    bool face_target = false;
-    float turn_rate = 10.0f, firing_cone = 45.0f, fire_delay = 0.0f, fire_continuation = 0.0f;
-    // Leech_Shields / Blast / Corrupt_Systems / Flame thrower (§2.3.10, §2.3.12)
-    float damage_per_second = 0.0f;       // Damage_Per_Second / Shield_Damage_Per_Second / Shield_Drain_Per_Second
-    float charging_time = 0.0f;           // Charging_Time_In_Seconds / Charge_Up_Seconds
-    float damage_multiplier = 1.0f;       // Damage_Multiplier (Leech_Shields / Blast) [L: application not traced]
-    float max_damage_per_victim = 0.0f;   // Max_Damage_Per_Victim (Shield_Flare)
-    float damage_arc = 0.0f;              // Damage_Arc_In_Degrees (flame thrower)
     AbilityLook look;
 };
 

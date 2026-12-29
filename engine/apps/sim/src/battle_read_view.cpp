@@ -124,8 +124,8 @@ float LiveBattleReadView::bribe_cost(std::span<const uint32_t> users, ObjectId t
     const std::vector<tactical::abilities::ObjectId> ids(users.begin(), users.end());
     return b_->abilities().targeting_bribe_cost(ids, tactical::abilities::kTacticalBribe, target, frame());
 }
-const tactical::abilities::SpecialAbilityDesc* LiveBattleReadView::spent_flame(ObjectId id) const {
-    return b_->abilities().spent_flame(id);
+std::string_view LiveBattleReadView::spent_flame_emitter(ObjectId id) const {
+    return b_->abilities().spent_flame_emitter(id);
 }
 std::optional<tactical::abilities::AbilityDisplay> LiveBattleReadView::ability_display(ObjectId id, uint8_t type) const {
     return tactical::abilities::ability_display(b_->abilities(), id, type, frame());

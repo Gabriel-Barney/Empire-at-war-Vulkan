@@ -250,6 +250,79 @@ void ClassHost::lock_pair(AbilityObject& o, uint8_t flag, bool lock, uint32_t fr
     immobilize(o, lock ? +1 : -1, frame);
 }
 
+bool ClassHost::has(const AbilityObject& o, uint32_t t) const {
+    if (t < 1 || t > kMaxAbilityType) return false;
+    if (o.is_container && !ability_type_info(t).per_unit) {  // 0x3986b0: any member has it
+        for (ObjectId m : o.members)
+            if (const AbilityObject* mo = obj(m))
+                if (!mo->dead && has(*mo, t)) return true;
+        return false;
+    }
+    return o.record[t] >= 0;
+}
+
+bool ClassHost::active_state(const AbilityObject& o, uint32_t t) const {
+    // Is_Unit_Ability_Active (0x39b950) [H]
+    if (t < 1 || t > kMaxAbilityType) return false;
+    const AbilityTypeInfo& in = ability_type_info(t);
+    if (o.is_container && !in.per_unit) {
+        bool any = false;
+        for (ObjectId m : o.members) {
+            const AbilityObject* mo = obj(m);
+            if (!mo || mo->dead || !has(*mo, t)) continue;
+            any = true;
+            if (!active_state(*mo, t)) return false;
+        }
+        return any;
+    }
+    if (!has(o, t) || !record_of(o, t)) return false;
+    if (in.behavior != kBehaviorNone && in.mode == 0) return o.behavior[t] != 0;  // DEPLOY_TROOPERS (HUNT/LURE: M = 1)
+    if (t == kDeploy) return o.deployed != 0;                     // OI abilities: the deployed state
+    if (t == kBarrage) return o.active[t] != 0 || o.barrage != 0;  // ... or a barrage in progress
+    return o.active[t] != 0;  // JET_PACK's locomotor jump query is not modelled (slot byte, never written: M = 0)
+}
+
+void ClassHost::start_active(AbilityObject& o, uint32_t t) {
+    const UnitAbilityRecord* r = record_of(o, t);
+    if (r && desc(o).countdown) o.cd.start_active(t, r->expiration_seconds, config().fps);
+}
+
+void ClassHost::sync_combat(const AbilityObject& o) {
+    // Mod_Multiplier (system B) reads the first two Unit_Abilities_Data entries where Is_Active. #417: one hand-over of
+    // the unit's state when either slot's activity changed.
+    if (!o.combat_unit || o.dead) return;
+    const AbilityObjectDesc& d = desc(o);
+    std::array<uint8_t, 2> act{0, 0};
+    bool changed = false;
+    for (size_t s = 0; s < 2; ++s) {
+        act[s] = combat().ability_active(o.id, static_cast<int>(s)) ? uint8_t{1} : uint8_t{0};
+        if (s >= d.unit_abilities.size()) continue;
+        const uint8_t on = active_state(o, d.unit_abilities[s].combat.ability_type) ? uint8_t{1} : uint8_t{0};
+        changed = changed || on != act[s];
+        act[s] = on;
+    }
+    if (changed) combat().set_ability_state(o.id, combat_ability_state(d, act));
+}
+
+void ClassHost::change_owner(AbilityObject& o, int32_t owner, uint32_t frame) {
+    // 0x38e5a0 (Hack / Tactical_Bribe / convert): the object and, for a team member, its container.
+    auto one = [&](AbilityObject& x) {
+        if (x.dead || x.owner == owner) return;
+        x.owner = owner;
+        if (x.combat_unit) combat().set_owner(x.id, owner);
+        AbilityEvent e;
+        e.kind = AbilityEventKind::OwnerChanged;
+        e.id = x.id;
+        e.value = owner;
+        e.frame = frame;
+        event_log().push_back(e);
+    };
+    const ObjectId cid = o.container;
+    one(o);
+    if (cid != kNoObject)
+        if (AbilityObject* c = obj(cid)) one(*c);
+}
+
 int32_t ClassHost::interval_of(const SpecialAbilityDesc& s) const {
     return s.service_interval >= 0 ? s.service_interval : special_service_interval(s.cls, config().fps);
 }

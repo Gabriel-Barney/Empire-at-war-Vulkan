@@ -382,8 +382,8 @@ static void test_mcx4_terminate_on_move() {
         SpecialAbilityDesc cb = oi_special("Cable", SpecialClass::Cable, ActivationStyle::UserInput);
         cb.min_range = 0.0f;
         cb.max_range = 1000.0f;
-        cb.cable_drop_phase = 110.0f;
-        cb.cable_pull_phase = 140.0f;
+        edit_fields<CableFields>(cb).drop_phase = 110.0f;
+        edit_fields<CableFields>(cb).pull_phase = 140.0f;
         cb.terminate_on_move = flag;  // Terminate_Effect_On_Move_Command
         const uint32_t cs = add_special(w.ad, cb);
         AbilityObjectDesc a;
@@ -418,10 +418,10 @@ static void test_mcx4_flame_damage_delay() {
     OiWorld w;
     SpecialAbilityDesc f = oi_special("Flame", SpecialClass::FlameThrower, ActivationStyle::UserInput);
     f.max_range = 100.0f;
-    f.duration_secs = 1.0f;       // Fire_Time_In_Secs
-    f.flame_damage_delay = 0.5f;  // Damage_Delay_In_Secs
-    f.damage_amount = 30.0f;
-    f.damage_arc = 90.0f;
+    edit_fields<FlameThrowerFields>(f).fire_secs = 1.0f;       // Fire_Time_In_Secs
+    edit_fields<FlameThrowerFields>(f).damage_delay_secs = 0.5f;  // Damage_Delay_In_Secs
+    edit_fields<FlameThrowerFields>(f).damage_amount = 30.0f;
+    edit_fields<FlameThrowerFields>(f).damage_arc = 90.0f;
     const uint32_t fs = add_special(w.ad, f);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kFlameThrower, 0.0f, 10.0f, "Flame")};
@@ -437,7 +437,7 @@ static void test_mcx4_flame_damage_delay() {
     for (int i = 0; i < 60; ++i) w.tick();
     CHECK(std::fabs((w.sys->max_health(2) - w.sys->health(2)) - 30.0f) < 1e-3f);
     CHECK(std::fabs((w.sys->max_health(3) - w.sys->health(3)) - 60.0f) < 1e-3f);
-    CHECK_EQ(SpecialAbilityDesc{}.flame_damage_delay, 0.2f);
+    CHECK_EQ(FlameThrowerFields{}.damage_delay_secs, 0.2f);
 }
 
 // ledger: verifies Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
@@ -447,10 +447,10 @@ static void test_mcx4_flame_emitter_spent() {
     OiWorld w;
     SpecialAbilityDesc f = oi_special("Flame", SpecialClass::FlameThrower, ActivationStyle::UserInput);
     f.max_range = 100.0f;
-    f.duration_secs = 1.0f;
-    f.damage_amount = 30.0f;
-    f.damage_arc = 90.0f;
-    f.look.flame_emitter_model_name = "p_flamethrower00";
+    edit_fields<FlameThrowerFields>(f).fire_secs = 1.0f;
+    edit_fields<FlameThrowerFields>(f).damage_amount = 30.0f;
+    edit_fields<FlameThrowerFields>(f).damage_arc = 90.0f;
+    edit_fields<FlameThrowerFields>(f).emitter_model = "p_flamethrower00";
     const uint32_t fs = add_special(w.ad, f);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kFlameThrower, 0.0f, 10.0f, "Flame")};
@@ -461,14 +461,13 @@ static void test_mcx4_flame_emitter_spent() {
     w.add(1, ud, 0, {0, 0, 0});
     w.add(2, vd, 1, {50, 0, 0});
     const ObjectId one[] = {1};
-    CHECK(w.ab->spent_flame(1) == nullptr);
+    CHECK(w.ab->spent_flame_emitter(1).empty());
     CHECK(w.ab->targeted_ability(one, kFlameThrower, 2, -1, w.frame) == 1);
     for (int i = 0; i < 5; ++i) w.tick();
-    CHECK(w.ab->spent_flame(1) == nullptr);  // flaming
+    CHECK(w.ab->spent_flame_emitter(1).empty());  // flaming
     for (int i = 0; i < 60; ++i) w.tick();
-    const SpecialAbilityDesc* d = w.ab->spent_flame(1);
-    CHECK(d && d->look.flame_emitter_model_name == "p_flamethrower00");  // stopped: the host hides it while FLAME_ATTACK plays
-    CHECK(w.ab->spent_flame(2) == nullptr);
+    CHECK(w.ab->spent_flame_emitter(1) == "p_flamethrower00");  // stopped: the host hides it while FLAME_ATTACK plays
+    CHECK(w.ab->spent_flame_emitter(2).empty());
 }
 
 // ledger: verifies Hack_Ability.Team_Member_With_Ability
@@ -481,7 +480,7 @@ static void test_mcx4_hack_team_member() {
         OiWorld w;
         SpecialAbilityDesc hk = oi_special("Hack", SpecialClass::Hack, ActivationStyle::UserInput);
         hk.max_range = 1000.0f;
-        if (tag) hk.team_member_type = 11;  // Team_Member_With_Ability: Droid_R2D2
+        if (tag) edit_fields<TeamActionFields>(hk).member_type = 11;  // Team_Member_With_Ability: Droid_R2D2
         const uint32_t hs = add_special(w.ad, hk);
         AbilityObjectDesc r2;
         r2.object_type = 11;
@@ -522,7 +521,7 @@ static void test_mcx4_hack_team_member() {
     };
     CHECK(played_on(true) == 1);
     CHECK(played_on(false) == kNoObject);
-    CHECK(SpecialAbilityDesc{}.team_member_type == -1);
+    CHECK(TeamActionFields{}.member_type == -1);
 }
 
 // ledger: verifies GameObjectType.Is_Force_Sensitive
@@ -610,8 +609,8 @@ static void test_mcx4_corrupt_inaccuracy() {
     OiWorld w;
     SpecialAbilityDesc c = oi_special("Corrupt", SpecialClass::CorruptSystems, ActivationStyle::UserInput);
     c.max_range = 1000.0f;
-    c.duration_secs = 5.0f;
-    c.inaccuracy_radius = 500.0f;  // Inaccuracy_Radius
+    edit_fields<CorruptSystemsFields>(c).duration_secs = 5.0f;
+    edit_fields<CorruptSystemsFields>(c).inaccuracy_radius = 500.0f;  // Inaccuracy_Radius
     const uint32_t cs = add_special(w.ad, c);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kCorruptSystems, 0.0f, 10.0f, "Corrupt")};

@@ -19,29 +19,7 @@
 
 namespace alamo::tactical::abilities {
 
-using combat::DamageRequest;
-using combat::HardpointKind;
-using combat::ModList;
 using namespace class_detail;
-
-namespace {
-
-// cu8f t06 (CU8F_T04_T06_RE §3.4): 0x20acd0 - the yaw of an XY direction in degrees, [0, 360); 0 when it is null.
-float yaw_deg_of(float dx, float dy) {
-    if (dx == 0.0f && dy == 0.0f) return 0.0f;
-    float a = dmath::atan2(dy, dx) * (180.0f / dmath::kPiF);
-    if (a < 0.0f) a += 360.0f;
-    if (a >= 360.0f) a -= 360.0f;
-    return a;
-}
-// 0x20af60's difference: wrapped to (-180, 180] (inputs in [0, 360)).
-float wrap_deg(float d) {
-    if (d > 180.0f) d -= 360.0f;
-    if (d <= -180.0f) d += 360.0f;
-    return d;
-}
-
-}  // namespace
 
 void AbilitySystem::anim_follow_ups(uint32_t frame, SimRng& rng) {
     // r3h t01 (§4.14 sequences, §4.15): a one-shot of the record that finishes at `frame` (the first frame its view reports
@@ -85,20 +63,6 @@ bool AbilitySystem::ability_clip_running(ObjectId id, uint32_t frame) const {
     return v.type >= 0 && !v.finished;
 }
 
-// ledger: consumes Hack_Ability.Team_Member_With_Ability
-ObjectId AbilitySystem::acting_member(const Obj& o, const SpecialAbilityDesc& s) const {
-    // MCX4_T10_RE_ANSWERS §15: slot 10 gives the resolved Team_Member_With_Ability type only for a user in a team; slot 11
-    // the first member of that type in the team container's list. [port] A container user looks in its own list.
-    if (s.team_member_type < 0) return o.id;
-    const Obj* team = o.is_container ? &o : (o.container != kNoObject ? obj(o.container) : nullptr);
-    if (!team) return o.id;
-    for (ObjectId m : team->members) {
-        const Obj* mo = obj(m);
-        if (mo && !mo->dead && desc(*mo).object_type == s.team_member_type) return m;
-    }
-    return o.id;
-}
-
 void AbilitySystem::observe_clip(ObjectId id, int32_t type, uint32_t frame) {
     const Obj* o = obj(id);
     if (!o || o->anim_type < 0 || o->anim_then == kAnimWeaponShot) return;
@@ -130,135 +94,13 @@ bool AbilitySystem::locked(const Obj& o) const {
     return o.immobilize > 0 || (host_.movement_locked && host_.movement_locked(o.id));
 }
 
-void AbilitySystem::super_laser_turn(Obj& o, const SpecialAbilityDesc& s, ObjectId target) {
-    // cu8f t06 (CU8F_T04_T06_RE §3.4 [H]; TSW facing step 0x42b4e0 -> Turn_Toward 0x3abe40): yaw only, the error wrapped
-    // to (-180, 180] and clamped to +-rate degrees per step; rate <= 0 = the type's turn rate (0x372560: Max_Rate_Of_Turn x
-    // the mode multiplier). [port] the step runs in the Super_Laser update (the TSW service is not this system's) and the
-    // new yaw goes through the host's snap (as snap_face) plus the combat facing.
-    if (!o.combat_unit || !combat_->has_unit(o.id) || !alive_unit(target)) return;
-    const Vec3 a = combat_->position(o.id), b = combat_->position(target), f = combat_->facing(o.id);
-    const float own = yaw_deg_of(f.x, f.y);
-    float rate = s.turn_rate;
-    if (rate <= 0.0f) {
-        const combat::CombatConfig& cc = combat_->config();
-        rate = combat_->data().units[combat_->desc_index(o.id)].turn_rate *
-               (cc.mode == GameMode::Space ? cc.turn_multiplier_space : cc.turn_multiplier_land);
-    }
-    const float step = std::clamp(wrap_deg(yaw_deg_of(b.x - a.x, b.y - a.y) - own), -rate, rate);
-    if (!(step != 0.0f)) return;
-    const float yaw = own + step;
-    if (host_.snap_yaw) host_.snap_yaw(o.id, yaw);
-    float sn = 0.0f, cs = 1.0f;
-    dmath::sincos(yaw * (dmath::kPiF / 180.0f), sn, cs);
-    combat_->set_facing(o.id, Vec3{cs, sn, 0.0f});
-}
-
-bool AbilitySystem::super_laser_in_cone(const Obj& o, const SpecialAbilityDesc& s, ObjectId target) const {
-    // cu8f t06 (§3.4, update 0x715450): yaw to the target (0x20acd0, XY) against the owner's yaw (obj +0x8c), |wrapped
-    // difference| <= Firing_Cone; a cone of 90 or more reads as 0.01.
-    if (!alive_unit(target)) return false;
-    const Vec3 a = position(o), b = combat_->position(target);
-    const Vec3 f = o.combat_unit ? combat_->facing(o.id) : Vec3{1.0f, 0.0f, 0.0f};
-    const float cone = s.firing_cone >= 90.0f ? 0.01f : s.firing_cone;
-    return std::abs(wrap_deg(yaw_deg_of(b.x - a.x, b.y - a.y) - yaw_deg_of(f.x, f.y))) <= cone;
-}
-
 // ================================================================================================
 // accepts-target templates (vfunc +0x28)
 // ================================================================================================
 
 bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame) const {
     if (const ClassRules* rules = class_rules(s.cls)) return !rules->accepts || rules->accepts(*this, o, s, target, frame);
-    const bool live = alive_unit(target);
-    const bool dummy = target != kNoObject && combat_->has_unit(target) && (combat_->flags(target) & combat::kUnitSkipTargeting);
-    const bool foe = live && !dummy && enemy(o.owner, combat_->owner(target));
-    // s78n t06 (HERO_CLASH §5.2, TACTICAL_COMBAT §5.4.3 item 3): the hero-clash pairing rule 0x39a540 of the accepts that
-    // read +0x3b4 - when the user or the target is in a hero clash, both must be in the same one.
-    const auto paired = [&] { return combat_->clash_allows(o.id, target); };
-    switch (s.cls) {
-        // 0x6eef00 (Arc_Sweep, Concentrate_Fire, Generic_Attack) and the other enemy-target classes: enemy, applicable
-        // filter (0x48e290), the pairing rule [port: the model test is not modelled].
-        case C::LeechShields:
-        case C::SuperLaser:
-        // Hack 0x6fd610 (TACTICAL_COMBAT §5.4.1): enemy of the user's owner, the filter, a model, the pairing rule; no
-        // alive / kind / range test [port: "has a model" stands as a live, targetable combat unit].
-        case C::Hack:
-        case C::FlameThrower:
-        case C::Cable:
-        case C::MaximumFirepower: return foe && target_filter(s, target) && paired();
-        // Vehicle_Thief's accept does not read +0x3b4 (HERO_CLASH §5.2 table).
-        case C::VehicleThief: return foe && target_filter(s, target);
-        case C::TacticalBribe: return bribe_accepts(o, target);  // 0x5b0f70: never the filter (§5.4.1)
-        case C::Repair:  // [inferred]; 0x70ca40 pairing rule
-            return live && !dummy && not_enemy(o.owner, combat_->owner(target)) && target_filter(s, target) && paired();
-        case C::CancelSpecial: {  // cu8f t01, 0x6f4060: the target has a SAP and is not friendly (enemy or neutral; self and
-            // allies refused). No range or type filter. [port] "has a SAP" = an object of this system that is not dead.
-            // "friendly" is 0x39a2c0 (relation 0, `friendly`), so a neutral target is accepted.
-            const Obj* t = obj(target);
-            return t && !t->dead && !friendly(o.owner, t->owner);
-        }
-        case C::CorruptSystems: return accepts_point(*this, o, s, target, frame);
-        case C::ShieldFlare:
-        case C::Blast:
-        case C::ForceCloak: return target == kNoObject || target == o.id || dummy;
-        default: return true;
-    }
-}
-
-float AbilitySystem::bribe_cost(const Obj& o, ObjectId target) const {
-    // 0x5b0ec0(U, T): c = T's Tactical_Bribe_Cost (int); c <= 1 -> 0; else c x the user type's corrupted / uncorrupted
-    // modifier by the battle planet. T = the team container of a member, else the target. -1: no cost data anywhere
-    // ([port] hosts without the field; the cost gate and the payment are skipped).
-    const Obj* x = obj(target);
-    if (!x) return -1.0f;
-    const Obj* t = x->container != kNoObject ? obj(x->container) : nullptr;
-    const AbilityObjectDesc* td = t ? &data_->objects[t->desc] : nullptr;
-    // [inferred] a container desc without the value falls back to the member's (the port's "Team" container type may not
-    // carry its representative type's fields).
-    if (!td || td->tactical_bribe_cost < 0) td = &data_->objects[x->desc];
-    if (td->tactical_bribe_cost < 0) return -1.0f;
-    if (td->tactical_bribe_cost <= 1) return 0.0f;
-    const AbilityObjectDesc& ud = data_->objects[o.desc];
-    const bool corrupted = host_.battle_planet_corrupted && host_.battle_planet_corrupted();
-    return static_cast<float>(td->tactical_bribe_cost) * (corrupted ? ud.bribe_modifier_corrupted : ud.bribe_modifier_uncorrupted);
-}
-
-bool AbilitySystem::bribe_accepts(const Obj& o, ObjectId target) const {
-    // TacticalBribeAbilityClass +0x28 (0x5b0f70, TACTICAL_COMBAT §5.4.1). The Applicable_* / Excluded_* tags are never read.
-    // 1. a target with a model [port: a combat unit known here]; 7. +0x3a0 bits 0x40 (dying / dead), 0x80 (death clone,
-    //    always with 0x40) and 0x02 (destroyed / removed) clear (§5.4.3 item 2) [port: alive covers all three].
-    if (target == kNoObject || target == o.id || !combat_->has_unit(target) || !alive_unit(target)) return false;
-    const Obj* x = obj(target);
-    if (!x || x->dead) return false;
-    // 2. an enemy of the user's owner (0x39a450: the target's owner, a team member's through its container [port: the
-    //    combat owner, which change_owner keeps equal to the container's]).
-    if (!enemy(o.owner, combat_->owner(target))) return false;
-    // 3. not already converted by a convert projectile (+0x3a2 & 0x04, §5.4.3 item 5; bribe / hack never set it).
-    if (combat_->flags(target) & combat::kUnitConverted) return false;
-    // 4. T = the team container of a member (0x39b1a0), else the target.
-    const Obj* t = x->container != kNoObject ? obj(x->container) : nullptr;
-    if (!t) t = x;
-    const AbilityObjectDesc& td = data_->objects[t->desc];
-    const AbilityObjectDesc& xd = data_->objects[x->desc];
-    // 5. cost > 0 (c <= 1 rejects). -1 = no cost data [port]: no gate.
-    const float cost = bribe_cost(o, target);
-    if (cost >= 0.0f && !(cost > 0.0f)) return false;
-    // 6. 0x395c10(T, all categories), in order (HERO_CLASH §7.3): CategoryMask != 0 ([inferred] a container desc with
-    //    mask 0 uses the member's); not a vehicle taken over by a vehicle thief (T +0x3a2 & 0x08, §5.4.3 item 5);
-    //    no PROXIMITY_MINE; Friendly_Damage_Amount <= 0; not Is_Named_Hero ([inferred] the member's flag counts too);
-    //    T is not a build pad holding a live under-construction or finished object (+0x150, §5.4.3 item 1: the
-    //    host's pad state; no vanilla effect, no shipped pad has a Tactical_Bribe_Cost > 1).
-    const ObjectId tid = t != x ? x->container : target;
-    uint64_t mask = td.category_mask;
-    if (mask == 0 && t != x) mask = xd.category_mask;
-    if (mask == 0) mask = combat_->data().units[combat_->desc_index(target)].category_mask;
-    if (mask == 0) return false;
-    if (combat_->has_unit(tid) && (combat_->flags(tid) & combat::kUnitStolenVehicle)) return false;
-    if (td.proximity_mine || xd.proximity_mine) return false;
-    if (td.friendly_damage_amount > 0.0f) return false;
-    if (td.named_hero || xd.named_hero) return false;
-    if (world_->pad_occupied(tid)) return false;
-    return true;
+    return s.cls != C::ForceCloak || accepts_self(*this, o, s, target, frame);
 }
 
 }  // namespace alamo::tactical::abilities

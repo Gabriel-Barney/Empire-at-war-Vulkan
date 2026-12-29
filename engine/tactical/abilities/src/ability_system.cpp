@@ -213,38 +213,6 @@ void AbilitySystem::remove(ObjectId id) {
 // state helpers
 // ================================================================================================
 
-bool AbilitySystem::has(const Obj& o, uint32_t t) const {
-    if (t < 1 || t > kMaxAbilityType) return false;
-    if (o.is_container && !info(t).per_unit) {  // 0x3986b0: any member has it
-        for (ObjectId m : o.members)
-            if (const Obj* mo = obj(m))
-                if (!mo->dead && has(*mo, t)) return true;
-        return false;
-    }
-    return o.record[t] >= 0;
-}
-
-bool AbilitySystem::active_state(const Obj& o, uint32_t t) const {
-    // Is_Unit_Ability_Active (0x39b950) [H]
-    if (t < 1 || t > kMaxAbilityType) return false;
-    const AbilityTypeInfo& in = info(t);
-    if (o.is_container && !in.per_unit) {
-        bool any = false;
-        for (ObjectId m : o.members) {
-            const Obj* mo = obj(m);
-            if (!mo || mo->dead || !has(*mo, t)) continue;
-            any = true;
-            if (!active_state(*mo, t)) return false;
-        }
-        return any;
-    }
-    if (!has(o, t) || !record_of(o, t)) return false;
-    if (in.behavior != kBehaviorNone && in.mode == 0) return o.behavior[t] != 0;  // DEPLOY_TROOPERS (HUNT/LURE: M = 1)
-    if (t == kDeploy) return o.deployed != 0;                     // OI abilities: the deployed state
-    if (t == kBarrage) return o.active[t] != 0 || o.barrage != 0;  // ... or a barrage in progress
-    return o.active[t] != 0;  // JET_PACK's locomotor jump query is not modelled (slot byte, never written: M = 0)
-}
-
 bool AbilitySystem::in_nebula_lockout(const Obj& o, uint32_t frame) const {
     if (o.nebula_frame == kNever) return false;
     return static_cast<float>(frame - o.nebula_frame) / static_cast<float>(cfg_.fps) < cfg_.nebula_ability_disable_time;
@@ -352,11 +320,6 @@ bool AbilitySystem::can(const Obj& o, uint32_t t, bool check_recharge, bool chec
     return true;
 }
 
-void AbilitySystem::start_active(Obj& o, uint32_t t) {
-    const UnitAbilityRecord* r = record_of(o, t);
-    if (r && desc(o).countdown) o.cd.start_active(t, r->expiration_seconds, cfg_.fps);
-}
-
 void AbilitySystem::deactivate_early(Obj& o, uint32_t t, uint32_t frame) {
     const UnitAbilityRecord* r = record_of(o, t);
     if (!r || !desc(o).countdown) return;
@@ -434,23 +397,6 @@ void AbilitySystem::event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectI
                 }
         activations_.push_back({frame, type, id, target, ++activation_serial_, special});
     }
-}
-
-void AbilitySystem::sync_combat(Obj& o) {
-    // Mod_Multiplier (system B) reads the first two Unit_Abilities_Data entries where Is_Active. #417: one hand-over of
-    // the unit's state when either slot's activity changed.
-    if (!o.combat_unit || o.dead) return;
-    const AbilityObjectDesc& d = desc(o);
-    std::array<uint8_t, 2> act{0, 0};
-    bool changed = false;
-    for (size_t s = 0; s < 2; ++s) {
-        act[s] = combat_->ability_active(o.id, static_cast<int>(s)) ? uint8_t{1} : uint8_t{0};
-        if (s >= d.unit_abilities.size()) continue;
-        const uint8_t on = active_state(o, d.unit_abilities[s].combat.ability_type) ? uint8_t{1} : uint8_t{0};
-        changed = changed || on != act[s];
-        act[s] = on;
-    }
-    if (changed) combat_->set_ability_state(o.id, combat_ability_state(d, act));
 }
 
 void AbilitySystem::restore_combat_states() {

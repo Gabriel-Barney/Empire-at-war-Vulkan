@@ -2694,8 +2694,8 @@ void test_gaps_blast() {
     laser.kind = HardpointKind::WeaponLaser;
     laser.projectile = 0;
     SpecialAbilityDesc bl = oi_special("Peacebringer_Blast", SpecialClass::Blast, ActivationStyle::UserInput);
-    bl.charging_time = 1.0f;  // 30 frames
-    bl.damage_multiplier = 5.0f;
+    edit_fields<BlastFields>(bl).charge_secs = 1.0f;  // 30 frames
+    edit_fields<BlastFields>(bl).damage_multiplier = 5.0f;
     const uint32_t bs = add_special(w.ad, bl);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kBlast, 0.0f, 60.0f, "Peacebringer_Blast")};
@@ -2756,7 +2756,7 @@ void test_s78n_t12_thief_apply() {
     SpecialAbilityDesc steal = oi_special("S78N_Steal", SpecialClass::VehicleThief, ActivationStyle::UserInput);
     steal.min_range = 0.0f;
     steal.max_range = 500.0f;
-    steal.activation_chance = 1.0f;
+    edit_fields<VehicleThiefFields>(steal).chance = 1.0f;
     const uint32_t ss = add_special(w.ad, steal);
     AbilityObjectDesc ta, va;
     ta.unit_abilities = {oi_gui(kCaptureVehicle, 0.0f, 20.0f, "S78N_Steal")};
@@ -2842,8 +2842,8 @@ void blast_battle(bool target_dies, int wake) {
     w.cd.hardpoints[hs].fire_range = 2000.0f;
     w.cd.hardpoints[hs].min_recharge = w.cd.hardpoints[hs].max_recharge = 1.0f;
     SpecialAbilityDesc bl = oi_special("Peacebringer_Blast", SpecialClass::Blast, ActivationStyle::UserInput);
-    bl.charging_time = 1.0f;  // 30 frames
-    bl.damage_multiplier = 5.0f;
+    edit_fields<BlastFields>(bl).charge_secs = 1.0f;  // 30 frames
+    edit_fields<BlastFields>(bl).damage_multiplier = 5.0f;
     const uint32_t bs = add_special(w.ad, bl);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kBlast, 0.0f, 60.0f, "Peacebringer_Blast")};
@@ -2934,9 +2934,9 @@ void test_gaps_leech() {
     SpecialAbilityDesc le = oi_special("Kadalbe_Leech_Shields", SpecialClass::LeechShields, ActivationStyle::UserInput);
     le.min_range = 10.0f;
     le.max_range = 2000.0f;
-    le.duration_secs = 25.0f;
-    le.damage_per_second = 300.0f;  // 10 per frame
-    le.damage_multiplier = 3.0f;
+    edit_fields<LeechShieldsFields>(le).duration_secs = 25.0f;
+    edit_fields<LeechShieldsFields>(le).drain_per_second = 300.0f;  // 10 per frame
+    edit_fields<LeechShieldsFields>(le).damage_multiplier = 3.0f;
     const uint32_t ls = add_special(w.ad, le);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kLeechShields, 0.0f, 60.0f, "Kadalbe_Leech_Shields")};

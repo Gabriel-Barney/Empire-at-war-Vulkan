@@ -198,9 +198,9 @@ CableRun oi_cable_run(bool walker_moving, float paralyze, int leave = -1) {
     SpecialAbilityDesc cb = oi_special("Cable", SpecialClass::Cable, ActivationStyle::UserInput);
     cb.min_range = 0.0f;
     cb.max_range = 1000.0f;
-    cb.cable_drop_phase = 110.0f;
-    cb.cable_pull_phase = 140.0f;
-    cb.cable_paralyze_phase = paralyze;
+    edit_fields<CableFields>(cb).drop_phase = 110.0f;
+    edit_fields<CableFields>(cb).pull_phase = 140.0f;
+    edit_fields<CableFields>(cb).paralyze_phase = paralyze;
     const uint32_t cs = add_special(w.ad, cb);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kCableAttack, 0.0f, 10.0f, "Cable")};
@@ -781,6 +781,66 @@ void test_oi_anim_gates_and_locks() {
 }  // namespace bo3split
 
 namespace bo3split {
+
+// A mine and a buzz-droid cloud whose user has left the battle are saved, loaded and served as in the battle that went on.
+void test_save_load_ownerless_mine_and_cloud() {
+    struct Scene {
+        OiWorld w;
+        uint32_t cloud = 0;
+        Scene() {
+            SpecialAbilityDesc m = oi_special("Mines", SpecialClass::ProximityMines, ActivationStyle::UserInput);
+            m.max_range = 200.0f;
+            m.spawn_type = 9;
+            m.fields = ProximityMinesFields{1, 0.5f, 60.0f};
+            SpecialAbilityDesc b = oi_special("Buzz", SpecialClass::BuzzDroids, ActivationStyle::UserInput);
+            b.max_range = 200.0f;
+            b.spawn_type = 77;
+            b.fields = BuzzDroidsFields{0.0f, 50.0f, 300.0f, 3.0f, 30.0f};
+            AbilityObjectDesc a;
+            a.unit_abilities = {oi_gui(kProximityMines, 0.0f, 30.0f, "Mines"), oi_gui(kTargetedHack, 0.0f, 30.0f, "Buzz")};
+            a.specials = {add_special(w.ad, m), add_special(w.ad, b)};
+            const uint32_t user = push(w.cd, w.ad, oi_unit("Sapper", 100.0f), a);
+            const uint32_t dummy = push(w.cd, w.ad, oi_unit("Dummy", 1.0f), AbilityObjectDesc{});
+            const uint32_t fighter = push(w.cd, w.ad, oi_unit("Fighter", 100.0f, 5.0f, kCatFighter), AbilityObjectDesc{});
+            AbilityObjectDesc cd;
+            cd.special_weapon_valid_targets = kCatFighter;
+            cloud = push(w.cd, w.ad, oi_unit("Cloud", 20.0f, 5.0f, kCatCorvette), cd);
+            w.make();
+            w.add(1, user, 0, {0, 0, 0});
+            w.add(2, dummy, 1, {100, 0, 0}, {1, 0, 0}, kNoObject, kUnitSkipTargeting | kUnitInvulnerable);
+            w.add(3, fighter, 1, {120, 0, 0});
+        }
+    };
+    Scene a;
+    const ObjectId one[] = {1};
+    CHECK(a.w.ab->targeted_ability(one, kProximityMines, 2, -1, a.w.frame) == 1);
+    a.w.tick();
+    CHECK(a.w.ab->targeted_ability(one, kTargetedHack, 2, -1, a.w.frame) == 1);
+    a.w.ab->tick(a.w.frame, a.w.trees, a.w.rng, serial_for);
+    CHECK(a.w.ab->mine_count() == 1 && a.w.ab->spawn_requests().size() == 1);
+    if (a.w.ab->spawn_requests().size() != 1) return;
+    const SpawnRequest q = a.w.ab->spawn_requests()[0];
+    a.w.add(50, a.cloud, 0, q.position);
+    CHECK(a.w.ab->bind_spawn(q.serial, 50));
+    a.w.collect();
+    ++a.w.frame;
+    a.w.ab->remove(1);
+    CHECK(!a.w.sys->has_unit(1));
+    const SavedBattle saved = save_battle(*a.w.sys, *a.w.ab, a.w.rng);
+
+    Scene b;
+    CHECK(load_battle(*b.w.sys, *b.w.ab, b.w.rng, saved));
+    b.w.frame = a.w.frame;
+    CHECK(ability_bytes(*b.w.ab) == saved.abilities && !b.w.sys->has_unit(1) && b.w.ab->mine_count() == 1);
+    uint32_t diverged = 0;
+    for (uint32_t i = 0; i < 40; ++i) {
+        a.w.tick();
+        b.w.tick();
+        if (battle_digest(*a.w.sys, *a.w.ab, a.w.rng) != battle_digest(*b.w.sys, *b.w.ab, b.w.rng)) ++diverged;
+    }
+    CHECK(diverged == 0 && b.w.count(AbilityEventKind::MineTriggered) == 1 && b.w.ab->mine_count() == 0);
+    CHECK(std::fabs(b.w.sys->health(3) - 60.0f) < 1e-3f && std::fabs(b.w.sys->health(50) - 16.0f) < 1e-3f);  // 40 frames of the cloud
+}
 
 void test_save_load_mines() {
     MineScene a;

@@ -30,34 +30,34 @@ ALAMO_SPECIAL_CLASS(ForceConfuse, "Force_Confuse_Ability")  // §2.3.7
 ALAMO_SPECIAL_CLASS(ArcSweep, "Arc_Sweep_Attack_Ability")  // §2.3.8
 ALAMO_SPECIAL_CLASS(GenericAttack, "Generic_Attack_Ability")  // §2.3.8
 ALAMO_SPECIAL_CLASS(EatAttack, "Eat_Attack_Ability")  // §2.3.8
-ALAMO_SPECIAL_CLASS_OLD(SuperLaser, "Super_Laser_Ability")  // §2.3.9
+ALAMO_SPECIAL_CLASS(SuperLaser, "Super_Laser_Ability")  // §2.3.9
 ALAMO_SPECIAL_CLASS(DrainLife, "Drain_Life_Ability")  // §2.3.10
-ALAMO_SPECIAL_CLASS_OLD(LeechShields, "Leech_Shields_Ability")
-ALAMO_SPECIAL_CLASS_OLD(Blast, "Blast_Ability")
+ALAMO_SPECIAL_CLASS(LeechShields, "Leech_Shields_Ability")
+ALAMO_SPECIAL_CLASS(Blast, "Blast_Ability")
 ALAMO_SPECIAL_CLASS_OLD(ForceCloak, "Force_Cloak_Ability")
-ALAMO_SPECIAL_CLASS_OLD(Hack, "Hack_Ability")
-ALAMO_SPECIAL_CLASS_OLD(Repair, "Repair_Ability")
-ALAMO_SPECIAL_CLASS_OLD(VehicleThief, "Vehicle_Thief_Ability")
-ALAMO_SPECIAL_CLASS_OLD(MaximumFirepower, "Maximum_Firepower_Attack_Ability")
+ALAMO_SPECIAL_CLASS(Hack, "Hack_Ability")
+ALAMO_SPECIAL_CLASS(Repair, "Repair_Ability")
+ALAMO_SPECIAL_CLASS(VehicleThief, "Vehicle_Thief_Ability")
+ALAMO_SPECIAL_CLASS(MaximumFirepower, "Maximum_Firepower_Attack_Ability")
 ALAMO_SPECIAL_CLASS(EnableAbility, "Enable_Ability")
 ALAMO_SPECIAL_CLASS(BasePower, "Base_Power_Ability")  // §7.3
 ALAMO_SPECIAL_CLASS(RetreatPrevention, "Retreat_Prevention_Ability")  // §1.5 [M]
-ALAMO_SPECIAL_CLASS_OLD(TacticalBribe, "Tactical_Bribe_Ability")  // §2.3.12
-ALAMO_SPECIAL_CLASS_OLD(CorruptSystems, "Corrupt_Systems_Ability")
+ALAMO_SPECIAL_CLASS(TacticalBribe, "Tactical_Bribe_Ability")  // §2.3.12
+ALAMO_SPECIAL_CLASS(CorruptSystems, "Corrupt_Systems_Ability")
 ALAMO_SPECIAL_CLASS(BuzzDroids, "Buzz_Droids_Ability")
 ALAMO_SPECIAL_CLASS(Summon, "Summon_Ability")
 ALAMO_SPECIAL_CLASS(Spawn, "Spawn_Ability")
 ALAMO_SPECIAL_CLASS(ClusterBomb, "Cluster_Bomb_Ability")
 ALAMO_SPECIAL_CLASS(RemoteBomb, "Remote_Bomb_Ability")
-ALAMO_SPECIAL_CLASS_OLD(FlameThrower, "Personal_Flame_Thrower_Ability")
-ALAMO_SPECIAL_CLASS_OLD(ShieldFlare, "Shield_Flare_Ability")
+ALAMO_SPECIAL_CLASS(FlameThrower, "Personal_Flame_Thrower_Ability")
+ALAMO_SPECIAL_CLASS(ShieldFlare, "Shield_Flare_Ability")
 ALAMO_SPECIAL_CLASS(Infection, "Infection_Ability")
 ALAMO_SPECIAL_CLASS(Radioactive, "Radioactive_Contaminate_Ability")
 ALAMO_SPECIAL_CLASS(SaberThrow, "Saber_Throw_Ability")
 ALAMO_SPECIAL_CLASS(WeaponSwap, "Permanent_Weapon_Swap_Ability")
 ALAMO_SPECIAL_CLASS(Weatherproof, "Weatherproof_Ability")  // §7.4
-ALAMO_SPECIAL_CLASS_OLD(CancelSpecial, "Cancel_Special_Ability")
-ALAMO_SPECIAL_CLASS_OLD(Cable, "Cable_Ability")
+ALAMO_SPECIAL_CLASS(CancelSpecial, "Cancel_Special_Ability")
+ALAMO_SPECIAL_CLASS(Cable, "Cable_Ability")
 ALAMO_SPECIAL_CLASS(StarbaseUpgrade, "Starbase_Upgrade_Ability")
 ALAMO_SPECIAL_CLASS(GarrisonUpgrade, "Garrison_Upgrade_Ability")
 ALAMO_SPECIAL_CLASS(FindWeakness, "Find_Weakness_Ability")

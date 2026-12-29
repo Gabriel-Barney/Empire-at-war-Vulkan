@@ -499,10 +499,9 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
         if (view) {
             // #1294 (0x7061b0 [H]): FLAME_ATTACK (0x2d) still playing after the flaming stopped hides its emitter proxy.
             // ledger: consumes Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
-            const tactical::abilities::SpecialAbilityDesc* d =
-                view->world_clip_type(o.id) == 0x2d ? view->spent_flame(o.id) : nullptr;
-            if (d && !d->look.flame_emitter_model_name.empty())
-                appearance->hidden_proxies.emplace(o.id, d->look.flame_emitter_model_name);
+            if (view->world_clip_type(o.id) == 0x2d)
+                if (const std::string_view emitter = view->spent_flame_emitter(o.id); !emitter.empty())
+                    appearance->hidden_proxies.emplace(o.id, emitter);
         }
     }
     const anim::AnimWorld* world = nullptr;

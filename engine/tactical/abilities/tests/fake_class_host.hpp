@@ -53,12 +53,13 @@ public:
     std::vector<PlayerEntry> player_lists;
     std::vector<SourceEntry> sources;
     std::vector<std::pair<int32_t, bool>> enabled;  // set_special_enabled: player, on
-    std::vector<ObjectId> confused;
+    std::vector<std::pair<ObjectId, UnitBehavior>> started, ended;  // start_behavior, end_behavior
     std::vector<Mine> mine_list;
     std::vector<BuzzCloud> clouds;
     std::vector<RemoteBomb> bombs;
     int32_t faction = -1;                           // named_faction
     bool direct = true;                             // direct_order
+    bool able = true;                               // can
     uint32_t frame = 1;
     uint32_t plain = 0;  // the short form's type without abilities
 
@@ -216,8 +217,14 @@ public:
         spawns.push_back(std::move(r));
         return static_cast<uint32_t>(spawns.size());
     }
+    bool can(const AbilityObject&, uint32_t, bool, bool, uint32_t) const override { return able; }
+    bool set_active(AbilityObject& o, uint32_t t, bool on, uint32_t, ObjectId) override {
+        o.active[t] = on;
+        return true;
+    }
+    void start_behavior(ObjectId id, UnitBehavior b, float, uint32_t) override { started.emplace_back(id, b); }
+    void end_behavior(ObjectId id, UnitBehavior b, uint32_t) override { ended.emplace_back(id, b); }
     void break_stealth(AbilityObject& o, uint32_t) override { o.stealthed = 0; }
-    void confuse(AbilityObject& victim, float, uint32_t) override { confused.push_back(victim.id); }
     void set_special_enabled(int32_t player, uint32_t, bool on) override { enabled.emplace_back(player, on); }
 
 private:
