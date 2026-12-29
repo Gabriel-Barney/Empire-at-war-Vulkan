@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
@@ -274,6 +275,76 @@ void test_takeover_of_a_held_ship() {
     }
 }
 
+// The model of a tick: steering starts at `space_steering_ships` ships and ends below three quarters of them. Fighters and
+// objects without a locomotor do not count.
+void test_steering_ships() {
+    MovementConfig cfg = config(kSteered);
+    cfg.space_steering_ships = 100;
+    MovementSystem sys(cfg);
+    sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+    SimRng rng(3);
+    uint32_t frame = 0;
+    ObjectId ships = 0;
+    const auto steered_with = [&](ObjectId count) {  // ship 1 flies past the parked others
+        while (ships < count) {
+            ++ships;
+            CHECK(sys.add_unit(Battle::ship(ships, {static_cast<float>(ships % 10) * 300.0f, static_cast<float>(ships / 10) * 300.0f})));
+        }
+        while (ships > count) CHECK(sys.remove_unit(ships--));
+        sys.tick(frame++, rng);
+        CHECK(sys.view(1).speed > 0.0f);
+        return sys.view(1).steered;
+    };
+    CHECK(sys.add_unit(Battle::ship(++ships, {-4000.0f, -4000.0f})));
+    sys.move(Battle::move({1}, {8000.0f, -4000.0f}), rng, 0);
+    sys.tick(frame++, rng);
+    CHECK(!steered_with(99));
+    UnitDesc fixed = Battle::ship(500, {-6000.0f, 6000.0f}), fighter = Battle::ship(501, {-6000.0f, 5000.0f});
+    fixed.no_locomotor = true;
+    fighter.locomotor = LocomotorKind::Fighter;
+    fighter.space_layer = kLayerFighter;
+    CHECK(sys.add_unit(fixed) && sys.add_unit(fighter));
+    CHECK(!steered_with(99));
+    CHECK(steered_with(100));
+    CHECK(steered_with(76) && steered_with(75));
+    CHECK(!steered_with(74));
+    CHECK(!steered_with(75) && !steered_with(99));
+    CHECK(steered_with(100));
+}
+
+// A save holds only the waypoint a unit makes for. Whatever ends or replaces its route, the loaded unit's flight mode is the
+// one the battle has.
+void test_flight_mode_is_saved() {
+    Battle b(kSteered);
+    UnitDesc fighter = Battle::ship(3, {0.0f, -600.0f});
+    fighter.locomotor = LocomotorKind::Fighter;
+    fighter.space_layer = kLayerFighter;
+    CHECK(b.sys.add_unit(Battle::ship(1)) && b.sys.add_unit(Battle::ship(2, {0.0f, 600.0f})) && b.sys.add_unit(fighter));
+    const auto steered = [&](ObjectId id) {
+        ByteWriter w;
+        b.sys.write(w);
+        Battle again(kSteered);
+        ByteReader r(w.bytes());
+        CHECK(again.sys.read(r) && r.done());
+        for (const ObjectId u : b.sys.unit_ids()) CHECK(again.sys.view(u).steered == b.sys.view(u).steered);
+        return b.sys.view(id).steered;
+    };
+    const auto fly_all = [&] {
+        b.order(Battle::move({1, 2, 3}, {6000.0f, 0.0f}));
+        for (int i = 0; i < 50; ++i) b.tick();
+        CHECK(steered(1) && steered(2) && steered(3));
+    };
+    fly_all();
+    CHECK(b.sys.fighter_copy_path(3, 1, b.frame) && steered(3));
+    b.sys.stop(std::vector<ObjectId>{2, 3});
+    CHECK(!steered(2) && !steered(3) && steered(1));
+    CHECK(b.sys.fighter_copy_path(3, 1, b.frame) && !steered(3));
+    fly_all();
+    for (const ObjectId id : {2, 3}) CHECK(b.sys.teleport(id, {-3000.0f, 600.0f * static_cast<float>(id)}, 0.0f, 0.0f, b.frame) && !steered(id));
+    b.tick();
+    CHECK(steered(1) && !steered(2) && !steered(3));
+}
+
 }  // namespace
 
 int main() {
@@ -285,6 +356,8 @@ int main() {
         test_save_in_flight(m);
     }
     test_takeover_of_a_held_ship();
+    test_steering_ships();
+    test_flight_mode_is_saved();
     if (g_fail) {
         std::printf("FAILED: %d\n", g_fail);
         return 1;

@@ -41,7 +41,7 @@ members engine/tactical/combat/include/alamo/tactical/combat/combat_data.hpp Pro
 members engine/tactical/combat/include/alamo/tactical/combat/combat_data.hpp UnitDesc 115
 members engine/tactical/combat/include/alamo/tactical/combat/combat_system.hpp CombatSystem::Unit 94
 members engine/tactical/movement/include/alamo/tactical/movement/constants.hpp MovementConstants 80
-members engine/tactical/movement/include/alamo/tactical/movement/movement_system/unit.inl Unit 137
+members engine/tactical/movement/include/alamo/tactical/movement/movement_system/unit.inl Unit 136
 members engine/tactical/movement/include/alamo/tactical/movement/unit_params.hpp UnitDesc 88
 members engine/ui/include/alamo/ui/camera.hpp TacticalCameraController 61
 members engine/ui/include/alamo/ui/galactic_hud.hpp GalacticHud 108

@@ -123,7 +123,7 @@
         bool following = false;
         // How `wps` is flown while following. A steered ship makes for waypoint m.next, which is past the first. While it makes
         // for the first (a route of one waypoint, or none from the steering planner) it counts as planned, so the next steered
-        // tick plans it again. Not saved or hashed: m.next holds it, 0 for a planned ship.
+        // tick plans it again. Not saved or hashed: m.next holds it, 0 for a planned ship. In space only make_for sets either.
         Flight flight = Flight::Planned;
         void make_for(uint32_t waypoint) {
             m.next = waypoint;

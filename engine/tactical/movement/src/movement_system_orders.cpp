@@ -1079,7 +1079,7 @@ void MovementSystem::stop(std::span<const ObjectId> ids) {
         u->pend = 0;  // cu8j t01 [port]: a stop leaves a composition still waiting
         if (u->start_frame == kStartPending) u->start_frame = 0;
         u->m.path.clear();
-        u->m.next = 0;
+        u->make_for(0);
         // #905: FLYING_LOCOMOTOR's stop (vf +0x138 = 0x63d040 [H]) clears the path stack (0x42cfc0 -> 0x554480) and enters
         // the loiter 0x27 without touching the speed (pack +0xec): the flyer flies straight on at its speed
         if (u->d.locomotor != LocomotorKind::Flying) u->m.speed = 0.0f;
@@ -1259,7 +1259,7 @@ bool MovementSystem::teleport(ObjectId id, V2 pos, float z, float yaw_deg, uint3
     u->pend = 0;  // cu8j t01 [port]: the order is dropped, so is its waiting composition
     if (u->start_frame == kStartPending) u->start_frame = 0;
     u->m.path.clear();
-    u->m.next = 0;
+    u->make_for(0);
     u->m.speed = 0.0f;
     u->m.state = LocoState::WalkStopped;
     u->following = false;
