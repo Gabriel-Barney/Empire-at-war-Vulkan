@@ -191,7 +191,7 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     camera_t_ = table.find("b_camera_t");
     reinforce_counter_ = table.find("reinforcement_counter");
     garrison_respawn_ = table.find("garrison_respawn_counter");
-    sell_ = table.find("tactical_sell");
+    sell_.bind(*this);
     palette_button_ = table.find("cs_ability_button");
     palette_text_ = table.find("cs_ability_text");
     bribe_ = table.find("bribe_display");
@@ -218,7 +218,7 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
         for (int32_t i : *v) mark(i);
     for (int32_t i : buy_component_) mark(i);
     for (int32_t i : {radar_, radar_blip_, credits_, obj_back_, obj_header_, obj_text_, obj_icon_, movie_,
-                      garrison_respawn_, sell_, sidebar_, palette_button_, palette_text_, bribe_})
+                      garrison_respawn_, sidebar_, palette_button_, palette_text_, bribe_})
         mark(i);
     for (uint32_t i = 0; i < table.size(); ++i) {
         const std::string& n = table[i].name;
@@ -558,11 +558,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             out.push_back(commands::ev::retreat(true));
             continue;
         }
-        // #477 tactical_sell: a left click sells the button's object (command 34). [M click path]
-        if (k.component == sell_ && k.button == Button::Left) {
-            if (sell_drawn_ != 0) out.push_back(commands::ev::tactical_sell(sell_drawn_));
-            continue;
-        }
+        if (sell_.click(k, out)) continue;
         // [port: Gabriel] Game Paused banner: Resume Game -> HudAction::ResumeGame (the host unpauses).
         if (k.component == pause_banner_.resume && k.button == Button::Left) {
             if (paused_) act(HudAction(hud_act::ResumeGame{}, k.component, c.name));
@@ -689,7 +685,7 @@ void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const Hu
     stats_.buttons += draw_components(frame.faction_alt, frame.time, false, planet_text_);
     build_bombard_recharge();
     build_garrison_respawn(frame);
-    build_sell(frame);
+    stats_.sell_button = sell_.draw(*this, frame.sell);
     build_palette(frame);
     build_bribe(frame);
     build_fly_texts(frame);
@@ -1231,19 +1227,6 @@ void TacticalHud::build_garrison_respawn(const TacticalHudFrame& f) {
     if (p.size.x > 0) size = p.size;
     hit(garrison_respawn_, layer, center, size);
     ++stats_.buttons;
-}
-
-// #477 tactical_sell (docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md "Tactical sell" [H text, M click path]): 0x2dd250's
-// TextButton at the object's projected point (0x2fcf70). [port] the drag offset is not ported.
-void TacticalHud::build_sell(const TacticalHudFrame& f) {
-    sell_drawn_ = 0;
-    if (sell_ < 0 || f.sell.object == 0) return;
-    const std::u32string caption = sell_button_text(text_or_key(text_, "TEXT_BUTTON_SELL"), f.sell.name, f.sell.refund);
-    const Vec2f size = text_button_size(sell_, caption);
-    if (size.x <= 0.0f) return;
-    draw_text_button(sell_, caption, canvas_.pixel_to_canvas(f.sell.anchor_px.x, f.sell.anchor_px.y), size);
-    sell_drawn_ = f.sell.object;
-    stats_.sell_button = true;
 }
 
 // #296 cs_ability_button / cs_ability_text, the tactical special ability palette (docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md

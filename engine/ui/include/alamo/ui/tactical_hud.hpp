@@ -39,6 +39,7 @@
 #include "alamo/ui/hud_world.hpp"
 #include "alamo/ui/object_tooltip.hpp"
 #include "alamo/ui/orders.hpp"
+#include "alamo/ui/tactical_sell.hpp"
 #include "alamo/ui/upgrade_sidebar.hpp"
 
 namespace alamo::ui {
@@ -342,13 +343,6 @@ inline constexpr int32_t kCohesionHitId = 0x45000000;
 inline constexpr int32_t kPaletteHitBase = 0x44000000;  // hit ids: + row x 2 (+ 1 for the row's text bar)
 inline constexpr float kPaletteReach = 150.0f;           // 0x2ff5a0: closed once the cursor is farther (GUI units)
 
-// #477: see TacticalHudFrame::sell.
-struct HudSellButton {
-    uint32_t object = 0;
-    Vec2f anchor_px{};       // the object's projected point (pixels, +Y down)
-    std::u32string name;     // the type's name (Text_ID)
-    int32_t refund = 0;      // TacticalBattle::sell_refund
-};
 // #664 generic_flytext (component 0x37d; 0x2de390 spawns, 0x305890 steps, 0x2ff5a0 places [H]): a short text that
 // floats at a world point, e.g. the local player's kill bounty "%+d". Retail steps each record once per HUD update with
 // age = game frame - start: past 60 frames it is removed; the alpha is (1 - max(age - 30, 0) / 30) x 255 (solid for 30
@@ -540,7 +534,7 @@ public:
     void set_ui_scale(float s) { canvas_.ui_scale = s > 0.0f ? s : 0.0f; }
     const ComponentTable& components() const { return *table_; }
     // #477: the tactical_sell component (-1 = none in the data): the host's sell cursor over it.
-    int32_t sell_component() const { return sell_; }
+    int32_t sell_component() const { return sell_.component(); }
     // #1037: pause_shell (i_attack_mode.alo: the metal frame, yellow bar and piping of the Game Paused banner; its bones
     // place text_attack and attack_button), -1 = none in the data, and whether the last build wants it shown (paused with
     // the banner on). The host loads it into the tactical ShellSet and sets its visibility (ShellSet::set_visible + apply).
@@ -637,7 +631,6 @@ private:
     void apply_tsw_switch(const HudTswSwitch& s);
     void build_bombard_recharge();
     void build_garrison_respawn(const TacticalHudFrame& f);
-    void build_sell(const TacticalHudFrame& f);
     void build_palette(const TacticalHudFrame& f);
     void build_bribe(const TacticalHudFrame& f);
     void build_fly_texts(const TacticalHudFrame& f);
@@ -691,8 +684,7 @@ private:
     int32_t flytext_ = -1;                                // generic_flytext (#664)
     int32_t sidebar_ = -1;                                // skirmish_upgrade (#478)
     UpgradeSidebar sidebar_list_;                         // its lists, kept across frames (HUD +0x1130 / +0x1148)
-    int32_t sell_ = -1;                                   // tactical_sell (#477)
-    uint32_t sell_drawn_ = 0;                             // the object of the sell button drawn this frame (0 = none)
+    TacticalSell sell_;
     int32_t palette_button_ = -1, palette_text_ = -1;     // cs_ability_button / cs_ability_text (#296)
     int32_t bribe_ = -1;                                  // bribe_display (#296)
     uint32_t palette_unit_ = 0;                           // the palette's unit of the last build (0 = none drawn)

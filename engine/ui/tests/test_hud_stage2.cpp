@@ -2252,6 +2252,21 @@ void test_tactical_sell_button() {
     hud.resize(1024, 768);
     const int32_t ci = t.find("tactical_sell");
     CHECK2(ci >= 0 && hud.sell_component() == ci);
+
+    CommandBar bar(CommandBar::Mode::Tactical);
+    bar.bind(t, atlas, fonts, nullptr);
+    bar.resize(1024, 768);
+    TacticalSell offer;
+    offer.bind(bar);
+    std::vector<commands::EventData> orders;
+    CHECK2(offer.draw(bar, {17, {512, 300}, U"Tower", 75}));
+    CHECK2(bar.hit_test(512, 300) == ci);
+    CHECK2(!offer.click({ci, Button::Right}, orders) && orders.empty());
+    CHECK2(offer.click({ci}, orders) && orders.size() == 1 && orders[0] == commands::ev::tactical_sell(17));
+    bar.clear_frame();
+    CHECK2(!offer.draw(bar, {}) && bar.hit_boxes().empty());
+    CHECK2(offer.click({ci}, orders) && orders.size() == 1);
+
     TacticalHudFrame fr;
     fr.world.view = top_view2(1024, 768);
     auto sell_box = [&]() -> const HudHitBox* {

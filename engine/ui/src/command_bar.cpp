@@ -22,6 +22,12 @@ void CommandBar::bind(const ComponentTable& table, const TextureAtlas& atlas, Fo
         if (i >= 0) dynamic_[static_cast<size_t>(i)] = 1;
 }
 
+int32_t CommandBar::reserve_component(std::string_view name) {
+    const int32_t component = table_->find(name);
+    if (component >= 0) dynamic_[static_cast<size_t>(component)] = 1;
+    return component;
+}
+
 void CommandBar::resize(uint32_t width, uint32_t height) {
     resize_canvas(canvas_, fonts_, width, height);
     if (!table_) return;
