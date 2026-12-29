@@ -17,7 +17,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/save_session.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/terrain/chunk.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
@@ -33,10 +33,7 @@ std::string GameData::mod_list() const {
 }
 
 void GameData::enable_live_play_modes() {
-    battle_settings.space_steering = true;
-    battle_settings.space_steering_ships = sim::kLiveSteeringShips;
-    battle_settings.parallel_combat = true;
-    if (ai && ai->tactical) ai->tactical->amortize_ai = true;
+    sim::enable_live_play(battle_settings, ai ? ai->tactical.get() : nullptr);
 }
 
 namespace {

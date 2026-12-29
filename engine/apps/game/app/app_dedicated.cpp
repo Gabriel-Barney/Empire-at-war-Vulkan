@@ -278,7 +278,7 @@ void App::dedicated_session_started(const game::LoadedSessionSnapshot* loaded) {
 void App::toggle_fleet_cohesion() {
     if (!bview_.space()) return;
     if (!session_) {
-        // #2043: the dedicated owner started from the option (DedicatedSkirmishConfig / DedicatedCampaignConfig
+        // #2043: the dedicated owner started from the option (DedicatedSessionConfig / DedicatedCampaignConfig
         // fleet_cohesion) and only this toggle changes it, so the option is its state.
         if (!game::live_session_host_ptr(session_ui_.live_sim)) return;
         const bool want = !menu_.options.camera.fleet_cohesion;
@@ -316,7 +316,7 @@ void App::dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter) {
     session_ui_.battle_plots = enter.battle_plots;
     const auto info = std::static_pointer_cast<const BattleView::StartInfo>(enter.start_info);
     begin_dedicated_battle({info, [this, info](game::LiveSessionHost& live, std::string* err) {
-                                return game::attach_dedicated_campaign_battle(live, bview_, *info, err);
+                                return game::attach_dedicated_campaign_battle(live, bview_.capture_resources(), *info, err);
                             }},
                            enter.planet, entry);
 }

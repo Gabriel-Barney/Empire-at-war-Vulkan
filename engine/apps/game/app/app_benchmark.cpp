@@ -141,14 +141,14 @@ bool App::bench_start() {
         const auto kind = opt_.bench_reduced ? Start::ReducedBenchmark : Start::Benchmark;
         const auto capture = [&] {
             if (!opt_.bench_reduced) audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
-            return tb->attach_view_and_capture_initial(bview_, data_, &err);
+            return tb->attach_and_capture_initial(bview_.capture_resources(), &err);
         };
         if (!enter_battle_view(kind, tb->start_info(), capture, err)) {
             tb->owner().join();
             bench_fail("dedicated battle entry failed: " + err);
             return true;
         }
-        tb->drain_into(bview_);
+        drain_benchmark_into(*tb, bview_);
         driver_.bench.threaded_replay = tb;
         flow_.on(ScreenEvent::BattleShown);
         driver_.bench.retry_boxes = totals_.retry_boxes;
@@ -247,7 +247,7 @@ void App::bench_step_sim() {
     if (bench_dedicated()) {
         auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
         if (!tb) return;
-        const uint32_t drained = tb->drain_into(bview_, &ui_.bench_rt.pending_ticks);
+        const uint32_t drained = drain_benchmark_into(*tb, bview_, &ui_.bench_rt.pending_ticks);
         if (drained > 0) {
             driver_.bench.rt_ticks = tb->published_ticks();
             driver_.bench.ticked = true;
@@ -629,7 +629,7 @@ int App::bench_finish() {
         }
     }
     if (tb) {
-        (void)tb->drain_into(bview_, &ui_.bench_rt.pending_ticks, true);
+        (void)drain_benchmark_into(*tb, bview_, &ui_.bench_rt.pending_ticks, true);
         consume_published_battle_streams();
     } else if (bench_live_battle()) {
         consume_published_battle_streams();

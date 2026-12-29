@@ -43,7 +43,7 @@
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/galactic_ai.hpp"
 #include "alamo/sim/galactic_ai_wiring.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/core/compat_issue.hpp"
 #include "alamo/data/game_database.hpp"
@@ -613,13 +613,8 @@ public:
         so.story_required = true;
         so.animation = ho_.anim;
         so.animation_crc = true;
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = ho_.battles == "auto" ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
-        bo.conflict.fight_ai_battles = ho_.battles == "fight-all";
-        bo.tactical = ho_.battles != "auto";
-        bo.battle.settings = ho_.flags.battle;  // #1515
+        sim::campaign_run(so, *files_, ho_.battles, ho_.flags.battle);
         so.tactical_ai = tai_;
-        so.map_loader = sim::CampaignBattles::file_map_loader(*files_);
         so.galactic_resolver = false;
         so.galactic_ai = true;
         sim::GalacticAiStart& ga = so.galactic_ai_start;
@@ -639,11 +634,7 @@ public:
             return true;
         };
         hooks.battle_options = [this](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*files_, rules_, &db_.constants(), b, alamo::headless::clash_speech_frames(*files_));
-            // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
-            b.map_candidate_source = sim::map_candidate_source(*files_, [v = &files_->vfs()](std::string_view g, bool mod) {
-                return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
-            });
+            sim::load_battle_data(b, *files_, rules_, db_.constants(), &files_->vfs(), alamo::headless::clash_speech_frames(*files_));
             return true;
         };
         sim::SessionParts parts;

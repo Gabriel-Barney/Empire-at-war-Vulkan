@@ -547,7 +547,7 @@ bool App::start_session(const SessionSpec& spec) {
             session_ui_.battle.reset_streams();
             battle_overlays_.reset(data_);
             const int64_t now = unix_now();
-            DedicatedSkirmishConfig dcfg;
+            DedicatedSessionConfig dcfg;
             dcfg.data = &data_;
             dcfg.sim_js = js_.get();
             dcfg.spec = spec;
@@ -581,7 +581,7 @@ bool App::start_session(const SessionSpec& spec) {
                 std::printf("sim_thread: session=dedicated mode=%s map=%s seed=%u\n",
                             rt.start_info->space ? "space" : "land", spec.skirmish_map.c_str(), spec.seed);
                 begin_dedicated_battle({rt.start_info, [this, attach = rt.attach](game::LiveSessionHost& live, std::string* attach_err) {
-                                            return attach(live, bview_, attach_err);
+                                            return attach(live, bview_.capture_resources(), attach_err);
                                         }},
                                        kInvalidPlanet, {});
                 return true;
@@ -1045,7 +1045,7 @@ void App::start_battle_view() {
     BattleView::StartInfo info;
     using Start = game::BattlePresentation::Start;
     const auto kind = demo_session() ? Start::Attract : Start::Inline;
-    if (!BattleView::capture_start_info(*session_, info, &err) ||
+    if (!capture_battle_start(*session_, info, &err) ||
         !enter_battle_view(kind, info, [this] {
             bview_.capture_tick(*session_, menu_.options.camera.show_path_lines, !opt_.bench_reduced);
             return true;

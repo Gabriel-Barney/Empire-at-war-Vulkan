@@ -25,8 +25,8 @@ PRESENTATION_SCOPE = "engine/apps/game/app"
 OWNER_ONLY_FILES = {
     "engine/apps/game/app/battle_capture.cpp",
     "engine/apps/game/app/battle_capture.hpp",
-    "engine/apps/game/app/bench_threaded.cpp",
-    "engine/apps/game/app/bench_threaded.hpp",
+    "engine/apps/game/app/dedicated_replay.cpp",
+    "engine/apps/game/app/dedicated_session.cpp",
 }
 ALLOWLIST_PATH = Path(__file__).with_name("host_reads_allowlist.txt")
 
@@ -220,8 +220,11 @@ def selftest():
 
     # 3. #1920 owner-only capture file is excluded from presentation lint
     owner_src = "void BattleCapture::run() { auto f = session_->host().frame(); }\n"
-    if presentation_sites("engine/apps/game/app/battle_capture.cpp", owner_src):
-        fails.append("owner-only battle_capture.cpp should be excluded")
+    for name in ("battle_capture.cpp", "dedicated_replay.cpp", "dedicated_session.cpp"):
+        if presentation_sites("engine/apps/game/app/" + name, owner_src):
+            fails.append(f"owner-only {name} should be excluded")
+    if not presentation_sites("engine/apps/game/app/bench_threaded.cpp", owner_src):
+        fails.append("the main-thread publication drains must not read a live session")
 
     # 4. #1920 negative fixture: removing one legacy site and adding a DIFFERENT site in the SAME file MUST FAIL
     legacy_v1 = "\n".join([

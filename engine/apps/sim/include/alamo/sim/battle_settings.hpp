@@ -38,6 +38,7 @@ struct BattleSettings {
     bool space_steering = false;  // MovementConfig::space_steering (--space-steering): 2D navgrid + ORCA/RVO
     uint32_t space_steering_ships = 0;  // MovementConfig::space_steering_ships
     bool parallel_combat = false; // CombatConfig::parallel_units (--parallel-combat): parallel weapons + per-unit RNG
+    friend bool operator==(const BattleSettings&, const BattleSettings&) = default;
 };
 
 }  // namespace alamo::sim

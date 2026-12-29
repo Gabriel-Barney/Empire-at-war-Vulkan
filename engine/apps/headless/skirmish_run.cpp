@@ -39,7 +39,7 @@
 #include "alamo/sim/map_spawn.hpp"     // skai: TypeCrcIndex (--ai-log map objects)
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/sim/save_session.hpp"  // N1 stage 2: skirmish_save_*
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/sim/sim_anim.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/vfs/mod_environment.hpp"
@@ -877,24 +877,13 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
                 so.scoring_script = std::string(*scoring);
             }
         }
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = galactic::BattleChoice::Fight;
-        bo.conflict.fight_ai_battles = true;
-        bo.battle.max_frames = s.map_host ? 0 : opt.battle_max_frames;  // skai: a skirmish has no time limit (it ends at --ticks)
-        bo.battle.skirmish = s.skirmish;
-        bo.battle.skirmish_map = s.map_host;        // skai: team markers, income, skirmish victory
-        bo.battle.control_point_domination = s.map_host && s.land && opt.control_points;  // ccpgt t02
-        bo.battle.skip_human_units = s.human >= 0;  // skai: the idle human gets no stand-in orders
-        bo.battle.settings = opt.flags.battle;  // #1515
+        sim::skirmish_run(so, map, {.skirmish = s.skirmish, .map_rules = s.map_host, .land = s.land,
+                                    .control_points = opt.control_points, .human = s.human,
+                                    .max_frames = opt.battle_max_frames, .settings = opt.flags.battle});
         so.tactical_ai = s.ai;
-        const terrain::MapData* mp = &map;
-        so.map_loader = [mp](const std::string&, terrain::MapData& m) {
-            m = *mp;
-            return true;
-        };
         sim::SessionHooks hooks;
         hooks.battle_options = [&s](sim::SimHost&, galactic::GalacticSim& g, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), b, alamo::headless::clash_speech_frames(*s.files));  // Int-final: weather, retreat, strikes data
+            sim::load_battle_data(b, *s.files, s.rules, s.db.constants(), nullptr, alamo::headless::clash_speech_frames(*s.files));  // Int-final: weather, retreat, strikes data
             add_galactic_context(s, g, b);  // a1j t07
             return true;
         };
@@ -1470,25 +1459,15 @@ bool skirmish_save_start(const SkirmishSaveData& d, const sim::SessionParts& par
     so.config = cfg;
     so.animation = anim;
     so.animation_crc = true;
-    sim::CampaignBattleOptions& bo = so.battle;  // as skirmish_ai_run
-    bo.conflict.human_choice = galactic::BattleChoice::Fight;
-    bo.conflict.fight_ai_battles = true;
-    bo.battle.max_frames = 30 * 480;
-    bo.battle.skirmish = s.skirmish;
-    bo.battle.settings = flags.battle;  // #1515
+    sim::skirmish_save_run(so, d.map, s.skirmish, flags.battle);
     if (s.ai) {
         auto ts = std::make_shared<sim::TacticalAiSetup>(*s.ai);
         flags.apply_ai(*ts);
         so.tactical_ai = std::move(ts);
     }
-    const terrain::MapData* mp = &d.map;
-    so.map_loader = [mp](const std::string&, terrain::MapData& m) {
-        m = *mp;
-        return true;
-    };
     sim::SessionHooks hooks;
     hooks.battle_options = [&s](sim::SimHost&, galactic::GalacticSim& g, sim::CampaignBattleOptions& b) {
-        sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), b, alamo::headless::clash_speech_frames(*s.files));
+        sim::load_battle_data(b, *s.files, s.rules, s.db.constants(), nullptr, alamo::headless::clash_speech_frames(*s.files));
         add_galactic_context(s, g, b);  // a1j t07
         return true;
     };

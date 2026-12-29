@@ -33,7 +33,7 @@
 #include "alamo/sim/battle_script_sweep.hpp"
 #include "alamo/sim/battle_sweep.hpp"
 #include "alamo/sim/campaign_battles.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/sim/story_session.hpp"
@@ -500,22 +500,10 @@ struct Session {
             so.scoring_files = d.files.get();
             so.scoring_script = std::string(*scoring);
         }
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = galactic::BattleChoice::Fight;
-        bo.battle.max_frames = 0;
-        bo.battle.order_interval = 0;      // no stand-in orders: the sweep gives every order
-        bo.battle.reinforce_interval = 0;
-        bo.battle.menu_demo = false;
-        bo.battle.settings.space_steering = true;  // as the game plays (GameData::enable_live_play_modes)
-        bo.battle.settings.space_steering_ships = sim::kLiveSteeringShips;
-        const terrain::MapData* mp = &d.map;
-        so.map_loader = [mp](const std::string&, terrain::MapData& m) {
-            m = *mp;
-            return true;
-        };
+        sim::sweep_battle(so, d.map);
         sim::SessionHooks hooks;
         hooks.battle_options = [&d](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*d.files, d.rules, &d.db.constants(), b, headless::clash_speech_frames(*d.files));
+            sim::load_battle_data(b, *d.files, d.rules, d.db.constants(), nullptr, headless::clash_speech_frames(*d.files));
             return true;
         };
         sim::SessionParts parts;
@@ -767,9 +755,7 @@ struct StorySweepSession {
         so.scoring_campaign = c ? c->name : std::string("SWP_Story");
         so.story = true;
         so.story_before_battles = true;
-        so.battle.conflict.human_choice = galactic::BattleChoice::AutoResolve;
-        so.battle.tactical = false;
-        so.map_loader = [](const std::string&, terrain::MapData&) { return false; };
+        sim::story_sweep(so);
         if (const StoryAi* ai_in = &story_ai; ai_in->loaded) {
             constexpr int32_t kNormal = 1;
             sim::GalacticAiStart& ga = so.galactic_ai_start;

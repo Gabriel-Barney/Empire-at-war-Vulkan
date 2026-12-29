@@ -100,6 +100,7 @@ struct BattleConfig {
     // the host's session seed (SimHost::session_seed), the first input of the services' counter-based streams.
     uint32_t session_seed = 0;
     BattleSettings settings;  // #1515: the run mode and the opt-in simulation modes (BattleSettings)
+    friend bool operator==(const BattleConfig&, const BattleConfig&) = default;
 };
 
 }  // namespace alamo::sim
