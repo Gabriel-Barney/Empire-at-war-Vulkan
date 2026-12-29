@@ -505,13 +505,7 @@ void BattleAudioCapture::base_attacked(const Tick& tick) {
         if (!store.exists(vh) || d.source_owner < 0) continue;
         const TypeIndex vt = store.type(vh);
         const int32_t vo = store.owner(vh);
-        const BehaviorTypeId a = kBase[space ? 2 : 0], b = kBase[space ? 3 : 1];
-        // The object's behaviours in this mode = the generic <Behavior> list plus the mode's own list (shipped bases
-        // name DUMMY_GROUND_STRUCTURE / DUMMY_STAR_BASE in the generic one).
-        const auto has = [&](BehaviorTypeId id) {
-            return id != kNoBehavior && (types.has_behavior(vt, set, id) || types.has_behavior(vt, BehaviorSet::Generic, id));
-        };
-        const bool is_base = has(a) || has(b);
+        const bool is_base = types.object_has_behavior(vt, set, kBase[space ? 2 : 0]) || types.object_has_behavior(vt, set, kBase[space ? 3 : 1]);
         const bool ally = vo >= 0 && vo != local_player && !rv.is_enemy(local_player, vo);
         if (!GameAudioHost::base_attacked(is_base, rv.is_enemy(d.source_owner, vo), vo, local_player, ally,
                                           ally && types.get_bool(vt, "Is_Community_Property")))

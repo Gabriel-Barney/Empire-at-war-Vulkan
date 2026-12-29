@@ -91,8 +91,7 @@ void BattleStartInputs::bind_galaxy(TacticalBattle& battle) {
             for (const uint32_t t : gs.planet_upgrades(p, planet)) {
                 if (!affiliated(p, t)) continue;
                 const auto ti = static_cast<objects::TypeIndex>(t);
-                if (dummy != objects::kNoBehavior &&
-                    (types.has_behavior(ti, objects::BehaviorSet::Generic, dummy) || types.has_behavior(ti, mode_set, dummy)))
+                if (types.object_has_behavior(ti, mode_set, dummy))
                     (p == lo || p == hi ? corrupt : absent).push_back({p, t});
             }
         }

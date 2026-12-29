@@ -209,6 +209,10 @@ public:
     // Behaviour bitsets (§9.3) and list queries.
     const BehaviorBits& behavior_bits(TypeIndex t, BehaviorSet s) const { return bits_[static_cast<size_t>(s)][t]; }
     bool has_behavior(TypeIndex t, BehaviorSet s, BehaviorTypeId id) const { return behavior_bits(t, s).test(id); }
+    // The behaviours an object of the type has in a mode: Behavior plus the mode's own list (the Union set: every list).
+    bool object_has_behavior(TypeIndex t, BehaviorSet mode, BehaviorTypeId id) const {
+        return has_behavior(t, BehaviorSet::Generic, id) || has_behavior(t, mode, id);
+    }
     // Occurrences of `name` (case-insensitive) in the generic Behavior list.
     uint32_t behavior_count(TypeIndex t, std::string_view name) const;
 

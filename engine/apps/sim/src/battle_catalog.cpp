@@ -58,6 +58,12 @@ tc::HardpointKind hardpoint_kind(std::string_view type) {
     return tc::HardpointKind::DummyArt;
 }
 
+// The mode's behaviour list for BuildState::model_mode; without a mode every list counts.
+objects::BehaviorSet mode_behaviors(int32_t model_mode) {
+    if (model_mode < 0) return objects::BehaviorSet::Union;
+    return model_mode == 1 ? objects::BehaviorSet::Space : objects::BehaviorSet::Land;
+}
+
 // every <File> entry is opened (an empty one fails to); a missing or unparsable file is noted as not found.
 data::ListedXmlOptions battle_list_options() {
     data::ListedXmlOptions o;
@@ -652,11 +658,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
     // M1_Repulsor_Tank (WEAPON + HP_2M_Tank_00, which excludes Air / Vehicle / Structure) fires its
     // Proj_M1_Laser_Cannon at vehicles through this weapon.
     const auto projs = ty.get(t, objects::tags::Projectile_Types);
-    const bool weapon_behavior =
-        s.model_mode < 0 ? ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Weapon)
-                         : ty.has_behavior(t, objects::BehaviorSet::Generic, objects::beh::Weapon) ||
-                               ty.has_behavior(t, s.model_mode == 1 ? objects::BehaviorSet::Space : objects::BehaviorSet::Land,
-                                               objects::beh::Weapon);
+    const bool weapon_behavior = ty.object_has_behavior(t, mode_behaviors(s.model_mode), objects::beh::Weapon);
     if (!projs.empty()) {  // the list's first entry for the host's special weapons (UnitDesc::listed_projectile)
         const objects::TypeIndex pt = ty.resolve_name(ascii_trim(projs.front()));
         if (pt != objects::kNone) u.listed_projectile = projectile(static_cast<uint32_t>(pt), s);
@@ -756,12 +758,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
     u.destroy_when_stunned_over_water = ty.get(t, objects::tags::Destroy_When_Stunned_Over_Water);  // t04
     {
         static const objects::BehaviorTypeId kSurfaceFxBeh = objects::behavior_type_id("SURFACE_FX");
-        const objects::BehaviorSet mode_set = s.model_mode < 0    ? objects::BehaviorSet::Union
-                                              : s.model_mode == 1 ? objects::BehaviorSet::Space
-                                                                  : objects::BehaviorSet::Land;
-        const bool has = kSurfaceFxBeh != objects::kNoBehavior &&
-                         (ty.has_behavior(t, mode_set, kSurfaceFxBeh) || ty.has_behavior(t, objects::BehaviorSet::Generic, kSurfaceFxBeh));
-        if (has)
+        if (ty.object_has_behavior(t, mode_behaviors(s.model_mode), kSurfaceFxBeh))
             for (const std::string_view item : ty.get(t, objects::tags::SurfaceFX_Name)) {
                 size_t at = 0;
                 while (at <= item.size()) {  // "A, B" in one item: split (every entry, no cap)
@@ -868,14 +865,8 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
     u.tactical_respawn_secs = ty.get(t, objects::tags::Tactical_Respawn_Time_In_Secs);
     static const objects::BehaviorTypeId kStunnable = objects::behavior_type_id("STUNNABLE");
     u.stunnable = kStunnable != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kStunnable);
-    {  // #92: the object's ION_STUN_EFFECT (0x45) behaviour - the object holds the type's generic and mode behaviours
-        static const objects::BehaviorTypeId kIonStunEffect = objects::behavior_type_id("ION_STUN_EFFECT");
-        const objects::BehaviorSet mode_set = s.model_mode < 0    ? objects::BehaviorSet::Union
-                                              : s.model_mode == 1 ? objects::BehaviorSet::Space
-                                                                  : objects::BehaviorSet::Land;
-        u.ion_stun_effect = kIonStunEffect != objects::kNoBehavior &&
-                            (ty.has_behavior(t, mode_set, kIonStunEffect) || ty.has_behavior(t, objects::BehaviorSet::Generic, kIonStunEffect));
-    }
+    static const objects::BehaviorTypeId kIonStunEffect = objects::behavior_type_id("ION_STUN_EFFECT");  // #92 (0x45)
+    u.ion_stun_effect = ty.object_has_behavior(t, mode_behaviors(s.model_mode), kIonStunEffect);
     // trl2 t03 (TACTICAL_GAPS §2.3.4): Earthquake_Attack / Force_Telekinesis targets need these behaviours
     static const objects::BehaviorTypeId kEarthquakeTarget = objects::behavior_type_id("EARTHQUAKE_TARGET");
     static const objects::BehaviorTypeId kTelekinesisTarget = objects::behavior_type_id("TELEKINESIS_TARGET");

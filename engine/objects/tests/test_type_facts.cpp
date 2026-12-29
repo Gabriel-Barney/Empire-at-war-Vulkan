@@ -53,6 +53,9 @@ constexpr const char* kTypes = R"(<R>
   <Reserve_Spawned_Units_Tech_0>Fighter, 1</Reserve_Spawned_Units_Tech_0>
   <Reserve_Spawned_Units_Tech_0>Plain, 6</Reserve_Spawned_Units_Tech_0>
  </SpaceUnit>
+ <SpaceUnit Name="Every_Mode"><Behavior>SELECTABLE</Behavior></SpaceUnit>
+ <SpaceUnit Name="By_Mode"><Behavior>TARGETING</Behavior><GalacticBehavior>PLANET</GalacticBehavior>
+  <LandBehavior>SELECTABLE</LandBehavior><SpaceBehavior>WEAPON, SELECTABLE</SpaceBehavior></SpaceUnit>
 </R>)";
 
 void test_members(const World& w) {
@@ -118,6 +121,22 @@ void test_type_counts(const World& w) {
     }
 }
 
+void test_object_behaviors(const World& w) {
+    using enum BehaviorSet;
+    static constexpr struct {
+        const char* type;
+        BehaviorTypeId id;
+        bool galactic, land, space, any;
+    } kRows[] = {{"Plain", beh::Selectable, false, false, false, false}, {"Every_Mode", beh::Selectable, true, true, true, true},
+                 {"By_Mode", beh::Targeting, true, true, true, true},    {"By_Mode", beh::Planet, true, false, false, true},
+                 {"By_Mode", beh::Selectable, false, true, true, true},  {"By_Mode", beh::Weapon, false, false, true, true},
+                 {"By_Mode", kNoBehavior, false, false, false, false}};
+    for (const auto& r : kRows) {
+        const auto has = [&](BehaviorSet mode) { return w.types.object_has_behavior(w[r.type], mode, r.id); };
+        CHECK(has(Galactic) == r.galactic && has(Land) == r.land && has(Space) == r.space && has(Union) == r.any);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -135,6 +154,7 @@ int main() {
     test_member_names(w);
     test_tactical_combat_power(w);
     test_type_counts(w);
+    test_object_behaviors(w);
     fs::remove_all(root, ec);
     std::printf(g_fail ? "FAILED\n" : "ok\n");
     return g_fail ? 1 : 0;

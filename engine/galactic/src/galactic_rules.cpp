@@ -118,9 +118,7 @@ uint8_t galactic_dummy(const objects::GameObjectTypes& types, uint32_t type) {
 }
 
 bool has_planet_behavior(const objects::GameObjectTypes& types, uint32_t type) {
-    const auto t = static_cast<objects::TypeIndex>(type);
-    return types.has_behavior(t, objects::BehaviorSet::Generic, objects::beh::Planet) ||
-           types.has_behavior(t, objects::BehaviorSet::Galactic, objects::beh::Planet);
+    return types.object_has_behavior(static_cast<objects::TypeIndex>(type), objects::BehaviorSet::Galactic, objects::beh::Planet);
 }
 
 // The behaviour ids 0x5B..0x61 (SG 1.2). Orbital structures share GroundStructure: the port keeps one structure list
