@@ -255,7 +255,6 @@ void TaaPass::shutdown() {
 
 bool TaaPass::ensure_pipelines(VkFormat scene_format) {
     if (resolve_ && sharpen_ && depth_ && sharpen_format_ == scene_format) return true;
-    // A colour format change (RendererCore::set_color_format) happens with the GPU idle, so the old pipelines are unused.
     destroy_pipelines();
     const std::vector<uint32_t> vs = rhi::spirv_from_bytes({g_taa_vs, sizeof(g_taa_vs)});
     const std::vector<uint32_t> ps_r = rhi::spirv_from_bytes({g_taa_ps_resolve, sizeof(g_taa_ps_resolve)});
@@ -663,8 +662,7 @@ bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     fn.vkCmdDraw(cmd, 3, 1, 0, 0);
     depth_dst.end_rendering(fn, cmd);
     depth_dst.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
-    // 3. Sharpen history[cur] -> scene colour (depth back to an attachment for the next frame's first pass).
-    scene.transition_depth(fn, cmd, pass.depth_after);
+    // 3. Sharpen history[cur] -> scene colour.
     detail::begin_target(fn, cmd, scene, detail::rendering_ops(pass));
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sharpen_);
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_sharpen_, 0, 1, &ss, 0, nullptr);
@@ -731,8 +729,8 @@ bool TaaPass::ensure_motion_pipeline() {
     return motion_pipe_ != VK_NULL_HANDLE;
 }
 
-bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, const graph::Pass& pass,
-                             VkDescriptorSet hot_set0, SceneHook* reactive, const ViewMatrices* view) {
+bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, VkDescriptorSet hot_set0,
+                             SceneHook* reactive, const ViewMatrices* view) {
     history_valid_ = false;  // set again below once this frame's camera is the previous one
     if (!scene.has_color() || !scene.has_depth()) return false;
     const VkExtent2D ext = scene.extent();
@@ -821,8 +819,6 @@ bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::Render
     fn.vkCmdDraw(cmd, 3, 1, 0, 0);
     fn.vkCmdEndRendering(cmd);
     transition_outs(rhi::ImageState::ShaderRead);
-    // #1482: transition scene depth back to DepthAttachment so Frame N+1's depth-stencil clear/writes wait on this read.
-    scene.transition_depth(fn, cmd, pass.depth_after);
     prev_ = cam_;
     history_valid_ = true;
     return true;

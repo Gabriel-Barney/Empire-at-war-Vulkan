@@ -87,7 +87,6 @@ struct Pass {
     Image storage = Image::None;         // written by a compute shader
     Copy copy;
     ImageState color_after = ImageState::ColorAttachment;
-    ImageState depth_after = ImageState::Undefined;  // of `sampled_depth` once read; Undefined: left in DepthRead
 };
 
 struct FramePlan {
@@ -116,7 +115,7 @@ struct FrameInputs {
     Upscaler upscaler = Upscaler::None;
     bool smaa = false;  // without an upscaler only
     bool native = true;  // the scene has the output's size
-    bool output_view = true;  // the caller's image can be drawn into
+    bool output_view = true;  // the caller's image can be drawn into and has the scene's format
     ImageState output_after = ImageState::Present;
 };
 FramePlan plan(const FrameInputs& in);

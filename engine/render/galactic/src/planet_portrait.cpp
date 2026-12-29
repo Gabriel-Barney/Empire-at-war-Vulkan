@@ -135,6 +135,7 @@ bool PlanetPortraits::failed(std::string_view name) const {
 
 void PlanetPortraits::free_gpu(Job& j) {
     if (j.color) alloc_->destroy(j.color);
+    if (j.pixels) alloc_->destroy(j.pixels);
     if (j.depth) alloc_->destroy(j.depth);
     if (j.readback.handle) alloc_->destroy(j.readback);
 }
@@ -154,9 +155,6 @@ void PlanetPortraits::collect(Job& j) {
     tex->width = tex->height = n;
     tex->mip_levels = 1;
     tex->data.assign(px, px + static_cast<size_t>(n) * n * 4);
-    const rhi::Format f = j.color.format;
-    if (f == rhi::Format::BGRA8 || f == rhi::Format::BGRA8_SRGB)
-        for (size_t i = 0; i < tex->data.size(); i += 4) std::swap(tex->data[i], tex->data[i + 2]);
     straight_alpha(tex->data);
     assets::TextureLevel l;
     l.width = l.height = n;
@@ -189,7 +187,11 @@ bool PlanetPortraits::render_job(Job& j, rhi::Frame& frame, VkCommandBuffer cmd)
         dd.format = rhi::from_vk(r_->depth_format());
         dd.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         dd.name = "planet_portrait_depth";
-        if (!alloc_->create_image(cd, j.color) || !alloc_->create_image(dd, j.depth) ||
+        rhi::ImageDesc pd = cd;
+        pd.format = rhi::Format::RGBA8;
+        pd.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;  // sampled: for its view
+        pd.name = "planet_portrait_pixels";
+        if (!alloc_->create_image(cd, j.color) || !alloc_->create_image(dd, j.depth) || !alloc_->create_image(pd, j.pixels) ||
             !alloc_->create_buffer(static_cast<VkDeviceSize>(n) * n * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, rhi::MemoryUsage::Readback,
                                    j.readback)) {
             j.state = State::Failed;
@@ -223,10 +225,14 @@ bool PlanetPortraits::render_job(Job& j, rhi::Frame& frame, VkCommandBuffer cmd)
     const bool ok = r_->draw(frame, cmd, vm, std::span<const Instance>(&in, 1), DrawMode::Lit, ro, &st);
     end_pass(fn, cmd, pt);
     r_->set_lighting(saved);
+    rhi::CopyImage drawn{j.color.handle, pt.extent, j.color.vk_format(), VK_IMAGE_ASPECT_COLOR_BIT, pt.color_after, pt.color_after};
+    rhi::CopyImage pixels{j.pixels.handle, pt.extent, j.pixels.vk_format(), VK_IMAGE_ASPECT_COLOR_BIT, rhi::ImageState::Undefined,
+                          rhi::ImageState::TransferSrc};
+    rhi::cmd_stretch_rect(fn, cmd, drawn, pixels);
     VkBufferImageCopy copy{};
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     copy.imageExtent = {n, n, 1};
-    fn.vkCmdCopyImageToBuffer(cmd, j.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, j.readback.handle, 1, &copy);
+    fn.vkCmdCopyImageToBuffer(cmd, j.pixels.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, j.readback.handle, 1, &copy);
     const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(j.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                                           VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
     rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));

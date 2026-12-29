@@ -20,9 +20,9 @@
 #include "alamo/render/world.hpp"
 #include "render_internal.hpp"
 #include "fx2_reader.hpp"
-#include "gamma.hpp"  // [port] output gamma
 #include "frame_fade_pass.hpp"  // #66 FrameEffectAlpha
 #include "fsr.hpp"  // [port] FSR upscaling
+#include "output_pass.hpp"  // [port] the frame's last pass
 #include "xess.hpp"  // [port] XeSS upscaling
 #include "smaa.hpp"  // [port] SMAA
 #include "taa.hpp"  // [port] TAA
@@ -336,16 +336,16 @@ void warm_pass(jobs::JobSystem& js, WarmPass<Pass>& w, Build build) {
         });
 }
 
-// #1887 The passes at the formats render() / the apply_* hooks use: the scene and the presented frame in `color`, the
-// scene depth-stencil `depth`, SSAO applied at one sample. Their pipelines land in `cache`. Null without a job system.
+// #1887 The passes at the formats render() / the apply_* hooks use: the scene in `color` and `depth`, the caller's image in
+// `output`, SSAO applied at one sample. Their pipelines land in `cache`. Null without a job system.
 std::unique_ptr<WarmPasses> start_pass_warmup(jobs::JobSystem* js, rhi::Context& ctx, rhi::Allocator& alloc,
-                                              const rhi::PipelineCache& cache, VkFormat color, VkFormat depth,
+                                              const rhi::PipelineCache& cache, VkFormat output, VkFormat color, VkFormat depth,
                                               VkDescriptorSetLayout hot_set0) {
     if (!js || js->serial()) return nullptr;  // as PipelineManager: no job system, no background creation
     auto warm = std::make_unique<WarmPasses>();
-    warm_pass(*js, warm->gamma, [&ctx, &alloc, &cache, color](GammaPass& p) { return p.init(ctx, alloc, cache) && p.warm(color); });
+    warm_pass(*js, warm->output, [&ctx, &alloc, &cache, output](OutputPass& p) { return p.init(ctx, alloc, cache) && p.warm(output); });
     warm_pass(*js, warm->frame_fade,
-              [&ctx, &alloc, &cache, color](FrameFadePass& p) { return p.init(ctx, alloc, cache) && p.warm(color); });
+              [&ctx, &alloc, &cache, output](FrameFadePass& p) { return p.init(ctx, alloc, cache) && p.warm(output); });
     warm_pass(*js, warm->taa, [&ctx, &alloc, &cache, color, depth, hot_set0](TaaPass& p) {
         return p.init(ctx, alloc, cache, hot_set0) && p.warm(color, depth);
     });
@@ -358,7 +358,19 @@ std::unique_ptr<WarmPasses> start_pass_warmup(jobs::JobSystem* js, rhi::Context&
 }  // namespace
 
 void WarmPasses::wait(jobs::JobSystem& js) {
-    for (jobs::JobCounter* c : {&gamma.job, &frame_fade.job, &taa.job, &smaa.job, &ssao.job}) StreamTrace::wait(StreamKind::Warmup, js, *c);
+    for (jobs::JobCounter* c : {&output.job, &frame_fade.job, &taa.job, &smaa.job, &ssao.job}) StreamTrace::wait(StreamKind::Warmup, js, *c);
+}
+
+VkFormat pick_scene_color_format(VkFormatFeatureFlags unorm16) {
+    constexpr VkFormatFeatureFlags kNeeded = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                             VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+    return (unorm16 & kNeeded) == kNeeded ? VK_FORMAT_R16G16B16A16_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
+}
+
+VkFormat scene_color_format(const rhi::Context& ctx) {
+    VkFormatProperties p{};
+    ctx.vki().vkGetPhysicalDeviceFormatProperties(ctx.physical_device(), VK_FORMAT_R16G16B16A16_UNORM, &p);
+    return pick_scene_color_format(p.optimalTilingFeatures);
 }
 
 bool RendererCore::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& up, const RendererDesc& desc) {
@@ -367,11 +379,11 @@ bool RendererCore::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader&
     alloc_ = &alloc;
     up_ = &up;
     desc_ = desc;
-    // Scene depth-stencil for the frame graph (stencil shadows); draw() keeps the caller's formats.
+    // Scene colour and depth-stencil of the frame graph (stencil shadows); draw() keeps the caller's formats.
+    scene_format_ = scene_color_format(ctx);
     ds_format_ = rhi::to_vk(rhi::pick_depth_stencil_format(ctx));
-    rp_external_ = render_pass_id(desc.color_format, desc.depth_format);
-    rp_scene_ = ds_format_ != VK_FORMAT_UNDEFINED ? render_pass_id(desc.color_format, ds_format_) : rp_external_;
-    rp_post_ = render_pass_id(desc.color_format, VK_FORMAT_UNDEFINED);
+    rp_scene_ = render_pass_id(scene_format_, ds_format_ != VK_FORMAT_UNDEFINED ? ds_format_ : desc.depth_format);
+    rp_post_ = render_pass_id(scene_format_, VK_FORMAT_UNDEFINED);
     render_pass_ = rp_main_ = rp_world_ = rp_scene_;
     msaa_ = 1;
 
@@ -482,7 +494,7 @@ bool RendererCore::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader&
                                                                   : builtin_pipeline_cache_path(desc.pipeline_cache_dir, ctx.caps())))
         return false;
     if (!create_unlit_pipelines()) return false;
-    builtin_.warm = start_pass_warmup(desc.js, ctx, alloc, builtin_.cache, desc.color_format,
+    builtin_.warm = start_pass_warmup(desc.js, ctx, alloc, builtin_.cache, desc.color_format, scene_format_,
                               ds_format_ != VK_FORMAT_UNDEFINED ? ds_format_ : desc.depth_format, hot_.buffers());
     return true;
 }
@@ -504,7 +516,7 @@ void RendererCore::shutdown() {
     taa_.reset();   // [port] TAA pipelines + history
     fsr_.reset();   // [port] FSR context, runtime + output
     xess_.reset();  // [port] XeSS context, runtime + output
-    gamma_.reset();  // [port] gamma pipelines
+    output_.reset();  // [port] output pipelines
     frame_fade_.reset();  // #66 frame fade pipeline + captured scene
     psos_.shutdown(true);
     for (VkPipelineLayout& l : tlayout_) {
@@ -579,25 +591,6 @@ bool RendererCore::set_color_format(VkFormat format) {
     if (format == desc_.color_format) return true;
     destroy_unlit_pipelines();
     desc_.color_format = format;
-    rp_external_ = render_pass_id(desc_.color_format, desc_.depth_format);
-    rp_scene_ = ds_format_ != VK_FORMAT_UNDEFINED ? render_pass_id(desc_.color_format, ds_format_) : rp_external_;
-    rp_post_ = render_pass_id(desc_.color_format, VK_FORMAT_UNDEFINED);
-    // Lit keys follow automatically. [port] MSAA: the main scene class follows the format with the same sample count.
-    const uint8_t rp_ms = msaa_ > 1 ? render_pass_id(desc_.color_format, ds_format_, msaa_) : uint8_t{0};
-    if (!rp_ms) msaa_ = 1;
-    rp_main_ = rp_ms ? rp_ms : rp_scene_;
-    rp_world_ = rp_scene_;
-    render_pass_ = rp_main_;
-    tg_.scene_ms.shutdown();
-    if (tg_.ready) {
-        tg_.scene.shutdown();
-        tg_.scene_tex.shutdown();
-        tg_.distortion.shutdown();
-        tg_.bloom_a.shutdown();
-        tg_.bloom_b.shutdown();
-        tg_.ready = false;
-    }
-    if (world_ && !world_->create_targets()) return false;  // water / sky-cube targets follow the colour format
     return create_unlit_pipelines();
 }
 
@@ -620,7 +613,7 @@ bool RendererCore::create_unlit_pipelines() {
         VertexInputDesc vin;
         const materials::VertexLayout l = skinned ? materials::VertexLayout::RSkinNU2 : materials::VertexLayout::NU2;
         if (!build_vertex_input(l, spirv_input_locations(vs[skinned]), vin)) return false;
-        // set 0: the caller's formats (draw()); set 1: the frame graph's scene depth-stencil (render()); set 2: the same with
+        // set 0: the caller's formats (draw()); set 1: the frame graph's scene formats (render()); set 2: the same with
         // msaa_ samples (the multisampled main scene).
         const VkFormat depth = set == 0 || ds_format_ == VK_FORMAT_UNDEFINED ? desc_.depth_format : ds_format_;
         const rhi::FormatInfo& dfi = rhi::format_info(rhi::from_vk(depth));
@@ -650,7 +643,7 @@ bool RendererCore::create_unlit_pipelines() {
                 d.blend.src_alpha = VK_BLEND_FACTOR_ZERO;
                 d.blend.dst_alpha = VK_BLEND_FACTOR_ONE;
             }
-            d.color_formats = {&desc_.color_format, 1};
+            d.color_formats = {set == 0 ? &desc_.color_format : &scene_format_, 1};
             d.depth_format = depth;
             d.stencil_format = dfi.stencil ? depth : VK_FORMAT_UNDEFINED;
             d.samples = set == 2 ? static_cast<VkSampleCountFlagBits>(msaa_) : VK_SAMPLE_COUNT_1_BIT;
@@ -668,7 +661,7 @@ uint32_t RendererCore::msaa_samples(uint32_t requested) const {
     if (!ctx_ || ds_format_ == VK_FORMAT_UNDEFINED) return 1;  // no frame-graph depth-stencil: nothing to multisample
     const VkSampleCountFlags ok = ctx_->caps().framebuffer_samples;
     for (const uint32_t s : {8u, 4u, 2u})  // VkSampleCountFlagBits values are the counts
-        if (s <= requested && (ok & s) != 0 && render_pass_id(desc_.color_format, ds_format_, s) != 0) return s;
+        if (s <= requested && (ok & s) != 0 && render_pass_id(scene_format_, ds_format_, s) != 0) return s;
     return 1;
 }
 
@@ -677,7 +670,7 @@ bool RendererCore::set_msaa(uint32_t samples) {
     ctx_->wait_idle();  // the old scene_ms target and unlit_ms_ pipelines may be used by frames in flight
     tg_.scene_ms.shutdown();
     destroy_unlit_pipelines();
-    const uint8_t rp = samples > 1 ? render_pass_id(desc_.color_format, ds_format_, samples) : uint8_t{0};
+    const uint8_t rp = samples > 1 ? render_pass_id(scene_format_, ds_format_, samples) : uint8_t{0};
     msaa_ = rp ? samples : 1u;
     rp_main_ = rp ? rp : rp_scene_;
     render_pass_ = rp_main_;

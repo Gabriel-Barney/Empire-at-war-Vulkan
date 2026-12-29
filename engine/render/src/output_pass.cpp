@@ -1,15 +1,14 @@
-// alamo_render output gamma [port] (src/gamma.hpp, shaders/gamma.hlsl).
-#include "gamma.hpp"
+// alamo_render: the frame's last pass [port] (src/output_pass.hpp, shaders/output.hlsl).
+#include "output_pass.hpp"
 
-#include <cmath>
 #include <memory>
 #include <vector>
 
 #include "alamo/core/log.hpp"
 #include "full_screen_pass.hpp"
 #include "render_internal.hpp"
-#include "gamma_ps.h"
-#include "gamma_vs.h"
+#include "output_ps.h"
+#include "output_vs.h"
 
 namespace alamo::render {
 
@@ -23,7 +22,7 @@ constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADE
 constexpr VkFormat kSwapchainFormat = VK_FORMAT_B8G8R8A8_UNORM;  // rhi::Swapchain's first choice; another one is built on first use
 }  // namespace
 
-bool GammaPass::init(rhi::Context& ctx, rhi::Allocator&, const rhi::PipelineCache& cache) {
+bool OutputPass::init(rhi::Context& ctx, rhi::Allocator&, const rhi::PipelineCache& cache) {
     shutdown();
     ctx_ = &ctx;
     cache_ = &cache;
@@ -32,13 +31,13 @@ bool GammaPass::init(rhi::Context& ctx, rhi::Allocator&, const rhi::PipelineCach
     if (!set_) return false;
     layout_ = rhi::create_pipeline_layout(ctx, {&set_, 1}, sizeof(Push), kPushStages);
     if (!layout_) {
-        log::errorf("render", "gamma pipeline layout could not be created");
+        log::errorf("render", "output pipeline layout could not be created");
         return false;
     }
     return true;
 }
 
-void GammaPass::shutdown() {
+void OutputPass::shutdown() {
     if (!ctx_) return;
     const rhi::DeviceFns& fn = ctx_->vkd();
     for (const Pipeline& p : pipelines_) fn.vkDestroyPipeline(ctx_->device(), p.pipe, nullptr);
@@ -52,11 +51,11 @@ void GammaPass::shutdown() {
     ctx_ = nullptr;
 }
 
-VkPipeline GammaPass::pipeline(VkFormat format) {
+VkPipeline OutputPass::pipeline(VkFormat format) {
     for (const Pipeline& p : pipelines_)
         if (p.format == format) return p.pipe;
-    const std::vector<uint32_t> vs = rhi::spirv_from_bytes({g_gamma_vs, sizeof(g_gamma_vs)});
-    const std::vector<uint32_t> ps = rhi::spirv_from_bytes({g_gamma_ps, sizeof(g_gamma_ps)});
+    const std::vector<uint32_t> vs = rhi::spirv_from_bytes({g_output_vs, sizeof(g_output_vs)});
+    const std::vector<uint32_t> ps = rhi::spirv_from_bytes({g_output_ps, sizeof(g_output_ps)});
     rhi::GraphicsPipelineDesc d;
     d.vs_spirv = vs;
     d.fs_spirv = ps;
@@ -65,19 +64,19 @@ VkPipeline GammaPass::pipeline(VkFormat format) {
     d.raster.cull = VK_CULL_MODE_NONE;
     d.color_formats = {&format, 1};
     d.layout = layout_;
-    d.name = "render.gamma";
+    d.name = "render.output";
     const VkPipeline pipe = cache_->create_graphics(d);
     if (!pipe) {
-        log::errorf("render", "gamma pipeline (format %d) could not be created", static_cast<int>(format));
+        log::errorf("render", "output pipeline (format %d) could not be created", static_cast<int>(format));
         return VK_NULL_HANDLE;
     }
     pipelines_.push_back({format, pipe});
     return pipe;
 }
 
-bool GammaPass::warm(VkFormat format) { return pipeline(format) && pipeline(kSwapchainFormat); }
+bool OutputPass::warm(VkFormat format) { return pipeline(format) && pipeline(kSwapchainFormat); }
 
-bool GammaPass::record(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view, const rhi::CopyImage& dst,
+bool OutputPass::record(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view, const rhi::CopyImage& dst,
                        VkImageView dst_view, float exponent) {
     if (!ctx_ || !src.image || !src_view || !dst.image || !dst_view || src.extent.width == 0 || src.extent.height == 0 ||
         dst.extent.width == 0 || dst.extent.height == 0)
@@ -105,7 +104,7 @@ bool GammaPass::record(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyIm
     pc.texel[2] = static_cast<float>(src.extent.width) / static_cast<float>(dst.extent.width);
     pc.texel[3] = static_cast<float>(src.extent.height) / static_cast<float>(dst.extent.height);
     pc.params[0] = exponent;
-    pc.params[1] = detail::unorm_dither_step(dst.format);  // pow() lands between levels: dither (materials/shaders/dither.hlsli)
+    pc.params[1] = detail::unorm_dither_step(dst.format);  // materials/shaders/dither.hlsli
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
     fn.vkCmdPushConstants(cmd, layout_, kPushStages, 0, sizeof pc, &pc);
@@ -120,20 +119,19 @@ bool GammaPass::record(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyIm
 
 // ------------------------------------------------------------------------------------------- Renderer hook
 
-bool RendererCore::draw_gamma(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view,
-                              const rhi::CopyImage& dst, VkImageView dst_view, float gamma) {
-    if (!(gamma >= 0.25f && gamma <= 4.0f) || std::fabs(gamma - 1.0f) < 1e-3f) return false;  // identity: a copy does it
+bool RendererCore::draw_output(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view,
+                               const rhi::CopyImage& dst, VkImageView dst_view, float gamma) {
     if (!ctx_) return false;
-    if (!gamma_ && builtin_.warm) gamma_ = builtin_.warm->gamma.take();
-    if (!gamma_) {
-        gamma_ = std::make_unique<GammaPass>();
-        if (!gamma_->init(*ctx_, *alloc_, builtin_.cache)) {
-            log::errorf("render", "gamma could not be initialised; frames are presented without it");
-            gamma_.reset();
+    if (!output_ && builtin_.warm) output_ = builtin_.warm->output.take();
+    if (!output_) {
+        output_ = std::make_unique<OutputPass>();
+        if (!output_->init(*ctx_, *alloc_, builtin_.cache)) {
+            log::errorf("render", "the output pass could not be initialised; frames are presented without gamma and dither");
+            output_.reset();
             return false;
         }
     }
-    return gamma_->record(frame, cmd, src, src_view, dst, dst_view, 1.0f / gamma);
+    return output_->record(frame, cmd, src, src_view, dst, dst_view, gamma >= 0.25f && gamma <= 4.0f ? 1.0f / gamma : 1.0f);
 }
 
 }  // namespace alamo::render

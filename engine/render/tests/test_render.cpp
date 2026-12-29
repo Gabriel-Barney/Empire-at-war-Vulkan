@@ -850,6 +850,18 @@ void test_weather_fx() {
     std::printf("weather fx (fog plane, lightning flash): OK\n");
 }
 
+void test_scene_color_format() {
+    constexpr VkFormatFeatureFlags kAll = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                          VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
+                                          VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+    CHECK(render::pick_scene_color_format(kAll) == VK_FORMAT_R16G16B16A16_UNORM);
+    CHECK(render::pick_scene_color_format(~VkFormatFeatureFlags{0}) == VK_FORMAT_R16G16B16A16_UNORM);
+    CHECK(render::pick_scene_color_format(0) == VK_FORMAT_R8G8B8A8_UNORM);
+    for (const VkFormatFeatureFlags missing : {VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT,
+                                               VK_FORMAT_FEATURE_BLIT_SRC_BIT, VK_FORMAT_FEATURE_BLIT_DST_BIT})
+        CHECK(render::pick_scene_color_format(kAll & ~missing) == VK_FORMAT_R8G8B8A8_UNORM);
+}
+
 void test_pipeline_keys() {
     VkFormat c = VK_FORMAT_UNDEFINED, d = VK_FORMAT_UNDEFINED;
     const uint8_t id = render::render_pass_id(VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT);
@@ -857,6 +869,13 @@ void test_pipeline_keys() {
     const uint8_t id2 = render::render_pass_id(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_D32_SFLOAT);
     CHECK(id2 != 0 && id2 != id && render::render_pass_formats(id2, c, d) && c == VK_FORMAT_R8G8B8A8_UNORM);
     CHECK(render::render_pass_id(VK_FORMAT_R8_UNORM, VK_FORMAT_D32_SFLOAT) == 0 && !render::render_pass_formats(0, c, d));
+    for (const VkFormat depth : {VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_UNDEFINED})  // the scene at 8x is the highest id of each kind
+        for (const uint32_t samples : {1u, 8u}) {
+            VkSampleCountFlagBits s{};
+            const uint8_t scene = render::render_pass_id(VK_FORMAT_R16G16B16A16_UNORM, depth, samples);
+            CHECK(scene != 0 && render::render_pass_formats(scene, c, d, s));
+            CHECK(c == VK_FORMAT_R16G16B16A16_UNORM && d == depth && static_cast<uint32_t>(s) == samples);
+        }
     CHECK(render::effect_key("Data\\Art\\Shaders\\MeshBumpColorize.fx") == "MESHBUMPCOLORIZE");
     {   // #1534 Map placements override team colours even for neutral planets.
         materials::MeshMaterial m{};
@@ -1634,6 +1653,7 @@ int main() {
     test_lod();
     test_lighting();
     test_weather_fx();
+    test_scene_color_format();
     test_pipeline_keys();
     test_ted();
     test_png();

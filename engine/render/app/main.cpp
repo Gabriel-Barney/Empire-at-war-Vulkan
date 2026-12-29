@@ -250,7 +250,7 @@ int run_sweep(const Options& opt, vfs::Vfs& files, bool strict) {
         render::EffectCache effects(&files, effect_options(opt));
         render::Renderer renderer;
         render::RendererDesc rd;
-        rd.color_format = VK_FORMAT_B8G8R8A8_UNORM;  // the swapchain format of this PC (alamo_render prints it)
+        rd.color_format = VK_FORMAT_B8G8R8A8_UNORM;
         rd.depth_format = VK_FORMAT_D32_SFLOAT;
         rd.effects = &effects;
         rd.js = &js;

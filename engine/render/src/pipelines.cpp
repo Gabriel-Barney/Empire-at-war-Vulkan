@@ -253,14 +253,14 @@ EffectCache::Stats EffectCache::stats() const {
 namespace {
 constexpr VkFormat kColorFormats[] = {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB,
                                       VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_A2B10G10R10_UNORM_PACK32,
-                                      VK_FORMAT_R16G16B16A16_SFLOAT};
+                                      VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UNORM};
 // Ids are persisted in the pipeline-cache key file: 1 + colour * 4 + depth; colour-only passes (post,
 // no depth attachment) use 128 + colour. [port] MSAA: sample class s (0 = 1 sample, 1 = 2, 2 = 4, 3 = 8) adds
-// s * 24 to a depth id (1..96) and s * 6 to a colour-only id (128..151); s = 0 keeps the old ids.
+// s * 28 to a depth id (1..112) and s * 7 to a colour-only id (128..155).
 constexpr VkFormat kDepthFormats[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT,
                                       VK_FORMAT_D16_UNORM};
 constexpr uint8_t kColorOnlyBase = 128;
-constexpr size_t kDepthIds = std::size(kColorFormats) * std::size(kDepthFormats);  // 24
+constexpr size_t kDepthIds = std::size(kColorFormats) * std::size(kDepthFormats);  // 28
 constexpr size_t kSampleClasses = 4;
 static_assert(1 + kSampleClasses * kDepthIds <= kColorOnlyBase, "render pass ids overlap");
 static_assert(kColorOnlyBase + kSampleClasses * std::size(kColorFormats) <= 256, "render pass ids overflow");
@@ -553,9 +553,10 @@ constexpr char kMagic[8] = {'A', 'L', 'P', 'S', 'O', 'K', 'E', 'Y'};
 // Bump whenever the meaning of a stored key changes, the render pass ids above included: the header's programs fingerprint
 // does not cover them. 2 (2026-11-13): MSAA sample classes in the ids. A version-1 file can hold ids from an abandoned
 // MSAA layout (32 + count * 24 + pair) that now decode to other formats (4x R8G8B8A8_UNORM + D32S8 as 4x R8G8B8A8_SRGB + D24S8, which RDNA cannot use).
-constexpr uint32_t kKeysVersion = 2;
-static_assert(sizeof(materials::PsoKey) == 40 && kDepthIds == 24 && kSampleClasses == 4 && kColorOnlyBase == 128 &&
-                  std::size(kColorFormats) == 6,
+// 3: a seventh colour format moves the multisampled ids.
+constexpr uint32_t kKeysVersion = 3;
+static_assert(sizeof(materials::PsoKey) == 40 && kDepthIds == 28 && kSampleClasses == 4 && kColorOnlyBase == 128 &&
+                  std::size(kColorFormats) == 7,
               "the stored key / render pass id layout changed: bump kKeysVersion and update this check");
 
 KeysHeader make_header(const rhi::DeviceCaps& c, uint32_t count) {

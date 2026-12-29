@@ -258,7 +258,7 @@ bool XessPass::prepare(VkExtent2D display, UpscaleQuality quality) {
     xess_vk_init_params_t ip{};
     ip.outputResolution = out;
     ip.qualitySetting = xess_quality(quality);
-    // Display-referred 8-bit colour; low-res motion vectors + depth; #1374 the responsive pixel mask (TaaPass::reactive_mask,
+    // Display-referred colour; low-res motion vectors + depth; #1374 the responsive pixel mask (TaaPass::reactive_mask,
     // written every frame by upscale_inputs) where small additive / weather particles drew.
     ip.initFlags = XESS_INIT_FLAG_LDR_INPUT_COLOR | XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK;
     {

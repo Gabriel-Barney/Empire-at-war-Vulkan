@@ -93,7 +93,7 @@ private:
         uint32_t waited = 0;
         uint64_t frame = 0;      // timeline value of the frame that rendered it
         bool incomplete = false; // drawn while pipelines / translations were pending: render again
-        rhi::Image color, depth;
+        rhi::Image color, depth, pixels;  // pixels: `color` in 8 bits per channel, for the readback
         rhi::Buffer readback;
         std::shared_ptr<const assets::TextureAsset> tex;
     };

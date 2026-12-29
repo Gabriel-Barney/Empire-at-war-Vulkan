@@ -694,10 +694,8 @@ bool App::render_frame() {
     ht.depth = slot.depth.handle;
     ht.depth_view = slot.depth.view;
     ht.extent = {w, h};
-    // Options > Video > Gamma (50 = 1 = identity, t11) is drawn into the swapchain image from the finished frame.
-    const float gamma = display_.detail_options && ok ? gamma_value(display_.profile.gamma) : 1.0f;
     ht.before = rhi::ImageState::TransferSrc;
-    ht.after = gamma != 1.0f ? rhi::ImageState::ShaderRead : rhi::ImageState::TransferSrc;
+    ht.after = rhi::ImageState::ShaderRead;  // for draw_output
     render::DrawStats shell_stats{};
     rhi::GpuPassScope hud_gpu_scope(marks, cmd, "hud");
     if (opt_.hang_gpu && frames_ >= opt_.hang_gpu) {
@@ -737,8 +735,9 @@ bool App::render_frame() {
     rhi::GpuPassScope present_gpu_scope(marks, cmd, "present");
     ft_.hud_record += static_cast<float>(ms_since(hr0));
     draw_stats_.pending_pipeline += shell_stats.pending_pipeline;
-    // Present: the finished frame (world + HUD) into the swapchain image, through gamma in one draw or as a plain blit. It
-    // covers the whole image: a 4:3 frame (Widescreen off, game_view_rect) is stretched sideways as retail does.
+    // Present: the finished frame (world + HUD) into the swapchain image, through Options > Video > Gamma (50 = 1 = identity,
+    // t11). It covers the whole image: a 4:3 frame (Widescreen off, game_view_rect) is stretched sideways as retail does.
+    const float gamma = display_.detail_options && ok ? gamma_value(display_.profile.gamma) : 1.0f;
     rhi::CopyImage shown;
     shown.image = slot.color.handle;
     shown.extent = {w, h};
@@ -750,31 +749,28 @@ bool App::render_frame() {
     presented.extent = sc_.extent();
     presented.format = sc_.format();
     presented.after = rhi::ImageState::Present;
-    const bool gamma_drawn = gpu_.renderer.draw_gamma(*f, cmd, shown, slot.color.view, presented, sc_.view(image), gamma);
-    if (!gamma_drawn) rhi::cmd_stretch_rect(fn, cmd, shown, presented, VK_FILTER_LINEAR);  // identity, or a failure (logged)
+    if (!gpu_.renderer.draw_output(*f, cmd, shown, slot.color.view, presented, sc_.view(image), gamma))
+        rhi::cmd_stretch_rect(fn, cmd, shown, presented, VK_FILTER_LINEAR);  // a failure (logged)
     present_gpu_scope.close();
     const bool readback = !script_.control.shot_path.empty();  // a PNG of the frame, at its own size
-    rhi::RenderTarget shot;  // the PNG's frame through gamma; lives until the wait_idle() below
-    VkImage shot_image = slot.color.handle;
-    bool shot_ok = true;
+    rhi::RenderTarget shot;  // the PNG's 8-bit frame; lives until the wait_idle() below
+    bool shot_ok = false;
     if (readback) {
-        if (gamma_drawn) {  // the slot holds the frame as it was before gamma
-            shown.before = shown.after;
-            rhi::RenderTargetDesc sd;
-            sd.color = slot.color.format;
-            sd.name = "game.shot";
-            shot.init(gpu_.alloc, sd, shown.extent);
-            rhi::CopyImage png = shown;
-            png.image = shot.color().handle;
-            png.before = rhi::ImageState::Undefined;
-            png.after = rhi::ImageState::TransferSrc;
-            shot_ok = gpu_.renderer.draw_gamma(*f, cmd, shown, slot.color.view, png, shot.color().view, gamma);
-            if (shot_ok) shot_image = png.image;
-        }
+        shown.before = shown.after;
+        rhi::RenderTargetDesc sd;
+        sd.color = rhi::Format::RGBA8;
+        sd.name = "game.shot";
+        shot.init(gpu_.alloc, sd, shown.extent);
+        rhi::CopyImage png = shown;
+        png.image = shot.color().handle;
+        png.format = rhi::to_vk(sd.color);
+        png.before = rhi::ImageState::Undefined;
+        png.after = rhi::ImageState::TransferSrc;
+        shot_ok = gpu_.renderer.draw_output(*f, cmd, shown, slot.color.view, png, shot.color().view, gamma);
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageExtent = {w, h, 1};
-        fn.vkCmdCopyImageToBuffer(cmd, shot_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, targets_.readback.handle, 1, &copy);
+        if (shot_ok) fn.vkCmdCopyImageToBuffer(cmd, png.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, targets_.readback.handle, 1, &copy);
         const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(targets_.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT,
                                                               VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
                                                               VK_ACCESS_2_HOST_READ_BIT);

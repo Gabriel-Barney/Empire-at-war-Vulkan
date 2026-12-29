@@ -89,9 +89,18 @@ public:
     bool has_depth() const { return depth_.handle != VK_NULL_HANDLE; }
     ImageState color_state() const { return color_state_; }
     ImageState depth_state() const { return depth_state_; }
-    // For external changes (e.g. after a cmd_stretch_rect into the colour image).
-    void set_color_state(ImageState s) { color_state_ = s; }
-    void set_depth_state(ImageState s) { depth_state_ = s; }
+    // For external changes (e.g. after a cmd_stretch_rect into the colour image); they end a discard().
+    void set_color_state(ImageState s) {
+        color_state_ = s;
+        discard_color_ = false;
+    }
+    void set_depth_state(ImageState s) {
+        depth_state_ = s;
+        discard_depth_ = false;
+    }
+    // The contents are not needed any more (a new frame starts): the next use of each image takes it from an undefined layout,
+    // but still waits for the last one, which another frame in flight may not have finished.
+    void discard() { discard_color_ = discard_depth_ = true; }
 
     // Barrier from the tracked state (no-op when already there).
     void transition_color(const DeviceFns& fn, VkCommandBuffer cmd, ImageState to);
@@ -119,6 +128,8 @@ private:
     // that orders that instance's attachment writes before this one's load / clear and writes (dynamic rendering has no
     // implicit dependency between instances).
     uint32_t attachment_barriers(VkImageMemoryBarrier2* out, bool color, bool depth);
+    VkImageMemoryBarrier2 color_barrier(ImageState to);  // from the tracked state, which becomes `to`
+    VkImageMemoryBarrier2 depth_barrier(ImageState to);
     void begin_whole(const DeviceFns& fn, VkCommandBuffer cmd, const RenderingOps& ops);
 
     Allocator* alloc_ = nullptr;
@@ -126,6 +137,7 @@ private:
     VkExtent2D extent_{};
     Image color_, depth_;
     ImageState color_state_ = ImageState::Undefined, depth_state_ = ImageState::Undefined;
+    bool discard_color_ = false, discard_depth_ = false;
     RenderTarget* depth_resolve_ = nullptr;  // resolve_depth of the open instance
     bool depth_only_resolve_ = false;        // the device can resolve depth and leave the stencil alone
 };
