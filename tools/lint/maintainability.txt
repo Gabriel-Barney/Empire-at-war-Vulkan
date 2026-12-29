@@ -3,7 +3,6 @@ includers game_app.hpp 19
 includers tactical_battle.hpp 11
 lines engine/apps/headless/skirmish_run.cpp 1582 # The skirmish runner owns the fixture through the final AI outcome checks.
 lines engine/apps/sim/src/battle_catalog.cpp 1639 # Table construction and model lookups share the private battle build state.
-lines engine/apps/sim/src/campaign_battles.cpp 2110 # The campaign transition and its save and restore paths share the pending battle.
 lines engine/lua/src/vm_persist.cpp 1643 # Heap traversal and reconstruction must agree on object IDs and record order.
 lines engine/shaderxlat/src/translate.cpp 1657 # The opcode emitters share register and control flow state for one shader.
 lines engine/ui/src/galactic_hud.cpp 2285 # Panel construction and input routing share the same per-frame control layout.
@@ -12,7 +11,8 @@ lines engine/ui/src/tactical_hud.cpp 1787 # Command buttons, panels and fleet ta
 members AbilitySystem 28
 members App 47
 members BattleAi 52
-members CampaignBattles 45
+members CampaignBattles 40
+members CampaignMissions 17
 members CombatSystem 76
 members ConflictManager 29
 members GalacticAiWorld::Impl 78

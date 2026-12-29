@@ -259,10 +259,10 @@ public:
     // without a running story.
     bool autoresolve_locked(PlanetIndex planet, bool land) const;
     // story t13 (BT §2.9.3 step 2): the one-button pending banner (story_pending_battle_shell) of a LINK_TACTICAL record with
-    // P13 = 1 (CampaignBattles::linked_banner_up, the galaxy paused): its record, and Begin = ResumeGame 51 (a command; the
+    // P13 = 1 (CampaignMissions::linked_banner_up, the galaxy paused): its record, and Begin = ResumeGame 51 (a command; the
     // record starts at the next hook). False / null when no banner is up or the Begin is already in flight.
     bool linked_banner_pending() const;
-    const sim::CampaignBattles::LinkedRecord* linked_banner_record() const;
+    const sim::CampaignMissions::LinkedRecord* linked_banner_record() const;
     bool begin_linked();
     commands::SubmitResult submit_begin_linked();
     bool auto_resolving() const;

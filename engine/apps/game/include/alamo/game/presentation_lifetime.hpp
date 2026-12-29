@@ -219,7 +219,7 @@ struct SessionPresentation {
     // (planet, queue) -> the queue head's start frame and remaining seconds last seen (build countdown speech)
     std::map<std::pair<uint32_t, uint32_t>, std::pair<int32_t, float>> countdown_speech_seen;
     double last_approach_s = -1e9;              // wall clock of the last enemy-approach announcement
-    size_t corruption_speech_seen = 0;  // CampaignBattles::corruption_speech read position (reset per session)
+    size_t corruption_speech_seen = 0;  // CampaignMissions::corruption_speech read position (reset per session)
 
     void set_tooltip_config(const ui::TooltipConfig& config) {
         encyclopedia.panel.set_config(config);

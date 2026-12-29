@@ -723,7 +723,7 @@ BattleAudioTickBatch capture_battle_audio_for_session(const GameSession& session
     }
     BattleAudioCaptureInput ain;
     ain.local_player = local_player;
-    ain.corruption_mission = session.battles() && session.battles()->active_corruption_player() >= 0;
+    ain.corruption_mission = session.battles() && session.battles()->missions().running_corruption() != nullptr;
     ain.advance_sim_tick = session_events;
     ain.script_hidden = [&session](objects::ObjectId id) { return session.script_hidden(id); };
     ain.anim_sounds = anim_sounds;
@@ -741,7 +741,7 @@ BattleNoticeTickBatch capture_battle_notices_for_session(const GameSession& sess
     BattleNoticeCaptureInput in;
     in.tick = session.host().frame();
     in.local_player = local_player;
-    in.corruption_mission = session.battles() && session.battles()->active_corruption_player() >= 0;
+    in.corruption_mission = session.battles() && session.battles()->missions().running_corruption() != nullptr;
     in.shot_z_adjust = shot_z_adjust;
     in.base_attack_pings = base_attack_pings;
     if (session.spec().kind == SessionKind::Campaign) in.galaxy = session.galaxy();

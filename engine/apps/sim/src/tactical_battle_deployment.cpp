@@ -51,7 +51,6 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
     const uint8_t side = P.side;
     const bool flies = flies_as_transport(P), team = !flies && !rules_->type(P.type).members.empty();
     if (P.unplaced) return;  // §3.2 step 4: no free marker -> not spawned (the galactic structure is untouched)
-    const auto cause = P.reserve ? ArrivalCause::Reserve : ArrivalCause::Start;
     // 1. member objects (each consumes an id), movement.
     const size_t first = units_.size();
     std::vector<uint32_t> members_types = spawn_types(P);
@@ -111,7 +110,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
         if (lead_sw) {  // battle host: lead object +0x28 = the spawned super-weapon's id
             bt_.register_lead(mode.primary().id(h), pi);
         }
-        place_member(mode, cause, pi, sp, h, md);
+        place_member(mode, pi, sp, h, md);
     }
     // 2. REMAINING_GAPS §3.4 team helper 0x2a5a60 (start placement 0x2a00b0): it runs when the first spawned member's type
     //    has Create_Team, or always in space. Members in list order in chunks of min(k, remaining), k = the company's
@@ -170,7 +169,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
         }
     }
     // 3. Combat and ability units (hardpoint draws, HardPoints order), then the containers.
-    register_members(mode, cause, first, rng);
+    register_members(mode, first, rng);
     // cu8j t02 (MOVEMENT §4.7.3): the team helper 0x2a5a60 adopts each chunk's container (0x39bcb0, one FormationClass
     // ctor draw when it qualifies) right after creating it, before the next chunk: the adopt follows each container's
     // creation draws. The skirmish company placer runs the helper only for a Create_Team first member (the port's space

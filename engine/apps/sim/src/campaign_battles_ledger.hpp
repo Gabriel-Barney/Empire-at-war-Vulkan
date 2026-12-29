@@ -7,9 +7,9 @@
 //   CHECKED(member, "why")   not restored, but the save functions read it.
 // tools/lint/check_battle_ledger.py (ctest alamo_sim_battle_ledger_lint) checks it against
 // campaign_battles.hpp and the bodies of write_* / read_* / register_*_chunks / hash_* / register_crcs in
-// engine/apps/sim/src. battle_, cm_ and ai_ save and hash themselves (their own ledgers: tactical_battle_ledger.hpp,
-// engine/galactic/src/conflicts_ledger.hpp, battle_ai_ledger.hpp); here they are SAVED because their chunks are
-// registered here.
+// engine/apps/sim/src. battle_, cm_, missions_ and ai_ save and hash themselves (their own ledgers:
+// tactical_battle_ledger.hpp, engine/galactic/src/conflicts_ledger.hpp, campaign_missions_ledger.hpp,
+// battle_ai_ledger.hpp); here they are SAVED because their chunks are registered here or, for missions_, hold its parts.
 // Order: the declaration order in campaign_battles.hpp. Read by the lint only (not compiled).
 #pragma once
 
@@ -22,17 +22,17 @@
     REBUILT(catalog_, "the battle catalog handed to the constructor") \
     REBUILT(loader_, "map loader, made by the constructor") \
     REBUILT(opt_, "options handed to the constructor") \
+    SAVED(log_, unhashed) \
     SAVED(cm_, hashed) \
+    SAVED(missions_, hashed) \
     SAVED(battle_, hashed) \
     SAVED(pending_, unhashed) \
     SAVED(direct_, unhashed) \
     SAVED(upgrades_seen_, unhashed) \
     SAVED(pending_req_, unhashed) \
     REBUILT(pending_map_, "loaded again from pending_req_'s map by read_state") \
-    SAVED(log_, unhashed) \
     DERIVED(last_losses_, "the last battle's removal records for the host, read in the frame the battle ends") \
     DERIVED(last_end_, "ui3 t05: presentation of the last battle end") \
-    DERIVED(corruption_speech_, "#62 t05: presentation records of the corruption speech moments for the host; not kept over a load") \
     SAVED(fought_, unhashed) \
     DERIVED(rebuilding_, "true only inside rebuild()") \
     SAVED(fog_active_, unhashed) \
@@ -41,17 +41,12 @@
     DERIVED(ar_log_seen_, "the auto-resolve log position, taken at the first hook (also after a load)") \
     DERIVED(ar_log_init_, "the auto-resolve log position, taken at the first hook (also after a load)") \
     DERIVED(ar_reset_sent_, "the auto-resolve log position, taken at the first hook (also after a load)") \
-    SAVED(corruption_queued_, unhashed) \
-    SAVED(lk_, hashed) \
-    SAVED(corruption_active_, unhashed) \
-    SAVED(last_corruption_, unhashed) \
     SAVED(story_bridge_, unhashed) \
     DERIVED(bridge_before_spawn_, "inside one battle start (story_begin)") \
     REBUILT(story_hooks_, "hooks of the tactical story VMs, installed again at the battle start") \
     SAVED(story_transports_, unhashed) \
     SAVED(story_motion_, unhashed) \
     SAVED(story_base_ids_, unhashed) \
-    SAVED(story_linked_, unhashed) \
     REBUILT(story_fog_session_, "the session the ENABLE_FOW hooks are installed on") \
     SAVED(story_fog_, unhashed) \
     SAVED(credits_, hashed) \
