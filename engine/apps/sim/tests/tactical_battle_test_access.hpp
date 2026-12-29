@@ -93,7 +93,7 @@ struct TacticalBattleTestAccess {
         sp.position = mode.primary().position(u->h);
         sp.facing = mode.primary().facing(u->h);
         const auto h = mode.spawn(sp, 1.0f);
-        if (!h || b.bt_adopt_built(mode, h, sp.owner, 1.0f, &rng, false, team) == 0xFFFFFFFFu)
+        if (!h || b.adopt_unit(mode, h, &rng, {TacticalBattle::ArrivalCause::Wingman, sp.owner, 1.0f, team}) == 0xFFFFFFFFu)
             return objects::kNoObjectId;
         return mode.primary().id(h);
     }
