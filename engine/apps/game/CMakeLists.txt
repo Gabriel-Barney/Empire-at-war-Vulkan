@@ -782,6 +782,13 @@ function(alamo_game_add_exe)
            COMMAND alamo_game --hidden --bench-scenario ${PROJECT_SOURCE_DIR}/tests/benchmark/space_battle.abench)
   set_tests_properties(alamo_game_bench_scenario_headless PROPERTIES TIMEOUT 60
                        PASS_REGULAR_EXPRESSION "space_battle.abench is an alamo_headless scenario \\(host headless\\)")
+  # #2366: concurrent game swapchains can exhaust the driver at startup. Keep CPU tests parallel.
+  get_property(_tests DIRECTORY PROPERTY TESTS)
+  foreach(_test IN LISTS _tests)
+    if(_test MATCHES "^alamo_game_(smoke|bench|validation)_" AND NOT _test MATCHES "(_golden|_headless)$")
+      set_property(TEST ${_test} PROPERTY RESOURCE_GROUPS "game:1")
+    endif()
+  endforeach()
   alamo_register_deferred_pch_targets(alamo_game alamo_game_display_tests)
 endfunction()
 cmake_language(DEFER DIRECTORY ${PROJECT_SOURCE_DIR} CALL alamo_game_add_exe)

@@ -13,6 +13,7 @@
 #include <unordered_set>
 
 #include "alamo/audio/decode.hpp"
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/hash.hpp"
 #include "ma_include.hpp"
 #include "memory_file.hpp"
@@ -380,6 +381,7 @@ struct MiniaudioBackend::Impl {
     }
 
     void loader_loop() {
+        diagnostics::WatchThread watch(diagnostics::ThreadRole::Audio);
         for (;;) {
             LoadReq req;
             bool has_req = false;
@@ -396,6 +398,7 @@ struct MiniaudioBackend::Impl {
                     break;
                 }
             }
+            diagnostics::Work busy;
             retired.clear();  // ma_sound_uninit runs off the main thread
             if (!has_req) continue;
             LoadDone res;

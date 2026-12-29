@@ -1,6 +1,7 @@
 // The App adapters for inline and dedicated play. Simulation reads stay on the owner.
 // Orders and saves use RunningGame. Frame, HUD and screen consumers ask for presentation facts.
 #include "game_app.hpp"
+#include "alamo/core/heartbeat.hpp"
 
 #include <algorithm>
 #include <cinttypes>
@@ -629,6 +630,7 @@ float App::render_alpha() {
 }
 
 bool App::load_save_file(const std::string& path, const commands::CommandRecording* replay, bool allow_different_data) {
+    diagnostics::Work idle(false);
     std::string err;
     bool different_data = false;
     game::RunningGame::CampaignLoader campaign;

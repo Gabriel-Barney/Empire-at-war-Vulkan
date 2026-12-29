@@ -142,7 +142,14 @@ def write_required(build: str) -> int:
     return 0
 
 
+def game_resources(args: list[str]) -> list[str]:
+    if any(arg.split("=", 1)[0] == "--resource-spec-file" for arg in args):
+        return []
+    return ["--resource-spec-file", os.path.join(ROOT, "tests", "game-resources.json")]
+
+
 def run_ctest(args: list[str], env: dict) -> int:
+    args = [*args, *game_resources(args)]
     print("+ " + " ".join(args), flush=True)
     # Forward the hidden console's output even when invoked directly from a terminal.
     with subprocess.Popen(args, env=env, creationflags=CTEST_FLAGS, stdout=subprocess.PIPE,

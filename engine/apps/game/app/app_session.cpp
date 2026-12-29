@@ -1,5 +1,6 @@
 // alamo_game App: attract demo, movies, story steps, session / battle flow (split from game_main.cpp).
 #include "game_app.hpp"
+#include "alamo/core/heartbeat.hpp"
 #include "bench_threaded.hpp"
 #include "present_latency.hpp"
 #include "alamo/game/live_session_host.hpp"
@@ -539,6 +540,7 @@ SessionOptions App::session_options() const {
 }
 
 bool App::start_session(const SessionSpec& spec) {
+    diagnostics::Work idle(false);
     if (dedicated_play()) {
         if (spec.kind == SessionKind::Skirmish && !spec.attract && gpu_.render_pool != nullptr) {
             driver_.stop();
@@ -1026,6 +1028,7 @@ bool App::reveal_battle() {
 }
 
 void App::start_battle_view() {
+    diagnostics::Work idle(false);
     if (session_ui_.battle.dedicated_start) return start_dedicated_battle_view();
     std::string err;
     bview_.set_blocking_models(!script_.empty() || bench_fixed());  // BM2a: fixed frames draw every model on its first frame  // scripted runs: a new model draws on its first frame (screenshots)
@@ -1188,6 +1191,7 @@ std::optional<RecoverySave> App::save_on_device_loss() {
 }
 
 void App::end_on_device_loss() {
+    diagnostics::Work idle(false);
     const std::optional<RecoverySave> save = save_on_device_loss();
     // [port-text-begin: the report and the log are for a bug report, in English]
     const std::string saved = !save           ? "not needed: no game was running"

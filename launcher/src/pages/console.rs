@@ -849,7 +849,8 @@ fn crash_dir(runner: &Runner) -> Option<PathBuf> {
 fn run_dump(files: &[LogFile], pid: u32, started: SystemTime, ended: SystemTime) -> Option<&str> {
     let suffix = format!("_{pid}.dmp");
     files.iter()
-        .filter(|f| f.name.starts_with("alamo_game_") && f.name.ends_with(&suffix))
+        .filter(|f| f.name.starts_with("alamo_game_") || f.name.starts_with("alamo_game-hang-"))
+        .filter(|f| f.name.ends_with(&suffix))
         .filter(|f| f.size > 0 && (started..=ended).contains(&f.modified))
         .max_by_key(|f| f.modified)
         .map(|f| f.name.as_str())
@@ -964,6 +965,8 @@ mod tests {
         ];
         assert_eq!(run_dump(&dumps, 42, at(10), at(14)), Some("alamo_game_20260301-100003_42.dmp"));
         assert_eq!(run_dump(&dumps, 42, at(15), at(19)), None);
+        let hang = "alamo_game-hang-20260301-100006_42.dmp";
+        assert_eq!(run_dump(&[file(hang, 13)], 42, at(10), at(14)), Some(hang));
     }
 
     #[test]

@@ -79,6 +79,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I leaves the script's folder off sys.path
 import dev_job  # noqa: E402
 import test_slots  # noqa: E402
+from test_suite import game_resources  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLCHAIN = os.path.join(ROOT, "toolchain")
@@ -523,7 +524,7 @@ def cmd_test(r: Runner, args: list[str]) -> None:
     require_built(bdir)
     r.env = msvc_env()
     with test_slot(r, bdir):
-        r.run("ctest", ["ctest", "--test-dir", bdir, "--output-on-failure", "--no-tests=error", *rest],
+        r.run("ctest", ["ctest", "--test-dir", bdir, "--output-on-failure", "--no-tests=error", *game_resources(rest), *rest],
               test_env(r.env, r.run_id))
 
 

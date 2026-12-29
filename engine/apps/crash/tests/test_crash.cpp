@@ -4,6 +4,7 @@
 // `--symbols <alamo_headless.exe>` (CTest alamo_crash_symbols, builds with PDBs): that program crashes, and its minidump and
 // PDB give the name of the function it crashed in.
 #include "alamo/crash/crash_handler.hpp"
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/diagnostics.hpp"
 #include "alamo/core/log_file.hpp"
@@ -40,7 +41,7 @@ LONG WINAPI catch_access(EXCEPTION_POINTERS* ep) {
 }
 
 // Runs a command line and returns its exit code (or -1).
-long run_command(const std::wstring& cmd) {
+long run_command(const std::wstring& cmd, DWORD timeout = 120000) {
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
@@ -48,7 +49,10 @@ long run_command(const std::wstring& cmd) {
     buf.push_back(L'\0');
     const BOOL ok = CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
     if (!ok) return -1;
-    WaitForSingleObject(pi.hProcess, 120000);
+    if (WaitForSingleObject(pi.hProcess, timeout) != WAIT_OBJECT_0) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 5000);
+    }
     DWORD code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
@@ -61,7 +65,8 @@ long run_child(const fs::path& dir, const std::string& kind, const char* env_nam
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (env_name) SetEnvironmentVariableA(env_name, env_value);
-    const long code = run_command(L"\"" + std::wstring(exe) + L"\" --child \"" + dir.wstring() + L"\" " + fs::path(kind).wstring());
+    const long code = run_command(L"\"" + std::wstring(exe) + L"\" --child \"" + dir.wstring() + L"\" " + fs::path(kind).wstring(),
+                                  kind == "hang" ? 10000 : 120000);
     if (env_name) SetEnvironmentVariableA(env_name, nullptr);
     return code;
 }
@@ -134,12 +139,19 @@ void check_snapshot_race() {
 void check_kind(const std::string& kind, const char* reason) {
     alamo::test::section(kind.c_str());
     const fs::path dir = fresh_dir(kind);
+    const auto start = GetTickCount64();
     const long code = run_child(dir, kind);
+    if (kind == "hang") {
+        CHECK(code == 3);
+        CHECK(GetTickCount64() - start < 3000);
+    }
     CHECK(code != 0 && code != -1);
     const auto dumps = files_with(dir, ".dmp");
     const auto logs = files_with(dir, ".log");
-    CHECK(logs.size() == 1);
-    if (logs.size() == 1) CHECK(alamo::test::read_file(logs.front()).find("session: before crash") != std::string::npos);
+    if (kind != "hang") {  // a hang cannot safely drain the logger
+        CHECK(logs.size() == 1);
+        if (logs.size() == 1) CHECK(alamo::test::read_file(logs.front()).find("session: before crash") != std::string::npos);
+    }
     const auto notes = files_with(dir, ".txt");
     CHECK(dumps.size() == 1);
     CHECK(notes.size() == 1);
@@ -150,6 +162,20 @@ void check_kind(const std::string& kind, const char* reason) {
         MINIDUMP_DIRECTORY* entry = nullptr;
         void* bytes = nullptr;
         ULONG length = 0;
+        if (kind == "hang") {
+            CHECK(dumps[0].filename().string().starts_with("crashtest-hang-"));
+            CHECK(MiniDumpReadDumpStream(d.data(), ThreadInfoListStream, &entry, &bytes, &length));
+            CHECK(MiniDumpReadDumpStream(d.data(), ThreadNamesStream, &entry, &bytes, &length));
+            const auto* names = static_cast<const MINIDUMP_THREAD_NAME_LIST*>(bytes);
+            bool found = false;
+            for (ULONG i = 0; names && i < names->NumberOfThreadNames; ++i) {
+                const auto offset = names->ThreadNames[i].RvaOfThreadName;
+                const auto* name = reinterpret_cast<const MINIDUMP_STRING*>(d.data() + offset);
+                if (std::wstring_view(name->Buffer, name->Length / sizeof(wchar_t)) == L"Hang test") found = true;
+            }
+            CHECK(found);
+            bytes = nullptr;
+        }
         CHECK(MiniDumpReadDumpStream(d.data(), CommentStreamA, &entry, &bytes, &length));
         if (bytes && notes.size() == 1) {
             std::string_view stream(static_cast<char*>(bytes), length);
@@ -160,6 +186,10 @@ void check_kind(const std::string& kind, const char* reason) {
     if (notes.size() == 1) {
         const std::string t = alamo::test::read_file(notes[0]);
         CHECK(t.find(reason) != std::string::npos);
+        if (kind == "hang") {
+            CHECK(t.find("screen: battle") != t.npos);
+            CHECK(t.find("Hang test: busy") != t.npos);
+        }
         CHECK(t.find("(FAILED)") == std::string::npos);
         CHECK(t.find("build: ") != std::string::npos);
         CHECK(t.find("session: before crash") != std::string::npos);
@@ -236,6 +266,11 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
         if (kind == "access") SetUnhandledExceptionFilter(catch_access);
 #endif
+        if (kind == "hang") {
+            alamo::crash::set_screen("battle");
+            _putenv_s("ALAMO_HANG_SECONDS", "1");
+            _putenv_s("ALAMO_HANG_ACTION", "terminate");
+        }
         alamo::crash::install(o);
         if (kind == "report") {  // buffered output, a report, then an exit code past the C runtime's exit
             std::printf("report child\n");
@@ -292,7 +327,28 @@ int main(int argc, char** argv) {
         alamo::diagnostics::end_session(&current);
         CHECK(snapshot().starts_with("session: none"));
     }
+    alamo::test::section("only one report per uninterrupted busy interval");
+    {
+        using namespace alamo::diagnostics;
+        StallState state;
+        Heartbeat sample{7, 1, ThreadRole::Simulation, false};
+        CHECK(!state.observe(sample, 0, 1000));
+        CHECK(!state.observe(sample, 5000, 1000));
+        sample.busy = true;
+        CHECK(!state.observe(sample, 6000, 1000));
+        CHECK(!state.observe(sample, 6999, 1000));
+        CHECK(state.observe(sample, 7000, 1000));
+        CHECK(!state.observe(sample, 9500, 1000));
+        ++sample.counter;
+        CHECK(!state.observe(sample, 9600, 1000));
+        CHECK(state.observe(sample, 10600, 1000));
+        sample.id = 8;
+        CHECK(!state.observe(sample, 12000, 1000));
+        CHECK(!state.observe(sample, 14000, 0));
+        CHECK(!state.observe(sample, 14500, 1000));
+    }
     check_snapshot_race();
+    check_kind("hang", "stalled: Hang test");
     check_kind("early", "unhandled exception");
     check_kind("locked", "unhandled exception");
     check_kind("access", "unhandled exception");
