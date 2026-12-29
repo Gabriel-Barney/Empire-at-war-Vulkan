@@ -74,8 +74,8 @@ struct Ids {
         squadron_units, company_transport, category_mask, property_flags, garrison_category, ai_power,
         hyperspace_speed, max_speed, turn_rate, min_speed, min_speed_fraction, hyperspace, hardpoints, affiliation,
         min_attack, max_attack, health, shield, energy, mass, scale, build_time, tech, score, population, land_fow,
-        space_fow, is_decoration, damage, galactic_behavior, land_behavior, space_behavior, create_team,
-        max_squad_size, space_pop, land_pop, place_marker, priority_set;
+        space_fow, is_decoration, damage, galactic_behavior, land_behavior, space_behavior,
+        space_pop, land_pop, place_marker, priority_set;
     Ids() {
         auto id = [](std::string_view t) { return find_type_field(t); };
         variant = id("Variant_Of_Existing_Type");
@@ -119,8 +119,6 @@ struct Ids {
         galactic_behavior = id("GalacticBehavior");
         land_behavior = id("LandBehavior");
         space_behavior = id("SpaceBehavior");
-        create_team = id("Create_Team");
-        max_squad_size = id("Max_Squad_Size");
         space_pop = id("Space_Override_Population_Value");
         land_pop = id("Land_Override_Population_Value");
         place_marker = id("Place_Other_Type_At_Every_Specific_Marker_Position");
@@ -523,21 +521,6 @@ void GameObjectTypes::derive(TypeIndex t) {
         }
         return out;
     };
-    // §9.5 member power: a nested member (own Company_Units, else Squadron_Units, whose first
-    // entry's type has Create_Team) contributes power x clamp(Max_Squad_Size / own list count, 0, 1)
-    // when the mode type != 0 (-1 at load). Ratio computed in float.
-    auto member_power = [&](TypeIndex m) {
-        float p = effective(m, I.ai_power).f;
-        if (kLoadModeType == 0) return p;
-        const std::vector<std::string_view>& cu = effective(m, I.company_units).items;
-        const std::vector<std::string_view>& list = !cu.empty() ? cu : effective(m, I.squadron_units).items;
-        if (list.empty()) return p;
-        const TypeIndex first = resolve_name(list.front());
-        if (first == kNone || !effective(first, I.create_team).b) return p;  // original: no null check
-        float r = static_cast<float>(effective(m, I.max_squad_size).i) / static_cast<float>(list.size());
-        r = r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r);
-        return p * r;
-    };
     // 3. Company.
     if (!company.empty()) {
         const std::vector<TypeIndex> mem = members_of(company);
@@ -546,7 +529,7 @@ void GameObjectTypes::derive(TypeIndex t) {
         union_masks(mem, I.garrison_category);
         float power = 0.0f;
         for (TypeIndex m : mem) {
-            power += member_power(m);
+            power += tactical_combat_power(m);  // §9.5: no mode exists while the types load
             company_member_[m] = 1;
         }
         slot(s, I.ai_power).f = power;
@@ -558,7 +541,7 @@ void GameObjectTypes::derive(TypeIndex t) {
         union_masks(mem, I.property_flags);
         float power = 0.0f;
         for (TypeIndex m : mem) {
-            power += member_power(m);
+            power += tactical_combat_power(m);  // §9.5: no mode exists while the types load
             squadron_member_[m] = 1;
         }
         slot(s, I.ai_power).f = power;
@@ -931,6 +914,19 @@ std::vector<TypeIndex> GameObjectTypes::get_type_refs(TypeIndex t, std::string_v
     std::vector<TypeIndex> out;
     for (std::string_view n : get_list(t, tag)) out.push_back(resolve_name(n));
     return out;
+}
+std::span<const std::string_view> GameObjectTypes::member_names(TypeIndex t) const {
+    const std::span<const std::string_view> company = get(t, tags::Company_Units);
+    return company.empty() ? get(t, tags::Squadron_Units) : company;
+}
+float GameObjectTypes::tactical_combat_power(TypeIndex t) const {
+    const float power = get(t, tags::AI_Combat_Power);
+    const std::span<const std::string_view> members = member_names(t);
+    if (members.empty()) return power;
+    const TypeIndex first = resolve_name(members.front());
+    if (first == kNone || !get(first, tags::Create_Team)) return power;
+    const float share = static_cast<float>(get(t, tags::Max_Squad_Size)) / static_cast<float>(members.size());
+    return power * std::clamp(share, 0.0f, 1.0f);
 }
 uint32_t GameObjectTypes::behavior_count(TypeIndex t, std::string_view name) const {
     uint32_t k = 0;

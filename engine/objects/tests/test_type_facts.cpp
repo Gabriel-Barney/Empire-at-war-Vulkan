@@ -35,6 +35,16 @@ constexpr const char* kTypes = R"(<R>
  <SpaceUnit Name="Generic_Hero"><Is_Generic_Hero>Yes</Is_Generic_Hero></SpaceUnit>
  <SpaceUnit Name="Hero_Variant"><Variant_Of_Existing_Type>Named_Hero</Variant_Of_Existing_Type></SpaceUnit>
  <SpaceUnit Name="Former_Hero"><Variant_Of_Existing_Type>Named_Hero</Variant_Of_Existing_Type><Is_Named_Hero>No</Is_Named_Hero></SpaceUnit>
+ <Squadron Name="Both_Lists"><Company_Units>Trooper</Company_Units><Squadron_Units>Fighter, Fighter</Squadron_Units></Squadron>
+ <GroundInfantry Name="Teamed"><Create_Team>Yes</Create_Team><AI_Combat_Power>10</AI_Combat_Power></GroundInfantry>
+ <GroundInfantry Name="Loner"><AI_Combat_Power>10</AI_Combat_Power></GroundInfantry>
+ <GroundCompany Name="Half_Team"><Company_Units>Teamed, Loner, Loner, Loner</Company_Units><Max_Squad_Size>2</Max_Squad_Size></GroundCompany>
+ <GroundCompany Name="Full_Team"><Company_Units>Teamed, Loner</Company_Units><Max_Squad_Size>5</Max_Squad_Size></GroundCompany>
+ <GroundCompany Name="Default_Size"><Company_Units>Teamed, Loner</Company_Units></GroundCompany>
+ <GroundCompany Name="Zero_Size"><Company_Units>Teamed, Loner</Company_Units><Max_Squad_Size>0</Max_Squad_Size></GroundCompany>
+ <GroundCompany Name="Team_Not_First"><Company_Units>Loner, Teamed</Company_Units><Max_Squad_Size>1</Max_Squad_Size></GroundCompany>
+ <GroundCompany Name="Unknown_First"><Company_Units>Nobody, Teamed</Company_Units><Max_Squad_Size>1</Max_Squad_Size></GroundCompany>
+ <Squadron Name="Team_Squadron"><Squadron_Units>Teamed, Loner</Squadron_Units><Max_Squad_Size>1</Max_Squad_Size></Squadron>
 </R>)";
 
 void test_members(const World& w) {
@@ -57,6 +67,31 @@ void test_heroes(const World& w) {
     for (const auto& r : kRows) CHECK(w.types.is_hero(w[r.type]) == r.hero);
 }
 
+void test_member_names(const World& w) {
+    static constexpr struct {
+        const char* type;
+        size_t count;
+        const char* first;
+    } kRows[] = {{"Plain", 0, ""},          {"Company", 3, "Trooper"},    {"Company_Variant", 3, "Trooper"},
+                 {"Squadron", 4, "Fighter"}, {"Both_Lists", 1, "Trooper"}, {"Unknown_First", 2, "Nobody"}};
+    for (const auto& r : kRows) {
+        const auto names = w.types.member_names(w[r.type]);
+        CHECK(names.size() == r.count);
+        CHECK(names.empty() || names.front() == r.first);
+    }
+}
+
+// AI_Combat_Power is the members' sum by the time the types are loaded: 10 per known member here.
+void test_tactical_combat_power(const World& w) {
+    static constexpr struct {
+        const char* type;
+        float power;
+    } kRows[] = {{"Plain", 0.0f},      {"Teamed", 10.0f},         {"Half_Team", 20.0f},     {"Full_Team", 20.0f},
+                 {"Default_Size", 20.0f}, {"Zero_Size", 0.0f},     {"Team_Not_First", 20.0f}, {"Unknown_First", 10.0f},
+                 {"Team_Squadron", 10.0f}};
+    for (const auto& r : kRows) CHECK(w.types.tactical_combat_power(w[r.type]) == r.power);
+}
+
 }  // namespace
 
 int main() {
@@ -71,6 +106,8 @@ int main() {
     CHECK(w.types.build(w.raw, &files));
     test_members(w);
     test_heroes(w);
+    test_member_names(w);
+    test_tactical_combat_power(w);
     fs::remove_all(root, ec);
     std::printf(g_fail ? "FAILED\n" : "ok\n");
     return g_fail ? 1 : 0;

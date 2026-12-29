@@ -98,8 +98,7 @@ bool TacticalBattle::oi_company_members(int32_t type, std::vector<int32_t>& memb
     const objects::GameObjectTypes& types = catalog_->types();
     if (type < 0 || static_cast<size_t>(type) >= types.size()) return false;
     const auto t = static_cast<objects::TypeIndex>(type);
-    std::span<const std::string_view> list = types.get(t, objects::tags::Company_Units);
-    if (list.empty()) list = types.get(t, objects::tags::Squadron_Units);
+    const std::span<const std::string_view> list = types.member_names(t);
     if (list.empty()) return false;
     for (const std::string_view n : list) {
         const objects::TypeIndex m = types.resolve_name(types_trim(n));

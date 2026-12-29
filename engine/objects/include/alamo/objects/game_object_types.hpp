@@ -187,6 +187,11 @@ public:
     TypeIndex get_type_ref(TypeIndex t, std::string_view tag) const;
     std::vector<TypeIndex> get_type_refs(TypeIndex t, std::string_view tag) const;
     TypeIndex resolve_name(std::string_view name) const;
+    // The member names of a company (Company_Units), else of a squadron (Squadron_Units); empty for a single unit.
+    std::span<const std::string_view> member_names(TypeIndex t) const;
+    // AI_Combat_Power outside the galactic mode (0x370e60): a company or squadron whose first member has Create_Team
+    // counts for clamp(Max_Squad_Size / member count, 0, 1) of it. In the galactic mode the power is the tag's.
+    float tactical_combat_power(TypeIndex t) const;
     // Converted values (§9.1): enum value (= get_int) and 64-bit mask; unknown tags give 0.
     int32_t get_enum(TypeIndex t, std::string_view tag) const { return get_int(t, tag); }
     uint64_t get_mask(TypeIndex t, std::string_view tag) const;

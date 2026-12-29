@@ -133,24 +133,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             pt.category = types.get(ti, objects::tags::CategoryMask);
             if (pt.category == 0)
                 for (const std::string_view n : types.get_list(ti, objects::tags::CategoryMask)) pt.category |= mask(n);
-            pt.combat_power = types.get(ti, objects::tags::AI_Combat_Power);
-            // A1_READINGS §29 [H]: in a tactical mode 0x370e60 scales a company / squadron type whose first member has
-            // Create_Team by clamp(Max_Squad_Size / member count, 0, 1) (the load-time power is the members' sum).
-            {
-                auto trimmed = [](std::string_view v) {
-                    while (!v.empty() && (v.front() == ' ' || v.front() == '	')) v.remove_prefix(1);
-                    while (!v.empty() && (v.back() == ' ' || v.back() == '	')) v.remove_suffix(1);
-                    return v;
-                };
-                std::span<const std::string_view> list = types.get(ti, objects::tags::Company_Units);
-                if (list.empty()) list = types.get(ti, objects::tags::Squadron_Units);
-                const objects::TypeIndex first = list.empty() ? objects::kNone : types.resolve_name(trimmed(list.front()));
-                if (first != objects::kNone && first < types.size() && types.get(first, objects::tags::Create_Team)) {
-                    float r = static_cast<float>(types.get(ti, objects::tags::Max_Squad_Size)) / static_cast<float>(list.size());
-                    r = r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r);
-                    pt.combat_power = pt.combat_power * r;
-                }
-            }
+            pt.combat_power = types.tactical_combat_power(ti);
             pt.is_hero = types.get(ti, objects::tags::Is_Named_Hero);
             pt.bombing_run_prevention_radius = types.get(ti, objects::tags::Bombing_Run_Prevention_Radius);  // float field
             pt.community_property = types.get(ti, objects::tags::Is_Community_Property);
