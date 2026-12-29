@@ -7,12 +7,12 @@
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/run_coverage.hpp"
+#include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
 
 using combat::CombatSystem;
 using combat::HardpointKind;
-using combat::ModList;
 
 // ================================================================================================
 // construction / objects
@@ -31,13 +31,15 @@ void AbilitySystem::set_host(AbilityHost h) {
     // s78n t04 (TACTICAL_COMBAT §5.4.4 item 3a): the Combat_Bonus validate 0x6f4ff0 resolves a non-empty Specific_Faction
     // by name into +0x1c0; no match logs the retail error and leaves it null (the ally test applies). [port] A host
     // without the faction registry (no faction_index) resolves nothing and logs nothing.
-    specific_faction_.assign(data_->specials.size(), -1);
+    named_faction_.assign(data_->specials.size(), -1);
     if (!host_.faction_index) return;
     for (size_t i = 0; i < data_->specials.size(); ++i) {
         const SpecialAbilityDesc& s = data_->specials[i];
-        if (s.cls != SpecialClass::CombatBonus || s.specific_faction.empty()) continue;
-        const int32_t f = host_.faction_index(s.specific_faction);
-        if (f >= 0) specific_faction_[i] = f;
+        const ClassRules* rules = class_rules(s.cls);
+        const std::string_view name = rules && rules->faction_name ? rules->faction_name(s) : std::string_view{};
+        if (name.empty()) continue;
+        const int32_t f = host_.faction_index(name);
+        if (f >= 0) named_faction_[i] = f;
         else alamo::log::warnf("abilities", "Error: (%s) Unrecognized faction given for Specific_Faction value.", s.name.c_str());
     }
 }
@@ -137,7 +139,7 @@ bool AbilitySystem::add_unit(const combat::UnitSpawn& s, uint32_t ability_desc, 
     if (d.gravity_field) n.gravity_due = frame + static_cast<uint32_t>(rng.range_int(0, 59));
     update_emitter(n);
     const ObjectId nid = n.id;
-    if (Obj* p = obj(nid)) auras_unit_added(*p, frame);
+    if (Obj* p = obj(nid)) unit_added(*p, frame);
     if (Obj* p = obj(nid)) apply_automatic(*p, frame);
     if (Obj* p = obj(nid)) active_by_default(*p, frame);
     if (Obj* p = obj(nid)) sync_combat(*p);

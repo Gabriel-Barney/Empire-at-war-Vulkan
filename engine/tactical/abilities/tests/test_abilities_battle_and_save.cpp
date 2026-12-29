@@ -23,7 +23,7 @@ void test_oi_weapon_swap() {
     one.weapon_projectiles = {0};
     const uint32_t od = push(w.cd, w.ad, one, sa);
     SpecialAbilityDesc ps = oi_special("Disruptor_Permanent_Swap", SpecialClass::WeaponSwap, ActivationStyle::GroundAutomatic);
-    ps.weapon_index = 1;
+    edit_fields<WeaponSwapFields>(ps).weapon_index = 1;
     const uint32_t psi = add_special(w.ad, ps);
     AbilityObjectDesc pa_desc;
     pa_desc.specials = {psi};
@@ -147,7 +147,7 @@ int oi_hack_timing(uint32_t count, float fps) {
     OiWorld w;
     SpecialAbilityDesc hk = oi_special("Hack", SpecialClass::Hack, ActivationStyle::UserInput);
     hk.max_range = 1000.0f;
-    hk.target_particle_effect = "Force_Lightning_Smoke";  // vis1 t06
+    hk.look.target_particle_effect = "Force_Lightning_Smoke";  // vis1 t06
     const uint32_t hs = add_special(w.ad, hk);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kTargetedHack, 0.0f, 10.0f, "Hack")};

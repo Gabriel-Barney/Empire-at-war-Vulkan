@@ -450,7 +450,7 @@ static void test_mcx4_flame_emitter_spent() {
     f.duration_secs = 1.0f;
     f.damage_amount = 30.0f;
     f.damage_arc = 90.0f;
-    f.flame_emitter_model_name = "p_flamethrower00";
+    f.look.flame_emitter_model_name = "p_flamethrower00";
     const uint32_t fs = add_special(w.ad, f);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kFlameThrower, 0.0f, 10.0f, "Flame")};
@@ -467,7 +467,7 @@ static void test_mcx4_flame_emitter_spent() {
     CHECK(w.ab->spent_flame(1) == nullptr);  // flaming
     for (int i = 0; i < 60; ++i) w.tick();
     const SpecialAbilityDesc* d = w.ab->spent_flame(1);
-    CHECK(d && d->flame_emitter_model_name == "p_flamethrower00");  // stopped: the host hides it while FLAME_ATTACK plays
+    CHECK(d && d->look.flame_emitter_model_name == "p_flamethrower00");  // stopped: the host hides it while FLAME_ATTACK plays
     CHECK(w.ab->spent_flame(2) == nullptr);
 }
 

@@ -4,7 +4,6 @@ namespace alamo::tactical::abilities {
 
 using combat::DamageRequest;
 using combat::HardpointKind;
-using combat::ModList;
 using namespace class_detail;
 
 namespace {
@@ -34,44 +33,6 @@ void AbilitySystem::class_update(Obj& o, SpecialState& sp, uint32_t frame) {
     const uint32_t fps = cfg_.fps;
     const Vec3 me = position(o);
     switch (s.cls) {
-        case C::ForceHealing: heal_pass(o, s, frame); return;
-        case C::FindWeakness: find_weakness_pass(o, sp, s, frame); return;  // #1343
-
-        case C::StarbaseUpgrade: {  // 0x70ec20: once (SAP +0x230), then Kill(upgrade object, flag 1) whatever happened
-            if (sp.phase != 0) return;
-            sp.phase = 1;
-            // §1.2 step 1: the object itself when it is a station, else its parent container (+0x2b0) when that is one.
-            auto is_station = [&](ObjectId id) {
-                return id != kNoObject && alive_unit(id) && combat_->data().units[combat_->desc_index(id)].repairs_hardpoints;
-            };
-            ObjectId st = kNoObject;
-            if (is_station(o.id)) {
-                st = o.id;
-            } else if (host_.upgrade_container) {
-                st = host_.upgrade_container(o.id);
-            } else if (is_station(o.container)) {
-                st = o.container;
-            } else {  // [port] no host query: the owner's lowest-id live station
-                for (size_t i = 0; i < combat_->unit_count() && st == kNoObject; ++i) {
-                    const ObjectId u = combat_->unit_id_at(i);
-                    if (is_station(u) && combat_->owner(u) == o.owner) st = u;
-                }
-            }
-            if (is_station(st)) {  // steps 2-11 are the host's (SpawnPurpose::StationUpgrade)
-                SpawnRequest q;
-                q.purpose = SpawnPurpose::StationUpgrade;
-                q.position = combat_->position(st);
-                q.facing = combat_->facing(st);
-                q.owner = combat_->owner(st);
-                q.source = st;
-                q.target = o.id;
-                request_spawn(q);
-                sp.target = st;
-            }
-            event(AbilityEventKind::RemoveSilently, 0, o.id, kNoObject, frame);
-            return;
-        }
-
         case C::Earthquake:
         case C::Telekinesis: {  // the target behaviour (0x633330 / 0x63fa30 service)
             if (!alive_unit(sp.target) || !range_ok(o, s, sp.target)) {
@@ -186,8 +147,8 @@ void AbilitySystem::class_update(Obj& o, SpecialState& sp, uint32_t frame) {
         case C::StunWave:
         case C::ForceConfuse: {  // the wave grows by its step per update up to the range
             const float range = s.cls == C::ForceWhirlwind ? s.damage_range : s.wave_range;
-            wave_victims(o, sp, sp.radius, scratch_);
-            for (ObjectId v : scratch_) {
+            wave_victims(o, sp, sp.radius, scratch);
+            for (ObjectId v : scratch) {
                 sp.victims.push_back(v);
                 if (s.cls == C::ForceWhirlwind) {
                     DamageRequest r;
@@ -201,7 +162,7 @@ void AbilitySystem::class_update(Obj& o, SpecialState& sp, uint32_t frame) {
                     if (alive_unit(v)) queue_play(v, kAnimFwAttack, kDrawVariant, false, 0.0f, 1.0f, frame);
                 } else if (s.cls == C::StunWave) {
                     // vis1 t06 (ABILITY_PARTICLES §4): each victim the apply stunned gets Stunned_Effect.
-                    if (combat_->stun_unit(v, trunc_i32(s.wave_time * 30.0f), frame) && !s.stunned_effect.empty())  // literal 30.0
+                    if (combat_->stun_unit(v, trunc_i32(s.wave_time * 30.0f), frame) && !s.look.stunned_effect.empty())  // literal 30.0
                         visual(AbilityVisualKind::StunnedEffect, frame, o.id, v, sp.desc);
                 } else if (Obj* vo = obj(v)) {
                     confuse(*vo, s.wave_time, frame);  // 2 synced draws per victim

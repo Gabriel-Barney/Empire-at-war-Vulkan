@@ -543,11 +543,11 @@ def find_consumers(rows, exact_only=frozenset(), sources=None):
 SEGMENTS_PAGE = "docs/re/XML_FIELD_TABLE_SEGMENTS.md"
 MISFILED = {
     ("HardwareConfiguration", "Apply_To_All_Allies"): ("Garrison_Upgrade_Ability and other abilities",
-                                                       "engine/tactical/abilities/src/ability_data.cpp"),
+                                                       "engine/tactical/abilities/src/class_parse.cpp"),
     ("HardwareConfiguration", "Type"): ("the ability Type", "engine/tactical/abilities/src/ability_data.cpp"),
-    ("MousePointer", "Ability_Name"): ("Enable_Ability / Special_Ability_Action", "engine/tactical/abilities/src/ability_data.cpp"),
-    ("MousePointer", "Affects_All_Allies"): ("Enable_Radar_Ability / Enable_Ability", "engine/tactical/abilities/src/ability_data.cpp"),
-    ("MousePointer", "Apply_To_All_Allies"): ("ability fields", "engine/tactical/abilities/src/ability_data.cpp"),
+    ("MousePointer", "Ability_Name"): ("Enable_Ability / Special_Ability_Action", "engine/tactical/abilities/src/classes/enable_ability.cpp"),
+    ("MousePointer", "Affects_All_Allies"): ("Enable_Radar_Ability / Enable_Ability", "engine/tactical/abilities/src/class_parse.cpp"),
+    ("MousePointer", "Apply_To_All_Allies"): ("ability fields", "engine/tactical/abilities/src/class_parse.cpp"),
     ("MousePointer", "Icon_Name"): ("GameObjectType / Faction / special-ability Icon_Name", "engine/galactic/src/galactic_rules.cpp"),
     ("TacticalCamera", "Diffuse"): ("LightSource Diffuse", "engine/render/src/light_sources.cpp"),
     ("TacticalCamera", "Intensity"): ("LightSource Intensity", "engine/render/src/light_sources.cpp"),

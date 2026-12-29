@@ -1647,8 +1647,8 @@ static void test_special_target_states() {
     std::vector<render::AbilityFxInput::State> st;
     ab::SpecialAbilityDesc leech;
     leech.cls = ab::SpecialClass::LeechShields;
-    leech.leech_effect = "Leech_Effect";
-    leech.target_particle_effect = "Ignored";  // only Earthquake / Telekinesis list Target_Particle_Effect
+    leech.look.leech_effect = "Leech_Effect";
+    leech.look.target_particle_effect = "Ignored";  // only Earthquake / Telekinesis list Target_Particle_Effect
     // ledger: verifies Leech_Shields_Ability.Leech_Effect
     render::special_target_states(leech, 7, st);
     CHECK(st.size() == 1 && st[0].target == 7 && st[0].percent == render::kEffectLeech && st[0].particle == "Leech_Effect" &&
@@ -1658,9 +1658,9 @@ static void test_special_target_states() {
     CHECK(st.empty());
     ab::SpecialAbilityDesc quake;
     quake.cls = ab::SpecialClass::Earthquake;
-    quake.target_particle_effect = "Earthquake_Dust_Particles";
-    quake.target_particle_bones = {"B_Root", "ROOT"};
-    quake.leech_effect = "Ignored";
+    quake.look.target_particle_effect = "Earthquake_Dust_Particles";
+    quake.look.target_particle_bones = {"B_Root", "ROOT"};
+    quake.look.leech_effect = "Ignored";
     render::special_target_states(quake, 3, st);
     CHECK(st.size() == 1 && st[0].percent == render::kEffectTargetState && st[0].particle == "Earthquake_Dust_Particles" &&
           st[0].bones == "B_Root,ROOT");
@@ -1668,10 +1668,10 @@ static void test_special_target_states() {
     {  // #1294 the visual events' particles (visual_particle)
         ab::SpecialAbilityDesc bribe;
         bribe.cls = ab::SpecialClass::TacticalBribe;
-        bribe.bribed_effect_small = "Bribed_Particle_Effect_Small";
-        bribe.target_particle_effect = "T";
-        bribe.target_particle_bones = {"B_A", "B_B"};
-        bribe.stunned_effect = "S";
+        bribe.look.bribed_effect_small = "Bribed_Particle_Effect_Small";
+        bribe.look.target_particle_effect = "T";
+        bribe.look.target_particle_bones = {"B_A", "B_B"};
+        bribe.look.stunned_effect = "S";
         std::string p, b = "stale";
         // ledger: verifies Tactical_Bribe_Ability.Bribed_Effect_Small
         render::visual_particle(static_cast<uint8_t>(ab::AbilityVisualKind::Bribed), bribe, "B_HEAD", p, b);
@@ -1692,8 +1692,8 @@ static void test_special_target_states() {
         // ledger: verifies Blast_Ability.Charged_Effect
         ab::SpecialAbilityDesc blast;
         blast.cls = ab::SpecialClass::Blast;
-        blast.blast_charging_effect = "Charging_Effect_FX";
-        blast.blast_charged_effect = "Charged_Effect_FX";
+        blast.look.blast_charging_effect = "Charging_Effect_FX";
+        blast.look.blast_charged_effect = "Charged_Effect_FX";
         std::vector<render::AbilityFxInput::State> bs;
         render::special_owner_states(blast, 4, 0, bs);
         CHECK(bs.size() == 1 && bs[0].target == 4 && bs[0].percent == render::kEffectBlastCharging && bs[0].particle == "Charging_Effect_FX");
@@ -1701,12 +1701,12 @@ static void test_special_target_states() {
         render::special_owner_states(blast, 4, 1, bs);
         CHECK(bs.size() == 1 && bs[0].percent == render::kEffectBlastCharged && bs[0].particle == "Charged_Effect_FX");
         bs.clear();
-        blast.blast_charged_effect.clear();  // FoC Peacebringer_Blast: both empty, nothing
+        blast.look.blast_charged_effect.clear();  // FoC Peacebringer_Blast: both empty, nothing
         render::special_owner_states(blast, 4, 1, bs);
         render::special_owner_states(leech, 4, 0, bs);  // another class: nothing
         CHECK(bs.empty());
     }
-    leech.leech_effect.clear();  // FoC data without the row: nothing
+    leech.look.leech_effect.clear();  // FoC data without the row: nothing
     render::special_target_states(leech, 7, st);
     CHECK(st.empty());
 }
