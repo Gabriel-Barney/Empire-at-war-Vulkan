@@ -38,6 +38,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/objects/enums.hpp"  // A2k t06
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #if defined(ALAMO_AI_TACTICAL_HAVE_VFS)
@@ -74,7 +75,9 @@ static TacticalPerceptionConfig test_config() {
 }
 
 // ---------------------------------------------------------------------------------- world builders
+namespace {
 enum : int32_t { kTank = 0, kTrooper = 1, kPad = 2, kBarracks = 3, kHero = 4, kStarDestroyer = 5, kXWing = 6, kTurret = 7 };
+}  // namespace
 
 static void add_types(PerceptionWorld& w) {
     auto t = [&](const char* name, uint64_t cat, float power, bool hero = false) {
@@ -424,6 +427,8 @@ static void test_grid_projection() {
     CHECK(h.category_union() != 0 && h.cell_force(w, tcell, any) > 0.0f);
 }
 
+namespace {
+
 // ---------------------------------------------------------------------------------- tokens
 struct Fixture {
     PerceptionWorld w = land_world(kLandOff);
@@ -503,6 +508,8 @@ struct Fixture {
         return v;
     }
 };
+
+}  // namespace
 
 static void test_tokens() {
     Fixture f;
@@ -1486,7 +1493,7 @@ static void test_category_mask_from_enums() {
     CHECK(p.config().category_mask("Mod_Walker") == 0x8000000000ull);
 }
 
-void test_zone_locator_and_parallel_init() {
+static void test_zone_locator_and_parallel_init() {
     auto pack = [](uint32_t x, uint32_t y) -> uint32_t { return x | (y << 16); };
     // Dense ZoneLocator grid: first zone wins on overlap, outside returns -1.
     std::vector<HintZone> zones;
@@ -1537,7 +1544,7 @@ void test_zone_locator_and_parallel_init() {
     }
 }
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_perception_tests") {
     const char* golden = nullptr;
     const char* write_golden = nullptr;
     for (int i = 1; i + 1 < argc; ++i) {

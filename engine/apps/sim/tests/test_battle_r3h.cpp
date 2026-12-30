@@ -13,6 +13,7 @@
 #include "alamo/jobs/crc_recorder.hpp"  // #115: check_worker_counts
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/combat/rocket.hpp"  // #357: the wreck's spline (SplineClass)
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -443,8 +444,6 @@ void test_weapon_clip_gates(bool turret) {
     if (turret) CHECK(c.idle_held == 0 && c.move_held == 0);
     else CHECK(c.pose_shots == 0 && c.move_held > 0);
 }
-
-}  // namespace
 
 // #327 t06: every battle death that is not a silent removal is a UnitDied presentation event - a combat tick's and a
 // script kill made between ticks alike (that one never reaches CombatSystem::deaths() after a tick, which the audio host
@@ -1144,7 +1143,9 @@ void test_hero_hold_garrison_lock() {
     CHECK(!rep.first.records.empty() && rep.ok());
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_sim_r3h_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("r3h t01: Force_Sight clips on the battle's animation world\n");
     test_force_sight_rows();

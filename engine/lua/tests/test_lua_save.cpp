@@ -40,6 +40,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_LUA_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
@@ -54,6 +55,8 @@ using namespace alamo::lua;
 namespace fs = std::filesystem;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 static std::string run(LuaVm& vm, const std::string& code) {
     std::string err;
@@ -1127,7 +1130,9 @@ static void test_shipped_scripts() {
 #endif
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_save_tests") {
     test_type_remap();  // #144
     log::set_min_level(log::Level::Error);
     World w;

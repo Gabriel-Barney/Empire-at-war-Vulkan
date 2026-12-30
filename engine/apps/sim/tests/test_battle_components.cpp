@@ -21,6 +21,7 @@
 #include "alamo/sim/battle_callbacks.hpp"
 #include "alamo/sim/battle_production_state.hpp"
 #include "alamo/sim/battle_teams.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -316,7 +317,7 @@ void deployment_hooks() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_battle_component_tests") {
     fog_cells();
     victory_timer();
     spawners();

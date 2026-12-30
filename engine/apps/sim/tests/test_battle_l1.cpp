@@ -40,6 +40,7 @@
 #include "alamo/tactical/movement/unit_params.hpp"
 #include "alamo/sim/sim_anim.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -3003,7 +3004,7 @@ void test_foc() {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_sim_l1_tests") {
     for (int i = 1; i < argc; ++i) {
         g_regen = g_regen || std::string(argv[i]) == "--regen";
         if (std::string(argv[i]) == "--golden-out" && i + 1 < argc) {  // wr1 t05

@@ -9,6 +9,9 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // SP5 t03
+#include "alamo/test/runner.hpp"
+
+namespace {
 
 
 // S7 t12 (FIGHTER_FLYING §2 step 6 / §4.3, TACTICAL_COMBAT §2.8 Formation_Attack_Target): a fighter squadron moved past
@@ -3056,7 +3059,9 @@ void test_campaign_losses() {
     }
 }
 
-int main(int argc, char** argv) {
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_fighter_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_fighter_tests";
     for (int i = 1; i < argc; ++i)

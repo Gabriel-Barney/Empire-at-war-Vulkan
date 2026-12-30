@@ -18,6 +18,7 @@
 #include "alamo/meg/meg.h"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace fs = std::filesystem;
@@ -368,7 +369,7 @@ void test_real_data() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_skirmish_maps_tests") {
     test_preview();
     test_fake_install();
     test_map_lists_skip_empty();

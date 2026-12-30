@@ -23,6 +23,7 @@
 #include "alamo/tactical/movement/passability.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/hud_world.hpp"
 #include "alamo/ui/tactical_hud.hpp"
@@ -789,7 +790,7 @@ void test_land_pick_squad_fog_and_targeting_1934() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_world_pick_tests") {
     test_mesh_hit_and_box_miss();
     test_sphere_override();
     test_nearest_hit_order();

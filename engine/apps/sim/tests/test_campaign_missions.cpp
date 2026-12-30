@@ -11,6 +11,7 @@
 #include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/test/galaxy_setup_builder.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -551,7 +552,7 @@ void test_crc() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_campaign_missions_tests") {
     test_direct_corruption();
     test_corruption_refusals();
     test_corruption_mission();

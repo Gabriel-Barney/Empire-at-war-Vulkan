@@ -23,6 +23,7 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/special_systems.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -2614,8 +2615,6 @@ void test_land_skirmish_unit_cap() {
     CHECK(f.unit_cap_for_players(4.5f) < f.unit_cap_for_players(2.0f));  // never rises with more players
 }
 
-}  // namespace
-
 // story t07 (BT §2.9.6): LINK_TACTICAL Param12 at the end of a linked battle. The human Empire attacks the AI Underworld at
 // B (land: two infantry and a barracks on the surface; space: a frigate fleet). The loser would retreat (R = defender);
 // with a resolution won by the human that retreat is skipped and the resolution runs instead. An AI winner: nothing.
@@ -2736,7 +2735,9 @@ void test_linked_sandbox_split() {
     }
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_galactic_conflict_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("contrast\n");
     test_contrast_parse();

@@ -9,6 +9,7 @@
 
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/game/session_spec.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -287,7 +288,7 @@ void test_new_game_seed() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_session_spec_tests") {
     test_difficulty_names();
     test_difficulty_rows();
     test_campaign();

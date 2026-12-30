@@ -21,6 +21,7 @@
 #include "alamo/lua/lua_vm.hpp"  // PlanInstance owns its VM
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "galactic_ai_records.hpp"  // engine/ai/src (not installed)
 
@@ -689,7 +690,7 @@ void test_coverage(const Store& s) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ai_galactic_records_tests") {
     const Store s;
     alamo::test::section("round trip");
     test_round_trip(s);

@@ -11,6 +11,7 @@
 #include "alamo/core/compat_issue.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/meg/meg.h"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 
@@ -64,7 +65,7 @@ std::string read_str(const alamo::FileProvider& f, std::string_view path) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_vfs_env_tests") {
     const fs::path T = fs::temp_directory_path() / "alamo_vfs_env_test";
     std::error_code ec;
     fs::remove_all(T, ec);

@@ -16,6 +16,7 @@
 #include "alamo/ui/gui_screens.hpp"
 #include "alamo/ui/hud_font.hpp"
 #include "alamo/ui/hud_input.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -816,7 +817,7 @@ void test_listbox_vscroll_frame_align() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_colour_arrows_tests") {
     test_colour_combo_text();
     test_list_box_colours();
     test_list_box_long_row();

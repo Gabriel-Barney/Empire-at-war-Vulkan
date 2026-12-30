@@ -1,5 +1,6 @@
 // #2328: the questions the tactical systems ask about the battle, and which of them are the same question.
 #include "battle_test_fixture.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -111,7 +112,7 @@ void queries(const Data& d) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_world_queries_tests") {
     g_temp_prefix = "alamo_sim_world_queries_tests";
     const auto d = make_data({}, {.types = world_types});
     queries(*d);

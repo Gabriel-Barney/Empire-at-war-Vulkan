@@ -18,6 +18,7 @@
 #include "battle_test_fixture.hpp"
 
 #include "tactical_battle_test_access.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -407,7 +408,7 @@ void test_space(const Data& d) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_unit_facts_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_unit_facts_tests_land";
     const std::unique_ptr<Data> land = make_data({.squad_garrison = true}, {.types = land_types});

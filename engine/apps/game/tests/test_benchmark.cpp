@@ -24,6 +24,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_games.hpp"
 #include "../src/benchmark_save_detail.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -934,7 +935,7 @@ void test_bench_menu() {
     CHECK(crashed == (std::vector<std::string>{"Nebula battle: did not finish", "The run stopped without a report."}));
 }
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_benchmark_tests") {
     if (argc == 3 && std::string(argv[1]) == "--stale-exe") {  // the exe test: its own ctest entry (alamo_game_bench_stale_scene)
         test_stale_scene_exe(argv[2]);
         std::printf("alamo_game_benchmark_tests --stale-exe: %s\n", g_fail ? "FAILED" : "OK");

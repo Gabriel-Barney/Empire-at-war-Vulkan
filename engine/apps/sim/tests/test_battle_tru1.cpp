@@ -39,6 +39,7 @@
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -903,8 +904,6 @@ void test_land(const Data& d) {
     CHECK(!first_divergence(r6.crc, r6w.crc).diverged);
 }
 
-}  // namespace
-
 // ledger: verifies GameConstants.Terrain_Resurface_Rand
 void test_ttm_cell_draw() {
     // #734 0x1341e0 [H]: one Get_Int(1, Terrain_Resurface_Rand) per stamp cell. FoC's 2 is one LCG step (the #498 trace
@@ -1051,7 +1050,9 @@ void test_ttm_stamp() {
     }
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_sim_tru1_tests") {
     const auto d = make_data();
     std::printf("terrain stamp: Terrain_Resurface_Rand draws\n");
     test_ttm_cell_draw();

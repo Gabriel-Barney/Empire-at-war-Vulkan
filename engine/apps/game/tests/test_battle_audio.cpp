@@ -22,6 +22,7 @@
 #include "alamo/game/game_data.hpp"
 #include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/battle_records.hpp"
+#include "alamo/test/runner.hpp"
 
 using namespace battle_fixture;
 namespace game = alamo::game;
@@ -403,7 +404,7 @@ void test_battle_notices_to_presentation(const Data& d) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_battle_audio_tests") {
     g_temp_prefix = "alamo_game_battle_audio_tests";
     WorldPatches patches;
     patches.types = sound_types;

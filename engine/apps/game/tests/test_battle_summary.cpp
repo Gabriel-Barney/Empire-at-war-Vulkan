@@ -15,6 +15,7 @@
 #include "alamo/game/battle_summary.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/objects/type_fields.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -153,7 +154,7 @@ void test_losses() {
     CHECK(none.kills == 0 && none.losses == 0);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_battle_summary_tests") {
     test_rules();
     test_losses();
     if (const char* foc = std::getenv("ALAMO_FOC_DATA"); foc && *foc) {

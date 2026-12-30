@@ -1,6 +1,7 @@
 // The planned frame, checked as a value for every combination of the frame's options: a small model of what each image holds
 // follows the passes in order, so a read of undefined contents, a store nobody needs and a missing resolve all show.
 #include "frame_graph.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #include <algorithm>
@@ -210,7 +211,7 @@ void resizes() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_frame_graph_tests") {
     every_combination();
     order();
     output();

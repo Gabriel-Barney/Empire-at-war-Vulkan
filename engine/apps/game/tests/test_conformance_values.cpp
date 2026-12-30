@@ -15,6 +15,7 @@
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using ::alamo::test::g_fail;
@@ -134,7 +135,7 @@ void test_skirmish_fallback(const alamo::game::GameData& d) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_conformance_values_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc < 2) {
         std::fprintf(stderr, "usage: alamo_game_conformance_values_tests <testdata/conformance/values>\n");

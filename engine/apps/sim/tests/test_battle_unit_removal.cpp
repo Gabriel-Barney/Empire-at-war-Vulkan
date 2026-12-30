@@ -26,6 +26,7 @@
 #include <string_view>
 
 #include "tactical_battle_test_access.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -307,7 +308,7 @@ void test_land(const Data& d) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_unit_removal_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_unit_removal_tests";
     const auto d = make_data({}, {.types = removal_types});

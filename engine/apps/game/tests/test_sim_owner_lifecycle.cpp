@@ -43,6 +43,7 @@
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/ai/tactical/tactical_ai.hpp"
@@ -2650,7 +2651,7 @@ void test_replacement_restore_beside_parked_session_1930(Fixture& f) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_sim_owner_lifecycle_tests") {
     test_trace_validator_detects_regressions();
     Fixture f;
     CHECK(build_fixture(f));

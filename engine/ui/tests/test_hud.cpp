@@ -29,6 +29,7 @@
 #include "alamo/ui/input.hpp"
 #include "alamo/ui/picking.hpp"
 #include "alamo/ui/tactical_hud.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "hud_test_data.hpp"
 #ifdef ALAMO_UI_HAVE_VFS
@@ -2776,6 +2777,8 @@ void test_tactical_named_portraits() {
 
 int run_stage2_tests();  // test_hud_stage2.cpp
 
+namespace {
+
 // #2004: art the data names but the loaded atlas lacks draws nothing and is reported once. The white stand-in is for
 // quads without art and for a HUD without an atlas.
 void test_missing_atlas_art() {
@@ -3085,7 +3088,9 @@ void test_world_unit_icon_markers() {
     }
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_ui_hud_tests") {
     test_canvas();
     test_components();
     test_atlas_text();

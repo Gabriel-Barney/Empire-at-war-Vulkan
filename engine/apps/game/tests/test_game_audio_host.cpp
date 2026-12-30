@@ -29,6 +29,7 @@
 #include "alamo/objects/object_types.hpp"            // aud1 t05
 #include "alamo/tactical/abilities/ability_types.hpp"  // aud1 t05
 #include "alamo/test/stub_battle_view.hpp"  // #811
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
 #include "alamo/audio/audio_system.hpp"
@@ -2945,7 +2946,7 @@ void test_copied_order_feedback_1914() {
 #endif
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_audio_host_tests") {
     test_copied_order_feedback_1914();  // #1914 (05c)
     test_ambient_moving_delays_49();  // #49
     test_ordered_battle_audio_05a();  // #1912 (05a)

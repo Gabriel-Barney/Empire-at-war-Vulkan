@@ -84,6 +84,7 @@
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/sim/ship_names.hpp"
 #include "alamo/test/galaxy_setup_builder.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -6049,7 +6050,7 @@ static void battle_recipe_test(const FileProvider& files) {
     CHECK(campaign.battle.tactical && campaign.battle.conflict.fight_ai_battles && campaign.battle.battle.skip_human_units);
 }
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_session_tests") {
     const bool globals_only = argc == 2 && std::string_view(argv[1]) == "--replacement-globals";
     if (argc > 1 && !globals_only) return 2;
     if (!globals_only) presentation_tests();

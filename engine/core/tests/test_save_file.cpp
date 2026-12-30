@@ -11,6 +11,7 @@
 #include "alamo/core/save_compare.hpp"
 #include "alamo/core/save_file.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using ::alamo::test::g_fail;
@@ -98,6 +99,8 @@ static uint64_t digest(const std::vector<uint8_t>& b) {
     return h.digest();
 }
 
+namespace {
+
 struct XorShift {
     uint64_t s;
     uint64_t next() {
@@ -107,6 +110,8 @@ struct XorShift {
         return s;
     }
 };
+
+}  // namespace
 
 // Save-like data: `copies` variants of one `unit`-byte record (a quarter of it noise, the rest small structured
 // values) with a few differing bytes each, separated by fresh noise - repeats far apart, like a save's Lua VM images.
@@ -326,7 +331,7 @@ static void test_save_compare() {
     CHECK(sc::known_issue(known, "skirmish", "b") == 1002);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_core_save_tests") {
     test_byte_helpers();
     test_save_file();
     test_save_compare();

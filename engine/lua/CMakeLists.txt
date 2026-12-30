@@ -445,27 +445,33 @@ endif()
 add_test(NAME alamo_lua_tests COMMAND alamo_lua_tests)
 set_tests_properties(alamo_lua_tests PROPERTIES TIMEOUT 120)
 
-# One test exe per binding family (L1 stage 2): tests/test_lua_<family>.cpp.
-set(_lua_debug_tests "")
+# Consolidated runner for the Lua binding-family tests (L1 stage 2): tests/test_lua_<family>.cpp.
+set(_lua_families
+  objects players story presentation tactical script_gaps fog script_remaining
+  save gc script_save binding_effects binding_args binding_arity runaway)
 if(ALAMO_DEV_TOOLS)
-  set(_lua_debug_tests debug debug_expr debug_step)
+  list(APPEND _lua_families debug debug_expr debug_step)
 endif()
-foreach(_fam objects players story presentation tactical script_gaps fog script_remaining save gc script_save binding_effects binding_args binding_arity runaway ${_lua_debug_tests})
-  add_executable(alamo_lua_${_fam}_tests tests/test_lua_${_fam}.cpp)
-  target_link_libraries(alamo_lua_${_fam}_tests PRIVATE alamo_lua alamo_lua_vm Threads::Threads alamo_test_support)
-  target_include_directories(alamo_lua_${_fam}_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  if(TARGET alamo_vfs)
-    target_link_libraries(alamo_lua_${_fam}_tests PRIVATE alamo_vfs)
-    target_compile_definitions(alamo_lua_${_fam}_tests PRIVATE ALAMO_LUA_HAVE_VFS=1)
-  endif()
-  add_test(NAME alamo_lua_${_fam}_tests COMMAND alamo_lua_${_fam}_tests)
-  set_tests_properties(alamo_lua_${_fam}_tests PROPERTIES TIMEOUT 120)
+set(_lua_family_sources "")
+foreach(_fam IN LISTS _lua_families)
+  list(APPEND _lua_family_sources tests/test_lua_${_fam}.cpp)
 endforeach()
+add_executable(alamo_lua_family_tests ${_lua_family_sources})
+target_link_libraries(alamo_lua_family_tests PRIVATE alamo_lua alamo_lua_vm Threads::Threads alamo_test_runner)
+target_include_directories(alamo_lua_family_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(TARGET alamo_vfs)
+  target_link_libraries(alamo_lua_family_tests PRIVATE alamo_vfs)
+  target_compile_definitions(alamo_lua_family_tests PRIVATE ALAMO_LUA_HAVE_VFS=1)
+endif()
 # the GC schedule test checks 0 / 1 / 4 / 16 workers on engine/jobs (configured before lua) when it is built.
 if(TARGET alamo_jobs)
-  target_link_libraries(alamo_lua_gc_tests PRIVATE alamo_jobs)
-  target_compile_definitions(alamo_lua_gc_tests PRIVATE ALAMO_LUA_HAVE_JOBS=1)
+  target_link_libraries(alamo_lua_family_tests PRIVATE alamo_jobs)
+  target_compile_definitions(alamo_lua_family_tests PRIVATE ALAMO_LUA_HAVE_JOBS=1)
 endif()
+foreach(_fam IN LISTS _lua_families)
+  alamo_add_test_case(alamo_lua_family_tests alamo_lua_${_fam}_tests)
+  set_tests_properties(alamo_lua_${_fam}_tests PROPERTIES TIMEOUT 120)
+endforeach()
 
 # retail return counts of the bindings (docs/re/lua_api.json `returns`, read from the Ghidra decompile by
 # tools/gen_retail_returns.py; docs/MODS.md "Binding effect ledger"): the rules on a hand-made decompile. The table and the binding

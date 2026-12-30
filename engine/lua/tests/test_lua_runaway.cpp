@@ -21,6 +21,7 @@
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/run_coverage.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #include <lua.h>
@@ -207,7 +208,7 @@ void test_coverage() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_lua_runaway_tests") {
     test_threads();
     test_host_calls();
     test_nested();

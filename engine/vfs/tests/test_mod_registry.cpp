@@ -19,6 +19,7 @@
 #include "alamo/meg/meg.h"
 #include "alamo/vfs/mod_registry.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace fs = std::filesystem;
@@ -644,7 +645,7 @@ void test_content_hash(const Fixture& f) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_vfs_registry_tests") {
     test_parse();
     test_meg();
     const Fixture f = make_fixture();

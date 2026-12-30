@@ -15,6 +15,7 @@
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/ship_names.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -168,7 +169,7 @@ void service_and_save(const World& w) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_ship_names_tests") {
     file_format();
     World w;
     picks(w);

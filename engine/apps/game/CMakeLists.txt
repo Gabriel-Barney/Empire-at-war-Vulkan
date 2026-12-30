@@ -146,29 +146,59 @@ if(TARGET alamo_video)
   target_compile_definitions(alamo_game_core PRIVATE ALAMO_GAME_HAVE_VIDEO=1)
 endif()
 
+# Consolidated unit-test runner for non-deferred game host tests (Item #4: Wave 2 test consolidation).
+# Standalone exceptions below: alamo_game_live_skirmish_lifecycle_tests (alamo_test_heap_count + deferred dedicated hook)
+# and alamo_game_save_tests (self-spawns via argv[0] --child).
+add_executable(alamo_game_unit_tests
+  tests/test_game_session.cpp
+  tests/test_sim_owner_lifecycle.cpp
+  tests/test_save_checkpoint.cpp
+  tests/test_present_latency.cpp
+  app/present_latency.cpp
+  tests/test_campaign_lifecycle.cpp
+  tests/test_save_export.cpp
+  tests/test_skirmish_maps.cpp
+  tests/test_session_spec.cpp
+  tests/test_host_text.cpp
+  tests/test_battle_summary.cpp
+  tests/test_benchmark.cpp
+  tests/test_story_present.cpp
+  tests/test_story_camera.cpp
+  tests/test_script_cinematics.cpp
+  tests/test_game_audio_host.cpp
+  tests/test_sim_gate.cpp
+  tests/test_battle_fx.cpp
+  tests/test_battle_cam.cpp
+  tests/test_screen_flow.cpp
+  tests/test_mod_check.cpp
+  tests/test_asset_audit.cpp
+  tests/test_shared_constants.cpp
+  tests/test_open_game_data.cpp
+  tests/test_mod_fixture.cpp
+  tests/test_conformance_values.cpp
+  tests/test_conformance_stacks.cpp
+  tests/test_mod_picker.cpp
+  tests/test_mod_factions.cpp
+)
+target_include_directories(alamo_game_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
+target_link_libraries(alamo_game_unit_tests PRIVATE
+  alamo_core alamo_game_core alamo_lua_vm alamo_engine_flags alamo_vfs
+  alamo_ai_tactical alamo_game_open alamo_play_launch alamo_test_runner)
+
 # Data-free: synthetic skirmish through GameSession (human orders routed into the battle, battle end, record/replay CRC).
-add_executable(alamo_game_session_tests tests/test_game_session.cpp)
-target_link_libraries(alamo_game_session_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_session_tests COMMAND alamo_game_session_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_session_tests)
 set_tests_properties(alamo_game_session_tests PROPERTIES TIMEOUT 600)
 
 # #1909 (10s · lifecycle): Lua VM ownership, failed startup/restore, immutable story text, profiler guard, zero-worker CRC.
-add_executable(alamo_game_sim_owner_lifecycle_tests tests/test_sim_owner_lifecycle.cpp)
-target_link_libraries(alamo_game_sim_owner_lifecycle_tests PRIVATE alamo_core alamo_game_core alamo_lua_vm alamo_test_support)
-add_test(NAME alamo_game_sim_owner_lifecycle_tests COMMAND alamo_game_sim_owner_lifecycle_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_sim_owner_lifecycle_tests)
 set_tests_properties(alamo_game_sim_owner_lifecycle_tests PROPERTIES TIMEOUT 120)
 
 # #1928/#1929/#1930: async save eligibility, owner-thread save checkpoint capture, and candidate-first session swap.
-add_executable(alamo_game_save_checkpoint_tests tests/test_save_checkpoint.cpp)
-target_link_libraries(alamo_game_save_checkpoint_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_save_checkpoint_tests COMMAND alamo_game_save_checkpoint_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_save_checkpoint_tests)
 set_tests_properties(alamo_game_save_checkpoint_tests PROPERTIES TIMEOUT 120)
 
 # #1933: standalone VK_KHR_present_wait2 display latency tracker (no Vulkan/UI deps).
-add_executable(alamo_game_present_latency_tests tests/test_present_latency.cpp app/present_latency.cpp)
-target_link_libraries(alamo_game_present_latency_tests PRIVATE alamo_test_support)
-target_include_directories(alamo_game_present_latency_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
-add_test(NAME alamo_game_present_latency_tests COMMAND alamo_game_present_latency_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_present_latency_tests)
 set_tests_properties(alamo_game_present_latency_tests PROPERTIES TIMEOUT 60)
 
 # #1931/#1932: LiveSessionHost startup, autosave, controls, battle-end snapshot, cancel, and repeated reloads.
@@ -179,12 +209,10 @@ set_tests_properties(alamo_game_live_skirmish_lifecycle_tests PROPERTIES TIMEOUT
 add_test(NAME alamo_game_session_leak_tests COMMAND alamo_game_live_skirmish_lifecycle_tests --leak-gate)
 set_tests_properties(alamo_game_session_leak_tests PROPERTIES TIMEOUT 120)
 
-add_executable(alamo_game_campaign_lifecycle_tests tests/test_campaign_lifecycle.cpp)
-target_link_libraries(alamo_game_campaign_lifecycle_tests PRIVATE alamo_core alamo_game_core alamo_lua_vm alamo_test_support)
 if(TARGET alamo_ui)
-  target_link_libraries(alamo_game_campaign_lifecycle_tests PRIVATE alamo_ui_lua)
+  target_link_libraries(alamo_game_unit_tests PRIVATE alamo_ui_lua)
 endif()
-add_test(NAME alamo_game_campaign_lifecycle_tests COMMAND alamo_game_campaign_lifecycle_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_campaign_lifecycle_tests)
 set_tests_properties(alamo_game_campaign_lifecycle_tests PROPERTIES TIMEOUT 180)
 
 # N1 / t09: save / load on the FoC data (ALAMO_FOC_DATA, skipped without): a campaign saved through the menus' save path
@@ -199,129 +227,102 @@ alamo_label_slow(alamo_game_save_tests)
 
 # Launcher support (save_export.hpp): a campaign saved and exported to JSON through the load path on the FoC data
 # (ALAMO_FOC_DATA, skipped without): every planet row, routes, live fleets, players, well-formed and deterministic; junk refused.
-add_executable(alamo_game_save_export_tests tests/test_save_export.cpp)
-target_link_libraries(alamo_game_save_export_tests PRIVATE alamo_core alamo_game_core)
-add_test(NAME alamo_game_save_export_tests COMMAND alamo_game_save_export_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_save_export_tests)
 set_tests_properties(alamo_game_save_export_tests PROPERTIES TIMEOUT 600)
 alamo_label_slow(alamo_game_save_export_tests)
 
 # p4ui t06 (legacy docs/re/UI.md section 9): the skirmish map catalog (official / custom / mod-folder maps) on a fake install in its own temp
 # folder; with ALAMO_FOC_DATA also the shipped data (24 land + 24 space official rows, no custom).
-add_executable(alamo_game_skirmish_maps_tests tests/test_skirmish_maps.cpp)
-target_link_libraries(alamo_game_skirmish_maps_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_skirmish_maps_tests COMMAND alamo_game_skirmish_maps_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_skirmish_maps_tests)
 set_tests_properties(alamo_game_skirmish_maps_tests PROPERTIES TIMEOUT 120)
 
 # the one SessionSpec builder (session_spec.hpp), one check per game kind; data-free.
-add_executable(alamo_game_session_spec_tests tests/test_session_spec.cpp)
-target_link_libraries(alamo_game_session_spec_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_session_spec_tests COMMAND alamo_game_session_spec_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_session_spec_tests)
 
 # #137: alamo_game's UTF-8 host strings (host_text.hpp): the wide command line, paths, the environment; data-free.
-add_executable(alamo_game_host_text_tests tests/test_host_text.cpp)
-target_link_libraries(alamo_game_host_text_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_host_text_tests COMMAND alamo_game_host_text_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_host_text_tests)
 
 # Playtest 2 t13: auto-resolve results screen figures (battle time, bounty, efficiency): pure rules data-free, bounty data
 # on the FoC data (ALAMO_FOC_DATA, skipped without).
-add_executable(alamo_game_battle_summary_tests tests/test_battle_summary.cpp)
-target_link_libraries(alamo_game_battle_summary_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_battle_summary_tests COMMAND alamo_game_battle_summary_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_battle_summary_tests)
 set_tests_properties(alamo_game_battle_summary_tests PROPERTIES TIMEOUT 600)
 
 # BM2a: the benchmark mode's options / flags, presets, fixed-frames clock, frame-time statistics and JSON report
 # (benchmark.hpp), plus benchmark save failures with FoC data. The exe side is checked by alamo_game_bench_* below.
-add_executable(alamo_game_benchmark_tests tests/test_benchmark.cpp)
-target_link_libraries(alamo_game_benchmark_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_benchmark_tests COMMAND alamo_game_benchmark_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_benchmark_tests)
 set_tests_properties(alamo_game_benchmark_tests PROPERTIES TIMEOUT 60)
 alamo_asan_test_limits(alamo_game_benchmark_tests TIMEOUT 240)  # #2127: 101 s with the game data
 
 # ui2 data-free: StoryPresenter (story_present.hpp) - the story presentation rewards' dispatch (text lines, pointers, locks,
 # camera commands, advisor hints) and the host models of the Lua fade / cinematic camera.
-add_executable(alamo_game_story_present_tests tests/test_story_present.cpp)
-target_link_libraries(alamo_game_story_present_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_story_present_tests COMMAND alamo_game_story_present_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_story_present_tests)
 set_tests_properties(alamo_game_story_present_tests PROPERTIES TIMEOUT 60)
 # ui2 data-free: the story script's cinematic camera keys, fade and letterbox models (story_camera.hpp).
-add_executable(alamo_game_story_camera_tests tests/test_story_camera.cpp)
-target_link_libraries(alamo_game_story_camera_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_story_camera_tests COMMAND alamo_game_story_camera_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_story_camera_tests)
 set_tests_properties(alamo_game_story_camera_tests PROPERTIES TIMEOUT 60)
 # mcx6 t05 data-free: the story script's cinematic object calls, host side (script_cinematics.hpp): arrival timing, the
 # end-cinematic cleanup set, Show_Emitter's emitter names.
-add_executable(alamo_game_script_cinematics_tests tests/test_script_cinematics.cpp)
-target_link_libraries(alamo_game_script_cinematics_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_script_cinematics_tests COMMAND alamo_game_script_cinematics_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_script_cinematics_tests)
 set_tests_properties(alamo_game_script_cinematics_tests PROPERTIES TIMEOUT 60)
 
 # Data-free: GameAudioHost movie music (modes 14 / 17, Halt_Game_Music) on a synthetic audio tree and the null backend.
-add_executable(alamo_game_audio_host_tests tests/test_game_audio_host.cpp)
-target_link_libraries(alamo_game_audio_host_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_audio_host_tests COMMAND alamo_game_audio_host_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_audio_host_tests)
 set_tests_properties(alamo_game_audio_host_tests PROPERTIES TIMEOUT 120)
 
 # Data-free (#2212, #2213): a synthetic space battle's logs through BattleAudioCapture and BattleAudioPlayer to the null
 # audio backend (shots, hyperspace, abilities, shields). Uses the sim's battle fixture.
 if(TARGET alamo_audio AND TARGET alamo_sim_battle)
-  add_executable(alamo_game_battle_audio_tests tests/test_battle_audio.cpp)
-  target_link_libraries(alamo_game_battle_audio_tests PRIVATE alamo_core alamo_game_core alamo_sim alamo_vfs alamo_test_support)
-  target_compile_definitions(alamo_game_battle_audio_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/../sim/testdata\"")
-  add_test(NAME alamo_game_battle_audio_tests COMMAND alamo_game_battle_audio_tests)
+  target_sources(alamo_game_unit_tests PRIVATE tests/test_battle_audio.cpp)
+  target_link_libraries(alamo_game_unit_tests PRIVATE alamo_sim alamo_vfs)
+  target_compile_definitions(alamo_game_unit_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/../sim/testdata\"")
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_battle_audio_tests)
   set_tests_properties(alamo_game_battle_audio_tests PROPERTIES TIMEOUT 120)
 endif()
 
 # Data-free (#814, moved from engine/audio): the Lua presentation log -> audio bridge on synthetic audio trees and the
 # null backend, through AudioSystem and through GameAudio.
 if(TARGET alamo_audio)
-  add_executable(alamo_game_lua_audio_tests tests/test_lua_audio.cpp)
-  target_link_libraries(alamo_game_lua_audio_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-  add_test(NAME alamo_game_lua_audio_tests COMMAND alamo_game_lua_audio_tests)
+  target_sources(alamo_game_unit_tests PRIVATE tests/test_lua_audio.cpp)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_lua_audio_tests)
   set_tests_properties(alamo_game_lua_audio_tests PROPERTIES TIMEOUT 120)
 endif()
 
 # Data-free: the tactical world pick (HUD_GAPS §2.2; world_pick.hpp + engine/ui pick_world) on a SpaceMode
 # with hand-built model collision data: mesh hit, box-but-not-mesh miss, Mouse_Collide_Override_Sphere_Radius, nearest hit.
 if(TARGET alamo_ui)
-  add_executable(alamo_game_world_pick_tests tests/test_world_pick.cpp)
-  target_link_libraries(alamo_game_world_pick_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-  add_test(NAME alamo_game_world_pick_tests COMMAND alamo_game_world_pick_tests)
+  target_sources(alamo_game_unit_tests PRIVATE tests/test_world_pick.cpp)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_world_pick_tests)
   set_tests_properties(alamo_game_world_pick_tests PROPERTIES TIMEOUT 120)
 endif()
 
 # Data-free (#926): the galactic click / drag routing (galactic_pick.hpp): a left click on a fleet inside its planet's
 # sphere, right-click move targets (revealed planets, orbiting fleets as their planet), drag-to-move.
 if(TARGET alamo_ui)
-  add_executable(alamo_game_galactic_pick_tests tests/test_galactic_pick.cpp)
-  target_link_libraries(alamo_game_galactic_pick_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-  add_test(NAME alamo_game_galactic_pick_tests COMMAND alamo_game_galactic_pick_tests)
+  target_sources(alamo_game_unit_tests PRIVATE tests/test_galactic_pick.cpp)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_galactic_pick_tests)
   set_tests_properties(alamo_game_galactic_pick_tests PROPERTIES TIMEOUT 60)
 endif()
 
 # Data-free (#806): the sim-tick gate (one check per hold reason, the schedules) and the retreat routing (sim_gate.hpp).
-add_executable(alamo_game_sim_gate_tests tests/test_sim_gate.cpp)
-target_link_libraries(alamo_game_sim_gate_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_sim_gate_tests COMMAND alamo_game_sim_gate_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_sim_gate_tests)
 set_tests_properties(alamo_game_sim_gate_tests PROPERTIES TIMEOUT 60)
 
 # Data-free (#810): the tactical HUD feed on a hand-built battle read view (alamo/test/stub_battle_view.hpp).
 if(TARGET alamo_ui_hud)
-  add_executable(alamo_game_galactic_hud_feed_tests tests/test_galactic_hud_feed.cpp)
-  target_link_libraries(alamo_game_galactic_hud_feed_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-  add_test(NAME alamo_game_galactic_hud_feed_tests COMMAND alamo_game_galactic_hud_feed_tests)
-
-  add_executable(alamo_game_tactical_hud_feed_tests tests/test_tactical_hud_feed.cpp tests/test_battle_view_queries.cpp)
+  target_sources(alamo_game_unit_tests PRIVATE
+    tests/test_galactic_hud_feed.cpp
+    tests/test_tactical_hud_feed.cpp
+    tests/test_battle_view_queries.cpp)
   set_source_files_properties(tests/test_battle_view_queries.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-  target_link_libraries(alamo_game_tactical_hud_feed_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-  add_test(NAME alamo_game_tactical_hud_feed_tests COMMAND alamo_game_tactical_hud_feed_tests)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_galactic_hud_feed_tests)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_tactical_hud_feed_tests)
   set_tests_properties(alamo_game_tactical_hud_feed_tests PROPERTIES TIMEOUT 60)
 endif()
 
 # Data-free (#1243): the galactic fleet / planet pop-up emblem index (0x3d18f0) in hud_feeds.
 if(TARGET alamo_ui_hud)
-  add_executable(alamo_game_galactic_emblem_tests tests/test_galactic_emblem.cpp)
-  target_link_libraries(alamo_game_galactic_emblem_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-  add_test(NAME alamo_game_galactic_emblem_tests COMMAND alamo_game_galactic_emblem_tests)
+  target_sources(alamo_game_unit_tests PRIVATE tests/test_galactic_emblem.cpp)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_galactic_emblem_tests)
   set_tests_properties(alamo_game_galactic_emblem_tests PROPERTIES TIMEOUT 60)
 endif()
 
@@ -339,39 +340,31 @@ endif()
 # Data-free (#804): the tactical world picks (pick_mode.hpp): one pick at a time, each pick's left / right click and
 # cancel, Esc, the pause menu and the order hold.
 if(TARGET alamo_ui_hud)
-  add_executable(alamo_game_pick_mode_tests tests/test_pick_mode.cpp)
-  target_link_libraries(alamo_game_pick_mode_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-  add_test(NAME alamo_game_pick_mode_tests COMMAND alamo_game_pick_mode_tests)
+  target_sources(alamo_game_unit_tests PRIVATE tests/test_pick_mode.cpp)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_pick_mode_tests)
   set_tests_properties(alamo_game_pick_mode_tests PROPERTIES TIMEOUT 60)
 endif()
 
 # Data-free (#1511): the tactical targeting module (tactical_targeting.hpp) driven by clicks on a hand-built battle read
 # view: each pick's begin, confirm, refuse, cancel and silent end, its command, cues and overlay.
 if(TARGET alamo_ui_hud)
-  add_executable(alamo_game_tactical_targeting_tests tests/test_tactical_targeting.cpp)
-  target_link_libraries(alamo_game_tactical_targeting_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-  add_test(NAME alamo_game_tactical_targeting_tests COMMAND alamo_game_tactical_targeting_tests)
+  target_sources(alamo_game_unit_tests PRIVATE tests/test_tactical_targeting.cpp)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_tactical_targeting_tests)
   set_tests_properties(alamo_game_tactical_targeting_tests PROPERTIES TIMEOUT 60)
 endif()
 
 # Data-free: the tactical super weapon's presentation cues (battle_fx.hpp), the cinematic camera
 # (TSW firing shot, explosion shake, letterbox; legacy docs/re/TSW_PLANET_DESTROY.md §11) and GameAudioHost::tsw_audio on a synthetic type set / audio tree with the null backend.
-add_executable(alamo_game_battle_fx_tests tests/test_battle_fx.cpp)
-target_link_libraries(alamo_game_battle_fx_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_battle_fx_tests COMMAND alamo_game_battle_fx_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_battle_fx_tests)
 set_tests_properties(alamo_game_battle_fx_tests PROPERTIES TIMEOUT 120)
 
 # Data-free: the battle-cam controller (#462, battle_cam.hpp): the orbit evaluator, the hero clash and Cinematic View
 # shots, and the Movie Mode / Cinematic View / b_camera_t state machine.
-add_executable(alamo_game_battle_cam_tests tests/test_battle_cam.cpp)
-target_link_libraries(alamo_game_battle_cam_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_battle_cam_tests COMMAND alamo_game_battle_cam_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_battle_cam_tests)
 set_tests_properties(alamo_game_battle_cam_tests PROPERTIES TIMEOUT 600)  # #572: its retail part loads the game data
 
 # the screen rule table (screen_flow.hpp) without a window or a GPU.
-add_executable(alamo_game_screen_flow_tests tests/test_screen_flow.cpp)
-target_link_libraries(alamo_game_screen_flow_tests PRIVATE alamo_core alamo_game_core alamo_engine_flags alamo_test_support)
-add_test(NAME alamo_game_screen_flow_tests COMMAND alamo_game_screen_flow_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_screen_flow_tests)
 
 # Q5 mod diagnostics (mod_check.hpp): alamo_mod_check --game DIR [MODPATH=..] reports what the port makes of a mod's data.
 # The test runs it on a fake install with a mod folder (new / replaced files, a broken script, a campaign without planets)
@@ -388,30 +381,23 @@ endif()
 # alamo_session_run starts a GameSession (campaign or skirmish) on any data set (MODPATH=..) and ticks it, no window.
 add_executable(alamo_session_run tools/session_run_main.cpp)
 target_link_libraries(alamo_session_run PRIVATE alamo_core alamo_game_core)
-add_executable(alamo_game_mod_check_tests tests/test_mod_check.cpp)
-target_link_libraries(alamo_game_mod_check_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_mod_check_tests COMMAND alamo_game_mod_check_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_check_tests)
 set_tests_properties(alamo_game_mod_check_tests PROPERTIES TIMEOUT 300)
 # the mod asset audit (asset_audit.hpp) on a fake install with a mod folder in its own temp folder; data-free.
-add_executable(alamo_game_asset_audit_tests tests/test_asset_audit.cpp)
-target_link_libraries(alamo_game_asset_audit_tests PRIVATE alamo_core alamo_game_core alamo_vfs alamo_test_support)
-add_test(NAME alamo_game_asset_audit_tests COMMAND alamo_game_asset_audit_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_asset_audit_tests)
 # the synthetic mod of testdata/mod_fixture (a new faction, unit, planet, campaign and a Lua override) through
 # the real MODPATH= route, no game data; read only (no fixture path shared with any other test). The second entry runs the
 # exe itself and checks its JSON summary (docs/MODS.md "Load report (alamo.mod_report)").
 # every shared GameConstants tag read once (GameConstants::shared); a temp mod over the fixture reaches each user.
-add_executable(alamo_game_shared_constants_tests tests/test_shared_constants.cpp)
-target_link_libraries(alamo_game_shared_constants_tests PRIVATE alamo_core alamo_game_core alamo_ai_tactical alamo_test_support)
-add_test(NAME alamo_game_shared_constants_tests COMMAND alamo_game_shared_constants_tests ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_shared_constants_tests
+                    ARGS ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture)
 set_tests_properties(alamo_game_shared_constants_tests PROPERTIES TIMEOUT 120)
 # open_game_data on the synthetic mod fixture (accepted, refused, no data, VFS error).
-add_executable(alamo_game_open_tests tests/test_open_game_data.cpp)
-target_link_libraries(alamo_game_open_tests PRIVATE alamo_game_open alamo_test_support)
-add_test(NAME alamo_game_open_tests COMMAND alamo_game_open_tests ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_open_tests
+                    ARGS ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture)
 set_tests_properties(alamo_game_open_tests PROPERTIES TIMEOUT 60)
-add_executable(alamo_game_mod_fixture_tests tests/test_mod_fixture.cpp)
-target_link_libraries(alamo_game_mod_fixture_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_mod_fixture_tests COMMAND alamo_game_mod_fixture_tests ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_fixture_tests
+                    ARGS ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture)
 set_tests_properties(alamo_game_mod_fixture_tests PROPERTIES TIMEOUT 120)
 add_test(NAME alamo_mod_check_fixture
          COMMAND alamo_mod_check --game ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture/corruption MODPATH=Mods/FixtureMod --json -)
@@ -421,21 +407,17 @@ set_tests_properties(alamo_mod_check_fixture PROPERTIES TIMEOUT 120
 
 # the conformance mod `values` (testdata/conformance/values: retail value kinds, repeated tags per class, element-tag
 # independence, several roots, UTF-16) through the real MODPATH= route, no game data; read only (its own fixture folder).
-add_executable(alamo_game_conformance_values_tests tests/test_conformance_values.cpp)
-target_link_libraries(alamo_game_conformance_values_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_conformance_values_tests
-         COMMAND alamo_game_conformance_values_tests ${CMAKE_CURRENT_SOURCE_DIR}/testdata/conformance/values)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_conformance_values_tests
+                    ARGS ${CMAKE_CURRENT_SOURCE_DIR}/testdata/conformance/values)
 set_tests_properties(alamo_game_conformance_values_tests PROPERTIES TIMEOUT 120)
 
 # the conformance mods stack_dep, stack_cycle and eaw_only (testdata/conformance/stacks: declared and hinted
 # parents, a cycle, two total conversions, a base-EaW tag and the base-EaW heuristic); read only (its own fixture folder).
 # also the launch-argument table across the picker, alamo_play's resolver and the alamo_mod_check exe (its JSON
 # in its own binary-dir folder).
-add_executable(alamo_game_conformance_stacks_tests tests/test_conformance_stacks.cpp)
-target_link_libraries(alamo_game_conformance_stacks_tests PRIVATE alamo_core alamo_game_core alamo_play_launch alamo_test_support)
-add_test(NAME alamo_game_conformance_stacks_tests
-         COMMAND alamo_game_conformance_stacks_tests ${CMAKE_CURRENT_SOURCE_DIR}/testdata/conformance/stacks
-                 $<TARGET_FILE:alamo_mod_check> ${CMAKE_CURRENT_BINARY_DIR}/conformance_stacks_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_conformance_stacks_tests
+                    ARGS ${CMAKE_CURRENT_SOURCE_DIR}/testdata/conformance/stacks
+                         $<TARGET_FILE:alamo_mod_check> ${CMAKE_CURRENT_BINARY_DIR}/conformance_stacks_tests)
 set_tests_properties(alamo_game_conformance_stacks_tests PROPERTIES TIMEOUT 120)
 
 # the corpus runner (tools/modcorpus) without game data: grade.py's rules, check-stage sweeps of the
@@ -463,9 +445,8 @@ if(ALAMO_GOLDEN_PYTHON)
 endif()
 
 # the mod picker's data side (mod_picker.hpp) on the same read-only fixture (the rows are catalog rows).
-add_executable(alamo_game_mod_picker_tests tests/test_mod_picker.cpp)
-target_link_libraries(alamo_game_mod_picker_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_mod_picker_tests COMMAND alamo_game_mod_picker_tests ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_picker_tests
+                    ARGS ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture)
 set_tests_properties(alamo_game_mod_picker_tests PROPERTIES TIMEOUT 120)
 
 # Play.exe (alamo_play): the test build's double-click launcher, Play.cmd without a console window (launcher/). Finds the
@@ -479,17 +460,14 @@ if(WIN32)
   alamo_use_cpu_check(alamo_play WINDOWED)
   target_link_libraries(alamo_play PRIVATE alamo_play_launch alamo_mod_resolve alamo_vfs alamo_core shell32 ole32 user32)  # the resolver only
   set_target_properties(alamo_play PROPERTIES OUTPUT_NAME Play)
-  add_executable(alamo_play_tests tests/test_play_launch.cpp)
-  target_link_libraries(alamo_play_tests PRIVATE alamo_play_launch alamo_test_support)
-  add_test(NAME alamo_play_tests COMMAND alamo_play_tests)
+  target_sources(alamo_game_unit_tests PRIVATE tests/test_play_launch.cpp)
+  alamo_add_test_case(alamo_game_unit_tests alamo_play_tests)
   set_tests_properties(alamo_play_tests PROPERTIES TIMEOUT 60)
 endif()
 
 # AI player types (Basic_AI / AI_Player_Control) and default skirmish forces for mod factions on synthetic data in its
 # own temp folder; with ALAMO_FOC_DATA also the shipped factions (they resolve as the port's hard-coded tables).
-add_executable(alamo_game_mod_faction_tests tests/test_mod_factions.cpp)
-target_link_libraries(alamo_game_mod_faction_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-add_test(NAME alamo_game_mod_faction_tests COMMAND alamo_game_mod_faction_tests)
+alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_faction_tests)
 set_tests_properties(alamo_game_mod_faction_tests PROPERTIES TIMEOUT 600)  # 160 s alone with the game data
 alamo_asan_test_limits(alamo_game_mod_faction_tests TIMEOUT 1800)  # #2127: 536 s with the game data
 
@@ -562,66 +540,83 @@ function(alamo_game_add_exe)
   alamo_game_document(alamo_game_list_flags --list-flags game_flags)
   alamo_game_document(alamo_game_list_video_options --list-video-options video_options)
   # a scenario whose save does not load is "scenario changed, not comparable", exit 3 (needs a window and a GPU, data-free).
-  add_test(NAME alamo_game_bench_stale_scene COMMAND alamo_game_benchmark_tests --stale-exe $<TARGET_FILE:alamo_game>)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_bench_stale_scene
+                      CASE alamo_game_benchmark_tests ARGS --stale-exe $<TARGET_FILE:alamo_game>)
   set_tests_properties(alamo_game_bench_stale_scene PROPERTIES TIMEOUT 120)
   # #137 t02: alamo_game --export-save on a save in a folder named outside the ANSI code page (FoC data; skipped without).
-  add_test(NAME alamo_game_export_unicode_paths COMMAND alamo_game_save_export_tests --exe $<TARGET_FILE:alamo_game>)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_export_unicode_paths
+                      CASE alamo_game_save_export_tests ARGS --exe $<TARGET_FILE:alamo_game>)
   set_tests_properties(alamo_game_export_unicode_paths PROPERTIES TIMEOUT 900)
   alamo_label_slow(alamo_game_export_unicode_paths)
+
+  # Consolidated unit-test runner for deferred app-layer tests (Item #4: Wave 2 test consolidation).
+  # Note: app/debug_draw.cpp and app/unit_inspector.cpp are already compiled into alamo_game_dedicated when
+  # ALAMO_DEV_TOOLS is ON, so only add them to alamo_game_app_unit_tests when ALAMO_DEV_TOOLS is OFF.
+  if(ALAMO_DEV_TOOLS)
+    target_sources(alamo_game_dedicated PRIVATE ${_dir}/app/debug_draw.cpp ${_dir}/app/unit_inspector.cpp)
+    target_sources(alamo_game PRIVATE ${_dir}/app/visual_timeline.cpp)
+  endif()
+  add_executable(alamo_game_app_unit_tests
+    ${_dir}/tests/test_battle_overlays.cpp
+    ${_dir}/tests/test_sim_owner_streaming.cpp
+    ${_dir}/tests/test_ability_readers.cpp
+    ${_dir}/tests/test_sim_owner_exchange.cpp
+    ${_dir}/tests/test_debug_draw.cpp
+    ${_dir}/tests/test_unit_inspector.cpp
+    ${_dir}/tests/test_console.cpp
+    ${_dir}/app/console.cpp
+    ${_dir}/tests/test_frame_overlay.cpp
+    ${_dir}/app/frame_overlay.cpp
+    ${_dir}/app/frame_stats.cpp
+    ${_dir}/app/overlay_anchor.cpp
+    ${_dir}/tests/test_game_display.cpp
+    ${_dir}/app/game_display.cpp
+    ${_dir}/app/video_options.cpp
+    ${_dir}/app/options_pages.cpp
+    ${_dir}/tests/test_device_loss.cpp
+  )
+  target_link_libraries(alamo_game_app_unit_tests PRIVATE
+    alamo_core alamo_game_dedicated alamo_game_core alamo_render_sim alamo_ui_hud
+    alamo_engine_flags alamo_vfs alamo_jobs alamo_meg alamo_test_runner)
+  if(WIN32)
+    target_link_libraries(alamo_game_app_unit_tests PRIVATE user32)
+  endif()
+  if(ALAMO_DEV_TOOLS)
+    target_sources(alamo_game_app_unit_tests PRIVATE ${_dir}/app/visual_timeline.cpp ${_dir}/tests/test_visual_timeline.cpp)
+  else()
+    target_sources(alamo_game_app_unit_tests PRIVATE ${_dir}/app/debug_draw.cpp ${_dir}/app/unit_inspector.cpp)
+  endif()
+
   # Battle overlay state from a stub view, without a GPU or game data.
-  add_executable(alamo_game_battle_overlay_tests ${_dir}/tests/test_battle_overlays.cpp)
-  target_link_libraries(alamo_game_battle_overlay_tests PRIVATE alamo_game_dedicated alamo_test_support)
-  add_test(NAME alamo_game_battle_overlay_tests COMMAND alamo_game_battle_overlay_tests)
+  alamo_add_test_case(alamo_game_app_unit_tests alamo_game_battle_overlay_tests)
 
   # #1909 (10s · streaming): pinned replay inputs, concurrent VFS reads, scene/GPU retirement, slot isolation (09a-09c).
-  add_executable(alamo_game_sim_owner_streaming_tests ${_dir}/tests/test_sim_owner_streaming.cpp)
-  target_link_libraries(alamo_game_sim_owner_streaming_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_vfs alamo_jobs alamo_meg alamo_test_support)
-  add_test(NAME alamo_game_sim_owner_streaming_tests COMMAND alamo_game_sim_owner_streaming_tests)
+  alamo_add_test_case(alamo_game_app_unit_tests alamo_game_sim_owner_streaming_tests)
   set_tests_properties(alamo_game_sim_owner_streaming_tests PROPERTIES TIMEOUT 120)
 
   # What each reader of ability XML makes of unnamed, empty, repeated and unknown-style elements (#2319).
-  add_executable(alamo_game_ability_readers_tests ${_dir}/tests/test_ability_readers.cpp)
-  target_link_libraries(alamo_game_ability_readers_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_test_support)
-  add_test(NAME alamo_game_ability_readers_tests COMMAND alamo_game_ability_readers_tests)
+  alamo_add_test_case(alamo_game_app_unit_tests alamo_game_ability_readers_tests)
   set_tests_properties(alamo_game_ability_readers_tests PROPERTIES TIMEOUT 120)
 
   # #1909 (10s · exchange): bounded handoff, capture failure, out-of-band cancellation (pacing/full-queue/held-tick), responsive pumping.
-  add_executable(alamo_game_sim_owner_exchange_tests ${_dir}/tests/test_sim_owner_exchange.cpp)
-  target_link_libraries(alamo_game_sim_owner_exchange_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_test_support)
-  add_test(NAME alamo_game_sim_owner_exchange_tests COMMAND alamo_game_sim_owner_exchange_tests)
+  alamo_add_test_case(alamo_game_app_unit_tests alamo_game_sim_owner_exchange_tests)
   set_tests_properties(alamo_game_sim_owner_exchange_tests PROPERTIES TIMEOUT 120)
+
   foreach(_tool debug_draw unit_inspector)
-    if(ALAMO_DEV_TOOLS)
-      target_sources(alamo_game_dedicated PRIVATE ${_dir}/app/${_tool}.cpp)
-    endif()
-    add_executable(alamo_game_${_tool}_tests ${_dir}/tests/test_${_tool}.cpp ${_dir}/app/${_tool}.cpp)
-    target_link_libraries(alamo_game_${_tool}_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_ui_hud alamo_engine_flags alamo_test_support)
-    add_test(NAME alamo_game_${_tool}_tests COMMAND alamo_game_${_tool}_tests)
+    alamo_add_test_case(alamo_game_app_unit_tests alamo_game_${_tool}_tests)
   endforeach()
 
   if(ALAMO_DEV_TOOLS)
-    target_sources(alamo_game PRIVATE ${_dir}/app/visual_timeline.cpp)
-    add_executable(alamo_game_visual_timeline_tests ${_dir}/app/visual_timeline.cpp ${_dir}/tests/test_visual_timeline.cpp)
-    target_link_libraries(alamo_game_visual_timeline_tests PRIVATE alamo_core alamo_ui_hud alamo_engine_flags alamo_test_support)
-    add_test(NAME alamo_game_visual_timeline_tests COMMAND alamo_game_visual_timeline_tests)
+    alamo_add_test_case(alamo_game_app_unit_tests alamo_game_visual_timeline_tests)
   endif()
 
-  add_executable(alamo_game_console_tests ${_dir}/app/console.cpp ${_dir}/tests/test_console.cpp)
-  target_link_libraries(alamo_game_console_tests PRIVATE alamo_core alamo_ui_hud alamo_engine_flags alamo_test_support)
-  add_test(NAME alamo_game_console_tests COMMAND alamo_game_console_tests)
+  alamo_add_test_case(alamo_game_app_unit_tests alamo_game_console_tests)
 
   # Frame-time overlay, per-mode frame/GPU reporting, hitch analysis, live capture, and Perfetto trace export (headless).
-  add_executable(alamo_game_frame_overlay_tests ${_dir}/tests/test_frame_overlay.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/frame_stats.cpp ${_dir}/app/overlay_anchor.cpp)
-  target_link_libraries(alamo_game_frame_overlay_tests PRIVATE alamo_core alamo_ui_hud alamo_engine_flags alamo_test_support)
-  add_test(NAME alamo_game_frame_overlay_tests COMMAND alamo_game_frame_overlay_tests)
+  alamo_add_test_case(alamo_game_app_unit_tests alamo_game_frame_overlay_tests)
   set_tests_properties(alamo_game_frame_overlay_tests PROPERTIES TIMEOUT 60)
   # [port] video options helpers (game_display.cpp): mode list text, selection, options file, detail options mapping.
-  add_executable(alamo_game_display_tests ${_dir}/tests/test_game_display.cpp ${_dir}/app/game_display.cpp ${_dir}/app/video_options.cpp ${_dir}/app/options_pages.cpp ${_dir}/app/overlay_anchor.cpp)
-  target_link_libraries(alamo_game_display_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_ui_hud alamo_engine_flags alamo_test_support)
-  if(WIN32)
-    target_link_libraries(alamo_game_display_tests PRIVATE user32)
-  endif()
-  add_test(NAME alamo_game_display_tests COMMAND alamo_game_display_tests)
+  alamo_add_test_case(alamo_game_app_unit_tests alamo_game_display_tests)
   # Smoke tests (need ALAMO_FOC_DATA; exit 0 "skipped" without it): scripted input through the real menus, PNGs to
   # <build>/smoke_out (Int-final: one folder per build, so the three compilers' runs never overwrite each other), per-tick
   # CRC of the run == a fresh presentation-off replay of its command stream, 0 validation messages.
@@ -717,11 +712,9 @@ function(alamo_game_add_exe)
                        FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
   # #1961 / #1963: the GPU device lost (--inject-device-lost) on the main menu, the galactic map (inline and on the
   # dedicated sim thread) and in a space battle: exit code, report, and a recovery save that loads and ticks on.
-  add_executable(alamo_game_device_loss_tests ${_dir}/tests/test_device_loss.cpp)
-  target_link_libraries(alamo_game_device_loss_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
   foreach(_case menu galactic battle dedicated)
-    add_test(NAME alamo_game_smoke_device_lost_${_case}
-             COMMAND alamo_game_device_loss_tests $<TARGET_FILE:alamo_game> ${_smoke_out}/device_lost ${_case})
+    alamo_add_test_case(alamo_game_app_unit_tests alamo_game_smoke_device_lost_${_case}
+                        CASE alamo_game_device_loss_tests ARGS $<TARGET_FILE:alamo_game> ${_smoke_out}/device_lost ${_case})
     set_tests_properties(alamo_game_smoke_device_lost_${_case} PROPERTIES TIMEOUT 600)
   endforeach()
   # BM2a: the benchmark mode on the saveload smoke's saves (bench_check.cmake; skipped without them): fixed frames from the
@@ -795,6 +788,6 @@ function(alamo_game_add_exe)
       set_property(TEST ${_test} PROPERTY RESOURCE_GROUPS "game:1")
     endif()
   endforeach()
-  alamo_register_deferred_pch_targets(alamo_game alamo_game_display_tests)
+  alamo_register_deferred_pch_targets(alamo_game alamo_game_app_unit_tests)
 endfunction()
 cmake_language(DEFER DIRECTORY ${PROJECT_SOURCE_DIR} CALL alamo_game_add_exe)

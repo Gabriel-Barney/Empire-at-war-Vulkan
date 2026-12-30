@@ -14,6 +14,7 @@
 #include "alamo/game/mod_picker.hpp"
 #include "alamo/game/mod_picker_state.hpp"
 #include "alamo/game/mod_resolve.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/mod_registry.hpp"
@@ -213,7 +214,7 @@ void test_hint_agrees(const std::string& fixture, const std::string& foc) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_mod_picker_tests") {
     if (argc < 2) {
         std::printf("usage: alamo_game_mod_picker_tests <testdata/mod_fixture>\n");
         return 2;

@@ -15,6 +15,7 @@
 #include "alamo/core/crc_dump.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using ::alamo::test::g_fail;
@@ -606,7 +607,7 @@ static void test_dump() {
     CHECK(alamo::compare_dumps({}, {}).find("no dump") != std::string::npos);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_core_sim_tests") {
     test_dump();
     test_hash_parts();
     test_hasher();

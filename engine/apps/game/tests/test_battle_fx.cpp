@@ -22,6 +22,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
 #include "alamo/audio/audio_system.hpp"
@@ -636,7 +637,7 @@ void test_galactic_ability_fx() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_battle_fx_tests") {
     test_galactic_ability_fx();
     test_tsw_cues();
     test_lob_cues();

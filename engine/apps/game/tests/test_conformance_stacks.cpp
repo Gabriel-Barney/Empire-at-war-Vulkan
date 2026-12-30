@@ -22,6 +22,7 @@
 #include "alamo/game/mod_resolve.hpp"
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/mod_registry.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "play_launch.hpp"
 
@@ -345,7 +346,7 @@ void test_launch_surfaces(const std::string& fixture, const std::string& root, c
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_conformance_stacks_tests") {
     if (argc < 4) {
         std::fprintf(stderr, "usage: alamo_game_conformance_stacks_tests <testdata/conformance/stacks> <alamo_mod_check exe> <work dir>\n");
         return 2;

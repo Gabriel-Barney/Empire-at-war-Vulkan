@@ -11,6 +11,7 @@
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -97,7 +98,7 @@ void test_fleet_emblem() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_galactic_emblem_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_faction_emblem();
     test_fleet_emblem();

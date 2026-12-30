@@ -1,6 +1,8 @@
 #include "alamo/test/fake_world.hpp"
 #include "test_movement_gaps_common.hpp"
 
+namespace test_movement_gaps_t {
+
 // s78n t18 item 3 (FIGHTER_FLYING §7.7 items 3 - 6): the squad container's speed step order and arrival.
 //  * path end: braking starts at v^2 / (2a) before the end and takes exactly the rate a per frame - Stormtrooper squad
 //    (a 0.078, team speed 1.248 = 16 a): 1.170, 1.092, ..., 0.078, then 0 (16 frames); Rebel squad (a 0.1092, 1.56): 13
@@ -2272,3 +2274,5 @@ void test_t20_death_clone() {
         CHECK(ha.digest() == hb.digest() && copy.push_kills().size() == 1 && copy.push_kills()[0] == 11);
     }
 }
+
+}  // namespace test_movement_gaps_t

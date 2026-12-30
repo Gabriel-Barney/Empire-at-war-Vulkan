@@ -11,6 +11,7 @@
 
 #include "alamo/game/host_text.hpp"
 #include "alamo/game/mod_picker.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #include <windows.h>
@@ -56,7 +57,7 @@ void environment() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_host_text_tests") {
     command_line();
     paths();
     environment();

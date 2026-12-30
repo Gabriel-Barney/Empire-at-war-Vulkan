@@ -21,6 +21,7 @@
 #include "alamo/tactical/tree_set.hpp"
 #include "alamo/test/memory_files.hpp"
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/hud_font.hpp"
 #include "alamo/ui/hud_sim_bridge.hpp"
@@ -538,7 +539,7 @@ void test_predicted_selection() {
     CHECK(after(commands::ev::control_group(1, false)) == (Ids{2, 7}));
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_battle_overlay_tests") {
     test_predicted_selection();
     health_bar_follows_hardpoints();
     test_cloaked_ship_is_no_wreck();

@@ -112,6 +112,23 @@ if(ALAMO_PCH)
   target_compile_options(alamo_engine_flags INTERFACE -Wno-clang-cl-pch)
 endif()
 
+# Register a case inside a consolidated per-module test runner as a CTest entry with the original test name,
+# plus a phony build target alias on the case name so `dev.cmd build <case>` and `dev.cmd check --target <case>`
+# keep working without creating partial-dependency aliases for secondary CTest-only entries.
+function(alamo_add_test_case runner name)
+  cmake_parse_arguments(PARSE_ARGV 2 _tc "" "CASE" "ARGS")
+  if(_tc_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR "alamo_add_test_case(${runner} ${name}): unexpected arguments: ${_tc_UNPARSED_ARGUMENTS}")
+  endif()
+  if(NOT _tc_CASE)
+    set(_tc_CASE "${name}")
+  endif()
+  add_test(NAME ${name} COMMAND ${runner} --case ${_tc_CASE} ${_tc_ARGS})
+  if(NOT TARGET ${_tc_CASE})
+    add_custom_target(${_tc_CASE} DEPENDS ${runner})
+  endif()
+endfunction()
+
 # Test tiers: tests that take more than a few seconds carry the ctest label "slow". The inner loop runs the fast tier
 # (dev.cmd suite synthetic --fast, or dev.cmd test -LE slow); dev.cmd suite all runs everything. Call from the
 # directory that created the tests (set_property(TEST) only sees tests of the current directory). Labels a test that

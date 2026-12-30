@@ -18,6 +18,7 @@
 
 #include "../app/motion_clock.hpp"
 #include "../app/present_latency.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -440,7 +441,7 @@ void test_land_skirmish_latency_and_immediate_feedback_1934() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_present_latency_tests") {
     test_full_correlation_percentiles_and_phase();
     test_refusal_accounting();
     test_fallback_without_present_wait2();

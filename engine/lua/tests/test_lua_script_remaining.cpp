@@ -33,6 +33,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "vm_internal.hpp"
 #if ALAMO_LUA_HAVE_COMMANDS
@@ -49,6 +50,8 @@ namespace fs = std::filesystem;
 using objects::ObjectHandle;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 static std::string run(LuaVm& vm, const std::string& code) {
     std::string err;
@@ -1307,7 +1310,9 @@ static void test_dual_session_fallback_isolation(const Db& db) {
     CHECK(process_global_values().size() == 0);
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_script_remaining_tests") {
     log::set_min_level(log::Level::Error);
     std::printf("alamo_lua_script_remaining_tests\n");
     test_table();

@@ -12,6 +12,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 
@@ -1278,8 +1279,6 @@ void test_mov3_forced_goal_obstacle() {
     CHECK(near2(free_g) >= 1 && near2(forced_g) == 0);
 }
 
-}  // namespace
-
 // ---------------------------------------------------------------- s78n t24 (RE f8afef8d): the role slots
 // A MovingVsMoving record's stored answers (+0x84 M / +0x88 S) and flags (+0xbd / +0xbe) belong to the role slots: a role
 // change (the decision's chooser result, the Pass failure swap, the Path Around retries) hands the old M slot's values
@@ -1459,7 +1458,9 @@ void test_mov2_tracker_snapshot() {
     CHECK(arrived != 0 && moving_at_arrival && static_after);
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_tactical_movement_b3_tests") {
     test_step0_halt_brake();
     test_step0_crush_no_locomotor();
     test_step0_squad_final_facing();

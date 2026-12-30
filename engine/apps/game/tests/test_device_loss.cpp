@@ -17,6 +17,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -84,7 +85,7 @@ void check_save(const char* foc, const std::string& dir, bool battle) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_device_loss_tests") {
     const char* foc = std::getenv("ALAMO_FOC_DATA");
     if (!foc || !*foc) {
         std::printf("alamo_game_device_loss_tests: ALAMO_FOC_DATA not set: skipped\n");

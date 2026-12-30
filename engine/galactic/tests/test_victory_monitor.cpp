@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "alamo/galactic/victory_monitor.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -175,7 +176,7 @@ void test_hold_and_story() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_galactic_victory_monitor_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_records();
     test_declare();

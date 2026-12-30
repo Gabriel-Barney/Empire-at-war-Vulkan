@@ -29,6 +29,7 @@
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/hud_abilities.hpp"
 
@@ -1339,7 +1340,7 @@ void hero_bars() {
     CHECK(std::ranges::equal(inline_hud.heroes, copy.heroes(), {}, &game::HudHero::object, &game::HudHero::object));
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_tactical_hud_feed_tests") {
     hero_bars();
     selected_builder();
     encyclopedia_lifetime();

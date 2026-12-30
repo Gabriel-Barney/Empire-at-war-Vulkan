@@ -33,6 +33,9 @@ using namespace alamo;
 using namespace alamo::tactical::movement;
 
 using ::alamo::test::g_fail;
+
+namespace test_movement_gaps_t {
+
 ParallelFor make_thread_pf(unsigned threads);
 bool near(float a, float b, float eps);
 PassabilityGrid open_grid(uint32_t w, uint32_t h);
@@ -142,5 +145,7 @@ void test_t20_decision_leftovers();
 void test_t20_stopped_vs_stopped();
 UnitDesc t20_clone(ObjectId id, V2 pos, int32_t cls, float hx, float hy);
 void test_t20_death_clone();
+
+}  // namespace test_movement_gaps_t
 
 // Test functions (defined in the part files)

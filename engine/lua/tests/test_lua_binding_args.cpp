@@ -5,6 +5,7 @@
 
 #include "alamo/lua/ai_bridge.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo::lua;
@@ -103,7 +104,7 @@ void tactical_counts() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_lua_binding_args_tests") {
     budget_counts();
     free_store_counts();
     task_force_counts();

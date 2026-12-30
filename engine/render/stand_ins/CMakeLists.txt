@@ -31,7 +31,7 @@ function(alamo_render_add_stand_in_targets)
   target_link_libraries(alamo_render_stand_ins PUBLIC ${_libs} PRIVATE alamo_engine_flags)
 
   # The tool and the tests that drive a session or the fallback anim driver.
-  foreach(_t alamo_render_app alamo_render_sim_tests alamo_render_r5_tests alamo_render_galactic_tests
+  foreach(_t alamo_render_app alamo_render_sim_unit_tests alamo_render_galactic_tests
              alamo_render_anim_tests alamo_render_particles_tests)
     if(TARGET ${_t})
       target_link_libraries(${_t} PRIVATE alamo_render_stand_ins)

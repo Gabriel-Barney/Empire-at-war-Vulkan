@@ -162,18 +162,51 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     endif()
   endforeach()
 
+  # Consolidated simulation unit-test runner: all 6 base sim/headless tests plus (when alamo_sim_battle is built)
+  # all 21 battle test suites in one executable, dispatched via --case <name> (alamo_test_runner).
+  add_executable(alamo_sim_unit_tests
+    sim/tests/test_sim.cpp
+    sim/tests/test_story_rewards.cpp
+    sim/tests/test_story_audience.cpp
+    sim/tests/test_ship_names.cpp
+    sim/tests/test_bench.cpp
+    headless/test_skirmish_verdict.cpp
+  )
+  target_link_libraries(alamo_sim_unit_tests PRIVATE alamo_sim alamo_vfs alamo_test_runner)
+  target_include_directories(alamo_sim_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sim/src)  # #144 save_io.hpp, #151 story_session_records.hpp
+  target_compile_definitions(alamo_sim_unit_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
+
   if(TARGET alamo_sim_battle)
-    # Battle tests (test_battles.cpp split by theme, one exe each; shared fixture sim/tests/battle_test_fixture.hpp).
-    foreach(_t alamo_sim_battle_tests:test_battles alamo_sim_battle_story_tests:test_battles_story
-               alamo_sim_battle_ai_tests:test_battles_ai alamo_sim_battle_fighter_tests:test_battles_fighters)
-      string(REPLACE ":" ";" _t "${_t}")
-      list(GET _t 0 _exe)
-      list(GET _t 1 _src)
-      add_executable(${_exe} sim/tests/${_src}.cpp)
-      target_link_libraries(${_exe} PRIVATE alamo_sim alamo_vfs alamo_test_support)
-      target_compile_definitions(${_exe} PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-      add_test(NAME ${_exe} COMMAND ${_exe})
-      set_tests_properties(${_exe} PROPERTIES TIMEOUT 900)
+    target_sources(alamo_sim_unit_tests PRIVATE
+      sim/tests/test_battles.cpp
+      sim/tests/test_battles_story.cpp
+      sim/tests/test_battles_ai.cpp
+      sim/tests/test_battles_ai_orders_and_hooks.cpp
+      sim/tests/test_battles_ai_thief_and_hero_clash.cpp
+      sim/tests/test_battles_ai_land_auto_engage.cpp
+      sim/tests/test_battles_fighters.cpp
+      sim/tests/test_fleet_groups.cpp
+      sim/tests/test_hangar_glue.cpp
+      sim/tests/test_battle_l1.cpp
+      sim/tests/test_battle_tru1.cpp
+      sim/tests/test_battle_components.cpp
+      sim/tests/test_campaign_missions.cpp
+      sim/tests/test_battle_trl2.cpp
+      sim/tests/test_battle_r3g.cpp
+      sim/tests/test_battle_r3h.cpp
+      sim/tests/test_battle_unit_removal.cpp
+      sim/tests/test_battle_unit_arrival.cpp
+      sim/tests/test_battle_order_ends.cpp
+      sim/tests/test_battle_world_queries.cpp
+      sim/tests/test_battle_unit_facts.cpp
+      sim/tests/test_battle_bkt1.cpp
+      sim/tests/test_map1.cpp
+      sim/tests/test_save_continue.cpp
+    )
+    # Battle tests (test_battles.cpp split by theme; shared fixture sim/tests/battle_test_fixture.hpp).
+    foreach(_case alamo_sim_battle_tests alamo_sim_battle_story_tests alamo_sim_battle_ai_tests alamo_sim_battle_fighter_tests)
+      alamo_add_test_case(alamo_sim_unit_tests ${_case})
+      set_tests_properties(${_case} PROPERTIES TIMEOUT 900)
     endforeach()
     # Seed CTest's scheduling estimates on fresh runners so long battle suites start early.
     set_tests_properties(alamo_sim_battle_fighter_tests PROPERTIES COST 25)
@@ -182,124 +215,75 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     # The SP5 services-graph check (serial / reverse / parallel / debug write check of one 1500-tick battle) runs as its own
     # entry per battle: about 13 s each, which kept alamo_sim_battle_tests over the landing tier's 30 s per-test limit.
     foreach(_b space land)
-      add_test(NAME alamo_sim_battle_service_modes_${_b} COMMAND alamo_sim_battle_tests --service-modes ${_b})
+      alamo_add_test_case(alamo_sim_unit_tests alamo_sim_battle_service_modes_${_b}
+          CASE alamo_sim_battle_tests ARGS --service-modes ${_b})
       # Seed CTest's scheduling estimate on fresh runners (about 41 s each on Windows CI).
       set_tests_properties(alamo_sim_battle_service_modes_${_b} PROPERTIES TIMEOUT 600 COST 41)
     endforeach()
-    target_sources(alamo_sim_battle_ai_tests PRIVATE
-      sim/tests/test_battles_ai_orders_and_hooks.cpp
-      sim/tests/test_battles_ai_thief_and_hero_clash.cpp
-      sim/tests/test_battles_ai_land_auto_engage.cpp)
-    # s78n t06 review: the hero-clash land battle per worker count (alamo_add_worker_count_check; the exe's --hero-clash
+    # s78n t06 review: the hero-clash land battle per worker count (alamo_add_worker_count_check; the --hero-clash
     # mode writes / compares its per-tick battle digests; each count has its own fixture folder).
     alamo_add_worker_count_check(alamo_sim_battle_ai_hero_clash REFERENCE
-        COMMAND alamo_sim_battle_ai_tests --hero-clash
+        COMMAND alamo_sim_unit_tests --case alamo_sim_battle_ai_tests --hero-clash
         TIMEOUT 600)
     # [port] fleet groups, phase 1 (docs/DECISIONS.md "Fleet groups"): commands, the group
     # logic and a locked group's block move in a space battle; the --fleet mode is the worker-count check of that battle.
-    add_executable(alamo_sim_fleet_groups_tests sim/tests/test_fleet_groups.cpp)
-    target_link_libraries(alamo_sim_fleet_groups_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_fleet_groups_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_fleet_groups_tests COMMAND alamo_sim_fleet_groups_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_fleet_groups_tests)
     set_tests_properties(alamo_sim_fleet_groups_tests PROPERTIES TIMEOUT 600)
     alamo_add_worker_count_check(alamo_sim_fleet_groups_battle REFERENCE
-        COMMAND alamo_sim_fleet_groups_tests --fleet
+        COMMAND alamo_sim_unit_tests --case alamo_sim_fleet_groups_tests --fleet
         TIMEOUT 600)
     # #822: the hangar and production rules (BattleHangarGlue) against a fake BattleHangarHost: no battle, no campaign.
-    add_executable(alamo_sim_hangar_glue_tests sim/tests/test_hangar_glue.cpp)
-    target_link_libraries(alamo_sim_hangar_glue_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_hangar_glue_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_hangar_glue_tests COMMAND alamo_sim_hangar_glue_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_hangar_glue_tests)
     set_tests_properties(alamo_sim_hangar_glue_tests PROPERTIES TIMEOUT 300)
     # --- L1 systems (owner: tactical-systems agent): special weapons / TSW / hyperspace / engines in a campaign battle ---
-    add_executable(alamo_sim_l1_tests sim/tests/test_battle_l1.cpp)
-    target_link_libraries(alamo_sim_l1_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_l1_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_l1_tests COMMAND alamo_sim_l1_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_l1_tests)
     set_tests_properties(alamo_sim_l1_tests PROPERTIES TIMEOUT 600)
     # indigenous spawners, space retreat jump-out flight, breakoff debris (TRU1_C_RE).
-    add_executable(alamo_sim_tru1_tests sim/tests/test_battle_tru1.cpp)
-    target_link_libraries(alamo_sim_tru1_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    add_test(NAME alamo_sim_tru1_tests COMMAND alamo_sim_tru1_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_tru1_tests)
     set_tests_properties(alamo_sim_tru1_tests PROPERTIES TIMEOUT 600)
-    add_executable(alamo_sim_battle_component_tests sim/tests/test_battle_components.cpp)
-    target_link_libraries(alamo_sim_battle_component_tests PRIVATE alamo_sim alamo_test_support)
-    add_test(NAME alamo_sim_battle_component_tests COMMAND alamo_sim_battle_component_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_battle_component_tests)
     set_tests_properties(alamo_sim_battle_component_tests PROPERTIES TIMEOUT 60)
-    add_executable(alamo_sim_campaign_missions_tests sim/tests/test_campaign_missions.cpp)  # #2330
-    target_link_libraries(alamo_sim_campaign_missions_tests PRIVATE alamo_sim alamo_test_support)
-    add_test(NAME alamo_sim_campaign_missions_tests COMMAND alamo_sim_campaign_missions_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_campaign_missions_tests)  # #2330
     set_tests_properties(alamo_sim_campaign_missions_tests PROPERTIES TIMEOUT 60)
 
     # trl2 / tru2 (lane trl2-a): land population shares, retreat cancel / end, space retreat heading.
-    add_executable(alamo_sim_trl2_tests sim/tests/test_battle_trl2.cpp)
-    target_link_libraries(alamo_sim_trl2_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_trl2_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_trl2_tests COMMAND alamo_sim_trl2_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_trl2_tests)
     set_tests_properties(alamo_sim_trl2_tests PROPERTIES TIMEOUT 600)
     # landing Land / Takeoff clip timing, crush kind and clones, crouch under SPREAD_OUT.
-    add_executable(alamo_sim_r3g_tests sim/tests/test_battle_r3g.cpp)
-    target_link_libraries(alamo_sim_r3g_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_r3g_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_r3g_tests COMMAND alamo_sim_r3g_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_r3g_tests)
     set_tests_properties(alamo_sim_r3g_tests PROPERTIES TIMEOUT 600)
     # the ability system's clips on the battle's animation world (Force_Sight rows per frame).
-    add_executable(alamo_sim_r3h_tests sim/tests/test_battle_r3h.cpp)
-    target_link_libraries(alamo_sim_r3h_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_r3h_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_r3h_tests COMMAND alamo_sim_r3h_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_r3h_tests)
     set_tests_properties(alamo_sim_r3h_tests PROPERTIES TIMEOUT 600)
     # #819: a unit leaving a battle - which systems each of the seven removal sites tells, in order (characterisation).
-    add_executable(alamo_sim_unit_removal_tests sim/tests/test_battle_unit_removal.cpp)
-    target_link_libraries(alamo_sim_unit_removal_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_unit_removal_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_unit_removal_tests COMMAND alamo_sim_unit_removal_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_unit_removal_tests)
     set_tests_properties(alamo_sim_unit_removal_tests PROPERTIES TIMEOUT 600)
-    add_executable(alamo_sim_unit_arrival_tests sim/tests/test_battle_unit_arrival.cpp)
-    target_link_libraries(alamo_sim_unit_arrival_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_unit_arrival_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_unit_arrival_tests COMMAND alamo_sim_unit_arrival_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_unit_arrival_tests)
     # #2308: every order against every activity it can end.
-    add_executable(alamo_sim_order_ends_tests sim/tests/test_battle_order_ends.cpp)
-    target_link_libraries(alamo_sim_order_ends_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_order_ends_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_order_ends_tests COMMAND alamo_sim_order_ends_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_order_ends_tests)
     # #2328: which questions the tactical systems ask are the same question.
-    add_executable(alamo_sim_world_queries_tests sim/tests/test_battle_world_queries.cpp)
-    target_link_libraries(alamo_sim_world_queries_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_world_queries_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_world_queries_tests COMMAND alamo_sim_world_queries_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_world_queries_tests)
     # #2315: the unit facts movement, combat and abilities copy from each other, after a tick and after a load.
-    add_executable(alamo_sim_unit_facts_tests sim/tests/test_battle_unit_facts.cpp)
-    target_link_libraries(alamo_sim_unit_facts_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_unit_facts_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_unit_facts_tests COMMAND alamo_sim_unit_facts_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_unit_facts_tests)
     set_tests_properties(alamo_sim_unit_facts_tests PROPERTIES TIMEOUT 600)
     # bkt1 coverage - land attack staging, the pending-ability engage clause, the attack formation lead
     # with locked members, the land guard follow's R cap and hidden-object rule, third parties idle (synthetic data).
-    add_executable(alamo_sim_bkt1_tests sim/tests/test_battle_bkt1.cpp)
-    target_link_libraries(alamo_sim_bkt1_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_bkt1_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_bkt1_tests COMMAND alamo_sim_bkt1_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_bkt1_tests)
     set_tests_properties(alamo_sim_bkt1_tests PROPERTIES TIMEOUT 600)
     # the battle's map load and start placement (synthetic, fast) and --every-map, every retail .ted map through the
     # TacticalBattle map load (real data, slow; skipped without ALAMO_FOC_DATA / ALAMO_EAW_DATA).
-    add_executable(alamo_sim_map1_tests sim/tests/test_map1.cpp)
-    target_link_libraries(alamo_sim_map1_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_map1_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    add_test(NAME alamo_sim_map1_tests COMMAND alamo_sim_map1_tests)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_map1_tests)
     set_tests_properties(alamo_sim_map1_tests PROPERTIES TIMEOUT 600)
-    add_test(NAME alamo_sim_tests_every_map COMMAND alamo_sim_map1_tests --every-map)
+    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_tests_every_map
+        CASE alamo_sim_map1_tests ARGS --every-map)
     set_tests_properties(alamo_sim_tests_every_map PROPERTIES TIMEOUT 3600 LABELS slow)
     # save and continue on every battle fixture (save / rebuild / load at every 64-tick checkpoint, checkpoint
     # CRCs and lookup answers against a run that never stopped; #943 each loaded session re-saved before a tick against
     # its file, chunk by chunk, alamo/core/save_compare.hpp), one entry per worker count; and the battle save ledger
     # lint (tools/lint/check_battle_ledger.py, ctest alamo_sim_battle_ledger_lint).
-    add_executable(alamo_sim_save_continue_tests sim/tests/test_save_continue.cpp)
-    target_link_libraries(alamo_sim_save_continue_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-    target_compile_definitions(alamo_sim_save_continue_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
+    add_custom_target(alamo_sim_save_continue_tests DEPENDS alamo_sim_unit_tests)
     alamo_add_worker_count_check(alamo_sim_save_continue REFERENCE
-        COMMAND alamo_sim_save_continue_tests
+        COMMAND alamo_sim_unit_tests --case alamo_sim_save_continue_tests
         WORKERS 1 4
         TIMEOUT 900)
     # Seed CTest's scheduling estimates on fresh runners (w4 runs worker threads, so reserve 2 slots).
@@ -331,30 +315,17 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
   # live-recorded command stream replayed at 0/1/4/N workers (no game data needed), and the real FoC space / land maps when
   # ALAMO_FOC_DATA is set (skipped otherwise). No stored golden and not compared across commits: --golden-out DIR
   # writes the results to a folder; ALAMO_SIM_TESTDATA is only the --regen default folder.
-  add_executable(alamo_sim_tests sim/tests/test_sim.cpp)
-  target_link_libraries(alamo_sim_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-  target_include_directories(alamo_sim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sim/src)  # #144: save_io.hpp
-  target_compile_definitions(alamo_sim_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-  add_test(NAME alamo_sim_tests COMMAND alamo_sim_tests)
+  alamo_add_test_case(alamo_sim_unit_tests alamo_sim_tests)
   set_tests_properties(alamo_sim_tests PROPERTIES TIMEOUT 600)
   # STY1 lane B: story rewards (galactic / tutorial / Underworld / tactical) and the shipped-XML coverage table.
-  add_executable(alamo_sim_story_rewards_tests sim/tests/test_story_rewards.cpp)
-  target_link_libraries(alamo_sim_story_rewards_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
-  target_include_directories(alamo_sim_story_rewards_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sim/src)  # #151: story_session_records.hpp
-  add_test(NAME alamo_sim_story_rewards_tests COMMAND alamo_sim_story_rewards_tests)
+  alamo_add_test_case(alamo_sim_unit_tests alamo_sim_story_rewards_tests)
   set_tests_properties(alamo_sim_story_rewards_tests PROPERTIES TIMEOUT 600)
   # Which plots hear each story event type (no game data).
-  add_executable(alamo_sim_story_audience_tests sim/tests/test_story_audience.cpp)
-  target_link_libraries(alamo_sim_story_audience_tests PRIVATE alamo_sim alamo_test_support)
-  add_test(NAME alamo_sim_story_audience_tests COMMAND alamo_sim_story_audience_tests)
+  alamo_add_test_case(alamo_sim_unit_tests alamo_sim_story_audience_tests)
   # ship names (sim/include/alamo/sim/ship_names.hpp), no game data.
-  add_executable(alamo_sim_ship_names_tests sim/tests/test_ship_names.cpp)
-  target_link_libraries(alamo_sim_ship_names_tests PRIVATE alamo_sim alamo_test_support)
-  add_test(NAME alamo_sim_ship_names_tests COMMAND alamo_sim_ship_names_tests)
+  alamo_add_test_case(alamo_sim_unit_tests alamo_sim_ship_names_tests)
   # the benchmark scenario manifest, tick statistics, comparison rule and result JSON (no game data).
-  add_executable(alamo_sim_bench_tests sim/tests/test_bench.cpp)
-  target_link_libraries(alamo_sim_bench_tests PRIVATE alamo_sim alamo_test_support)
-  add_test(NAME alamo_sim_bench_tests COMMAND alamo_sim_bench_tests)
+  alamo_add_test_case(alamo_sim_unit_tests alamo_sim_bench_tests)
   set_tests_properties(alamo_sim_bench_tests PROPERTIES TIMEOUT 120)
 endif()
 
@@ -456,9 +427,7 @@ if(_alamo_sim)
   # synthetic battles' behaviour check (alamo_headless_skirmish_ai_synthetic_ai_lane REFERENCE); foc has no stored
   # reference. ---
   target_sources(alamo_headless PRIVATE headless/skirmish_run.cpp headless/tactical_trace.cpp)
-  add_executable(alamo_headless_skirmish_verdict_tests headless/test_skirmish_verdict.cpp)
-  target_link_libraries(alamo_headless_skirmish_verdict_tests PRIVATE alamo_sim)
-  add_test(NAME alamo_headless_skirmish_verdict_tests COMMAND alamo_headless_skirmish_verdict_tests)
+  alamo_add_test_case(alamo_sim_unit_tests alamo_headless_skirmish_verdict_tests)
   # #1668 --sweep (headless/sweep_run.hpp): the synthetic sweep at 0 / 4 workers, its planted type whose weapon never
   # fires, a crash attributed to the group being fielded, (#1858) the scripted-object sweep's planted script errors and
   # (#1869) the synthetic story sweep (headless/check_sweep.cmake); then a FoC space and land sweep of a few types and a

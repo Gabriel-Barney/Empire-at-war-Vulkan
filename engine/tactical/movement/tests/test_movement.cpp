@@ -32,6 +32,7 @@
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/test/land_battle.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 
@@ -1847,6 +1848,7 @@ static void build_land_scenario(MovementSystem& sys, uint32_t units) {
 // records in one tick (no duplicate rule, item 1: the first decision stops it and clears its paths, the next one then
 // has no base path). The kinds are the stats counters that moved in that tick, named only when one unit stopped in it.
 // Observation only: nothing here feeds the simulation.
+namespace {
 struct TerrainStop {
     ObjectId id = -1;
     uint32_t frame = 0;
@@ -1856,6 +1858,7 @@ struct TerrainStopLog {
     std::vector<TerrainStop> stops;
     std::vector<std::pair<uint32_t, ObjectId>> waiting;  // scratch: (record seq, unit) in state None before the tick
 };
+}  // namespace
 static void terrain_stops_before(const MovementSystem& sys, TerrainStopLog& t) {
     t.waiting.clear();
     for (const CollisionObject& c : sys.collisions().list())
@@ -5416,7 +5419,7 @@ static void test_land_obstacle_footprint() {
 
 // the land tick's stages after the walk run in the order docs/re/MOVEMENT.md §3.3 gives ("Port land tick: the
 // stages after the walk", the rows between the land-tail-stages markers); a reorder has to change both.
-void test_land_tail_stages() {
+static void test_land_tail_stages() {
     std::printf("REF2 t07: the land tick's stages after the walk against docs/re/MOVEMENT.md 3.3\n");
     const std::span<const MovementSystem::LandStageInfo> stages = MovementSystem::land_tail_stages();
     CHECK(stages.size() == static_cast<size_t>(MovementSystem::LandStage::Count));
@@ -5449,7 +5452,7 @@ void test_land_tail_stages() {
     }
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_movement_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // unbuffered: a crash keeps the log
     test_heap();
     test_classes();

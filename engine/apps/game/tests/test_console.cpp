@@ -1,6 +1,7 @@
 #include "../app/console.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/log_file.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #include <filesystem>
@@ -9,7 +10,7 @@
 using namespace alamo_game_app;
 using alamo::test::g_fail;
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_console_tests") {
     Console c;
     bool shown = false;
     c.toggle("overlay", "Show frame times", shown);

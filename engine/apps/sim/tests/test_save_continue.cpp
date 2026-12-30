@@ -77,6 +77,7 @@
 
 #include <bit>
 #include <sstream>
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -1402,7 +1403,7 @@ void test_tactical_scripts_missing(const Data& d, uint32_t workers) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_sim_save_continue_tests") {
     uint32_t workers = 0;
     std::string out_path, golden;
     for (int i = 1; i + 1 < argc; ++i) {

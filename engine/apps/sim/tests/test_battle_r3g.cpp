@@ -18,6 +18,7 @@
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -1676,8 +1677,6 @@ void test_flyer_strafe_battle() {
     CHECK(type2 >= 1);
 }
 
-}  // namespace
-
 // #734 (GOM tree set-up 0x2af4f0 [H]): the mode's spatial trees take their large threshold from GameConstants: a land
 // battle Land_Collidable_Grid_Cull_Size on every tree ("64.0f" as FoC writes it), the space avoidance tree keeping the
 // default 500; a space battle Space_Collidable_Grid_Cull_Size, with Space_Large_Ship_Grid_Cull_Size on the avoidance tree.
@@ -1729,7 +1728,9 @@ void test_tree_thresholds() {
     CHECK(th[0] == 450.0f && th[1] == 450.0f && th[2] == 450.0f && th[3] == 700.0f);
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_sim_r3g_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("r3g t01: landing Land / Takeoff clip timing\n");
     test_landing_clips();

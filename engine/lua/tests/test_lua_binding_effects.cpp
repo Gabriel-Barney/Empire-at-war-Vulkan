@@ -12,6 +12,7 @@
 
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/object_bridge.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo::lua;
@@ -28,7 +29,7 @@ std::string key_of(const BindingInfo& b) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_lua_binding_effects_tests") {
     size_t recorded = 0, gaps = 0, listed_seen = 0;
     for (const BindingInfo& b : binding_table()) {
         const std::string k = key_of(b);

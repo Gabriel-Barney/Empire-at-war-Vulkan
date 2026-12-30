@@ -30,6 +30,7 @@
 #include "alamo/shaderxlat/interpreter.hpp"
 #include "alamo/assets/vertex_layout.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #include "renderer_core.hpp"  // RendererCore inspection points (src/, target alamo_render_internal)
@@ -892,7 +893,7 @@ static void test_space_background_order(Gpu& g, const std::string& src_dir) {
     rr.shutdown();
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_space_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;

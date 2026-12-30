@@ -3,6 +3,7 @@
 
 
 #include "alamo/sim/lane_host_writes.hpp"
+#include "alamo/test/runner.hpp"
 
 // Independent save-format checks for the worker batch fixture.
 static_assert(static_cast<uint8_t>(HostOp::Teleport) == 77);
@@ -75,7 +76,7 @@ static void test_lane_host_writes(const Data& data) {
 
 // S7 t22 / t25 (FIGHTER_FLYING §4.10 A, TACTICAL_COMBAT §2.8 "Targets of opportunity"): the response-range test 0x4160a0.
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_ai_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_ai_tests";
     for (int i = 1; i < argc; ++i) {

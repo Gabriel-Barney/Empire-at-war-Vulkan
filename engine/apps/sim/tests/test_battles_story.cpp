@@ -12,6 +12,7 @@
 #include "alamo/sim/story_session.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -2006,7 +2007,7 @@ void test_s4_battle(const Data& d) {
 }  // namespace
 
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_story_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_story_tests";
     for (int i = 1; i < argc; ++i)

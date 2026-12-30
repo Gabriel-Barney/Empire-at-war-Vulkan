@@ -18,20 +18,15 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_export.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/test/runner.hpp"
+#include "alamo/test/support.hpp"
 
 #include <windows.h>
 
 using namespace alamo;
 namespace fs = std::filesystem;
 
-static int g_fail = 0;
-#define CHECK(c)                                                     \
-    do {                                                             \
-        if (!(c)) {                                                  \
-            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
-            ++g_fail;                                                \
-        }                                                            \
-    } while (0)
+using ::alamo::test::g_fail;
 
 namespace {
 
@@ -74,7 +69,7 @@ std::string quoted(const std::string& s) { return "\"" + s + "\""; }
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_save_export_tests") {
     const char* exe_arg = argc == 3 && std::string(argv[1]) == "--exe" ? argv[2] : nullptr;  // #137 t02
     const char* foc = std::getenv("ALAMO_FOC_DATA");
     if (!foc || !*foc) {

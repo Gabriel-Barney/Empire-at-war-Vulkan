@@ -59,101 +59,99 @@ if("terrain" IN_LIST ALAMO_ENGINE_MODULES AND EXISTS ${PROJECT_SOURCE_DIR}/engin
   target_compile_definitions(alamo_tactical_movement PUBLIC ALAMO_MOVEMENT_HAVE_TERRAIN=1)
 endif()
 
-add_executable(alamo_tactical_movement_tests tests/test_movement.cpp)
-target_link_libraries(alamo_tactical_movement_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
+# Consolidated unit-test runner for engine/tactical/movement (16 cases -> 1 executable).
+add_executable(alamo_tactical_movement_unit_tests
+  tests/test_movement.cpp
+  tests/test_movement_gaps.cpp
+  tests/test_movement_gaps_locomotors.cpp
+  tests/test_movement_gaps_formations_and_turns.cpp
+  tests/test_movement_gaps_detours_and_collisions.cpp
+  tests/test_movement_b2.cpp
+  tests/test_movement_b3.cpp
+  tests/test_movement_b4.cpp
+  tests/test_movement_b5.cpp
+  tests/test_movement_trn1.cpp
+  tests/test_movement_cohesion.cpp
+  tests/test_space_flight.cpp
+  tests/test_space_avoid_index.cpp
+  tests/test_movement_bkm.cpp
+  tests/test_movement_mcx4.cpp
+  tests/test_movement_t26.cpp
+  tests/test_hyperspace.cpp
+  tests/test_fleet_placement.cpp
+  tests/test_movement_save.cpp
+)
+target_link_libraries(alamo_tactical_movement_unit_tests PRIVATE alamo_tactical_movement alamo_data Threads::Threads alamo_test_runner)
 # test_land_tail_stages reads the stage table of docs/re/MOVEMENT.md §3.3.
-target_compile_definitions(alamo_tactical_movement_tests PRIVATE "ALAMO_DOCS_RE_DIR=\"${PROJECT_SOURCE_DIR}/docs/re\"")
+target_compile_definitions(alamo_tactical_movement_unit_tests PRIVATE "ALAMO_DOCS_RE_DIR=\"${PROJECT_SOURCE_DIR}/docs/re\"")
 # Real-data tests (ALAMO_FOC_DATA): every shipped land / space map through the VFS.
 if("vfs" IN_LIST ALAMO_ENGINE_MODULES AND "terrain" IN_LIST ALAMO_ENGINE_MODULES)
-  target_link_libraries(alamo_tactical_movement_tests PRIVATE alamo_vfs)
-  target_compile_definitions(alamo_tactical_movement_tests PRIVATE ALAMO_MOVEMENT_HAVE_DATA=1)
+  target_link_libraries(alamo_tactical_movement_unit_tests PRIVATE alamo_vfs)
+  target_compile_definitions(alamo_tactical_movement_unit_tests PRIVATE ALAMO_MOVEMENT_HAVE_DATA=1)
 endif()
-add_test(NAME alamo_tactical_movement_tests COMMAND alamo_tactical_movement_tests)
+
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_tests)
 set_tests_properties(alamo_tactical_movement_tests PROPERTIES TIMEOUT 900)
 
 # REMAINING_GAPS 4.1-4.7: corridor squeeze, threat mode, special locomotors.
-add_executable(alamo_tactical_movement_gaps_tests tests/test_movement_gaps.cpp
-  tests/test_movement_gaps_locomotors.cpp
-  tests/test_movement_gaps_formations_and_turns.cpp
-  tests/test_movement_gaps_detours_and_collisions.cpp)
-target_link_libraries(alamo_tactical_movement_gaps_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
-add_test(NAME alamo_tactical_movement_gaps_tests COMMAND alamo_tactical_movement_gaps_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_gaps_tests)
 set_tests_properties(alamo_tactical_movement_gaps_tests PROPERTIES TIMEOUT 300)
 
 # s78n t20 batch 2: zone validation of the ordered point, the destination check's D / forced pass / try state (MOVEMENT
 # 4.2 step 2, 4.3.1 items 3, 4, 7).
-add_executable(alamo_tactical_movement_b2_tests tests/test_movement_b2.cpp)
-target_link_libraries(alamo_tactical_movement_b2_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
-add_test(NAME alamo_tactical_movement_b2_tests COMMAND alamo_tactical_movement_b2_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_b2_tests)
 set_tests_properties(alamo_tactical_movement_b2_tests PROPERTIES TIMEOUT 300)
 
 # s78n t23 (t20 batch 3): the t21 review follow-ups, the deployed half width and MovingVsMoving for every pair (MOVEMENT
 # 5.3, 5.4.2, 5.4.6).
-add_executable(alamo_tactical_movement_b3_tests tests/test_movement_b3.cpp)
-target_link_libraries(alamo_tactical_movement_b3_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
-add_test(NAME alamo_tactical_movement_b3_tests COMMAND alamo_tactical_movement_b3_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_b3_tests)
 set_tests_properties(alamo_tactical_movement_b3_tests PROPERTIES TIMEOUT 300)
+
 # s78n t24 (t20 batch 4): TerrainCollision (MOVEMENT §5.4.7)
-add_executable(alamo_tactical_movement_b4_tests tests/test_movement_b4.cpp)
-target_link_libraries(alamo_tactical_movement_b4_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
-add_test(NAME alamo_tactical_movement_b4_tests COMMAND alamo_tactical_movement_b4_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_b4_tests)
 set_tests_properties(alamo_tactical_movement_b4_tests PROPERTIES TIMEOUT 300)
+
 # s78n t25.1 (t20 batch 5): the attack approach geometry on land (MOVEMENT §4.3.2 items 2-4, 6, 7); the attack
 # block in MovementSystem (slots, attack plan, re-plan, solo rule).
-add_executable(alamo_tactical_movement_b5_tests tests/test_movement_b5.cpp)
-target_link_libraries(alamo_tactical_movement_b5_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
-add_test(NAME alamo_tactical_movement_b5_tests COMMAND alamo_tactical_movement_b5_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_b5_tests)
 set_tests_properties(alamo_tactical_movement_b5_tests PROPERTIES TIMEOUT 300)
+
 # trn1 t03 (MOVEMENT §3.6): the land terrain conform (water plane, Overall_Length / Width tilt).
-add_executable(alamo_tactical_movement_trn1_tests tests/test_movement_trn1.cpp)
-target_link_libraries(alamo_tactical_movement_trn1_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
-add_test(NAME alamo_tactical_movement_trn1_tests COMMAND alamo_tactical_movement_trn1_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_trn1_tests)
 set_tests_properties(alamo_tactical_movement_trn1_tests PROPERTIES TIMEOUT 120)
+
 # [port: Gabriel 2026-11-13] fleet cohesion (MoveOrder::cohesion_tight): the tight space move's shared speed cap.
-add_executable(alamo_tactical_movement_cohesion_tests tests/test_movement_cohesion.cpp)
-target_link_libraries(alamo_tactical_movement_cohesion_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
-add_test(NAME alamo_tactical_movement_cohesion_tests COMMAND alamo_tactical_movement_cohesion_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_cohesion_tests)
 set_tests_properties(alamo_tactical_movement_cohesion_tests PROPERTIES TIMEOUT 120)
+
 # #2323: arrival, turn, speed cap and saves of a ship's planned and steered flight, through the same orders.
-add_executable(alamo_tactical_movement_space_flight_tests tests/test_space_flight.cpp)
-target_link_libraries(alamo_tactical_movement_space_flight_tests PRIVATE alamo_tactical_movement alamo_test_support)
-add_test(NAME alamo_tactical_movement_space_flight_tests COMMAND alamo_tactical_movement_space_flight_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_space_flight_tests)
 set_tests_properties(alamo_tactical_movement_space_flight_tests PROPERTIES TIMEOUT 120)
+
 # #111: the avoidance meshes' triangle index answers exactly as the plain every-triangle loop (space_avoid.hpp).
-add_executable(alamo_tactical_movement_avoid_index_tests tests/test_space_avoid_index.cpp)
-target_link_libraries(alamo_tactical_movement_avoid_index_tests PRIVATE alamo_tactical_movement alamo_test_support)
-add_test(NAME alamo_tactical_movement_avoid_index_tests COMMAND alamo_tactical_movement_avoid_index_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_avoid_index_tests)
 set_tests_properties(alamo_tactical_movement_avoid_index_tests PROPERTIES TIMEOUT 120)
+
 # bkm1 (2026-11-12): the retail rules of backlog group bkm1 (formation class, lanes, 3-D brake lengths, secondary facing).
-add_executable(alamo_tactical_movement_bkm_tests tests/test_movement_bkm.cpp)
-target_link_libraries(alamo_tactical_movement_bkm_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
-add_test(NAME alamo_tactical_movement_bkm_tests COMMAND alamo_tactical_movement_bkm_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_bkm_tests)
 set_tests_properties(alamo_tactical_movement_bkm_tests PROPERTIES TIMEOUT 300)
+
 # mcx4 t11 (Stage 9): movement / formation / animation tags of the tag ledger
-add_executable(alamo_tactical_movement_mcx4_tests tests/test_movement_mcx4.cpp)
-target_link_libraries(alamo_tactical_movement_mcx4_tests PRIVATE alamo_tactical_movement alamo_data alamo_test_support)
-add_test(NAME alamo_tactical_movement_mcx4_tests COMMAND alamo_tactical_movement_mcx4_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_mcx4_tests)
+
 # walking while deployed (MOVEMENT 3.2.1), the move order's skip of deployed manual deployers (6.2).
-add_executable(alamo_tactical_movement_t26_tests tests/test_movement_t26.cpp)
-target_link_libraries(alamo_tactical_movement_t26_tests PRIVATE alamo_tactical_movement alamo_test_support)
-add_test(NAME alamo_tactical_movement_t26_tests COMMAND alamo_tactical_movement_t26_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_t26_tests)
 set_tests_properties(alamo_tactical_movement_t26_tests PROPERTIES TIMEOUT 120)
 
 # L1 systems: hyperspace departures, engine control, teleport (hyperspace.hpp, MovementSystem::teleport).
-add_executable(alamo_tactical_hyperspace_tests tests/test_hyperspace.cpp)
-target_link_libraries(alamo_tactical_hyperspace_tests PRIVATE alamo_tactical_movement alamo_test_support)
-add_test(NAME alamo_tactical_hyperspace_tests COMMAND alamo_tactical_hyperspace_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_hyperspace_tests)
 set_tests_properties(alamo_tactical_hyperspace_tests PROPERTIES TIMEOUT 120)
 
 # the campaign space fleet placement layout (fleet_placement.hpp): lists, grid / ring / row offsets, members.
-add_executable(alamo_tactical_fleet_placement_tests tests/test_fleet_placement.cpp)
-target_link_libraries(alamo_tactical_fleet_placement_tests PRIVATE alamo_tactical_movement alamo_test_support)
-add_test(NAME alamo_tactical_fleet_placement_tests COMMAND alamo_tactical_fleet_placement_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_fleet_placement_tests)
 set_tests_properties(alamo_tactical_fleet_placement_tests PROPERTIES TIMEOUT 60)
 
 # N1 stage 2: save / load mid-battle (MovementSystem, grid stamps, occupancy, collision layer, fighter grids,
 # hyperspace departures, engine control): resumed runs must match the uninterrupted run tick for tick.
-add_executable(alamo_tactical_movement_save_tests tests/test_movement_save.cpp)
-target_link_libraries(alamo_tactical_movement_save_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
-add_test(NAME alamo_tactical_movement_save_tests COMMAND alamo_tactical_movement_save_tests)
+alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_save_tests)
 set_tests_properties(alamo_tactical_movement_save_tests PROPERTIES TIMEOUT 600 COST 21)

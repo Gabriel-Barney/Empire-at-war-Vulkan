@@ -36,6 +36,7 @@
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/lua/presentation.hpp"  // #51 t03
 #include "alamo/sim/story_session.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "story_galaxy_fixture.hpp"
 #include "story_session_records.hpp"  // engine/apps/sim/src (#151)
@@ -47,6 +48,7 @@ using ::alamo::test::g_fail;
 using ::alamo::test::write_file;
 
 namespace story_test {
+namespace {
 
 static const char* kPlotsFile =
     "<Story_Mode_Plots><Active_Plot>Story_Sty1.xml</Active_Plot><Suspended_Plot /></Story_Mode_Plots>\n";
@@ -1506,9 +1508,10 @@ static void test_sandbox_objective_lines_1239() {
     remove_all_long(root, ec);
 }
 
+}  // namespace
 }  // namespace story_test
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_story_rewards_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     story_test::test_sty1_gate_refusals();

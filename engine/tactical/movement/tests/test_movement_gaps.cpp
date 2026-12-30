@@ -1,8 +1,10 @@
-// test_movement_gaps: main() (tests live in the topic files, shared code in test_movement_gaps_common.hpp).
+// test_movement_gaps: entry point (tests live in the topic files, shared code in test_movement_gaps_common.hpp).
 #include "test_movement_gaps_common.hpp"
+#include "alamo/test/runner.hpp"
 
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_movement_gaps_tests") {
+    using namespace test_movement_gaps_t;
     test_corridor();
     test_lanes();  // s78p
     test_threat();

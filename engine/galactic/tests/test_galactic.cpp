@@ -14,6 +14,7 @@
 #include "alamo/galactic/fleet_path.hpp"
 #include "alamo/galactic/planet_graph.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -1036,7 +1037,7 @@ void test_cache() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_galactic_tests") {
     test_graph_build();
     test_astar_tie_order();
     test_astar_vs_model_and_dijkstra();

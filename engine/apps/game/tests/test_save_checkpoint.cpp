@@ -22,6 +22,7 @@
 #include "alamo/game/save_games.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -485,7 +486,7 @@ void test_recovery_save(const Fixture& f) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_save_checkpoint_tests") {
     log::set_min_level(log::Level::Error);
     std::printf("alamo_save_checkpoint_tests\n");
     const Fixture f;

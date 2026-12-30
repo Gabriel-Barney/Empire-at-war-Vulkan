@@ -36,6 +36,7 @@
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "campaign_special_cases_1938.hpp"
 
@@ -1833,7 +1834,7 @@ static void story_presentation_batch_and_media_gate_1927() {
           fence.stats().feedback_reserved_delivered == 1);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_story_present_tests") {
     advisor_portrait();
     text_test();
     pointer_test();

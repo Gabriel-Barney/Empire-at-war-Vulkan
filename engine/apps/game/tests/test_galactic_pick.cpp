@@ -17,6 +17,7 @@
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/render/galactic/galactic_panel_snapshot.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -332,7 +333,7 @@ void copied_snapshot_pick_drag_route_and_consolidation() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_galactic_pick_tests") {
     left_click();
     right_click();
     drags();

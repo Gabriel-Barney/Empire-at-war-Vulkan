@@ -15,6 +15,7 @@
 #include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/tactical/movement/constants.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ai/tactical/constants.hpp"
 
@@ -43,7 +44,7 @@ constexpr const char* kModConstants = R"(<GameConstants>
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_shared_constants_tests") {
     if (argc < 2) {
         std::fprintf(stderr, "usage: alamo_game_shared_constants_tests <testdata/mod_fixture>\n");
         return 2;

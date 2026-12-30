@@ -37,6 +37,7 @@
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #include "renderer_core.hpp"  // RendererCore inspection points (src/, target alamo_render_internal)
@@ -843,6 +844,7 @@ static uint32_t add_special(ta::AbilityData& ad, const std::string& tag, const s
     return static_cast<uint32_t>(ad.specials.size() - 1);
 }
 
+namespace {
 struct Sandbox {
     tc::CombatData cd;
     ta::AbilityData ad;
@@ -954,6 +956,7 @@ struct Sandbox {
         return s;
     }
 };
+}  // namespace
 
 static test::StubBattleView beam_view(Sandbox& w) {
     test::StubBattleView v;
@@ -1359,7 +1362,7 @@ static void test_beams_gpu(Gpu& g, [[maybe_unused]] const std::string& src_dir) 
     o.destroy(g);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_beams_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;

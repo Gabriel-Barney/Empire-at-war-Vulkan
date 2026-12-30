@@ -2,6 +2,8 @@
 
 #include "alamo/tactical/movement/formation_stack.hpp"
 
+namespace test_movement_gaps_t {
+
 ParallelFor make_thread_pf(unsigned threads) { return ::alamo::test::make_thread_parallel_for(threads); }
 
 bool near(float a, float b, float eps) { return std::fabs(a - b) <= eps; }
@@ -2483,3 +2485,5 @@ void test_arrival_turn() {
         std::printf("arrival turn: a new order turns on the move, yaw %.3f after 39 frames\n", static_cast<double>(r.after.back()));
     }
 }
+
+}  // namespace test_movement_gaps_t

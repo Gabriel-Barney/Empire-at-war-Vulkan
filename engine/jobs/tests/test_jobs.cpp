@@ -19,6 +19,7 @@
 
 #include "alamo/jobs/jobs.hpp"
 #include "alamo/jobs/topology.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo::jobs;
@@ -1352,7 +1353,7 @@ static void test_pool_plan() {
     std::printf("   machine: %s\n", machine_pool().describe().c_str());
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_jobs_tests") {
     test_owner_scratch();
     test_independent_waits();
     test_config();

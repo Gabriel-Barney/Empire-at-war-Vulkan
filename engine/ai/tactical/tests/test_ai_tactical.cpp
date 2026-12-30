@@ -34,6 +34,7 @@
 #include "alamo/objects/type_remap.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #if defined(ALAMO_AI_TACTICAL_HAVE_DATA) && defined(ALAMO_AI_TACTICAL_HAVE_TERRAIN)
@@ -927,7 +928,7 @@ static void test_zone_cell_order() {
     std::printf("zone cell order: OK\n");
 }
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_tests") {
     const char* golden = nullptr;
     const char* write_golden = nullptr;
     for (int i = 1; i + 1 < argc; ++i) {

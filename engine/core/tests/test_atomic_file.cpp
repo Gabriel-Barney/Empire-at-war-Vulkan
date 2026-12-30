@@ -12,6 +12,7 @@
 #include "alamo/core/atomic_file.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #include <windows.h>
@@ -177,7 +178,7 @@ void test_concurrent() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_core_atomic_file_tests") {
     std::error_code ec;
     g_dir = fs::temp_directory_path(ec) /
             ("alamo_atomic_file_test_" + std::to_string(GetCurrentProcessId()) + "_" +

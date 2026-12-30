@@ -22,6 +22,7 @@
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/game/lua_audio.hpp"
 #include "alamo/lua/presentation.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -276,7 +277,7 @@ void test_lua_game() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_lua_audio_tests") {
     test_lua_bridge();
     test_lua_game();
     if (g_fail) {
