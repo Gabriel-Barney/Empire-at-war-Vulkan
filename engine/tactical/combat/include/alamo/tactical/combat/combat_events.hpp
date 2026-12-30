@@ -586,6 +586,13 @@ struct SaberLaunch {
     ObjectId target = kNoObject;   // its radius joins the max travel (0 when gone)
 };
 
+// r3h t06 (TRU1_A_RE_ANSWERS Set_State 0x56b540 item 6): the generators whose Set_State got past its early outs in the
+// last tick (unit order), with the new state (on) - the host plays SHIELD_ON / SHIELD_OFF. Presentation input, not saved.
+struct BaseShieldSetState {
+    ObjectId id = kNoObject;
+    bool on = false;
+};
+
 struct CombatStats {  // diagnostics (not hashed)
     uint64_t scans = 0, shots = 0, hits = 0, expired = 0, deaths = 0, resweeps = 0;
 };

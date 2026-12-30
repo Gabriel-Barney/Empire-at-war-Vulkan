@@ -35,7 +35,7 @@
 #include "alamo/galactic/galactic_events.hpp"
 #include "alamo/galactic/special_data.hpp"  // #62 t06 SpecialAbilityClass
 #include "alamo/objects/object_store.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"  // AbilityActivation
+#include "alamo/tactical/abilities/ability_events.hpp"  // AbilityActivation
 
 namespace alamo::audio {
 class AudioDatabase;

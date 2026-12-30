@@ -31,8 +31,7 @@
 #include "alamo/core/parallel.hpp"
 #include "alamo/galactic/bounty.hpp"
 #include "alamo/tactical/abilities/ability_data.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_data.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"  // fog of war constants (owner: fog agent)
 #include "alamo/tactical/movement/constants.hpp"  // mcx4 t11
 

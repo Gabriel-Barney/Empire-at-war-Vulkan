@@ -1,7 +1,16 @@
 #pragma once
 
 #include "alamo/objects/object_store.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/abilities/ability_events.hpp"
+#include "alamo/tactical/combat/combat_events.hpp"
+
+namespace alamo::tactical::abilities {
+struct SpecialAbilityDesc;
+class AbilitySystem;
+}  // namespace alamo::tactical::abilities
+namespace alamo::tactical::combat {
+class CombatSystem;
+}  // namespace alamo::tactical::combat
 
 namespace alamo::sim {
 
