@@ -27,7 +27,9 @@ add_library(alamo_tactical_movement STATIC
   src/movement_system_collisions.cpp
   src/movement_system_obstacles.cpp
   src/movement_system_passing.cpp
-  src/movement_system_space.cpp
+  src/movement_system_space.cpp    # a space tick: flight model of the tick, what the models share
+  src/movement_system_planned.cpp  # planned flight (retail)
+  src/movement_system_steered.cpp  # [port] steered flight
   src/movement_system_turns.cpp
   src/movement_system_fighters.cpp
   src/movement_system_hash.cpp

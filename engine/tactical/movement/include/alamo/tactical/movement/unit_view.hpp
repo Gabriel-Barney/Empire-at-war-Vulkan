@@ -18,6 +18,7 @@ struct UnitView {
     bool has_goal = false;   // moving or waiting to move
     bool arrived = false;    // reached its last ordered destination
     bool failed = false;     // the last order could not be pathed
+    bool steered = false;    // [port] space: its last route is a steered one (diagnostics)
     bool pushed = false;     // walking a collision-owned path on top of its order path (A1_READINGS §40.3)
     // the top record's kind - 0 none, 1 a push (0x6859a0), 2 a Path Around detour, 3 a StoppedVsStopped move, 4 a form-up
     // lead-in (#715, MovementSystem::kFormupRecord; not collision-owned);
