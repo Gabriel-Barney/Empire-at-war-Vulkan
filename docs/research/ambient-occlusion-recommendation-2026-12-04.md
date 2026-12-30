@@ -2,6 +2,35 @@
 
 December 4, 2026 · Empire at War Vulkan
 
+## Outcome (December 29, 2026)
+
+**GTAO replaced the spiral SSAO (#1997).** The comparison this note asked for ran on retail land maps. It was decided in an unattended run and awaits Gabriel's review of the captures. The sections below are the note as written on December 4 and describe the renderer before the change.
+
+The pass kept its place, its half resolution and its two RG16F targets: two slices of four steps a side, a 6-texel blur that follows the surface, and the same upsample.
+
+**Picture.** Endor, Corellia and Dagobah, four cameras each, with AA off, SMAA, TAA and MSAA 4x at the default strength. GTAO darkens the ground clearly under tracks, feet and building bases, where the spiral leaves a faint wide smudge, and it keeps silhouettes sharp. Neither shows noise with a still camera. Leaves stay as they were. GTAO darkens about twice as much in all at the same strength setting.
+
+**Stability.** Frame-to-frame change of the AO on Endor, less the change of a many-sample version at the same cameras, as rms of the brightness factor:
+
+| Camera, AA off | Spiral | GTAO | Spiral / its darkening | GTAO / its darkening |
+| --- | --- | --- | --- | --- |
+| Orbit | 0.0035 | 0.0068 | 0.068 | 0.061 |
+| Zoom | 0.0037 | 0.0087 | 0.070 | 0.075 |
+
+GTAO therefore moves more in absolute terms and about as much for the shading it adds. Moving its noise with the TAA frame index made a still camera less steady (0.0051 against 0.0045), so the noise stays still.
+
+**Cost.** Radeon RX 9070 XT, medians with [lowest..highest] run, variants interleaved, validation off, no other game or render test running. A Corellia skirmish in the game at 1920x1080, Ultra detail, 6 runs of 600 frames each:
+
+| AA | `ao` spiral, ms | `ao` GTAO, ms | GPU frame off, ms | GPU frame spiral, ms | GPU frame GTAO, ms |
+| --- | --- | --- | --- | --- | --- |
+| Off | 0.156 [0.155..0.156] | 0.154 [0.153..0.154] | 1.322 [1.319..1.328] | 1.479 [1.474..1.486] | 1.477 [1.474..1.484] |
+| TAA | 0.156 [0.155..0.159] | 0.154 [0.154..0.156] | 1.490 [1.485..1.508] | 1.648 [1.642..1.671] | 1.645 [1.643..1.664] |
+| MSAA 4x | 0.175 [0.175..0.176] | 0.178 [0.177..0.178] | 2.444 [2.435..2.451] | 2.632 [2.626..2.643] | 2.635 [2.632..2.646] |
+
+Closer cameras cost GTAO more: up to 9 % more than the spiral for the pass at 1080p, and 12 % more at 3840x2160 (0.65 against 0.57 ms with AA off, about 0.07 ms a frame).
+
+**Not measured:** the low-end Vulkan target. Only the one GPU was available, so the effect on the 16.7 ms budget there is an inference from the pass costing about what the spiral did.
+
 ## Decision
 
 **Keep the existing half-resolution, depth-only screen-space ambient occlusion (SSAO). If land battles need better contact shading, compare a half-resolution Ground Truth Ambient Occlusion (GTAO) pass based on Intel’s XeGTAO reference.** This recommendation comes from reviewing the renderer and the published algorithms. The candidates have yet to be compared on the game's maps or target GPUs. [Renderer decision](../DECISIONS.md#L299) · [Activision GTAO paper](https://www.activision.com/cdn/research/PracticalRealtimeStrategiesTRfinal.pdf) · [Intel XeGTAO reference](https://github.com/GameTechDev/XeGTAO#resolution-and-sampling)

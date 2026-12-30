@@ -740,6 +740,7 @@ PACKAGE_FILES = (
     ("licenses/lua-COPYRIGHT.txt", "toolchain/lua-*/COPYRIGHT"),
     ("licenses/miniaudio-LICENSE.txt", "toolchain/miniaudio-*/LICENSE"),
     ("licenses/smaa-LICENSE.txt", "engine/render/third_party/smaa/LICENSE.txt"),
+    ("licenses/xegtao-LICENSE.txt", "engine/render/third_party/xegtao/LICENSE.txt"),
     ("licenses/ffmpeg-COPYING.LGPLv2.1.txt", "bin:COPYING.LGPLv2.1"),
     ("licenses/amd_fidelityfx_license.md", "bin:amd_fidelityfx_license.md"),
     ("licenses/intel_xess_license.txt", "bin:intel_xess_license.txt"),
@@ -1359,7 +1360,7 @@ class _Tests(unittest.TestCase):
             self.assertIn(name, dests)
         notices = " ".join(d for d in dests if d.startswith("licenses/"))
         self.assertIn("licenses/LICENSE.txt", dests)  # the project's own
-        for part in ("lua", "miniaudio", "smaa", "ffmpeg", "fidelityfx", "xess", "dxc"):
+        for part in ("lua", "miniaudio", "smaa", "xegtao", "ffmpeg", "fidelityfx", "xess", "dxc"):
             self.assertIn(part, notices.lower())
         self.assertEqual({d for d, _ in PACKAGE_SYMBOLS}, {"alamo_game.pdb", "alamo_headless.pdb",
                                                           "alamo_mod_check.pdb"})
