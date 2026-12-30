@@ -240,6 +240,10 @@ def main(command: str, args: list[str] | None = None) -> None:
         prune()
         return
     cache = cache_dir()
+    if command == "has-objects":
+        if not objects(cache):
+            raise SystemExit(1)
+        return
     if command in ("merge-helper", "merge-helpers") and args:
         if len(args) != 1:
             raise SystemExit(f"{command} accepts at most one directory path")
@@ -657,8 +661,14 @@ class CacheTests(unittest.TestCase):
                 self.assertEqual(cache_dir(), sc_dir)
                 os.environ["CCACHE_DIR"] = str(cc_dir)
                 self.assertEqual(cache_dir(), cc_dir)
+                (cc_dir / "0" / "0").mkdir(parents=True)
+                (cc_dir / "0" / "0" / "stats").write_bytes(b"stats")
+                with self.assertRaises(SystemExit) as ctx:
+                    main("has-objects")
+                self.assertEqual(ctx.exception.code, 1)
                 main("merge-helpers", [str(shards)])
                 self.assertEqual(objects(cc_dir), {obj})
+                main("has-objects")
             finally:
                 for k, v in saved.items():
                     if v is None:

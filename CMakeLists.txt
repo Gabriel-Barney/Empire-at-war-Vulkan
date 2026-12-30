@@ -10,6 +10,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT CMAKE_CXX_COMPILER STREQUAL "${ALAMO_LLVM_DIR}/bin/clang-cl.exe")
   message(FATAL_ERROR "The engine builds only with the pinned clang-cl (cmake/clang-cl.cmake). Run dev.cmd configure.")
 endif()
+# ccache 4.x rejects clang-cl's -clang:-MD/-MT/-MF depfile flags; use /showIncludes when a compiler launcher is active
+# so ccache direct+depend mode achieves 100% cacheability while keeping full Ninja dependency tracking.
+if(CMAKE_C_COMPILER_LAUNCHER OR CMAKE_CXX_COMPILER_LAUNCHER
+   OR NOT "$ENV{CMAKE_C_COMPILER_LAUNCHER}" STREQUAL "" OR NOT "$ENV{CMAKE_CXX_COMPILER_LAUNCHER}" STREQUAL "")
+  set(CMAKE_DEPFILE_FLAGS_C "/showIncludes")
+  set(CMAKE_C_DEPFILE_FORMAT msvc)
+  set(CMAKE_DEPFILE_FLAGS_CXX "/showIncludes")
+  set(CMAKE_CXX_DEPFILE_FORMAT msvc)
+endif()
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
 add_compile_options(/utf-8 /permissive- /Zc:__cplusplus /EHsc)

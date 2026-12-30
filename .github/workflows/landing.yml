@@ -393,7 +393,7 @@ jobs:
           ccache -z || exit /b 1
           call .\dev.cmd build-objects ${{ matrix.role }} --shard ${{ matrix.shard }} --shards ${{ matrix.shards }} --scope ${{ matrix.scope }} || exit /b 1
           if not exist build\logs mkdir build\logs
-          ccache -s > build\logs\objects-stats.txt || exit /b 1
+          ccache -sv > build\logs\objects-stats.txt || exit /b 1
           type build\logs\objects-stats.txt
       - name: Report object compilation
         if: steps.objects.outcome == 'success'
@@ -519,9 +519,11 @@ jobs:
         run: |
           echo '### ccache during dev.cmd check' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          ccache -s | tee -a "$GITHUB_STEP_SUMMARY" || true
-          if [ -n "$(find "$(cygpath -u "$CCACHE_DIR")" -type f -size +0c -print -quit 2>/dev/null)" ]; then
+          ccache -sv | tee -a "$GITHUB_STEP_SUMMARY" || true
+          if python -I tools/pr_cache.py has-objects; then
             echo "populated=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Compiler cache contains no cached objects; skipping cache and tested-tree publication."
           fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Remove this run's temporary helper caches
