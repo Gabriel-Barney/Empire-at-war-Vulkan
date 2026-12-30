@@ -8,3 +8,8 @@ set(ALAMO_LLVM_RUNTIME_DIR "${ALAMO_LLVM_DIR}/lib/clang/22/lib/windows")
 set(CMAKE_CXX_COMPILER "${ALAMO_LLVM_DIR}/bin/clang-cl.exe")
 set(CMAKE_LINKER "${ALAMO_LLVM_DIR}/bin/lld-link.exe")
 set(CMAKE_AR "${ALAMO_LLVM_DIR}/bin/llvm-lib.exe")
+# Use Release for CMake's internal try_compile probes in non-Debug builds so slim CI toolchains
+# (which omit *d.lib debug CRTs) configure cleanly without needing msvcrtd.lib.
+if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set(CMAKE_TRY_COMPILE_CONFIGURATION Release)
+endif()
