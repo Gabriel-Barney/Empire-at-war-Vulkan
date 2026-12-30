@@ -24,7 +24,8 @@ C++ at `82cf5ee4`. The same measures at #1705 meet the roadmap targets.
 
 The largest header is `movement_system.hpp` and the largest source is `galactic_hud.cpp` at 2,382 lines.
 The [baseline](../tools/lint/maintainability.txt) gives the reason for each of the nine source exceptions.
-[The check in landing](DEVELOPMENT.md#size-and-coupling-budgets) also keeps lower counts from growing back.
+[The check in landing](DEVELOPMENT.md#size-and-coupling-budgets) stops a count from growing past its budget. Budgets are lowered in
+pull requests of their own.
 
 ## Preplanning
 

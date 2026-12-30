@@ -106,7 +106,7 @@ def read_limits(path):
 
 
 def write_limits(path, counts, reasons):
-    lines = ["# Lower with python -I tools/lint/check_maintainability.py --update"]
+    lines = ["# Lower in a pull request of its own: python -I tools/lint/check_maintainability.py --update"]
     for key, value in sorted(counts.items()):
         reason = " # " + reasons[key] if key in reasons else ""
         lines.append(f"{key} {value}{reason}")
@@ -134,7 +134,7 @@ def check(root, path, classes, headers, update):
     limits, reasons = read_limits(path)
     counts = measure(root, classes, headers, limits)
     oversized = [key for key in counts if key.startswith("lines ") and counts[key] > THRESHOLD]
-    failed = False
+    failed, lowered = False, 0
     if len(oversized) > 9:
         print(f"files over {THRESHOLD} lines: measured {len(oversized)}, budget 9")
         failed = True
@@ -149,7 +149,10 @@ def check(root, path, classes, headers, update):
             print(f"{key}: measured {value}, budget {limit}")
             failed = True
         elif key in limits and value < limit:
-            print(f"{key}: below budget ({value} < {limit})" + ("" if update else ", run --update"))
+            print(f"{key}: below budget ({value} < {limit})")
+            lowered += 1
+    if lowered and not update:
+        print(f"{lowered} budgets can be lowered with --update, in a pull request of its own")
     if update and not failed:
         write_limits(path, {k: v for k, v in counts.items() if not k.startswith("lines ") or v > THRESHOLD}, reasons)
     return int(failed)
@@ -243,7 +246,8 @@ def selftest():
                 self.assertIn("missing reason", run()[1])
                 self.assertIn("members App: measured 2, budget 0", run()[1])
                 path.write_text("members App 2\nincluders app.hpp 1\nlines engine/big.cpp 1503 # central loop\n")
-                self.assertIn("--update", run(False)[1])
+                self.assertEqual(run(False)[0], 0)
+                self.assertIn("1 budgets can be lowered with --update", run(False)[1])
                 self.assertEqual(run()[0], 0)
                 self.assertEqual(read_limits(path)[0], {"members App": 2, "includers app.hpp": 1,
                                                         "lines engine/big.cpp": 1502})

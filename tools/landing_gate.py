@@ -293,12 +293,12 @@ def tested_run(tree: str, repository_id: int, api) -> str:
         details = api(f"actions/runs/{run['id']}")
         if details["event"] != "pull_request" or details["path"] != ".github/workflows/landing.yml":
             continue
-        if _landing_passed(run["id"], api):
+        if landing_passed(run["id"], api):
             return str(run["id"])
     return ""
 
 
-def _landing_passed(run_id: int, api) -> bool:
+def landing_passed(run_id: int, api) -> bool:
     # The required job, not the run: the run can still be finishing when the merge it allowed is pushed.
     jobs = api(f"actions/runs/{run_id}/jobs?per_page=100")["jobs"]
     return any(j["name"] == "landing" and j["conclusion"] == "success" for j in jobs)
@@ -310,7 +310,7 @@ def docs_only_files(base: str, head: str, api, changed_files) -> list[str]:
     if not files or needs_code(files) or needs_launcher(files):
         return []
     runs = api(f"actions/workflows/landing.yml/runs?head_sha={base}&event=push&branch=main")["workflow_runs"]
-    return files if any(_landing_passed(run["id"], api) for run in runs) else []
+    return files if any(landing_passed(run["id"], api) for run in runs) else []
 
 
 def _gh_api(path: str) -> dict:

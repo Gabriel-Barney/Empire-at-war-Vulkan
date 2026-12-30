@@ -158,6 +158,7 @@ alamo_injected_quarantine
 alamo_injected_wrong_result
 alamo_jobs_crc_tests
 alamo_jobs_tests
+alamo_land_selftest
 alamo_landing_gate_selftest
 alamo_lua_binding_args_tests
 alamo_lua_binding_arity_tests

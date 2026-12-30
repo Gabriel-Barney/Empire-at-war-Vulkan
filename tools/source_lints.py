@@ -70,6 +70,7 @@ SOURCE_LINTS: dict[str, list[str]] = {
     "alamo_goldens_mod_golden_selftest": ["-I", "{root}/tools/goldens/mod_golden.py", "--selftest"],
     "alamo_injected_quarantine": ["-I", "{root}/tools/injected_failures.py", "quarantine"],
     "alamo_injected_wrong_result": ["-I", "{root}/tools/injected_failures.py", "wrong-result"],
+    "alamo_land_selftest": ["-I", "{root}/tools/land.py", "selftest"],
     "alamo_landing_gate_selftest": ["-I", "{root}/tools/landing_gate.py", "selftest"],
     "alamo_lua_retail_returns_selftest": ["-I", "{root}/engine/lua/tools/gen_retail_returns.py", "--selftest"],
     "alamo_nightly_record_selftest": ["-I", "{root}/tools/nightly_record.py", "selftest"],

@@ -39,6 +39,7 @@ alamo_goldens_convert_selftest
 alamo_goldens_mod_golden_selftest
 alamo_injected_quarantine
 alamo_injected_wrong_result
+alamo_land_selftest
 alamo_landing_gate_selftest
 alamo_lua_retail_returns_selftest
 alamo_nightly_record_selftest
