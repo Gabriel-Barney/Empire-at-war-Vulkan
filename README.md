@@ -80,7 +80,6 @@ Still in progress:
 - Making the simulation thread the default, once each mode has passed its remaining checks.
 - Separating the game session from the retail interface, so that another front end can drive it.
 - Command Center: clearer mod and save handling, keyboard focus and screen reader support.
-- A newer ambient occlusion pass.
 - The milestone tier-2 parity check against the retail game. In one skirmish scenario the Rebel AI takes about 1.8
   times retail's hull damage.
 - Removing the optional Fleet Groups feature, and interactive QA leftovers from the 4K and galactic playtests.
@@ -98,7 +97,7 @@ the GitHub issues, so what is done and what is open is kept there only.
 | Smooth motion at any refresh rate | The view blends between simulation steps, so motion is smooth at 144 Hz and beyond instead of stepping at 30 Hz |
 | Anti-aliasing | Off, SMAA, TAA, or MSAA 2x / 4x / 8x |
 | Upscaling | AMD FSR 4.1 / 3.1 and Intel XeSS Super Resolution, falling back to TAA where the GPU or driver lacks them |
-| Ambient occlusion | Screen-space AO for land battles |
+| Ambient occlusion | Ground truth ambient occlusion (GTAO) for land battles: contact shading under units and at building bases |
 | Display | Exclusive fullscreen, borderless fullscreen or windowed, at any resolution the monitor offers; standard or low-latency V-sync; a frame-rate cap from 20 to 500 fps; anisotropic filtering up to 16x |
 | Wide and ultrawide screens | The galactic map widens its view instead of stretching or cropping |
 | UI scale | 100 % to 500 %, so the HUD stays readable on 1440p and 4K screens |

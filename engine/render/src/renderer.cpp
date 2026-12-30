@@ -337,10 +337,10 @@ void warm_pass(jobs::JobSystem& js, WarmPass<Pass>& w, Build build) {
 }
 
 // #1887 The passes at the formats render() / the apply_* hooks use: the scene in `color` and `depth`, the caller's image in
-// `output`, SSAO applied at one sample. Their pipelines land in `cache`. Null without a job system.
+// `output`, SSAO applied at one sample and at the MSAA counts in `msaa`. Their pipelines land in `cache`. Null without a job system.
 std::unique_ptr<WarmPasses> start_pass_warmup(jobs::JobSystem* js, rhi::Context& ctx, rhi::Allocator& alloc,
                                               const rhi::PipelineCache& cache, VkFormat output, VkFormat color, VkFormat depth,
-                                              VkDescriptorSetLayout hot_set0) {
+                                              VkSampleCountFlags msaa, VkDescriptorSetLayout hot_set0) {
     if (!js || js->serial()) return nullptr;  // as PipelineManager: no job system, no background creation
     auto warm = std::make_unique<WarmPasses>();
     warm_pass(*js, warm->output, [&ctx, &alloc, &cache](OutputPass& p) { return p.init(ctx, alloc, cache) && p.warm(); });
@@ -350,8 +350,11 @@ std::unique_ptr<WarmPasses> start_pass_warmup(jobs::JobSystem* js, rhi::Context&
         return p.init(ctx, alloc, cache, hot_set0) && p.warm(color, depth);
     });
     warm_pass(*js, warm->smaa, [&ctx, &alloc, &cache, color](SmaaPass& p) { return p.init(ctx, alloc, cache) && p.warm(color); });
-    warm_pass(*js, warm->ssao, [&ctx, &alloc, &cache, color](SsaoPass& p) {
-        return p.init(ctx, alloc, cache) && p.warm(color, VK_SAMPLE_COUNT_1_BIT);
+    warm_pass(*js, warm->ssao, [&ctx, &alloc, &cache, color, msaa](SsaoPass& p) {
+        if (!p.init(ctx, alloc, cache) || !p.warm(color, VK_SAMPLE_COUNT_1_BIT)) return false;
+        for (const VkSampleCountFlagBits s : {VK_SAMPLE_COUNT_2_BIT, VK_SAMPLE_COUNT_4_BIT, VK_SAMPLE_COUNT_8_BIT})
+            if ((msaa & s) != 0 && !p.warm(color, s)) return false;
+        return true;
     });
     return warm;
 }
@@ -495,7 +498,8 @@ bool RendererCore::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader&
         return false;
     if (!create_unlit_pipelines()) return false;
     builtin_.warm = start_pass_warmup(desc.js, ctx, alloc, builtin_.cache, desc.color_format, scene_format_,
-                              ds_format_ != VK_FORMAT_UNDEFINED ? ds_format_ : desc.depth_format, hot_.buffers());
+                              ds_format_ != VK_FORMAT_UNDEFINED ? ds_format_ : desc.depth_format,
+                              msaa_samples(2) | msaa_samples(4) | msaa_samples(8), hot_.buffers());
     return true;
 }
 
