@@ -1,0 +1,40 @@
+# Gives each new issue without a roadmap:<box> label a box, so "Not on the chart" on the roadmap page stays empty
+# (docs/DEVELOPMENT.md "Roadmap"): the box of the earlier issues most like it, or a new one. box-auto marks the choice.
+name: sort-issues
+
+on:
+  issues:
+    types: [opened, reopened]
+  schedule:
+    - cron: "43 5 * * *"  # 05:43 UTC daily: issues whose box was removed, or whose run failed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# One writer to the chart issue at a time. GitHub keeps one waiting run per group and drops the others, which loses
+# nothing: each run sorts every issue without a box.
+concurrency:
+  group: sort-issues
+  cancel-in-progress: false
+
+jobs:
+  sort:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      # Whoever files an issue may add its box in a second step; that choice is better than this one.
+      - name: Wait for labels added right after filing
+        if: github.event_name == 'issues'
+        run: sleep 120
+      - name: Sort the issues without a box
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I tools/roadmap_flow.py sort
