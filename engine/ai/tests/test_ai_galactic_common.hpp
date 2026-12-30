@@ -1491,6 +1491,8 @@ void test_status_hash_covers_move_to();  // #119
 void test_lua_clock_float_multiply();     // #242
 void test_lost_members_survive_save();  // #122
 void test_type_info_mod_categories();
+void test_token_resolver_multiple_equation_sets();  // #2269
+void test_plan_runtime_staged_cap();                // #2269
 
 // Test functions (defined in the part files)
 

@@ -184,6 +184,7 @@ struct Expression {
     std::vector<Param> params;
     std::vector<uint32_t> sums;  // TokenSum terms (node indices)
     uint32_t root = 0;
+    uint64_t param_set_id = 0;
     bool empty() const { return nodes.empty(); }
 };
 // Folds every left-deep run of two or more additions of one token path into a TokenSum node (Thrawn's Revenge sums
@@ -288,6 +289,7 @@ private:
     TokenTable tokens_;
     std::shared_ptr<const EnumLiteralTable> literals_;
     InstanceId id_;
+    uint32_t next_param_uid_ = 1;
 };
 
 // Loads `paths` (game-relative, e.g. from Vfs::list(kPerceptionEquationGlob)) in the given order
@@ -324,6 +326,7 @@ struct TokenRef {
     std::string_view key;
     uint32_t key_hash = 0;  // token_key_hash(key) when non-empty
     uint32_t param_uid = 0;  // ExprNode::param_uid for immutable AST parameter spans (0 = dynamic / none)
+    uint64_t param_set_id = 0;  // owning EquationSet instance id (0 = dynamic / none)
 };
 
 struct EvalResult;

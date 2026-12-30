@@ -311,6 +311,10 @@ void SimHost::create_scoring(GameMode& m) {
 }
 
 void SimHost::scoring_note(std::string_view what) {
+    constexpr size_t kMaxScoringMessages = 4096;  // limit: dynamic diagnostic scoring log window
+    if (scoring_messages_.size() >= kMaxScoringMessages)
+        scoring_messages_.erase(scoring_messages_.begin(),
+                                scoring_messages_.begin() + static_cast<std::ptrdiff_t>(kMaxScoringMessages / 2));
     scoring_messages_.push_back(std::to_string(frame_) + " " + scoring_name_ + ": " + std::string(what));
 }
 
@@ -355,6 +359,9 @@ void SimHost::scoring_collect() {
         scoring_note("error: " + errs[scoring_seen_errors_]);
         scoring_failed_ = true;
     }
+    scoring_vm_->clear_diagnostics();
+    scoring_seen_messages_ = 0;
+    scoring_seen_errors_ = 0;
 }
 
 void SimHost::scoring_release(std::string_view why) {

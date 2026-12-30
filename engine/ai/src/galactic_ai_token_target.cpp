@@ -5,7 +5,7 @@ namespace alamo::ai {
 // P4 ai: BlackMarketAbilitiesAvailable 0x65c280 / BlackMarketMinimumAbilityPrice 0x65e5e0 (AI_GALACTIC_TOKENS rows,
 // P4_SIM_SYSTEMS §1.7) [H unless marked].
 bool GalacticSimTokenResolver::Impl::black_market(size_t p, std::span<const Param> params, bool available, double& v) const {
-    const uint32_t fac = param_resolved_memo(params, rules, uid_for(params)).first_faction;
+    const uint32_t fac = param_resolved(params)->first_faction;
     if (fac == gal::kNoIndex) return false;  // faction parameter absent / unknown [H]
     int32_t buyer = -1;
     for (size_t i = 0; i < players.size() && buyer < 0; ++i)
@@ -42,16 +42,21 @@ bool GalacticSimTokenResolver::Impl::black_market(size_t p, std::span<const Para
 bool GalacticSimTokenResolver::Impl::has_structure(size_t p, std::span<const Param> params, bool count, double& out) const {
     if (params.empty()) return false;
     const uint32_t puid = uid_for(params);
-    const ParamResolved* pr_cached = nullptr;
+    const uint64_t pset = set_id_for(params);
+    ParamResolvedRef pr_cached;
+    bool have_pr = false;
     if (puid != 0) {
-        pr_cached = &param_resolved_memo(params, rules, puid);
+        pr_cached = param_resolved(params, puid, pset);
+        have_pr = true;
         if (!pr_cached->has_type) return false;
     } else if (!has_param(params, "Parameter_Type")) {
         return false;
     }
     return cached(count ? token_spec(TokenScope::Target, "STRUCTURECOUNT") : token_spec(TokenScope::Target, "HASSTRUCTURE"), true,
                   static_cast<int32_t>(p), params, [&](double& v) {
-        const ParamResolved& pr = pr_cached ? *pr_cached : param_resolved_memo(params, rules, puid);  // on a miss only
+        ParamResolvedRef pr_local;
+        if (!have_pr) pr_local = param_resolved(params, puid, pset);  // on a miss only
+        const ParamResolved& pr = have_pr ? *pr_cached : *pr_local;
         int32_t n = 0;
         if (!pr.type_ids_sorted.empty()) {
             struct PlanetStructCache {
@@ -298,7 +303,8 @@ bool GalacticSimTokenResolver::Impl::resolve_target(size_t p, std::string_view k
         case token_key_hash("ISCONNECTEDTO"):
             if (k == "ISCONNECTEDTO")
                 return cached(token_spec(TokenScope::Target, "ISCONNECTEDTO"), true, ip, params, [&](double& v) {
-                    const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
+                    const ParamResolvedRef pr_ref = param_resolved(params);
+                    const ParamResolved& pr = *pr_ref;
                     if (pr.type_ids_ordered.empty() && !pr.has_faction) {
                         v = 0.0;
                         return true;
@@ -404,7 +410,8 @@ bool GalacticSimTokenResolver::Impl::resolve_target(size_t p, std::string_view k
             break;
         case token_key_hash("HASINDIGENOUSUNITS"):
             if (k == "HASINDIGENOUSUNITS") {
-                const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
+                const ParamResolvedRef pr_ref = param_resolved(params);
+                const ParamResolved& pr = *pr_ref;
                 const std::vector<SpawnMember>* list = ps.type < r.types_.size() ? &r.types_[ps.type].indigenous_power : nullptr;
                 const bool hit = list != nullptr &&
                                  (pr.type_ids_ordered.empty()
@@ -433,8 +440,8 @@ bool GalacticSimTokenResolver::Impl::resolve_target(size_t p, std::string_view k
         case token_key_hash("TYPE.ISTYPE"):
             if (k == "TYPE.ISTYPE") {
                 if (ps.type >= rules.types.size()) return false;
-                const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
-                return out = b2d(pr.has_type_match(ps.type)), true;
+                const ParamResolvedRef pr_ref = param_resolved(params);
+                return out = b2d(pr_ref->has_type_match(ps.type)), true;
             }
             break;
         case token_key_hash("BLACKMARKETABILITIESAVAILABLE"):

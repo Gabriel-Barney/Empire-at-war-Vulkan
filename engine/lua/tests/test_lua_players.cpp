@@ -1732,10 +1732,52 @@ void test_mcx8_t12_can_land() {
     CHECK(!gtrue(vm, "c1") && gtrue(vm, "c2") && !gtrue(vm, "c3"));  // A full; B hidden but not tested; a fleet: false
 }
 
+// #2269: WeightedTypeList.Create() and DiscreteDistribution.Create() store instance data in weak-key registry table
+// alamo.players.instances so dropped wrappers do not accumulate after GC.
+void test_weak_registry_instances() {
+    Galaxy g;
+    LuaVm vm(g.host());
+    attach_player_world(vm, &g.world);
+
+    auto instance_table_entries = [&vm]() -> size_t {
+        lua_State* L = vm.state();
+        lua_pushstring(L, "alamo.players.instances");
+        lua_rawget(L, LUA_REGISTRYINDEX);
+        if (lua_type(L, -1) != LUA_TTABLE) {
+            lua_pop(L, 1);
+            return 0;
+        }
+        size_t n = 0;
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0) {
+            ++n;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        return n;
+    };
+
+    CHECK(run(vm, "live_wl = WeightedTypeList.Create() live_wl.Parse({'Trooper_T'}, {1})\n"
+                  "live_dd = DiscreteDistribution.Create() live_dd.Insert('keep', 2)\n"
+                  "for i = 1, 200 do\n"
+                  "  local wl = WeightedTypeList.Create() wl.Parse({'Trooper_T'}, {1})\n"
+                  "  local dd = DiscreteDistribution.Create() dd.Insert('tmp', 1) dd.Sample()\n"
+                  "end") == "");
+    vm.collect_garbage();
+    // Only the monotonic counter key "n" plus live_wl and live_dd remain.
+    CHECK(instance_table_entries() == 3u);
+    CHECK(run(vm, "kept_sample = live_dd.Sample()") == "" && gstr(vm, "kept_sample") == "keep");
+
+    CHECK(run(vm, "live_wl = nil live_dd = nil") == "");
+    vm.collect_garbage();
+    CHECK(instance_table_entries() == 1u);
+}
+
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_lua_players_tests") {
     test_players();
+    test_weak_registry_instances();  // #2269
     test_mcx8_t12();
     test_mcx8_t12_can_land();
     test_spawn_assemble();  // a1g t06

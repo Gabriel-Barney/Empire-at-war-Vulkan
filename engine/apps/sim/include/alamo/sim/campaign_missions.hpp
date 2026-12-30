@@ -83,10 +83,11 @@ public:
         int32_t player = -1;
         int8_t type = -1;  // CorruptionTypeEnum
     };
-    // What the running story asked for and routed (StorySession::linked_tactical / triggers); both lists only grow.
+    // What the running story asked for and routed (StorySession::linked_tactical / triggers).
     struct StoryFeed {
         const std::vector<StoryLinkedTactical>& links;
         const std::vector<StoryTrigger>& triggers;
+        uint32_t triggers_dropped = 0;
     };
     struct FoughtBattle {
         int32_t winner = -1;
@@ -186,7 +187,7 @@ private:
     bool start_linked_record();
     bool waits_banner(const LinkedRecord& r) const;
     bool human(int32_t player) const;
-    void take_landings(const std::vector<StoryTrigger>& triggers);  // human UnitsLanded triggers -> last_invade_
+    void take_landings(const std::vector<StoryTrigger>& triggers, uint32_t dropped);  // human UnitsLanded triggers -> last_invade_
     void take_links(const std::vector<StoryLinkedTactical>& links);
     void prune();
     bool queued_mission(const galactic::ConflictInfo& c) const;  // a queued conflict that is a corruption mission's battle record

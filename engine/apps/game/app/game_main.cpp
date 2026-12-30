@@ -1435,7 +1435,7 @@ int main(int argc, char** argv) {
     // SIMP sp2 (design 4.5): the live game hashes the sim on checkpoint ticks only (every 64, the goldens' cadence; the
     // newest ~4096 records kept), on save and on demand; a benchmark with a scenario at its fingerprint's cadence (its
     // compare needs those ticks). Every tick for smoke runs, --bench-make and --bench-crc-out (full logs asked for).
-    if (opt.smoke.empty() && !opt.bench.make && opt.bench.crc_out.empty()) {
+    if ((opt.smoke.empty() || opt.smoke == "dedicated") && !opt.bench.make && opt.bench.crc_out.empty()) {
         const sim::bench::Scenario* sc = opt.bench.scenario_data.get();
         if (sc) alamo::sim::SimHost::set_default_crc_cadence(sc->fingerprint_every);
         else if (opt.bench.mode != BenchMode::Off) alamo::sim::SimHost::set_default_crc_cadence(kGameCrcCheckpoint);

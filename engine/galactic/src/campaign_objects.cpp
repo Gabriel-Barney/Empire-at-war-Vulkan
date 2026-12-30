@@ -148,6 +148,14 @@ void GalacticSim::kill_fleet(uint32_t fleet) {
     remove_from_orbit(f.planet, fleet);
     f.alive = false;
     f.moving = false;
+    // #2269: release dead fleet buffers (keep path_index <= path.size() for GalacticSim::read validation).
+    f.contents.clear();
+    f.contents.shrink_to_fit();
+    f.carried.clear();
+    f.carried.shrink_to_fit();
+    f.path.clear();
+    f.path.shrink_to_fit();
+    f.path_index = 0;
     ++reveal_.force_gen;
     if (const auto it = std::lower_bound(live_fleets_.begin(), live_fleets_.end(), fleet); it != live_fleets_.end() && *it == fleet)
         live_fleets_.erase(it);

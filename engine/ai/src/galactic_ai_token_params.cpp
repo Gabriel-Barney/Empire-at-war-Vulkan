@@ -102,83 +102,6 @@ std::string param_key(std::span<const Param> params, bool category_as_mask, cons
     return out;
 }
 
-// param_key behind a per-thread memo: a perception equation hands the same parameter span to its leaf on every
-// evaluation, and building the key (upper-case copies, %.17g, a sort) was most of a leaf-cache hit (Thrawn's Revenge:
-// ~170 IsConnectedTo leaves per Is_Connected_To_Enemy, a free-store burst of seconds). An entry is used only when the
-// span, the mode and the converter match and the parameters still equal the copy it was built from, so a reused span
-// with other contents builds its own key. Pure function of the parameters: the key, the cache and its CRC are unchanged.
-// `id` (when given): the key's number (GalacticSimTokenResolver::params_id).
-const std::string& param_key_memo(std::span<const Param> params, bool category_as_mask, const objects::EnumConverter* categories,
-                                  uint32_t* id, uint32_t param_uid) {
-    // limit: guard (direct-indexed param_uid fast path; >= falls back to hash memo)
-    constexpr uint32_t kMaxDirectUid = 65536;
-    if (param_uid != 0 && param_uid < kMaxDirectUid) {
-        struct DirectKeyEntry {
-            bool category_as_mask = false;
-            bool ready = false;
-            const objects::EnumConverter* categories = nullptr;
-            uint32_t id = 0;
-            std::string key;
-        };
-        thread_local std::vector<DirectKeyEntry> direct;
-        const auto uid = static_cast<size_t>(param_uid);
-        if (uid >= direct.size()) direct.resize(uid + 1u);
-        DirectKeyEntry& d = direct[uid];
-        if (d.ready && d.category_as_mask == category_as_mask && d.categories == categories) {
-            if (id) *id = d.id;
-            return d.key;
-        }
-        d.key = param_key(params, category_as_mask, categories);
-        d.id = GalacticSimTokenResolver::params_id(d.key);
-        if (id) *id = d.id;
-        d.category_as_mask = category_as_mask;
-        d.categories = categories;
-        d.ready = true;
-        return d.key;
-    }
-    struct Entry {
-        const Param* data = nullptr;
-        size_t size = 0;
-        uint32_t uid = 0;
-        bool category_as_mask = false;
-        const objects::EnumConverter* categories = nullptr;
-        std::vector<Param> copy;
-        std::string key;
-        uint32_t id = 0;
-    };
-    // limit: guard memo slots per thread for parameter keys; a collision only recomputes the key. Sized for a large
-    // mod's working set (Thrawn's Revenge: ~170 spans in Is_Connected_To_Enemy alone): at 256 the slots evicted each
-    // other and most leaves rebuilt their key.
-    constexpr size_t kSlots = 4096;
-    thread_local std::vector<Entry> memo(kSlots);
-    const auto same = [](const Param& a, const Param& b) {
-        return a.name == b.name && a.value.kind == b.value.kind && std::bit_cast<uint64_t>(a.value.number) == std::bit_cast<uint64_t>(b.value.number) &&
-               a.value.text == b.value.text && a.value.enum_values == b.value.enum_values && a.value.enum_value == b.value.enum_value;
-    };
-    const uint64_t h = (param_uid != 0 ? static_cast<uint64_t>(param_uid)
-                                       : (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(params.data())) ^ params.size())) *
-                       0x9E3779B97F4A7C15ull;
-    Entry& e = memo[static_cast<size_t>(h >> 52) % kSlots];  // the product's top 12 bits
-    if (e.size == params.size() && e.category_as_mask == category_as_mask && e.categories == categories &&
-        (param_uid != 0
-             ? (e.uid == param_uid)
-             : (e.uid == 0 && e.data == params.data() && std::equal(params.begin(), params.end(), e.copy.begin(), e.copy.end(), same)))) {
-        if (id) *id = e.id;
-        return e.key;
-    }
-    e.key = param_key(params, category_as_mask, categories);
-    e.id = GalacticSimTokenResolver::params_id(e.key);
-    if (id) *id = e.id;
-    e.uid = param_uid;
-    if (param_uid == 0) e.copy.assign(params.begin(), params.end());
-    else e.copy.clear();
-    e.data = params.data();
-    e.size = params.size();
-    e.category_as_mask = category_as_mask;
-    e.categories = categories;
-    return e.key;
-}
-
 static ParamResolved build_param_resolved(std::span<const Param> params, const gal::GalacticRules& rules) {
     ParamResolved r;
     auto add_type = [&](std::string_view name) {
@@ -239,85 +162,170 @@ static ParamResolved build_param_resolved(std::span<const Param> params, const g
     return r;
 }
 
-const ParamResolved& param_resolved_memo(std::span<const Param> params, const gal::GalacticRules& rules, uint32_t param_uid) {
-    if (params.empty()) {
-        static const ParamResolved kEmpty{};
-        return kEmpty;
-    }
-    // limit: guard (direct-indexed param_uid fast path; >= falls back to hash memo)
-    constexpr uint32_t kMaxDirectUid = 65536;
-    if (param_uid != 0 && param_uid < kMaxDirectUid) {
-        struct DirectResolvedEntry {
-            const gal::GalacticRules* rules = nullptr;
-            const gal::TypeInfo* types_data = nullptr;
-            size_t type_count = 0;
-            const gal::FactionRules* factions_data = nullptr;
-            size_t faction_count = 0;
-            ParamResolved resolved;
-        };
-        thread_local std::vector<DirectResolvedEntry> direct;
-        const auto uid = static_cast<size_t>(param_uid);
-        if (uid >= direct.size()) direct.resize(uid + 1u);
-        DirectResolvedEntry& d = direct[uid];
-        if (d.rules == &rules && d.types_data == rules.types.data() && d.type_count == rules.types.size() &&
-            d.factions_data == rules.factions.data() && d.faction_count == rules.factions.size()) {
-            return d.resolved;
-        }
-        d.resolved = build_param_resolved(params, rules);
-        d.rules = &rules;
-        d.types_data = rules.types.data();
-        d.type_count = rules.types.size();
-        d.factions_data = rules.factions.data();
-        d.faction_count = rules.factions.size();
-        return d.resolved;
-    }
-    struct Entry {
-        const Param* data = nullptr;
-        size_t size = 0;
-        uint32_t uid = 0;
-        const gal::GalacticRules* rules = nullptr;
-        const gal::TypeInfo* types_data = nullptr;
-        size_t type_count = 0;
-        const gal::FactionRules* factions_data = nullptr;
-        size_t faction_count = 0;
-        std::vector<Param> copy;
-        ParamResolved resolved;
+}  // namespace token_detail
+
+// ================================================================ GalacticSimTokenResolver::ParamMemo
+
+void GalacticSimTokenResolver::ParamMemo::RefreshScratch::clear_and_shrink() {
+    auto release = [](auto& v) {
+        v.clear();
+        v.shrink_to_fit();
     };
-    // limit: guard per-thread memo slots for pre-resolved token parameters; collisions only recompute the entry.
-    constexpr size_t kSlots = 4096;
-    thread_local std::vector<Entry> memo(kSlots);
-    const auto same = [](const Param& a, const Param& b) {
-        return a.name == b.name && a.value.kind == b.value.kind &&
-               std::bit_cast<uint64_t>(a.value.number) == std::bit_cast<uint64_t>(b.value.number) &&
-               a.value.text == b.value.text && a.value.enum_values == b.value.enum_values &&
-               a.value.enum_value == b.value.enum_value;
-    };
-    const uint64_t h = (param_uid != 0 ? static_cast<uint64_t>(param_uid)
-                                       : (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(params.data())) ^ params.size())) *
-                       0x9E3779B97F4A7C15ull;
-    Entry& e = memo[static_cast<size_t>(h >> 52) % kSlots];
-    if (e.size == params.size() && e.rules == &rules &&
-        e.types_data == rules.types.data() && e.type_count == rules.types.size() &&
-        e.factions_data == rules.factions.data() && e.faction_count == rules.factions.size() &&
-        (param_uid != 0
-             ? (e.uid == param_uid)
-             : (e.uid == 0 && e.data == params.data() && std::equal(params.begin(), params.end(), e.copy.begin(), e.copy.end(), same)))) {
-        return e.resolved;
-    }
-    e.resolved = build_param_resolved(params, rules);
-    e.uid = param_uid;
-    if (param_uid == 0) e.copy.assign(params.begin(), params.end());
-    else e.copy.clear();
-    e.data = params.data();
-    e.size = params.size();
-    e.rules = &rules;
-    e.types_data = rules.types.data();
-    e.type_count = rules.types.size();
-    e.factions_data = rules.factions.data();
-    e.faction_count = rules.factions.size();
-    return e.resolved;
+    release(owner_changed);
+    release(now_surface);
+    release(landed);
+    release(per_player);
+    release(active_players);
+    release(vis_nodes);
+    vis_lo = CacheKey{};
+    release(player_jobs);
+    release(tmp_nodes);
+    release(seen_planet);
+    release(touched_planets);
+    release(active_idx);
+    batch_lo = CacheKey{};
 }
 
-}  // namespace token_detail
+bool GalacticSimTokenResolver::ParamMemo::ensure_direct_set(uint64_t set_id) noexcept {
+    if (set_id == 0) return false;
+    uint64_t cur = direct_set_id.load(std::memory_order_acquire);
+    if (cur == set_id) return true;
+    if (cur != 0) return false;
+    return direct_set_id.compare_exchange_strong(cur, set_id, std::memory_order_acq_rel, std::memory_order_acquire) ||
+           cur == set_id;
+}
+
+token_detail::ParamKeyResult GalacticSimTokenResolver::ParamMemo::key_memo(
+    const GalacticSimTokenResolver& r, std::span<const Param> params, bool category_as_mask,
+    const objects::EnumConverter* categories, uint32_t param_uid, uint64_t param_set_id) {
+    const size_t chunk = static_cast<size_t>(param_uid) >> kChunkShift;
+    const size_t slot = static_cast<size_t>(param_uid) & kChunkMask;
+    const size_t mode = category_as_mask ? 1u : 0u;
+    if (param_uid != 0 && param_set_id != 0 && chunk < kMaxChunks &&
+        direct_set_id.load(std::memory_order_acquire) == param_set_id) {
+        if (const KeyChunk* ch = key_chunks[chunk].load(std::memory_order_acquire)) {
+            if (const KeyEntry* hit = ch->slots[slot][mode].load(std::memory_order_acquire)) {
+                return token_detail::ParamKeyResult{&hit->key, {}, hit->id};
+            }
+        }
+    }
+    std::string k = token_detail::param_key(params, category_as_mask, categories);
+    const uint32_t id = r.params_id(k);
+    if (param_uid != 0 && chunk < kMaxChunks && ensure_direct_set(param_set_id)) {
+        std::lock_guard<std::mutex> lock(key_mu);
+        KeyChunk* ch = key_chunks[chunk].load(std::memory_order_relaxed);
+        if (!ch) {
+            auto fresh = std::make_unique<KeyChunk>();
+            ch = fresh.get();
+            key_chunk_owners.push_back(std::move(fresh));
+            key_chunks[chunk].store(ch, std::memory_order_release);
+        }
+        if (const KeyEntry* existing = ch->slots[slot][mode].load(std::memory_order_relaxed)) {
+            return token_detail::ParamKeyResult{&existing->key, {}, existing->id};
+        }
+        key_storage.push_back(KeyEntry{std::move(k), id});
+        const KeyEntry* entry = &key_storage.back();
+        ch->slots[slot][mode].store(entry, std::memory_order_release);
+        return token_detail::ParamKeyResult{&entry->key, {}, entry->id};
+    }
+    return token_detail::ParamKeyResult{nullptr, std::move(k), id};
+}
+
+token_detail::ParamResolvedRef GalacticSimTokenResolver::ParamMemo::resolved_memo(
+    std::span<const Param> params, const galactic::GalacticRules& rules, uint32_t param_uid, uint64_t param_set_id) {
+    if (params.empty()) {
+        static const token_detail::ParamResolved kEmpty{};
+        return token_detail::ParamResolvedRef{&kEmpty, {}};
+    }
+    const size_t chunk = static_cast<size_t>(param_uid) >> kChunkShift;
+    const size_t slot = static_cast<size_t>(param_uid) & kChunkMask;
+    if (param_uid != 0 && param_set_id != 0 && chunk < kMaxChunks &&
+        direct_set_id.load(std::memory_order_acquire) == param_set_id &&
+        rules_bound.load(std::memory_order_acquire) && bound_rules.matches(rules)) {
+        if (const ResolvedChunk* ch = resolved_chunks[chunk].load(std::memory_order_acquire)) {
+            if (const token_detail::ParamResolved* hit = ch->slots[slot].load(std::memory_order_acquire)) {
+                return token_detail::ParamResolvedRef{hit, {}};
+            }
+        }
+    }
+    token_detail::ParamResolved built = token_detail::build_param_resolved(params, rules);
+    if (param_uid != 0 && chunk < kMaxChunks && ensure_direct_set(param_set_id)) {
+        std::lock_guard<std::mutex> lock(resolved_mu);
+        if (!rules_bound.load(std::memory_order_relaxed)) {
+            bound_rules = RulesFingerprint::of(rules);
+            rules_bound.store(true, std::memory_order_release);
+        } else if (!bound_rules.matches(rules)) {
+            return token_detail::ParamResolvedRef{nullptr, std::move(built)};
+        }
+        ResolvedChunk* ch = resolved_chunks[chunk].load(std::memory_order_relaxed);
+        if (!ch) {
+            auto fresh = std::make_unique<ResolvedChunk>();
+            ch = fresh.get();
+            resolved_chunk_owners.push_back(std::move(fresh));
+            resolved_chunks[chunk].store(ch, std::memory_order_release);
+        }
+        if (const token_detail::ParamResolved* existing = ch->slots[slot].load(std::memory_order_relaxed)) {
+            return token_detail::ParamResolvedRef{existing, {}};
+        }
+        resolved_storage.push_back(std::move(built));
+        const token_detail::ParamResolved* entry = &resolved_storage.back();
+        ch->slots[slot].store(entry, std::memory_order_release);
+        return token_detail::ParamResolvedRef{entry, {}};
+    }
+    return token_detail::ParamResolvedRef{nullptr, std::move(built)};
+}
+
+const GalacticSimTokenResolver::ParamMemo::MaskEntry& GalacticSimTokenResolver::ParamMemo::mask_entry(
+    const GalacticSimTokenResolver& r, uint64_t mask) {
+    const bool need_lock = r.cache_.locking_needed();
+    {
+        std::shared_lock<std::shared_mutex> lock(mask_mu, std::defer_lock);
+        if (need_lock) lock.lock();
+        if (const auto it = mask_cache.find(mask); it != mask_cache.end()) return *it->second;
+    }
+    Param p;
+    p.name = "Parameter_Category";
+    p.value.kind = ParamValue::Kind::Identifier;
+    p.value.text = token_detail::mask_text(mask);
+    std::string k = token_detail::param_key(std::span<const Param>(&p, 1), true, nullptr);
+    const uint32_t id = r.params_id(k);
+    std::unique_lock<std::shared_mutex> lock(mask_mu, std::defer_lock);
+    if (need_lock) lock.lock();
+    if (const auto it = mask_cache.find(mask); it != mask_cache.end()) return *it->second;
+    mask_storage.push_back(MaskEntry{std::move(p), std::move(k), id});
+    const MaskEntry* ptr = &mask_storage.back();
+    mask_cache.emplace(mask, ptr);
+    return *ptr;
+}
+
+void GalacticSimTokenResolver::ParamMemo::clear_keys() {
+    std::lock_guard<std::mutex> lock(key_mu);
+    for (auto& slot : key_chunks) slot.store(nullptr, std::memory_order_relaxed);
+    key_chunk_owners.clear();
+    key_storage.clear();
+}
+
+void GalacticSimTokenResolver::ParamMemo::clear_all() {
+    clear_keys();
+    {
+        std::lock_guard<std::mutex> lock(resolved_mu);
+        for (auto& slot : resolved_chunks) slot.store(nullptr, std::memory_order_relaxed);
+        resolved_chunk_owners.clear();
+        resolved_storage.clear();
+        rules_bound.store(false, std::memory_order_relaxed);
+        bound_rules = {};
+    }
+    direct_set_id.store(0, std::memory_order_relaxed);
+    {
+        std::unique_lock<std::shared_mutex> lock(mask_mu);
+        mask_cache.clear();
+        mask_storage.clear();
+    }
+    {
+        std::unique_lock<std::shared_mutex> lock(id_mu);
+        id_map.clear();
+        id_strings.clear();
+    }
+}
 
 }  // namespace alamo::ai

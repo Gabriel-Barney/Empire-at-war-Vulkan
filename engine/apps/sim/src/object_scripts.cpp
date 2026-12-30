@@ -410,6 +410,9 @@ void ObjectScriptHost::collect(uint64_t frame, Instance& in, objects::ObjectId i
         ++stats_.thread_errors;
         note(frame, in.name, id, "thread error: " + errs[in.seen_errors], true);
     }
+    in.vm->clear_diagnostics();
+    in.seen_messages = 0;
+    in.seen_errors = 0;
 }
 
 void ObjectScriptHost::release(StoreScripts& ss, Script& s, uint64_t& counter) {
@@ -428,6 +431,7 @@ void ObjectScriptHost::release(StoreScripts& ss, Script& s, uint64_t& counter) {
         if (vm.has_function("Flush_G") && !vm.call("Flush_G", &err)) note(frame, in.name, s.id, "Flush_G: " + err, true);
         if (vm.has_function("Base_Definitions") && !vm.call("Base_Definitions", &err))
             note(frame, in.name, s.id, "Base_Definitions (release): " + err, true);
+        vm.prune_dead_object_wrappers();
         vm.collect_garbage();
         in.fresh = false;
         in.in_use = false;

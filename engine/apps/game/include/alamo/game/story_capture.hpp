@@ -101,13 +101,13 @@ private:
     StoryPlayback playback;
     uint64_t battle_seq = 0;
     bool prev_in_battle = false;
-    size_t lua_event_cursor = 0;
-    size_t particle_cursor = 0;
+    uint32_t next_event_seq = 0;
+    uint32_t next_particle_seq = 0;
     std::vector<size_t> dialog_load_cursors;
     const void* last_dialog_tactical = nullptr;
     size_t tactical_dialog_load_cursor = 0;
     size_t dialog_log_cursor = 0;
-    size_t lua_message_cursor = 0;
+    uint64_t lua_message_cursor = 0;
 };
 
 }  // namespace alamo::game

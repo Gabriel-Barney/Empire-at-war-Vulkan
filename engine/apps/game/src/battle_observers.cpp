@@ -176,6 +176,8 @@ void BattleObservers::preview(const sim::BattleReadView* view, const sim::Tactic
 }
 
 void BattleObservers::flash(uint32_t ship, uint32_t index, double now) {
+    // Hardpoint flashes expire after 60 frames (2.0 s, hud_markers.cpp).
+    std::erase_if(flashes_, [now](const auto& kv) { return now - kv.second >= 2.0; });
     flashes_[(static_cast<uint64_t>(ship) << 8) | index] = now;
 }
 

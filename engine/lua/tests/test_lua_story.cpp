@@ -231,12 +231,12 @@ static void test_synthetic() {
         // Only the current version is read (docs/DECISIONS.md "Save versions: only the current one until 1.0"; #959: v1
         // and v2 were read before): the same bytes stamped with an older version are refused, change nothing, and each
         // refusal names the chunk and system, the saved version and the version this build reads on the "save" channel.
-        CHECK(w.bytes().size() > 4 && w.bytes()[0] == 3);
+        CHECK(w.bytes().size() > 4 && w.bytes()[0] == 4);
         std::vector<std::string> warnings;
         log::set_sink([&warnings](log::Level level, std::string_view channel, std::string_view message) {
             if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
         });
-        for (uint8_t v = 1; v < 3; ++v) {
+        for (uint8_t v = 1; v < 4; ++v) {
             std::vector<uint8_t> older = w.bytes();
             older[0] = v;
             StoryModel old;
@@ -246,10 +246,10 @@ static void test_synthetic() {
             CHECK(!old.read(rv) && digest(old) == ob);
         }
         log::set_sink(nullptr);
-        CHECK(warnings.size() == 2);
+        CHECK(warnings.size() == 3);
         CHECK(!warnings.empty() && warnings.back().find("StoryModel") != std::string::npos &&
-              warnings.back().find("save version 2") != std::string::npos &&
-              warnings.back().find("reads only version 3") != std::string::npos);
+              warnings.back().find("save version 3") != std::string::npos &&
+              warnings.back().find("reads only version 4") != std::string::npos);
     }
     // OI lua (STORY §7 item 3): T9 time = (float)(mode frame) x seconds-per-frame, in float.
     CHECK(StoryModel::t9_seconds(150, 1.0f / 30.0f) == static_cast<double>(150.0f * (1.0f / 30.0f)));
@@ -1790,12 +1790,53 @@ static void test_story_callback_timing_and_dedup_1926() {
     attach_presentation(vm_gen1, nullptr);
 }
 
+// #2269: StoryModel bounds fired_ to <= 4096 while tracking exact fired_total() and fired_dropped(),
+// and write()/read() preserve fired_dropped(), fired_total(), and hash().
+static void test_fired_log_bounded() {
+    static constexpr const char* kPerpPlot =
+        "<Story><Event Name=\"Ping\"><Event_Type>STORY_AI_NOTIFICATION</Event_Type>"
+        "<Event_Param2>PING</Event_Param2><Perpetual>True</Perpetual></Event></Story>";
+    StoryModel m;
+    std::string err;
+    CHECK(m.add_plot("Story_Bounded.xml", kPerpPlot, true, {}, &err) == 0);
+    constexpr uint32_t kFires = 5000u;
+    for (uint32_t i = 0; i < kFires; ++i) {
+        m.set_clock(i, StoryModel::t9_seconds(i, 1.0f / 30.0f));
+        CHECK(m.story_event("PING") == 1u);
+    }
+    CHECK(m.fired().size() <= 4096u && !m.fired().empty());
+    CHECK(m.fired_dropped() > 0u);
+    CHECK(m.fired_total() == kFires);
+    CHECK(static_cast<size_t>(m.fired_dropped()) + m.fired().size() == m.fired_total());
+    CHECK(m.fired().front().sequence == m.fired_dropped());
+    CHECK(m.fired().back().sequence == kFires - 1u);
+
+    ByteWriter w;
+    m.write(w);
+    StoryModel loaded;
+    CHECK(loaded.add_plot("Story_Bounded.xml", kPerpPlot, true, {}, &err) == 0);
+    ByteReader r(w.bytes());
+    CHECK(loaded.read(r) && r.done());
+    CHECK(loaded.fired_dropped() == m.fired_dropped());
+    CHECK(loaded.fired_total() == m.fired_total());
+    CHECK(loaded.fired().size() == m.fired().size());
+    CHECK(digest(loaded) == digest(m));
+
+    // Subsequent fires continue monotonically and stay identical across original and loaded models.
+    m.set_clock(kFires, StoryModel::t9_seconds(kFires, 1.0f / 30.0f));
+    loaded.set_clock(kFires, StoryModel::t9_seconds(kFires, 1.0f / 30.0f));
+    CHECK(m.story_event("PING") == 1u && loaded.story_event("PING") == 1u);
+    CHECK(loaded.fired_total() == kFires + 1u && loaded.fired().back().sequence == kFires);
+    CHECK(digest(loaded) == digest(m));
+}
+
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_lua_story_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
     test_synthetic();
+    test_fired_log_bounded();  // #2269
     test_run_coverage();  // #1666
     test_story_rules();
     test_battle_composition_rules();  // mcx6 t03

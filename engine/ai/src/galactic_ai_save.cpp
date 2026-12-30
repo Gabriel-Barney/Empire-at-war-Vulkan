@@ -428,7 +428,7 @@ void GalacticSimTokenResolver::prepare_hash(const ParallelFor& pf, bool rebuild_
     // The entries stored since the last call, gathered across shards; their digests are then built on the fan-out
     // without holding any mutex (a nested fan-out must not hold a mutex: job_system.hpp DEADLOCK RULE). Callers run
     // between evaluations on the sim thread when nothing stores, and each range writes only its own entries' digests.
-    thread_local std::vector<std::pair<const CacheKey*, Entry*>> dirty;
+    auto& dirty = cache_.prepare_dirty;
     dirty.clear();
     const bool need_lock = cache_.locking_needed();
     for (CacheShard& sh : cache_.shards) {

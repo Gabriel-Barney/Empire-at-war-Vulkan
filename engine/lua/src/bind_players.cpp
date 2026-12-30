@@ -115,7 +115,7 @@ const galactic::GalacticSim* galactic_of(Call& c, const LuaPlayerWorld* w) {
     return (sim && c.vm->host.store == &sim->store()) ? sim : nullptr;
 }
 
-// ---- instances of WeightedTypeList / DiscreteDistribution: registry table id -> {items, weights}.
+// ---- instances of WeightedTypeList / DiscreteDistribution: weak-key registry table ud -> {items, weights}.
 
 void push_instances(lua_State* L) {
     lua_pushstring(L, kInstancesKey);
@@ -123,6 +123,11 @@ void push_instances(lua_State* L) {
     if (lua_type(L, -1) == LUA_TTABLE) return;
     lua_pop(L, 1);
     lua_newtable(L);
+    lua_newtable(L);
+    lua_pushstring(L, "__mode");
+    lua_pushstring(L, "k");
+    lua_rawset(L, -3);
+    lua_setmetatable(L, -2);
     lua_pushstring(L, kInstancesKey);
     lua_pushvalue(L, -2);
     lua_rawset(L, LUA_REGISTRYINDEX);
@@ -138,7 +143,11 @@ int new_instance(Call& c, uint32_t cls) {
     lua_pushstring(L, "n");
     lua_pushnumber(L, n);
     lua_rawset(L, -3);
-    lua_pushnumber(L, n);
+    Ud ud;
+    ud.cls = cls;
+    ud.value = static_cast<uint64_t>(n);
+    detail::push_engine_userdata(L, ud);
+    lua_pushvalue(L, -1);
     lua_newtable(L);
     lua_pushstring(L, "items");
     lua_newtable(L);
@@ -146,21 +155,18 @@ int new_instance(Call& c, uint32_t cls) {
     lua_pushstring(L, "weights");
     lua_newtable(L);
     lua_rawset(L, -3);
-    lua_rawset(L, -3);
-    lua_pop(L, 1);
-    Ud ud;
-    ud.cls = cls;
-    ud.value = static_cast<uint64_t>(n);
-    detail::push_engine_userdata(L, ud);
+    lua_rawset(L, -4);
+    lua_remove(L, -2);
     return 1;
 }
 
 bool is_instance(const Ud* u, uint32_t cls) { return u && u->cls == cls && u->binding == detail::kNoBinding && u->value != 0; }
 
-// Pushes field `field` ("items" / "weights") of instance `id`; false (nothing pushed) if absent.
-bool push_instance_field(lua_State* L, uint64_t id, const char* field) {
+// Pushes field `field` ("items" / "weights") of the instance userdata at `ud_idx` (positive stack index or
+// lua_upvalueindex(2)); false (nothing pushed) if absent.
+bool push_instance_field(lua_State* L, int ud_idx, const char* field) {
     push_instances(L);
-    lua_pushnumber(L, static_cast<lua_Number>(id));
+    lua_pushvalue(L, ud_idx);
     lua_rawget(L, -2);
     if (lua_type(L, -1) != LUA_TTABLE) {
         lua_pop(L, 2);
@@ -757,9 +763,10 @@ int m_list_parse(Call& c) {
     const int names = c.idx(1), weights = c.idx(2);
     const int n = array_length(L, names);
     const int nw = array_length(L, weights);
-    if (!push_instance_field(L, c.self->value, "items")) return c.script_error_stop("WeightedTypeListClass -- Invalid parameters");
+    if (!push_instance_field(L, lua_upvalueindex(2), "items"))
+        return c.script_error_stop("WeightedTypeListClass -- Invalid parameters");
     const int items = lua_gettop(L);
-    if (!push_instance_field(L, c.self->value, "weights")) {
+    if (!push_instance_field(L, lua_upvalueindex(2), "weights")) {
         lua_pop(L, 1);
         return c.script_error_stop("WeightedTypeListClass -- Invalid parameters");
     }
@@ -842,7 +849,7 @@ int g_evaluate_type_list(Call& c) {
     const objects::GameObjectTypes* types = c.vm->host.types;
     std::vector<ListEntry> entries;
     std::vector<std::string> names;
-    if (!push_instance_field(c.L, list->value, "items")) return push_nil(c);
+    if (!push_instance_field(c.L, c.idx(3), "items")) return push_nil(c);
     const int items_index = lua_gettop(c.L);
     const int n = array_length(c.L, items_index);
     for (int i = 1; i <= n; ++i) {
@@ -911,9 +918,10 @@ int m_dist_insert(Call& c) {
     if (!is_instance(c.self, cls_distribution()) || lua_isnil(c.L, c.idx(1)))
         return c.script_error_stop("DiscreteDistribution::Insert -- invalid type for parameter 1.");
     lua_State* L = c.L;
-    if (!push_instance_field(L, c.self->value, "items")) return c.script_error_stop("DiscreteDistribution::Insert -- invalid distribution.");
+    if (!push_instance_field(L, lua_upvalueindex(2), "items"))
+        return c.script_error_stop("DiscreteDistribution::Insert -- invalid distribution.");
     const int items = lua_gettop(L);
-    if (!push_instance_field(L, c.self->value, "weights")) {
+    if (!push_instance_field(L, lua_upvalueindex(2), "weights")) {
         lua_pop(L, 1);
         return c.script_error_stop("DiscreteDistribution::Insert -- invalid distribution.");
     }
@@ -934,9 +942,9 @@ int m_dist_sample(Call& c) {
     GameRandom* rng = c.vm->host.rng;
     if (!rng) return c.script_error_stop("DiscreteDistribution::Sample -- no game random attached to this script");
     lua_State* L = c.L;
-    if (!push_instance_field(L, c.self->value, "items")) return push_nil(c);
+    if (!push_instance_field(L, lua_upvalueindex(2), "items")) return push_nil(c);
     const int items = lua_gettop(L);
-    if (!push_instance_field(L, c.self->value, "weights")) {
+    if (!push_instance_field(L, lua_upvalueindex(2), "weights")) {
         lua_pop(L, 1);
         return push_nil(c);
     }

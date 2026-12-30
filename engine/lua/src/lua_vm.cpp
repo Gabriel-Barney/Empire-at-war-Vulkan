@@ -420,7 +420,19 @@ void restore_script_budget(lua_State* L, const BudgetSave& saved) {
 
 // ---------------------------------------------------------------- Impl
 
-void LuaVm::Impl::message(std::string line) { messages.push_back(std::move(line)); }
+void LuaVm::Impl::message(std::string line) {
+    constexpr size_t kMaxVmMessages = 8192;  // limit: dynamic diagnostic log window
+    if (messages.size() >= kMaxVmMessages)
+        messages.erase(messages.begin(), messages.begin() + static_cast<std::ptrdiff_t>(kMaxVmMessages / 2));
+    messages.push_back(std::move(line));
+}
+
+void LuaVm::Impl::error(std::string line) {
+    constexpr size_t kMaxVmErrors = 1024;  // limit: dynamic diagnostic error log window
+    if (errors.size() >= kMaxVmErrors)
+        errors.erase(errors.begin(), errors.begin() + static_cast<std::ptrdiff_t>(kMaxVmErrors / 2));
+    errors.push_back(std::move(line));
+}
 
 void LuaVm::Impl::kill_thread(int32_t id) {
     const auto it = threads.find(id);
@@ -770,7 +782,7 @@ size_t LuaVm::service_threads() {
         if (st != 0) {
             const char* m = lua_tostring(t.co, -1);
             if (m && detail::is_runaway_error(m)) ++vm.runaways;
-            vm.errors.push_back("thread " + std::to_string(id) + " (" + t.function + "): " + (m ? m : "error"));
+            vm.error("thread " + std::to_string(id) + " (" + t.function + "): " + (m ? m : "error"));
             log::write(log::Level::Warn, "lua", vm.errors.back());
             t.killed = true;
         } else {
@@ -843,6 +855,7 @@ void LuaVm::pool_kill_threads() {
     lua_newtable(L);
     lua_rawset(L, LUA_REGISTRYINDEX);
     detail::reset_event_queue(L);
+    detail::clear_registry_entry_noalloc(L, detail::kProxKey);
 }
 
 void LuaVm::collect_garbage() {
@@ -892,6 +905,12 @@ const std::vector<std::string>& LuaVm::messages() const {
 const std::vector<std::string>& LuaVm::errors() const {
     check_owner();
     return impl_->errors;
+}
+
+void LuaVm::clear_diagnostics() {
+    check_owner();
+    impl_->messages.clear();
+    impl_->errors.clear();
 }
 
 uint32_t LuaVm::runaway_count() const {

@@ -145,6 +145,7 @@ public:
     // (Uploader::finish), so the next make_resident(m) succeeds. False when an upload failed.
     bool finish_uploads(const GpuModel& m);
     void destroy_model(GpuModel& m);
+    size_t build_cache_memo_count() const;
     // Requests the pipelines `m` needs (so they start compiling before the first draw).
     void prepare_pipelines(const GpuModel& m, float light_scale_w = 1.0f);
 

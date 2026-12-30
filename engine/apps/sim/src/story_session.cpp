@@ -13,6 +13,13 @@ namespace alamo::sim {
 
 namespace {
 
+// limit: dynamic story trigger history window
+constexpr size_t kMaxStoryTriggers = 4096;
+// limit: dynamic diagnostic story log window
+constexpr size_t kMaxStoryLog = 8192;
+// limit: dynamic diagnostic story lua message window
+constexpr size_t kMaxStoryLuaMessages = 4096;
+
 // Whether a galactic stream event reaches the story. Not: a TSW planet destruction (value 1: battle plots only, §7),
 // and #330's SpecialPresented (presentation only, no story event).
 bool story_visible(const galactic::GalacticEvent& e) {
@@ -266,8 +273,42 @@ std::string StorySession::faction_name(int32_t player) const {
     return f < sim_->rules().factions.size() ? sim_->rules().factions[f].name : std::string();
 }
 
+void StorySession::push_trigger(StoryTrigger t) {
+    if (triggers_.entries.size() >= kMaxStoryTriggers) {
+        const size_t drop = kMaxStoryTriggers / 2;
+        triggers_.entries.erase(triggers_.entries.begin(),
+                                triggers_.entries.begin() + static_cast<std::ptrdiff_t>(drop));
+        triggers_.dropped += static_cast<uint32_t>(drop);
+    }
+    triggers_.entries.push_back(std::move(t));
+}
+
+void StorySession::push_line(std::string line) {
+    if (lines_.size() >= kMaxStoryLog) {
+        lines_.erase(lines_.begin(), lines_.begin() + static_cast<std::ptrdiff_t>(kMaxStoryLog / 2));
+    }
+    lines_.push_back(std::move(line));
+}
+
+void StorySession::push_log(StoryLogEntry e) {
+    if (log_.size() >= kMaxStoryLog) {
+        log_.erase(log_.begin(), log_.begin() + static_cast<std::ptrdiff_t>(kMaxStoryLog / 2));
+    }
+    log_.push_back(std::move(e));
+}
+
+void StorySession::push_lua_message(std::string msg) {
+    if (lua_messages_.entries.size() >= kMaxStoryLuaMessages) {
+        const size_t drop = kMaxStoryLuaMessages / 2;
+        lua_messages_.entries.erase(lua_messages_.entries.begin(),
+                                    lua_messages_.entries.begin() + static_cast<std::ptrdiff_t>(drop));
+        lua_messages_.dropped += static_cast<uint64_t>(drop);
+    }
+    lua_messages_.entries.push_back(std::move(msg));
+}
+
 void StorySession::lua_note(const Script& sc, std::string_view what) {
-    lua_messages_.push_back(std::to_string(frame_) + " " + sc.name + ": " + std::string(what));
+    push_lua_message(std::to_string(frame_) + " " + sc.name + ": " + std::string(what));
 }
 
 bool StorySession::start(const StoryStart& st, std::vector<std::string>* diagnostics) {
@@ -473,10 +514,10 @@ void StorySession::route_load_events() {
             if (story_visible(e)) batch.push_back(translate(e));
         for (StoryTrigger& t : batch) {
             t.frame = frame_;
-            t.index = static_cast<uint32_t>(triggers_.size());
-            lines_.push_back(t.text());
-            triggers_.push_back(t);
-            route(triggers_.back());
+            t.index = trigger_total();
+            push_line(t.text());
+            push_trigger(t);
+            route(t);
         }
     }
 }
@@ -716,8 +757,11 @@ void StorySession::collect_set(Set& s, uint32_t number, std::string_view via) {
 
 void StorySession::collect_one(Set& s, uint32_t number, std::string_view via) {
     const auto& fired = s.model.fired();
-    for (; s.fired_seen < fired.size(); ++s.fired_seen) {
-        const lua::StoryFired& f = fired[s.fired_seen];
+    const size_t dropped = s.model.fired_dropped();
+    const size_t total = s.model.fired_total();
+    if (s.fired_seen < dropped) s.fired_seen = dropped;
+    for (; s.fired_seen < total; ++s.fired_seen) {
+        const lua::StoryFired& f = fired[s.fired_seen - dropped];
         StoryLogEntry e;
         e.frame = frame_;
         e.sequence = f.sequence;
@@ -728,11 +772,11 @@ void StorySession::collect_one(Set& s, uint32_t number, std::string_view via) {
         e.params = join_params(s.model.plot(f.plot).events[f.event].event_params);
         e.reward = f.reward_type.empty() ? std::string("-") : f.reward_type + join_params(f.reward_params);
         e.via = std::string(via);
-        lines_.push_back(e.text());
-        log_.push_back(std::move(e));
+        push_line(e.text());
+        push_log(std::move(e));
     }
     auto& errs = s.model.script_errors();
-    for (const std::string& m : errs) lua_messages_.push_back(std::to_string(frame_) + " story: " + m);
+    for (const std::string& m : errs) push_lua_message(std::to_string(frame_) + " story: " + m);
     errs.clear();
 }
 
@@ -746,6 +790,8 @@ void StorySession::start_threads_at_load(Set& s, uint32_t number, Script& sc, do
     sc.vm->service_threads();
     const auto& errors = sc.vm->errors();
     for (; sc.errors_seen < errors.size(); ++sc.errors_seen) lua_note(sc, errors[sc.errors_seen]);
+    sc.vm->clear_diagnostics();
+    sc.errors_seen = 0;
     collect_set(s, number, "load");
 }
 
@@ -792,6 +838,8 @@ void StorySession::service_script_in(Set& s, uint32_t si, Script& sc, uint64_t f
     sc.rate = rate;
     const auto& errors = sc.vm->errors();
     for (; sc.errors_seen < errors.size(); ++sc.errors_seen) lua_note(sc, errors[sc.errors_seen]);
+    sc.vm->clear_diagnostics();
+    sc.errors_seen = 0;
     collect_set(s, si, "lua");
 }
 
@@ -813,6 +861,8 @@ void StorySession::service(uint64_t frame, double mode_seconds, bool galactic_to
             for (const Script& sc : s->scripts) vms.push_back(sc.vm.get());
         if (tactical_ && tactical_->set)
             for (const Script& sc : tactical_->set->scripts) vms.push_back(sc.vm.get());
+        for (lua::LuaVm* vm : vms)
+            if (vm && (frame % 30 == 0 || lua::gc_due(vm->heap_info(), frame))) vm->prune_dead_object_wrappers();
         lua::collect_scheduled(vms, frame, lua_gc_pf_);
     }
     // the T9 "paused" argument = the galactic pause / battle-pending counter 0x140b1540c > 0 (legacy docs/re/STORY.md 4.1
@@ -838,10 +888,10 @@ void StorySession::service(uint64_t frame, double mode_seconds, bool galactic_to
         if (round > 0 && batch.empty()) break;
         for (StoryTrigger& t : batch) {
             t.frame = frame;
-            t.index = static_cast<uint32_t>(triggers_.size());
-            lines_.push_back(t.text());
-            triggers_.push_back(t);
-            route(triggers_.back());
+            t.index = trigger_total();
+            push_line(t.text());
+            push_trigger(t);
+            route(t);
         }
         if (round > 0) continue;  // the clock and the scripts run once per tick
         for (size_t si = 0; si < sets_.size(); ++si) poll(si);
@@ -868,6 +918,24 @@ void StorySession::service(uint64_t frame, double mode_seconds, bool galactic_to
     // Wave 2a: the tactical story's T9, then the planet owners for the next INVASION_BOUNCED test.
     if (tactical_ && tactical_->set) service_tactical(frame);
     if (tactical_) service_sandbox(frame);  // with or without tactical plots
+    {
+        const uint32_t protect_from = tactical_ ? tactical_->start_particle_seq : UINT32_MAX;
+        const auto& fx = lua_->presentation.particle_effects();
+        const bool unprotected_fx_over =
+            fx.size() > lua::PresentationLog::kMaxParticleEffects && fx.front().seq < protect_from;
+        if (frame % 30 == 0 || lua_->presentation.events().size() > lua::PresentationLog::kMaxEvents ||
+            unprotected_fx_over) {
+            lua_->presentation.prune(
+                static_cast<uint32_t>(frame), protect_from,
+                [this](std::string_view type_name) -> int32_t {
+                    const objects::TypeIndex t = types_->resolve_name(type_name);
+                    if (t != objects::kNone && t < types_->size())
+                        if (const int32_t l = types_->get(t, objects::tags::Particle_Lifetime_Frames); l > 0) return l;
+                    return 30;
+                },
+                static_cast<uint32_t>(sim_->frame()));
+        }
+    }
     const auto planets = sim_->planets();
     owner_seen_.resize(planets.size(), -1);
     for (size_t i = 0; i < planets.size(); ++i) owner_seen_[i] = planets[i].owner;

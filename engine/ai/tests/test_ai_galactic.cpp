@@ -118,6 +118,8 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_galactic_tests") {
     test_status_hash_covers_move_to();  // #119
     test_lua_clock_float_multiply();     // #242
     test_lost_members_survive_save();  // #122
+    test_token_resolver_multiple_equation_sets();  // #2269
+    test_plan_runtime_staged_cap();                // #2269
 #ifdef ALAMO_AI_HAVE_VFS
     test_foc_data();
     test_save_foc();

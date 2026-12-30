@@ -125,6 +125,54 @@ PresentationEvent& PresentationLog::record(uint32_t frame, PresentationOp op) {
     return e;
 }
 
+void PresentationLog::prune(uint32_t current_frame, uint32_t protect_particles_from_seq,
+                            const std::function<int32_t(std::string_view)>& particle_lifetime_frames,
+                            uint32_t particle_frame) {
+    if (events_.size() > kMaxEvents) {
+        const size_t drop = events_.size() - kMaxEvents / 2;
+        events_.erase(events_.begin(), events_.begin() + static_cast<std::ptrdiff_t>(drop));
+    }
+
+    // particle_effects_ is strictly ordered by seq: if even the oldest entry is protected, skip scanning in O(1).
+    if (!particle_effects_.empty() && particle_effects_.front().seq < protect_particles_from_seq) {
+        const uint32_t pframe = particle_frame == UINT32_MAX ? current_frame : particle_frame;
+        std::erase_if(particle_effects_, [&](const ParticleEffectRequest& r) {
+            if (r.seq >= protect_particles_from_seq) return false;
+            const int32_t raw_life = particle_lifetime_frames ? particle_lifetime_frames(r.type_name) : 0;
+            const uint64_t life = static_cast<uint64_t>(raw_life > 0 ? raw_life : 30);
+            return static_cast<uint64_t>(r.frame) + life + 60u < static_cast<uint64_t>(pframe);
+        });
+        if (particle_effects_.size() > kMaxParticleEffects &&
+            particle_effects_.front().seq < protect_particles_from_seq) {
+            size_t to_drop = particle_effects_.size() - kMaxParticleEffects / 2;
+            std::erase_if(particle_effects_, [&](const ParticleEffectRequest& r) {
+                if (to_drop == 0 || r.seq >= protect_particles_from_seq) return false;
+                --to_drop;
+                return true;
+            });
+        }
+    }
+
+    if (!blocks_.empty()) {
+        std::vector<uint32_t> referenced_blocks;
+        for (const PresentationEvent& e : events_)
+            if (e.block != 0) referenced_blocks.push_back(e.block);
+        std::sort(referenced_blocks.begin(), referenced_blocks.end());
+        referenced_blocks.erase(std::unique(referenced_blocks.begin(), referenced_blocks.end()), referenced_blocks.end());
+        for (auto it = blocks_.begin(); it != blocks_.end();) {
+            const uint32_t id = it->first;
+            const Block& b = it->second;
+            const bool expired = b.end != kLightningNeverEnds && b.end <= current_frame && id != state_.movie_block &&
+                                 !std::binary_search(referenced_blocks.begin(), referenced_blocks.end(), id);
+            it = expired ? blocks_.erase(it) : std::next(it);
+        }
+    }
+}
+
+void PresentationLog::erase_particles_from_seq(uint32_t from_seq) {
+    std::erase_if(particle_effects_, [from_seq](const ParticleEffectRequest& r) { return r.seq >= from_seq; });
+}
+
 uint32_t PresentationLog::open_block(uint32_t end_frame) {
     const uint32_t id = next_block_++;
     blocks_[id].end = end_frame;

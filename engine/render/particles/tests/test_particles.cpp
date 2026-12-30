@@ -2280,6 +2280,112 @@ void test_still_particles() {
     CHECK(still_particles(s, 1.6).size() == 2 && still_particles(s, 60.0).empty());
 }
 
+// #2269: discard_packets() drops queued updates while preserving pending GPU range clears, and stationary /
+// object-space emitters keep accurate bounds() across many updates without growing EmitterState::Trail::ring.
+static void test_discard_packets_and_trails() {
+    const float d = ParticleWorld::tick_delta(1);
+    {   // discard_packets(): preserves clears from discarded packets for the next take_packets().
+        ParticleWorld w(1u << 16);
+        w.set_throttle(false);
+        w.set_record_packets(true);
+        const auto h1 = w.create(one(basic_emitter(20, 1.0f)), {});
+        const uint32_t b1 = w.system(h1)->emitters[0].base;
+        const uint32_t p1 = w.system(h1)->emitters[0].pool;
+        for (int i = 0; i < 3; ++i) w.update(d);
+        const auto h2 = w.create(one(basic_emitter(10, 1.0f)), {});
+        const uint32_t b2 = w.system(h2)->emitters[0].base;
+        const uint32_t p2 = w.system(h2)->emitters[0].pool;
+        w.update(d);
+        w.discard_packets();
+        // Immediate take_packets() after discard_packets(): no queued update packets remain, only the preserved clears.
+        const std::vector<UpdatePacket> pk0 = w.take_packets();
+        CHECK(pk0.size() == 1 && pk0[0].d == 0.0f && pk0[0].emitters.empty() && pk0[0].spawns.empty());
+        CHECK(pk0[0].clears.size() == 2 &&
+              pk0[0].clears[0].base == b1 && pk0[0].clears[0].count == p1 &&
+              pk0[0].clears[1].base == b2 && pk0[0].clears[1].count == p2);
+        // Without new clears, discard_packets() drops all queued packets cleanly.
+        for (int i = 0; i < 5; ++i) w.update(d);
+        w.discard_packets();
+        CHECK(w.take_packets().empty());
+        // With a subsequent update(), preserved clears attach to that next packet (and discarded updates stay gone).
+        const auto h3 = w.create(one(basic_emitter(15, 1.0f)), {});
+        const uint32_t b3 = w.system(h3)->emitters[0].base;
+        const uint32_t p3 = w.system(h3)->emitters[0].pool;
+        for (int i = 0; i < 3; ++i) w.update(d);
+        w.discard_packets();
+        w.update(d);
+        const std::vector<UpdatePacket> pk2 = w.take_packets();
+        CHECK(pk2.size() == 1 && std::fabs(pk2[0].d - d) < 1e-6f &&
+              pk2[0].clears.size() == 1 && pk2[0].clears[0].base == b3 && pk2[0].clears[0].count == p3);
+    }
+    {   // Stationary world-space and moving object-space emitters keep accurate bounds() with 0 Trail::ring growth.
+        auto near1 = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+        ParticleWorld w(1u << 16);
+        w.set_throttle(false);
+
+        EmitterDef e_stat = basic_emitter(10, 1.5f, 4.0f);
+        e_stat.object_space = false;
+        assets::Mat3x4 t_stat;
+        t_stat.m[0][3] = 10.0f;
+        t_stat.m[1][3] = 20.0f;
+        t_stat.m[2][3] = 30.0f;
+        const auto h_stat = w.create(one(e_stat, "SYN_STAT"), t_stat);
+
+        EmitterDef e_obj = basic_emitter(10, 1.5f, 4.0f);
+        e_obj.object_space = true;
+        assets::Mat3x4 t_obj;
+        const auto h_obj = w.create(one(e_obj, "SYN_OBJ"), t_obj);
+
+        EmitterDef e_mov = basic_emitter(10, 1.0f, 4.0f);
+        e_mov.object_space = false;
+        assets::Mat3x4 t_mov;
+        const auto h_mov = w.create(one(e_mov, "SYN_MOV"), t_mov);
+
+        for (int step = 1; step <= 150; ++step) {
+            t_obj.m[0][3] = static_cast<float>(step) * 5.0f;
+            w.set_transform(h_obj, t_obj);
+            t_mov.m[0][3] = static_cast<float>(step) * 2.0f;
+            w.set_transform(h_mov, t_mov);
+            w.update(d);
+        }
+
+        const SystemState* s_stat = w.system(h_stat);
+        CHECK(s_stat && s_stat->emitters[0].live > 0);
+        if (s_stat) {
+            const EmitterState& es = s_stat->emitters[0];
+            CHECK(es.trail.has_inline && es.trail.size() == 1 && es.trail.ring.empty() && es.trail.ring.capacity() == 0);
+            const Aabb box = w.bounds(*s_stat);
+            const float r = es.def->reach;
+            CHECK(near1(box.min.x, 10.0f - r) && near1(box.max.x, 10.0f + r) &&
+                  near1(box.min.y, 20.0f - r) && near1(box.max.y, 20.0f + r) &&
+                  near1(box.min.z, 30.0f - r) && near1(box.max.z, 30.0f + r));
+        }
+
+        const SystemState* s_obj = w.system(h_obj);
+        CHECK(s_obj && s_obj->emitters[0].live > 0);
+        if (s_obj) {
+            const EmitterState& eo = s_obj->emitters[0];
+            CHECK(eo.trail.empty() && eo.trail.ring.empty() && eo.trail.ring.capacity() == 0);
+            const Aabb box = w.bounds(*s_obj);
+            const float r = eo.def->reach;
+            const float cur_x = 150.0f * 5.0f;
+            CHECK(near1(box.min.x, cur_x - r) && near1(box.max.x, cur_x + r) &&
+                  near1(box.min.y, -r) && near1(box.max.y, r));
+        }
+
+        const SystemState* s_mov = w.system(h_mov);
+        CHECK(s_mov && s_mov->emitters[0].live > 0);
+        if (s_mov) {
+            const EmitterState& em = s_mov->emitters[0];
+            CHECK(em.trail.size() > 1 && em.trail.size() <= 16);  // bounded to lifetime window
+            const Aabb box = w.bounds(*s_mov);
+            const float r = em.def->reach;
+            const float cur_x = 150.0f * 2.0f;
+            CHECK(box.min.x < cur_x - r - 10.0f && near1(box.max.x, cur_x + r));
+        }
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
@@ -2296,6 +2402,7 @@ int main() {
     test_spawn_sources();
     test_track_resample();  // #1328
     test_still_particles();
+    test_discard_packets_and_trails();  // #2269
     test_real_data();
     test_bump();
     test_gpu(src_dir);

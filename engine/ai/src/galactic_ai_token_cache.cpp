@@ -8,20 +8,15 @@ bool GalacticSimTokenResolver::enemy_force(int32_t self, PlanetIndex planet, boo
     EvalContext c;
     c.self = self;
     c.target = static_cast<int32_t>(planet);
-    const Impl x(*this, c);
+    Impl x(*this, c);
     if (!x.valid_planet(c.target)) return false;
     // 0x5f2430 binds Parameter_Category only for a non-zero mask (§9.9 "Consequence"): mask 0 is the no-parameter entry an
-    // equation or a Game.<side> sum shares. Stable per-mask Param nodes let param_key_memo hit on every contrast row.
+    // equation or a Game.<side> sum shares. Stable per-mask entries in ParamMemo keep key + params_id ready on every row.
     std::span<const Param> params;
     if (mask != 0) {
-        thread_local std::unordered_map<uint64_t, Param> mask_params;
-        auto [it, inserted] = mask_params.try_emplace(mask);
-        if (inserted) {
-            it->second.name = "Parameter_Category";
-            it->second.value.kind = ParamValue::Kind::Identifier;
-            it->second.value.text = mask_text(mask);
-        }
-        params = std::span<const Param>(&it->second, 1);
+        const ParamMemo::MaskEntry& me = cache_.param_memo->mask_entry(*this, mask);
+        x.cur_mask = &me;
+        params = std::span<const Param>(&me.param, 1);
     }
     return x.force_unn(planet, true, space, params, out);
 }
@@ -108,8 +103,10 @@ void GalacticSimTokenResolver::visibility_event_body(PlanetIndex planet, int32_t
     const auto ip = static_cast<int32_t>(planet);
     const bool need_lock = cache_.locking_needed();
     const std::vector<FoggedInfo>& fogged = fogged_table();
-    thread_local std::vector<LeafCache::value_type*> nodes;
-    thread_local CacheKey lo;
+    ParamMemo::RefreshScratch& scratch = cache_.param_memo->scratch;
+    std::vector<LeafCache::value_type*>& nodes = scratch.vis_nodes;
+    CacheKey& lo = scratch.vis_lo;
+    const uint64_t dset = direct_param_set_id();
     for (const FoggedInfo& info : fogged) {
         if ((info.fog & recompute) == 0) continue;
         CacheShard& sh = cache_.shards[info.shard_idx];
@@ -137,33 +134,30 @@ void GalacticSimTokenResolver::visibility_event_body(PlanetIndex planet, int32_t
             x.force_node = nd;
             x.cur_params_data = nd->second.params.data();
             x.cur_param_uid = nd->second.param_uid;
+            x.cur_param_set_id = nd->second.param_uid != 0 ? dset : 0u;
             double v = 0.0;
             (void)x.resolve_target(planet, info.path, nd->second.params, v, info.path_hash);  // success stores value+stamp NOW
         }
         x.force_node = nullptr;
         x.cur_params_data = nullptr;
         x.cur_param_uid = 0;
+        x.cur_param_set_id = 0;
     }
 }
 
 void GalacticSimTokenResolver::refresh_visibility_batch(std::span<const size_t> active_players,
                                                         const std::vector<std::vector<PlanetIndex>>& per_player,
                                                         const ParallelFor& pf) {
-    struct RefreshJob {
-        PlanetIndex planet = 0;
-        uint16_t fog_idx = 0;
-        uint8_t was_crc_ready = 0;
-        uint8_t stored = 0;
-        LeafCache::value_type* node = nullptr;
-    };
+    using RefreshJob = ParamMemo::RefreshJob;
     const std::vector<FoggedInfo>& fogged = fogged_table();
     const size_t n_planets = sim_->planets().size();
-    thread_local std::vector<std::vector<RefreshJob>> player_jobs;
-    thread_local std::vector<LeafCache::value_type*> tmp_nodes;
-    thread_local std::vector<uint8_t> seen_planet;
-    thread_local std::vector<PlanetIndex> touched_planets;
-    thread_local std::vector<size_t> active_idx;
-    thread_local CacheKey lo;
+    ParamMemo::RefreshScratch& scratch = cache_.param_memo->scratch;
+    std::vector<std::vector<RefreshJob>>& player_jobs = scratch.player_jobs;
+    std::vector<LeafCache::value_type*>& tmp_nodes = scratch.tmp_nodes;
+    std::vector<uint8_t>& seen_planet = scratch.seen_planet;
+    std::vector<PlanetIndex>& touched_planets = scratch.touched_planets;
+    std::vector<size_t>& active_idx = scratch.active_idx;
+    CacheKey& lo = scratch.batch_lo;
     player_jobs.resize(active_players.size());
     seen_planet.assign(n_planets, 0);
     touched_planets.clear();
@@ -240,7 +234,8 @@ void GalacticSimTokenResolver::refresh_visibility_batch(std::span<const size_t> 
     // Phase 2: recompute each player's disjoint (self == q) fogged nodes with defer_dirty = true (zero
     // CacheShard::mu contention). Fan out only when work amortizes thread wakeup.
     constexpr size_t kRefreshParallelMinJobs = 64;  // limit: guard (amortize ParallelFor wakeup over fogged recomputes)
-    const auto run_player = [this, &active_players, &fogged](size_t idx, std::vector<RefreshJob>& jobs) {
+    const uint64_t dset = direct_param_set_id();
+    const auto run_player = [this, &active_players, &fogged, dset](size_t idx, std::vector<RefreshJob>& jobs) {
         const auto pq = static_cast<int32_t>(active_players[idx]);
         EvalContext c;
         c.self = pq;
@@ -251,6 +246,7 @@ void GalacticSimTokenResolver::refresh_visibility_batch(std::span<const size_t> 
             x.force_node = job.node;
             x.cur_params_data = job.node->second.params.data();
             x.cur_param_uid = job.node->second.param_uid;
+            x.cur_param_set_id = job.node->second.param_uid != 0 ? dset : 0u;
             bool stored = false;
             x.force_stored = &stored;
             double v = 0.0;

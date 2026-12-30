@@ -1,6 +1,7 @@
 #pragma once
 
 #include "galactic_ai_token_specs.hpp"
+#include "galactic_ai_param_memo.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -35,37 +36,6 @@ bool has_param(std::span<const Param> params, std::string_view name);
 bool param_number(std::span<const Param> params, std::string_view name, double& out);
 uint64_t category_mask_of(std::span<const Param> params, const objects::EnumConverter* categories);
 std::string mask_text(uint64_t m);
-struct ParamResolved {
-    bool has_type = false;
-    bool has_faction = false;
-    double only_complete = 0.0;
-    double attenuator = 0.0;
-    double count = 1.0;
-    double level = 1.0;
-    uint64_t faction_mask = 0;
-    std::vector<uint32_t> faction_ids_hi;
-    uint32_t first_faction = gal::kNoIndex;
-    std::vector<uint32_t> type_ids_sorted;
-    std::vector<uint32_t> type_ids_ordered;
-    bool has_type_match(uint32_t t) const noexcept {
-        if (type_ids_sorted.empty()) return false;
-        if (type_ids_sorted.size() <= 8) {
-            for (const uint32_t id : type_ids_sorted)
-                if (id == t) return true;
-            return false;
-        }
-        return std::binary_search(type_ids_sorted.begin(), type_ids_sorted.end(), t);
-    }
-    bool has_faction_id(uint32_t f) const noexcept {
-        if (f == gal::kNoIndex) return false;
-        if (f < 64u) return (faction_mask & (uint64_t{1} << f)) != 0;
-        return std::binary_search(faction_ids_hi.begin(), faction_ids_hi.end(), f);
-    }
-};
-const ParamResolved& param_resolved_memo(std::span<const Param> params, const gal::GalacticRules& rules,
-                                         uint32_t param_uid = 0);
-const std::string& param_key_memo(std::span<const Param> params, bool category_as_mask, const objects::EnumConverter* categories,
-                                  uint32_t* id = nullptr, uint32_t param_uid = 0);
 
 inline constexpr double kNever = 1.0e18;              // TimeSince* of an event that never happened [H]
 // the GameConstants the tokens normalise by are read from the data (AI_GALACTIC_TOKENS §2 neighbour lists and
@@ -109,8 +79,19 @@ struct GalacticSimTokenResolver::Impl {
     bool* unmatched = nullptr;
     const Param* cur_params_data = nullptr;
     uint32_t cur_param_uid = 0;
+    uint64_t cur_param_set_id = 0;
+    const GalacticSimTokenResolver::ParamMemo::MaskEntry* cur_mask = nullptr;
     uint32_t uid_for(std::span<const Param> params) const noexcept {
         return params.data() == cur_params_data ? cur_param_uid : 0u;
+    }
+    uint64_t set_id_for(std::span<const Param> params) const noexcept {
+        return params.data() == cur_params_data ? cur_param_set_id : 0u;
+    }
+    ParamResolvedRef param_resolved(std::span<const Param> params) const {
+        return r.cache_.param_memo->resolved_memo(params, rules, uid_for(params), set_id_for(params));
+    }
+    ParamResolvedRef param_resolved(std::span<const Param> params, uint32_t puid, uint64_t pset) const {
+        return r.cache_.param_memo->resolved_memo(params, rules, puid, pset);
     }
 
     Impl(const GalacticSimTokenResolver& res, const EvalContext& c)
@@ -161,11 +142,22 @@ struct GalacticSimTokenResolver::Impl {
         LeafCache::value_type* existing_node = nullptr;
         IndexShard* existing_ix_sh = nullptr;
         const uint32_t puid = uid_for(params);
+        const uint64_t pset_id = set_id_for(params);
+        const bool is_pf = key.size() >= 3 && key[0] == 'P' && key[1] == 'F' && key[2] == ':';
         if (life != 0) {
+            ParamKeyResult pkr;
+            std::string_view memo;
             uint32_t pid = 0;
-            const std::string_view memo = params.empty()
-                                              ? std::string_view()
-                                              : std::string_view(param_key_memo(params, key.substr(0, 3) == "PF:", r.categories_, &pid, puid));
+            if (!params.empty()) {
+                if (cur_mask && is_pf && params.size() == 1 && params.data() == &cur_mask->param) {
+                    memo = cur_mask->key;
+                    pid = cur_mask->id;
+                } else {
+                    pkr = r.cache_.param_memo->key_memo(r, params, is_pf, r.categories_, puid, pset_id);
+                    memo = pkr.view();
+                    pid = pkr.id;
+                }
+            }
             bool hit = false;
             const LeafIndexKey ik{key, inst, ctx.self, pid};
             ik_hash = LeafIndexHash{}(ik);
@@ -213,9 +205,8 @@ struct GalacticSimTokenResolver::Impl {
                 existing_node->second.store(out, r.frame_);
                 return true;
             }
+            const uint32_t stored_puid = (puid != 0 && pset_id != 0 && pset_id == r.direct_param_set_id()) ? puid : 0u;
             if (!need_lock) {
-                if (pk.empty() && !params.empty())
-                    pk = param_key_memo(params, key.size() >= 3 && key[0] == 'P' && key[1] == 'F' && key[2] == ':', r.categories_, nullptr, puid);
                 CacheKey ck{std::string(key), inst, ctx.self, std::move(pk)};
                 ck.rehash();
                 CacheShard& csh = r.cache_.shards[GalacticSimTokenResolver::shard_of(ck.leaf_hash)];
@@ -223,7 +214,7 @@ struct GalacticSimTokenResolver::Impl {
                 LeafCache::value_type* node = &*it;
                 if (inserted) {
                     node->second.params.assign(params.begin(), params.end());
-                    node->second.param_uid = puid;
+                    node->second.param_uid = stored_puid;
                     existing_ix_sh->map.emplace(LeafIndexKey{node->first.leaf, inst, ctx.self, pk_id}, ik_hash, node);
                     GalacticSimTokenResolver::note_inserted(csh, it);
                     csh.dirty.emplace_back(&node->first, &node->second);
@@ -235,14 +226,12 @@ struct GalacticSimTokenResolver::Impl {
             }
             LeafCache::node_type fresh_node;
             const auto build = [&] {
-                if (pk.empty() && !params.empty())
-                    pk = param_key_memo(params, key.substr(0, 3) == "PF:", r.categories_, nullptr, puid);
                 LeafCache one;
                 CacheKey ck{std::string(key), inst, ctx.self, std::move(pk)};
                 ck.rehash();
                 const auto it = one.try_emplace(std::move(ck)).first;
                 it->second.params.assign(params.begin(), params.end());
-                it->second.param_uid = puid;
+                it->second.param_uid = stored_puid;
                 return one.extract(it);
             };
             if (absent) fresh_node = build();
@@ -583,7 +572,8 @@ struct GalacticSimTokenResolver::Impl {
     bool has_force(size_t p, bool enemy, bool space, std::span<const Param> params, double& out) const {
         const TokenSpec& spec = space ? token_spec(TokenScope::Force, "HASSPACEFORCE") : token_spec(TokenScope::Force, "HASGROUNDFORCE");
         return cached(spec, enemy, static_cast<int32_t>(p), params, [&](double& v) {
-            const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
+            const ParamResolvedRef pr_ref = param_resolved(params);
+            const ParamResolved& pr = *pr_ref;
             auto faction_ok = [&](int32_t owner) {
                 if (!pr.has_faction) return true;
                 const uint32_t f = valid_player(owner) ? players[static_cast<size_t>(owner)].faction : gal::kNoIndex;
@@ -626,18 +616,18 @@ struct GalacticSimTokenResolver::Impl {
     int32_t political_player(size_t p) const { return planets[p].owner; }  // TargetPlayerID [M: owner = control record]
     bool has_structure(size_t p, std::span<const Param> params, bool count, double& out) const;
     bool has_base_of_level(size_t p, bool ground, std::span<const Param> params, double& out) const {
-        const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
-        const auto l = static_cast<int32_t>(pr.level + 0.5);
+        const ParamResolvedRef pr_ref = param_resolved(params);
+        const auto l = static_cast<int32_t>(pr_ref->level + 0.5);
         if (l <= 0) return false;
         const int32_t have = ground ? sim.ground_base_level(static_cast<PlanetIndex>(p)) : planets[p].starbase_level;
         out = b2d(have >= l);
         return true;
     }
     bool is_faction(int32_t owner, std::span<const Param> params, double& out) const {
-        const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
-        if (!pr.has_faction) return false;
+        const ParamResolvedRef pr_ref = param_resolved(params);
+        if (!pr_ref->has_faction) return false;
         const uint32_t f = valid_player(owner) ? players[static_cast<size_t>(owner)].faction : gal::kNoIndex;
-        out = b2d(pr.has_faction_id(f));
+        out = b2d(pr_ref->has_faction_id(f));
         return true;
     }
     // Island analysis 0x4e4850 for Self [port: hop-count shortest paths]: components of Self's planets over the

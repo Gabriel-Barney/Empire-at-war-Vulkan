@@ -593,10 +593,13 @@ public:
     static std::vector<std::string_view> reward_names();
 
     // ---- results ----
-    const std::vector<StoryTrigger>& triggers() const { return triggers_; }
+    const std::vector<StoryTrigger>& triggers() const { return triggers_.entries; }
+    uint32_t triggers_dropped() const { return triggers_.dropped; }
+    uint32_t trigger_total() const { return triggers_.total(); }
     const std::vector<StoryLogEntry>& log() const { return log_; }
     // Lua errors / messages (not part of the checksum or the golden log).
-    const std::vector<std::string>& lua_messages() const { return lua_messages_; }
+    const std::vector<std::string>& lua_messages() const { return lua_messages_.entries; }
+    uint64_t lua_messages_dropped() const { return lua_messages_.dropped; }
     size_t plot_set_count() const { return sets_.size(); }
     const lua::StoryModel& model(size_t set) const;
     lua::StoryModel& model(size_t set);
@@ -711,7 +714,16 @@ private:
     std::unique_ptr<Families> lua_;
     // (the galactic mode's plot table, lua::StoryTable over the galactic sets' models, lives in Families.)
     std::vector<std::unique_ptr<Set>> sets_;
-    std::vector<StoryTrigger> triggers_;
+    struct TriggerLog {
+        std::vector<StoryTrigger> entries;
+        uint32_t dropped = 0;
+        uint32_t total() const { return dropped + static_cast<uint32_t>(entries.size()); }
+    };
+    TriggerLog triggers_;
+    void push_trigger(StoryTrigger t);
+    void push_line(std::string line);
+    void push_log(StoryLogEntry e);
+    void push_lua_message(std::string msg);
     std::vector<StoryTrigger> pending_host_;
     std::vector<StoryTrigger> pending_ui_;
     std::vector<uint8_t> destroyed_seen_;  // per planet row: destroyed flag at the last poll (PLANET_DESTROYED)
@@ -856,7 +868,7 @@ private:
     void write_sty1(ByteWriter& w) const;
     static bool read_sty1(ByteReader& r, Sty1Save& out);
     void hash_sty1(StateHasher& h) const;
-    void note(const std::string& text) { lua_messages_.push_back(std::to_string(frame_) + " story: " + text); }
+    void note(const std::string& text) { push_lua_message(std::to_string(frame_) + " story: " + text); }
     bool autoresolve_disabled_ = false;              // OI galactic: story lock global flag (+0x41)
     std::vector<PlanetIndex> autoresolve_planets_;   // OI galactic: story lock planet list (+0x308), insertion order
     std::vector<int32_t> comp_local_, comp_other_;   // the orbit record (+0x90 / +0xa8), Ship_Class values
@@ -899,8 +911,12 @@ private:
     };
     std::unique_ptr<TacticalResume> resume_tactical_;
     void attach_tactical(const StoryBattleStart& s, uint64_t frame);  // tactical_ for a battle (begin_battle)
+    struct LuaMessageLog {
+        std::vector<std::string> entries;
+        uint64_t dropped = 0;
+    };
     std::vector<StoryLogEntry> log_;
-    std::vector<std::string> lua_messages_;
+    LuaMessageLog lua_messages_;
     std::vector<std::string> lines_;  // "T ..." / "F ..." lines in happening order (log_text)
     uint64_t frame_ = 0;
     double seconds_ = 0.0;

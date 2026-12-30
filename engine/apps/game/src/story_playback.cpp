@@ -40,30 +40,35 @@ StoryPlayback::Rewards StoryPlayback::consume(std::span<const Plot> plots, Plot 
     Rewards out;
     plots_.resize(plots.size());
     for (size_t i = 0; i < plots.size(); ++i) {
-        const auto& [fired, presented] = plots[i];
+        const auto& [fired, presented, dropped] = plots[i];
+        const size_t total = dropped + fired.size();
         if (first_) {
-            plots_[i] = story_first_reward(start != Start::Fresh, fired.size());
+            plots_[i] = story_first_reward(start != Start::Fresh, total);
             if (presented && start == Start::LegacySave)
                 for (const auto& event : fired)
                     if (StoryPresenter::is_lasting_reward(event.reward_type)) out.lasting.push_back(&event);
         }
-        if (presented)
-            for (const auto& event : fired.subspan(std::min(plots_[i], fired.size()))) out.galactic.push_back(&event);
-        plots_[i] = fired.size();
+        if (presented) {
+            const size_t cursor = std::clamp(plots_[i], dropped, total);
+            for (const auto& event : fired.subspan(cursor - dropped)) out.galactic.push_back(&event);
+        }
+        plots_[i] = total;
     }
     std::stable_sort(out.lasting.begin(), out.lasting.end(), [](auto a, auto b) { return a->frame < b->frame; });
 
     // A new battle can reuse the old model's address. Restored presenters already contain the tactical rewards.
+    const size_t tac_total = tactical.dropped + tactical.fired.size();
     if (model != tactical_ || battle != tactical_battle_) {
         out.stop_advisor = tactical_ != nullptr;
         tactical_ = model;
         tactical_battle_ = battle;
-        tactical_cursor_ = 0;
+        tactical_cursor_ = tactical.dropped;
     }
-    if (first_ && start == Start::Restored) tactical_cursor_ = tactical.fired.size();
+    if (first_ && start == Start::Restored) tactical_cursor_ = tac_total;
     if (model && tactical.presented) {
-        out.tactical = tactical.fired.subspan(std::min(tactical_cursor_, tactical.fired.size()));
-        tactical_cursor_ = tactical.fired.size();
+        const size_t cursor = std::clamp(tactical_cursor_, tactical.dropped, tac_total);
+        out.tactical = tactical.fired.subspan(cursor - tactical.dropped);
+        tactical_cursor_ = tac_total;
     }
     first_ = false;
     return out;

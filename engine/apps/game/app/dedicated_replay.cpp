@@ -113,7 +113,7 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
         initial_holocron_entries_ = 0;
         if (const sim::StorySession* story = s.host().story()) {
             if (const lua::PresentationLog* pl = const_cast<sim::StorySession*>(story)->presentation())
-                initial_pres_events_ = pl->events().size();
+                initial_pres_events_ = pl->next_seq();
             if (const lua::StoryHolocron* h = story->holocron())
                 initial_holocron_entries_ = h->entries().size();
         }
@@ -148,8 +148,10 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
                     return false;
                 }
                 const auto& evs = pl->events();
-                for (size_t i = initial_pres_events_; i < evs.size(); ++i) {
-                    const lua::PresentationOp op = evs[i].op;
+                if (pl->next_seq() < initial_pres_events_) initial_pres_events_ = 0;
+                for (const lua::PresentationEvent& e : evs) {
+                    if (e.seq < initial_pres_events_) continue;
+                    const lua::PresentationOp op = e.op;
                     if (op == lua::PresentationOp::PlayBinkMovie) {
                         after_err = std::string(label) + " dedicated replay: unsupported movie playback";
                         return false;
@@ -163,7 +165,7 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
                         return false;
                     }
                 }
-                initial_pres_events_ = evs.size();
+                initial_pres_events_ = pl->next_seq();
             }
         }
         return true;

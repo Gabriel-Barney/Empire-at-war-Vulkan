@@ -43,6 +43,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/live_session_host.hpp"
 #include "alamo/game/recovery_save.hpp"
+#include "alamo/game/story_capture.hpp"
 #include "alamo/game/story_feedback.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_script.hpp"
@@ -53,9 +54,11 @@
 #include "alamo/game/save_games.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/lua/presentation.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/test/galactic_dummies.hpp"
@@ -2407,6 +2410,144 @@ void test_dedicated_autosave_holds_the_current_display_2292(const CampaignFixtur
     std::printf("[ok] test_dedicated_autosave_holds_the_current_display_2292\n");
 }
 
+// #2401: end-to-end StoryCapture continuity across PresentationLog::prune() eviction and save/load.
+void test_story_capture_prune_and_save_load_2401(const CampaignFixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::SessionSpec spec = f.make_campaign_spec(2401);
+    spec.campaign = "GC_MENU_STORY";
+
+    game::GameSession s(f.data, js, spec);
+    std::vector<std::string> diag;
+    CHECK(s.start(&diag));
+    CHECK(s.story_running() && s.host().story() && s.host().story()->presentation() && s.galaxy());
+    if (!s.host().story() || !s.host().story()->presentation() || !s.galaxy()) return;
+    for (int i = 0; i < 2; ++i) CHECK(s.tick());
+
+    game::StoryCapture cap;
+    game::LiveStoryState st;
+    const game::StoryTextLookup lookup;
+    (void)cap.capture(s, lookup, st);  // drain startup Lua GUI events
+
+    lua::PresentationLog* log = s.host().story()->presentation();
+    std::vector<uint32_t> emitted_events, delivered_events;
+    std::vector<uint32_t> emitted_particles, delivered_particles;
+    bool saw_event_prune = false;
+    bool saw_particle_prune = false;
+
+    // 1) Emit 3000 events and 600 particles across 120 galactic ticks so StorySession::tick()
+    //    runs PresentationLog::prune() on both events_ (>2048) and aged particle_effects_.
+    for (int t = 0; t < 120; ++t) {
+        const uint32_t host_frame = static_cast<uint32_t>(s.host().frame());
+        const uint32_t gal_frame = static_cast<uint32_t>(s.galaxy()->frame());
+        for (int k = 0; k < 25; ++k) {
+            if (k % 5 == 0) {
+                const lua::PresentationEvent& e = log->record(host_frame, lua::PresentationOp::ObjectAttachParticleEffect);
+                emitted_events.push_back(e.seq);
+                lua::ParticleEffectRequest r;
+                r.frame = gal_frame;
+                r.seq = e.seq;
+                r.object = 42;
+                r.type = -1;
+                r.type_name = "SYN_FX_2401";
+                log->record_particle_effect(std::move(r));
+                emitted_particles.push_back(e.seq);
+            } else {
+                const lua::PresentationEvent& e = log->record(host_frame, lua::PresentationOp::GameMessage);
+                emitted_events.push_back(e.seq);
+            }
+        }
+        const size_t ev_before = log->events().size();
+        const size_t fx_before = log->particle_effects().size();
+        CHECK(s.tick());
+        if (log->events().size() < ev_before) saw_event_prune = true;
+        if (log->particle_effects().size() < fx_before) saw_particle_prune = true;
+
+        const game::LiveStoryBatch batch = cap.capture(s, lookup, st);
+        for (const lua::PresentationEvent& e : batch.lua_events) delivered_events.push_back(e.seq);
+        for (const lua::ParticleEffectRequest& r : batch.particle_effects) delivered_particles.push_back(r.seq);
+    }
+
+    CHECK(saw_event_prune && saw_particle_prune);
+    CHECK(log->events().size() <= 2048);
+    CHECK(log->particle_effects().size() < emitted_particles.size());
+    CHECK(delivered_events == emitted_events);
+    CHECK(delivered_particles == emitted_particles);
+
+    // 2) Save and load the campaign: verify PresentationLog::next_seq() and retained windows survive,
+    //    and StoryCapture continues cleanly without replaying pre-save events or skipping new ones.
+    const uint32_t pre_save_next_seq = log->next_seq();
+    const size_t pre_save_events = log->events().size();
+    const size_t pre_save_particles = log->particle_effects().size();
+    std::string save_path, err;
+    CHECK(game::save_game(s, path_to_utf8(f.saves_dir), "t_story_capture_2401", "StoryCapture 2401", 2401, &save_path, &err));
+    const auto loaded = game::load_game(f.data, js, save_path, &err);
+    CHECK(loaded && loaded->host().story() && loaded->host().story()->presentation() && loaded->galaxy());
+    if (!loaded || !loaded->host().story() || !loaded->host().story()->presentation() || !loaded->galaxy()) return;
+
+    lua::PresentationLog* loaded_log = loaded->host().story()->presentation();
+    CHECK(loaded_log->next_seq() == pre_save_next_seq);
+    CHECK(loaded_log->events().size() == pre_save_events);
+    CHECK(loaded_log->particle_effects().size() == pre_save_particles);
+
+    // Continuing StoryCapture immediately after load: zero pre-save events or particles replayed.
+    const game::LiveStoryBatch noop = cap.capture(*loaded, lookup, st, true);
+    CHECK(noop.lua_events.empty() && noop.particle_effects.empty());
+
+    // Fresh StoryCapture on load (as App::session_started / LiveSessionHost creates): initial capture
+    // drains the retained saved window, and a second capture before new events replays nothing.
+    game::StoryCapture cap_fresh;
+    const game::LiveStoryBatch initial = cap_fresh.capture(*loaded, lookup, st, true);
+    CHECK(initial.lua_events.size() == pre_save_events);
+    CHECK(initial.particle_effects.size() == pre_save_particles);
+    const game::LiveStoryBatch fresh_noop = cap_fresh.capture(*loaded, lookup, st);
+    CHECK(fresh_noop.lua_events.empty() && fresh_noop.particle_effects.empty());
+
+    // 3) Emit another 2500 events and 500 particles post-load across another prune() eviction boundary.
+    std::vector<uint32_t> post_emitted_events, post_delivered_events, fresh_delivered_events;
+    std::vector<uint32_t> post_emitted_particles, post_delivered_particles, fresh_delivered_particles;
+    bool saw_post_prune = false;
+    for (int t = 0; t < 100; ++t) {
+        const uint32_t host_frame = static_cast<uint32_t>(loaded->host().frame());
+        const uint32_t gal_frame = static_cast<uint32_t>(loaded->galaxy()->frame());
+        for (int k = 0; k < 25; ++k) {
+            if (k % 5 == 0) {
+                const lua::PresentationEvent& e = loaded_log->record(host_frame, lua::PresentationOp::ObjectAttachParticleEffect);
+                post_emitted_events.push_back(e.seq);
+                lua::ParticleEffectRequest r;
+                r.frame = gal_frame;
+                r.seq = e.seq;
+                r.object = 42;
+                r.type = -1;
+                r.type_name = "SYN_FX_2401_POST";
+                loaded_log->record_particle_effect(std::move(r));
+                post_emitted_particles.push_back(e.seq);
+            } else {
+                const lua::PresentationEvent& e = loaded_log->record(host_frame, lua::PresentationOp::GameMessage);
+                post_emitted_events.push_back(e.seq);
+            }
+        }
+        const size_t ev_before = loaded_log->events().size();
+        CHECK(loaded->tick());
+        if (loaded_log->events().size() < ev_before) saw_post_prune = true;
+
+        const game::LiveStoryBatch b1 = cap.capture(*loaded, lookup, st);
+        for (const lua::PresentationEvent& e : b1.lua_events) post_delivered_events.push_back(e.seq);
+        for (const lua::ParticleEffectRequest& r : b1.particle_effects) post_delivered_particles.push_back(r.seq);
+
+        const game::LiveStoryBatch b2 = cap_fresh.capture(*loaded, lookup, st);
+        for (const lua::PresentationEvent& e : b2.lua_events) fresh_delivered_events.push_back(e.seq);
+        for (const lua::ParticleEffectRequest& r : b2.particle_effects) fresh_delivered_particles.push_back(r.seq);
+    }
+
+    CHECK(saw_post_prune && loaded_log->events().size() <= 2048);
+    CHECK(!post_emitted_events.empty() && post_emitted_events.front() == pre_save_next_seq);
+    CHECK(post_delivered_events == post_emitted_events);
+    CHECK(post_delivered_particles == post_emitted_particles);
+    CHECK(fresh_delivered_events == post_emitted_events);
+    CHECK(fresh_delivered_particles == post_emitted_particles);
+    std::printf("[ok] test_story_capture_prune_and_save_load_2401\n");
+}
+
 ALAMO_TEST_MAIN("alamo_game_campaign_lifecycle_tests") {
     test_pending_live_controls_2061();
     CampaignFixture f;
@@ -2423,5 +2564,6 @@ ALAMO_TEST_MAIN("alamo_game_campaign_lifecycle_tests") {
     test_dedicated_campaign_keeps_ticking_under_profiler(f);
     test_dedicated_recovery_save(f);
     test_dedicated_autosave_holds_the_current_display_2292(f);
+    test_story_capture_prune_and_save_load_2401(f);
     return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");
 }

@@ -430,6 +430,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     sim::load_battle_data(bo, *d.files, d.rules, d.db.constants(), d.vfs, speech_frames);
     if (spec_.tactical_ai && d.ai && d.ai->tactical) {
         auto ts = std::make_shared<sim::TacticalAiSetup>(*d.ai->tactical);
+        ts->log_decisions = spec_.ai_decision_log;  // #2269: tactical decision logs grow all battle and into ai_log_
         if (spec_.kind == SessionKind::Campaign) ts->campaign_ai_types = ai_types_;
         ts->difficulty = std::clamp(spec_.difficulty, 0, 2);
         if (spec_.kind == SessionKind::Skirmish)  // each slot's own difficulty

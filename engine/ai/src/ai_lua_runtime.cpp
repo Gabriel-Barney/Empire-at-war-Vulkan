@@ -403,6 +403,7 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::acquire(uint32_t plan, std::strin
     if (!e.staged.empty()) {
         std::unique_ptr<lua::LuaVm> vm = std::move(e.staged.back());
         e.staged.pop_back();
+        if (total_staged_ > 0) --total_staged_;
         ++created_;
         return vm;
     }
@@ -411,9 +412,14 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::acquire(uint32_t plan, std::strin
 
 void PlanScriptRuntime::prepare_fresh(std::span<const uint32_t> plans, const ParallelFor& pf) {
     if (!pf || plans.size() < 2) return;
+    // limit: dynamic total staged pristine plan VM budget across all plans
+    constexpr size_t kMaxTotalStaged = 32;
+    // limit: guard (cap cached pristine staged VMs per plan across commits)
+    constexpr size_t kMaxStagedPerPlan = 4;
     std::vector<uint32_t> need;
     need.reserve(plans.size());
     std::unordered_map<uint32_t, size_t> avail;
+    std::unordered_map<uint32_t, size_t> planned_staged;
     for (const uint32_t plan : plans) {
         if (plan >= entries_.size()) continue;
         const Entry& en = entries_[plan];
@@ -422,6 +428,9 @@ void PlanScriptRuntime::prepare_fresh(std::span<const uint32_t> plans, const Par
             --it->second;
             continue;
         }
+        size_t& ps = planned_staged[plan];
+        if (en.staged.size() + ps >= kMaxStagedPerPlan || need.size() >= kMaxTotalStaged) continue;
+        ++ps;
         need.push_back(plan);
     }
     if (need.size() < 2) return;
@@ -442,19 +451,32 @@ void PlanScriptRuntime::prepare_fresh(std::span<const uint32_t> plans, const Par
             built[i] = std::move(vm);
         }
     });
-    // limit: guard (cap cached pristine staged VMs per plan across commits)
-    constexpr size_t kMaxStagedPerPlan = 4;
+    const auto evict_other = [this, &avail]() -> bool {
+        for (uint32_t idx = 0; idx < static_cast<uint32_t>(entries_.size()); ++idx) {
+            if (entries_[idx].staged.empty() || avail.contains(idx)) continue;
+            entries_[idx].staged.pop_back();
+            if (total_staged_ > 0) --total_staged_;
+            return true;
+        }
+        return false;
+    };
     for (size_t i = 0; i < need.size(); ++i) {
         if (!built[i]) continue;
         built[i]->claim_ownership();
         built[i]->set_bindings_blocked(false);
-        if (entries_[need[i]].staged.size() < kMaxStagedPerPlan)
-            entries_[need[i]].staged.push_back(std::move(built[i]));
+        Entry& en = entries_[need[i]];
+        if (en.staged.size() >= kMaxStagedPerPlan) continue;
+        while (total_staged_ >= kMaxTotalStaged && evict_other()) {}
+        if (total_staged_ < kMaxTotalStaged) {
+            en.staged.push_back(std::move(built[i]));
+            ++total_staged_;
+        }
     }
 }
 
 void PlanScriptRuntime::clear_staged() {
     for (Entry& e : entries_) e.staged.clear();
+    total_staged_ = 0;
 }
 
 std::unique_ptr<lua::LuaVm> PlanScriptRuntime::fresh(uint32_t plan, std::string* err) {
@@ -488,6 +510,7 @@ void PlanScriptRuntime::take_vms(std::vector<std::unique_ptr<lua::LuaVm>>& out) 
         e.pristine = nullptr;
         e.digest_known = false;
     }
+    total_staged_ = 0;
 }
 
 void PlanScriptRuntime::restore_pools(std::vector<std::vector<std::unique_ptr<lua::LuaVm>>> pools, size_t created,
@@ -567,7 +590,12 @@ void PlanScriptRuntime::release(uint32_t plan, std::unique_ptr<lua::LuaVm> vm) {
     vm->call("Base_Definitions", &err);
     lua::clear_script_logs(*vm);
     const size_t cap = e.pool_count <= 0 ? 0 : static_cast<size_t>(e.pool_count);
-    if (e.free.size() < cap) e.free.push_back(std::move(vm));
+    if (e.free.size() < cap) {
+        vm->clear_transient_ai_caches();
+        vm->prune_dead_object_wrappers();
+        vm->collect_garbage();
+        e.free.push_back(std::move(vm));
+    }
 }
 
 size_t PlanScriptRuntime::pooled(uint32_t plan) const { return plan < entries_.size() ? entries_[plan].free.size() : 0; }

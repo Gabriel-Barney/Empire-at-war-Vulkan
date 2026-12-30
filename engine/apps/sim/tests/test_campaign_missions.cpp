@@ -140,8 +140,9 @@ struct World {
         return out;
     }
     void service() { missions.service(std::nullopt); }
-    void service(const std::vector<sim::StoryLinkedTactical>& links, const std::vector<sim::StoryTrigger>& triggers = {}) {
-        missions.service(CampaignMissions::StoryFeed{links, triggers});
+    void service(const std::vector<sim::StoryLinkedTactical>& links, const std::vector<sim::StoryTrigger>& triggers = {},
+                 uint32_t triggers_dropped = 0) {
+        missions.service(CampaignMissions::StoryFeed{links, triggers, triggers_dropped});
     }
     CampaignMissions::BattleEnd end(int32_t winner, bool story_applies = false) {
         const CampaignMissions::BattleEnd e = missions.battle_ended({.winner = winner, .story_applies = story_applies});
@@ -550,6 +551,43 @@ void test_crc() {
     CHECK(digest(w.missions) == h.digest());
 }
 
+// #2269: after >4096 triggers cause eviction in StorySession, CampaignMissions::take_landings still observes a
+// subsequent human UnitsLanded trigger using triggers_dropped() and updates last_invade_.
+void test_landings_after_trigger_eviction() {
+    World w;
+    w.sim.set_emit_events(true);
+    GameRandom story_rng(0x5150u, 0x5151u);
+    sim::StorySession story(w.sim, w.store, w.types, story_rng);
+    story.service(0, 0.0);
+    // Fill StorySession::triggers_ to its 4096-entry window and let CampaignMissions advance triggers_seen_ to 4096.
+    const uint32_t pad = 4096u - story.trigger_total();
+    for (uint32_t i = 0; i < pad; ++i) story.host_event(sim::StoryHostEvent::TacticalEnded, i);
+    story.service(1, 0.0);
+    CHECK(story.triggers().size() == 4096u && story.triggers_dropped() == 0u);
+    w.service(story.linked_tactical(), story.triggers(), story.triggers_dropped());
+
+    // Push past 4096 so StorySession evicts the oldest half (triggers_dropped() == 2048, triggers().size() < 4096).
+    for (uint32_t i = 0; i < 10u; ++i) story.host_event(sim::StoryHostEvent::TacticalEnded, 4096u + i);
+    story.service(2, 0.0);
+    CHECK(story.triggers_dropped() == 2048u && story.triggers().size() == 2058u && story.trigger_total() == 4106u);
+    w.service(story.linked_tactical(), story.triggers(), story.triggers_dropped());
+
+    // Lift and re-land a human ground unit at rC so GalacticSim emits a real UnitsLanded into StorySession.
+    const objects::ObjectHandle landed = w.surface(rC, pUnder).front();
+    CHECK(w.sim.lift_into_new_fleet(pUnder, rC, std::span<const objects::ObjectHandle>(&landed, 1)) != galactic::kNoFleet);
+    CHECK(w.sim.invade(pUnder, rC, std::span<const objects::ObjectHandle>(&landed, 1)) == commands::RejectReason::None);
+    story.service(3, 0.0);
+    CHECK(story.triggers_dropped() == 2048u && story.triggers().back().event.kind == galactic::GalacticEventKind::UnitsLanded);
+
+    // Queue a linked land battle (no banner) and service missions: take_landings must read triggers[4106 - 2048].
+    CampaignMissions::LinkedRecord r = land_record();
+    r.banner = false;
+    CHECK(w.missions.queue_linked(r));
+    w.service(story.linked_tactical(), story.triggers(), story.triggers_dropped());
+    CHECK(w.started.size() == 1 && w.started[0].info.kind == ConflictKind::Land);
+    CHECK(w.started[0].info.units == std::vector<objects::ObjectHandle>{landed});
+}
+
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_sim_campaign_missions_tests") {
@@ -564,6 +602,7 @@ ALAMO_TEST_MAIN("alamo_sim_campaign_missions_tests") {
     test_active_conflict();
     test_flag_release();
     test_story_links();
+    test_landings_after_trigger_eviction();
     test_saved_bytes();
     test_crc();
     return ::alamo::test::report("alamo_sim_campaign_missions_tests");

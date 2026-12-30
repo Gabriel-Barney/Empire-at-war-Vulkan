@@ -181,12 +181,11 @@ struct Registry {
                 for (const auto& [name, slot] : methods_by_class[c]) resolved_by_class[cls].emplace(name, slot);  // nearest first
         pinned_class.assign(classes.size(), 0);
         // Pin only low-cardinality / singleton wrapper classes in the strong method cache (upvalue 3). High-cardinality
-        // wrappers (GameObjectWrapper, GameObjectTypeWrapper, AITargetLocationWrapper, StoryEventWrapper) stay in the
-        // weak ("kv") cache (upvalue 2) so transient wrappers do not inflate Lua 5.0's stop-the-world GC mark graph.
+        // or transient wrappers (GameObjectWrapper, GameObjectTypeWrapper, AITargetLocationWrapper, StoryEventWrapper,
+        // TaskForceClass subclasses, BudgetWrapper) stay in the weak ("kv") cache (upvalue 2) so transient wrappers do
+        // not inflate Lua 5.0's stop-the-world GC mark graph.
         static constexpr std::string_view kPinnedClasses[] = {
-            "PlayerWrapper",          "LuaScriptClass",         "StoryPlotWrapper",      "TaskForceClass",
-            "GalacticTaskForceClass", "SpaceTaskForceClass",    "LandTaskForceClass",    "GalacticFreeStoreClass",
-            "AIFreeStoreClass",       "BudgetWrapper"};
+            "PlayerWrapper", "LuaScriptClass", "StoryPlotWrapper", "GalacticFreeStoreClass", "AIFreeStoreClass"};
         for (const std::string_view pc : kPinnedClasses)
             if (const uint32_t cid = id(pc); cid != detail::kNoClass) pinned_class[cid] = 1;
     }
@@ -701,7 +700,50 @@ void push_registry_table(lua_State* L, const char* key) {
     lua_rawget(L, LUA_REGISTRYINDEX);
 }
 
+// Non-allocating interned string lookup in G(L)->strt (matches luaS_newlstr / vm_persist.cpp).
+::TString* find_string_noalloc(lua_State* L, std::string_view s) {
+    ::lu_hash h = static_cast<::lu_hash>(s.size());
+    const size_t step = (s.size() >> 5) + 1;
+    for (size_t l1 = s.size(); l1 >= step; l1 -= step)
+        h = h ^ ((h << 5) + (h >> 2) + static_cast<::lu_hash>(static_cast<unsigned char>(s[l1 - 1])));
+    const ::stringtable& tb = G(L)->strt;
+    for (::GCObject* o = tb.hash[h & static_cast<::lu_hash>(tb.size - 1)]; o != nullptr; o = o->gch.next) {
+        ::TString* ts = gcotots(o);
+        if (ts->tsv.len == s.size() && std::memcmp(s.data(), getstr(ts), s.size()) == 0) return ts;
+    }
+    return nullptr;
+}
+
+::Table* registry_table_noalloc(lua_State* L, std::string_view key) {
+    ::TString* k = find_string_noalloc(L, key);
+    if (!k) return nullptr;
+    const ::TObject* v = luaH_getstr(hvalue(registry(L)), k);
+    return ttistable(v) ? hvalue(v) : nullptr;
+}
+
+void prune_obj_cache_table(::Table* t, const objects::ObjectStore* st) {
+    if (!t) return;
+    const uint32_t obj_cls = cls_game_object();
+    auto prune_val = [st, obj_cls](::TObject* val) {
+        if (!ttisuserdata(val) || uvalue(val)->uv.len != sizeof(Ud)) return;
+        const auto* ud = static_cast<const Ud*>(static_cast<const void*>(uvalue(val) + 1));
+        if (ud->cls == obj_cls && (!st || !st->exists(object_handle(*ud)))) setnilvalue(val);
+    };
+    for (int i = 0; i < t->sizearray; ++i) prune_val(&t->array[i]);
+    if (t->lsizenode > 0) {
+        const int n = sizenode(t);
+        for (int i = 0; i < n; ++i) prune_val(gval(gnode(t, i)));
+    }
+}
+
 }  // namespace
+
+void clear_registry_entry_noalloc(lua_State* L, std::string_view key) {
+    ::TString* k = find_string_noalloc(L, key);
+    if (!k) return;
+    const ::TObject* v = luaH_getstr(hvalue(registry(L)), k);
+    if (!ttisnil(v)) setnilvalue(const_cast<::TObject*>(v));
+}
 
 bool same_userdata(const Ud& a, const Ud& b) {
     return a.cls == b.cls && a.binding == b.binding && a.value == b.value && a.id == b.id && a.reserved == b.reserved;
@@ -1093,6 +1135,29 @@ void LuaVm::rebind_host(const LuaHost& host_in) {
         lua_pushstring(L, key);
         lua_newtable(L);
         lua_rawset(L, LUA_REGISTRYINDEX);
+    }
+}
+
+void LuaVm::prune_dead_object_wrappers() {
+    check_owner();
+    lua_State* L = impl_->L;
+    detail::prune_obj_cache_table(detail::registry_table_noalloc(L, detail::kObjCacheKey), impl_->host.store);
+    detail::prune_obj_cache_table(detail::registry_table_noalloc(L, detail::kObjCacheParentKey),
+                                  detail::parent_store_of(*impl_));
+}
+
+void LuaVm::clear_transient_ai_caches() {
+    check_owner();
+    ::Table* wrap = detail::registry_table_noalloc(impl_->L, detail::kWrapCacheKey);
+    if (!wrap) return;
+    static constexpr std::string_view kTransientClasses[] = {
+        "TaskForceClass", "GalacticTaskForceClass", "SpaceTaskForceClass", "LandTaskForceClass",
+        "AITargetLocationWrapper"};
+    for (const std::string_view name : kTransientClasses) {
+        const uint32_t cid = detail::class_id(name);
+        if (cid == detail::kNoClass) continue;
+        const ::TObject* v = luaH_getnum(wrap, static_cast<int>(cid));
+        if (!ttisnil(v)) setnilvalue(const_cast<::TObject*>(v));
     }
 }
 

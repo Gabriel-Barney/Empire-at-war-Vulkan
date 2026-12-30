@@ -94,6 +94,7 @@ struct StorySession::Tactical {
     lua::ObjectBridge* bridge = nullptr;
     std::unique_ptr<lua::ObjectBridge> own_bridge;
     uint64_t start_frame = 0;
+    uint32_t start_particle_seq = 0;  // #2401: PresentationLog::next_seq() when the battle attached
     double spf = 1.0 / 30.0;
     std::function<bool(int32_t, bool)> side_destroyed;
     std::function<bool(int32_t, double, double, double)> fog_point_visible;  // wave 2b hooks (fog agent)

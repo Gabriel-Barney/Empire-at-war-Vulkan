@@ -186,6 +186,11 @@ public:
     void pool_kill_threads();
     // Release steps 5.3 / 5.5: the Lua stack reset, then one full collection (finalizers included).
     void collect_garbage();
+    // Evicts flushed (non-existent) GameObjectWrapper entries from the VM's object caches without allocating in Lua.
+    // Live Lua variables holding dead wrappers keep working (cu14 t09); unreferenced dead wrappers collect on next GC.
+    void prune_dead_object_wrappers();
+    // Drops transient AI wrapper subtables (task forces, AI targets) from the VM's wrapper cache without allocating.
+    void clear_transient_ai_caches();
     // Handout of a pooled instance (0x244170): the exit flag (+0x121) cleared, no current thread (+0x60 = -1).
     void pool_handout();
     // §1.3 step 3 (0x2567b0 / 0x546c70 at every attach): the engine globals of the binding table registered again,
@@ -205,6 +210,7 @@ public:
     // ---- diagnostics ----
     const std::vector<std::string>& messages() const;  // _ScriptMessage / _OuputDebug / print lines
     const std::vector<std::string>& errors() const;    // thread errors
+    void clear_diagnostics();                          // clears messages() and errors()
     // scripts stopped by LuaVmOptions::script_budget (their errors() / error text says "script_runaway").
     uint32_t runaway_count() const;
     // lua_pcall(L, nargs, nresults, 0) on this VM's state or one of its threads, under the runaway guard: run / call /

@@ -16,19 +16,47 @@ thread_local int32_t t_leaf_depth = 0;     // leaf() computes in progress (a nes
 
 // ================================================================ resolver
 
+GalacticSimTokenResolver::LeafStore::LeafStore() : param_memo(std::make_unique<ParamMemo>()) {}
+GalacticSimTokenResolver::LeafStore::~LeafStore() = default;
+
 GalacticSimTokenResolver::GalacticSimTokenResolver(const gal::GalacticSim& sim, std::span<const GalacticAiTypeInfo> types,
                                                    Hooks hooks)
     : sim_(&sim), types_(types), hooks_(std::move(hooks)) {}
 
-uint32_t GalacticSimTokenResolver::params_id(const std::string& key) {
+GalacticSimTokenResolver::~GalacticSimTokenResolver() = default;
+
+void GalacticSimTokenResolver::set_category_enum(const objects::EnumConverter* categories) {
+    if (categories_ != categories) {
+        categories_ = categories;
+        cache_.param_memo->clear_keys();
+    }
+    ++epoch_;
+}
+
+uint64_t GalacticSimTokenResolver::direct_param_set_id() const noexcept {
+    return cache_.param_memo->direct_set_id.load(std::memory_order_acquire);
+}
+
+uint32_t GalacticSimTokenResolver::params_id(std::string_view key) const {
     if (key.empty()) return 0;
-    static std::mutex mu;
-    static std::unordered_map<std::string, uint32_t> ids;
-    std::lock_guard<std::mutex> lock(mu);
-    return ids.try_emplace(key, static_cast<uint32_t>(ids.size() + 1)).first->second;
+    ParamMemo& pm = *cache_.param_memo;
+    const bool need_lock = cache_.locking_needed();
+    {
+        std::shared_lock<std::shared_mutex> lock(pm.id_mu, std::defer_lock);
+        if (need_lock) lock.lock();
+        if (const auto it = pm.id_map.find(key); it != pm.id_map.end()) return it->second;
+    }
+    std::unique_lock<std::shared_mutex> lock(pm.id_mu, std::defer_lock);
+    if (need_lock) lock.lock();
+    if (const auto it = pm.id_map.find(key); it != pm.id_map.end()) return it->second;
+    pm.id_strings.emplace_back(key);
+    const auto next = static_cast<uint32_t>(pm.id_strings.size());
+    pm.id_map.emplace(std::string_view(pm.id_strings.back()), next);
+    return next;
 }
 
 void GalacticSimTokenResolver::index_all() {
+    cache_.param_memo->clear_all();
     for (IndexShard& ix : cache_.index) ix.map.clear();
     for (CacheShard& sh : cache_.shards) {
         for (auto& node : sh.entries) {
@@ -50,6 +78,10 @@ void GalacticSimTokenResolver::clear_cache() {
         sh.dirty.clear();
         sh.reset_chunks();
     }
+    cache_.prepare_dirty.clear();
+    cache_.prepare_dirty.shrink_to_fit();
+    cache_.param_memo->clear_all();
+    cache_.param_memo->scratch.clear_and_shrink();
     ++epoch_;
 }
 
@@ -190,7 +222,8 @@ void GalacticSimTokenResolver::refresh(int32_t frame, int64_t logic_frame, const
     }
     // Event stamps: 0x1A conversion here [H]; 0x12 space / 0x14 ground conflict in observe_conflicts.
     const objects::ObjectStore& st = sim_->store();
-    thread_local std::vector<uint8_t> owner_changed;
+    ParamMemo::RefreshScratch& scratch = cache_.param_memo->scratch;
+    std::vector<uint8_t>& owner_changed = scratch.owner_changed;
     owner_changed.assign(n, 0);
     for (size_t i = 0; i < n; ++i) {
         const gal::PlanetState& ps = planets[i];
@@ -218,10 +251,10 @@ void GalacticSimTokenResolver::refresh(int32_t frame, int64_t logic_frame, const
     if (last_surface_.size() != n) last_surface_.assign(n, {});
     const auto players = sim_->players();
     const size_t pn = players.size();
-    thread_local std::vector<int32_t> now_surface;
-    thread_local std::vector<uint8_t> landed;
+    std::vector<int32_t>& now_surface = scratch.now_surface;
+    std::vector<uint8_t>& landed = scratch.landed;
     landed.assign(pn, 0);
-    thread_local std::vector<std::vector<PlanetIndex>> per_player;
+    std::vector<std::vector<PlanetIndex>>& per_player = scratch.per_player;
     per_player.resize(pn);
     for (auto& v : per_player) v.clear();
     for (size_t i = 0; i < n; ++i) {
@@ -255,7 +288,7 @@ void GalacticSimTokenResolver::refresh(int32_t frame, int64_t logic_frame, const
                 if (landed[q] && players[q].ai) per_player[q].push_back(pi);
         }
     }
-    thread_local std::vector<size_t> active_players;
+    std::vector<size_t>& active_players = scratch.active_players;
     active_players.clear();
     for (size_t q = 0; q < pn; ++q)
         if (!per_player[q].empty()) active_players.push_back(q);
@@ -601,12 +634,13 @@ bool GalacticSimTokenResolver::resolve_sum(const EvalContext& ctx, const TokenRu
                 bool bad = false;
                 for (size_t i = 1; i < run.size(); ++i) {
                     const TokenRef tr = run.term(i);
-                    const ParamResolved& pr = param_resolved_memo(tr.params, sim_->rules(), tr.param_uid);
-                    if (!pr.has_faction) {
+                    const ParamResolvedRef pr_ref =
+                        cache_.param_memo->resolved_memo(tr.params, sim_->rules(), tr.param_uid, tr.param_set_id);
+                    if (!pr_ref->has_faction) {
                         bad = true;
                         break;
                     }
-                    if (fac < factions.size() && pr.has_faction_id(fac)) ++n;
+                    if (fac < factions.size() && pr_ref->has_faction_id(fac)) ++n;
                 }
                 named = bad ? kInvalidTerm : n;
                 c.counts[slot].store(named, std::memory_order_relaxed);
@@ -694,6 +728,7 @@ bool GalacticSimTokenResolver::resolve_token(const EvalContext& ctx, const Token
             Impl x(*this, ctx);
             x.cur_params_data = token.params.data();
             x.cur_param_uid = token.param_uid;
+            x.cur_param_set_id = token.param_set_id;
             return x.resolve_player(p, key, token.params, out, kh);
         }
         case Root::Target:
@@ -704,12 +739,14 @@ bool GalacticSimTokenResolver::resolve_token(const EvalContext& ctx, const Token
             if (!x.valid_planet(c.target)) return false;
             x.cur_params_data = token.params.data();
             x.cur_param_uid = token.param_uid;
+            x.cur_param_set_id = token.param_set_id;
             return x.resolve_target(static_cast<size_t>(c.target), key, token.params, out, kh);
         }
         case Root::Game: {
             Impl x(*this, ctx);
             x.cur_params_data = token.params.data();
             x.cur_param_uid = token.param_uid;
+            x.cur_param_set_id = token.param_set_id;
             return x.resolve_game(key, token.params, out, kh);
         }
     }
