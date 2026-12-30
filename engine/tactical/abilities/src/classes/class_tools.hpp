@@ -8,6 +8,8 @@
 
 namespace alamo::tactical::abilities {
 
+struct ClassCall;
+
 inline constexpr float kDegToRad = 0.017453292519943295f;
 inline constexpr uint8_t kKind2 = 2, kKind3 = 3, kKind4 = 4, kKind5 = 5, kKind16 = 0x16;  // Take_Damage kinds
 
@@ -31,6 +33,9 @@ inline bool counting_down(const AbilityObject& o, uint8_t t) {  // unit ability 
 // stamp is not applied.
 bool drain_shield(ClassHost& h, ObjectId target, float per_second);
 
+// The beam of unit ability t still holds its target: t is active and may be, the target is alive, in range, not in a nebula.
+bool still_on_target(const ClassCall& c, uint8_t t);
+
 Vec3 facing_of(const ClassHost& h, const AbilityObject& o);  // +x for a container
 bool facing_target(const ClassHost& h, const AbilityObject& o, ObjectId target, float deg);  // always, for a container
 
@@ -43,6 +48,10 @@ bool accepts_enemy(const ClassHost& h, const AbilityObject& user, const SpecialA
 // model test is not modelled.
 bool accepts_paired_enemy(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target,
                           uint32_t frame);
+// The same without the dummy test: Tractor_Beam 0x710540, Ion_Cannon_Shot 0x704a80, Lucky_Shot 0x706410, Concentrate_Fire
+// 0x6eef00, Energy_Weapon 0x6f9ca0.
+bool accepts_paired_unit(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target,
+                         uint32_t frame);
 // 0x712770: the MARKER dummy point object [port: or a live target / none; positions come with the command-57 dummy].
 bool accepts_point(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame);
 bool accepts_self(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame);  // or a point

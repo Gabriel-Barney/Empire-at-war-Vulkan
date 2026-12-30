@@ -275,18 +275,6 @@ bool AbilitySystem::set_targeting_priorities(ObjectId id, std::string_view set_n
     return ok;
 }
 
-float AbilitySystem::player_reduce(int32_t player, uint8_t list) const {
-    // max-then-sum over stacking categories in ascending order (0x33fb70), allocation-free; the sum starts at 0.0f.
-    return reduce_by_category(
-        [&](auto&& f) {
-            for (const PlayerEntry& e : player_entries_)
-                if (e.player == player && e.list == list) f(e.category, e.value);
-        },
-        [](float v, float best) { return v > best; }, false);
-}
-
-float AbilitySystem::player_list(int32_t player, PlayerList l) const { return player_reduce(player, static_cast<uint8_t>(l)); }
-
 uint32_t AbilitySystem::player_gate(int32_t player, PlayerGate g, bool& all) const {
     // cu8f t06 (CU8F_T04_T06_RE §3.3, 0x2800d0 with BitwiseAnd<bool>): the AND of the list's values, insertion order.
     all = true;

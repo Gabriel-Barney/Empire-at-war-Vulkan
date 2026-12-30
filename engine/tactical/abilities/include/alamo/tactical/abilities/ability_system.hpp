@@ -287,7 +287,7 @@ public:
     // Targeting_Priority_Set overrides the type's (empty name clears). False for an unknown set / object.
     bool set_targeting_priorities(ObjectId id, std::string_view set_name);
     // Battlefield_Modifier player lists (max-then-sum over stacking categories, ascending; 0 when empty).
-    float player_list(int32_t player, PlayerList l) const;
+    using ClassHost::player_list;
     // the entries of `player`'s list `g` - returns their count (0 = empty) and their AND in `all` (true when
     // empty). Entries: Battlefield_Modifier Enable_* sources (true, keyed by object + ability) and the Lua entry below.
     uint32_t player_gate(int32_t player, PlayerGate g, bool& all) const;
@@ -405,6 +405,7 @@ private:
     std::span<const AbilityObject> objects() const override { return objs_; }
     bool direct_order() const override { return direct_ctx_ != 0; }
     std::vector<PlayerEntry>& player_entries() override { return player_entries_; }
+    const std::vector<PlayerEntry>& player_entries() const override { return player_entries_; }
     std::vector<SourceEntry>& source_entries() override { return source_entries_; }
     std::vector<Mine>& mines() override { return mines_; }
     std::vector<BuzzCloud>& buzz_clouds() override { return buzz_; }
@@ -417,12 +418,9 @@ private:
     std::vector<ObjectId>& scratch() override { return scratch_; }
     const AbilityTypeInfo& info(uint32_t t) const { return ability_type_info(t); }
     bool can(const Obj& o, uint32_t t, bool check_recharge, bool check_nebula, uint32_t frame) const override;
-    bool in_nebula_lockout(const Obj& o, uint32_t frame) const;
     bool set_active(Obj& o, uint32_t t, bool on, uint32_t frame, ObjectId target) override;
     void handler(Obj& o, uint32_t t, bool on, uint32_t frame, ObjectId target);
-    void update_emitter(Obj& o);
     void event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectId target, uint32_t frame) override;
-    void deactivate_early(Obj& o, uint32_t t, uint32_t frame);
     void update_countdown(Obj& o, uint32_t frame);
     // TRU1 t03 (gravity_field.cpp): GRAVITY_CONTROL_FIELD service (vf6 0x61c700), apply (0x61bec0), release.
     void gravity_service(Obj& g, uint32_t frame);
@@ -449,13 +447,8 @@ private:
     void try_pending(Obj& o, uint32_t frame);
     void apply_automatic(Obj& o, uint32_t frame);
     void interdict(Obj& o, bool on, uint32_t frame);
-    void break_stealth(Obj& o, uint32_t frame) override;
-    void refresh_stealth_flag(const Obj& o, uint32_t frame);
-    bool stealthed_now(const Obj& o, uint32_t frame) const;
-    void detect(Obj& o, uint32_t frame);
-    void shot_units(Obj& o, std::array<Obj*, 64>& out, uint32_t& n);  // the owner itself or its members
 
-    // ---- OI abilities (ability_behaviors.cpp / ability_classes.cpp) ----
+    // ---- OI abilities (ability_behaviors.cpp / ability_clips.cpp) ----
     void sap_init(Obj& o, uint32_t frame, SimRng* rng);         // §4.3 first-due stagger draws
     void active_by_default(Obj& o, uint32_t frame);             // §1.2
     void autofire_driver(Obj& o, ObjectId target, uint32_t frame);  // §1.3
@@ -463,7 +456,6 @@ private:
     uint32_t request_spawn(SpawnRequest r) override;
     bool map_rect(Vec3& lo, Vec3& hi) const;
     void unit_added(Obj& n, uint32_t frame);  // the applied effects that take a new unit (ClassRules::unit_added)
-    float player_reduce(int32_t player, uint8_t list) const;
     // unit-ability handler bodies (§2.1) and behaviours (§2.2)
     bool team_gates(Obj& o, uint32_t t, uint32_t frame);
     void h_deploy(Obj& o, bool on, uint32_t frame);
@@ -496,17 +488,9 @@ private:
     void confuse(Obj& v, float secs, uint32_t frame);
     void start_behavior(ObjectId unit, UnitBehavior b, float secs, uint32_t frame) override;
     void end_behavior(ObjectId unit, UnitBehavior b, uint32_t frame) override;
-    // special-ability class bodies (ability_classes.cpp)
-    bool class_accepts(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame) const;
-    bool class_apply(Obj& o, SpecialState& sp, ObjectId target, int32_t hp, uint32_t frame);
-    void class_update(Obj& o, SpecialState& sp, uint32_t frame);
-    void class_remove(Obj& o, SpecialState& sp, uint32_t frame);
     void anim_follow_ups(uint32_t frame, SimRng& rng);  // plays that follow a one-shot finishing at `frame`
     std::vector<AbilityAnimPlay> anim_plays_;          // plays waiting for the host (saved, not hashed)
     bool locked(const Obj& o) const;  // 0x39ad40: this system's share or the host's (script lock, forced move)
-    // mcx4 t23 (0x4cca10): Redirect_Blaster's new shot - at `target` (a redirect), or kNoObject: sent back with `angle`.
-    bool redirect_shot(ObjectId victim, ObjectId target, const combat::ListenerShot& shot, float angle, uint32_t frame,
-                       SimRng& rng);
 
     AbilityHost host_;
     const WorldQueries* world_ = &no_world();

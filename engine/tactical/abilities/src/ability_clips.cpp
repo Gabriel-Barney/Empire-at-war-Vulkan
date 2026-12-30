@@ -1,25 +1,9 @@
-// OI abilities - special-ability class bodies of legacy docs/re/TACTICAL_GAPS.md §2.3 (the classes FoC / Thrawn's Revenge
-// use beyond the S9 set): accepts-target templates, apply / update / remove per class. Victim scans walk the combat
-// units in ascending id (port rule for GOM / query order).
-//
-// Animation-driven timings (legacy docs/re/ABILITIES_HARDPOINTS.md §4.13 [port]): the sim never reads a playing clock. A clip
-// position is a pure function of the sim frames n since the clip started: n x rate x speed, rate = clip fps / 30 (the
-// sim animation's clock, anim_state.hpp) and speed = Attack_Animation_Speedup (1 for the other clips). "At animation
-// frame N" (Damage_Frame_Number, Begin_Applying_Damage_Frame, Attachment_Frame, Target_Destruction_Frame, Spawn_Frame,
-// Fire_Frame) = the first update whose position >= N. "At the animation end" = position >= max(count - 2, 0), where a
-// one-shot finishes. Frame count and fps come from the model's clip data through WorldQueries::clip (clip_timing);
-// without a clip (no host, no model, no such clip) rate is 1 and each end falls back: melee / grenade end at their last
-// frame-numbered event, Hack (HACKING 0x5a) / Repair (REPAIRING 0x5b) after kHackFrames, the Berserker damage window is always open.
-//
-// Synced draws (exactly these, in apply order): one per apply attempt that passed the range test for the chance
-// classes (Arc_Sweep / Generic / Eat: draw <= chance; Earthquake / Telekinesis / Vehicle_Thief / Whirlwind: draw <
-// chance; a chance of 0 refuses without drawing for the melee classes), two per mine (angle, radius), two per Confuse
-// victim (CONFUSE destination).
-#include "ability_classes_internal.hpp"
+// The clips of the special abilities (legacy docs/re/ABILITIES_HARDPOINTS.md §4.14, §4.15): what follows a one-shot, and what
+// another clip of the object does to the one an ability started. ClassHost::play_anim starts them.
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
-
-using namespace class_detail;
 
 void AbilitySystem::anim_follow_ups(uint32_t frame, SimRng& rng) {
     // r3h t01 (§4.14 sequences, §4.15): a one-shot of the record that finishes at `frame` (the first frame its view reports
@@ -92,15 +76,6 @@ void AbilitySystem::external_play(ObjectId id, uint32_t frame) {
 
 bool AbilitySystem::locked(const Obj& o) const {
     return o.immobilize > 0 || (host_.movement_locked && host_.movement_locked(o.id));
-}
-
-// ================================================================================================
-// accepts-target templates (vfunc +0x28)
-// ================================================================================================
-
-bool AbilitySystem::class_accepts(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame) const {
-    if (const ClassRules* rules = class_rules(s.cls)) return !rules->accepts || rules->accepts(*this, o, s, target, frame);
-    return s.cls != C::ForceCloak || accepts_self(*this, o, s, target, frame);
 }
 
 }  // namespace alamo::tactical::abilities

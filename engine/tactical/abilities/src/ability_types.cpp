@@ -106,10 +106,8 @@ struct ClassName {
 };
 constexpr ClassName kClasses[] = {
 #define ALAMO_SPECIAL_CLASS(name, tag) {tag, SpecialClass::name},
-#define ALAMO_SPECIAL_CLASS_OLD(name, tag) {tag, SpecialClass::name},
 #include "alamo/tactical/abilities/special_classes.inc"
 #undef ALAMO_SPECIAL_CLASS
-#undef ALAMO_SPECIAL_CLASS_OLD
 };
 
 }  // namespace
@@ -162,16 +160,9 @@ const char* special_class_name(SpecialClass c) {
 
 int32_t special_service_interval(SpecialClass c, uint32_t fps) {
     // OI abilities: vfunc +0x18 per class (TACTICAL_GAPS §1.4) [H].
-    if (const ClassRules* rules = class_rules(c))
-        return rules->services_per_second > 0 ? static_cast<int32_t>(fps) / rules->services_per_second : rules->service_frames;
-    using S = SpecialClass;
-    switch (c) {
-        case S::Unsupported:  // galactic economy / corruption / political classes and unknown tags
-        case S::RedirectBlaster:
-        case S::AbsorbBlaster:
-            return 0;
-        default: return 1;
-    }
+    const ClassRules* rules = class_rules(c);
+    if (!rules) return 0;  // Unsupported: galactic economy / corruption / political classes and unknown tags
+    return rules->services_per_second > 0 ? static_cast<int32_t>(fps) / rules->services_per_second : rules->service_frames;
 }
 
 }  // namespace alamo::tactical::abilities

@@ -1,6 +1,7 @@
 // Earthquake_Attack_Ability (TACTICAL_GAPS §2.3.4).
 #include "class_tools.hpp"
 #include "grip.hpp"
+#include "stealth.hpp"
 
 namespace alamo::tactical::abilities {
 namespace {
@@ -22,7 +23,7 @@ bool apply(ClassCall& c, ObjectId target, int32_t) {
     if (c.sp.applied) remove(c);  // the previous effect (plays the release clip)
     // §4.14: refused while the owner shows FB_Release (any phase; also the one the removal just started)
     if (c.h.anim_before(c.o, c.frame).type == kAnimFbRelease || !grip_allowed(c, target)) return false;
-    if (c.o.stealthed) c.h.break_stealth(c.o, c.frame);  // also ends the owner's own Force_Cloak (stealth breaks, 0.3 s)
+    if (c.o.stealthed) break_stealth(c.h, c.o, c.frame);  // also ends the owner's own Force_Cloak (stealth breaks, 0.3 s)
     grip_start(c, target, kAnimFbAttack, 0);
     return true;
 }

@@ -8,6 +8,8 @@
 #include "classes/blast.hpp"
 #include "classes/flame_thrower.hpp"
 #include "classes/saber_throw.hpp"
+#include "classes/sensor_jamming.hpp"
+#include "classes/stealth.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -177,7 +179,7 @@ bool AbilitySystem::pending_ranges(ObjectId id, float& min_range, float& max_ran
 }
 bool AbilitySystem::is_stealthed(ObjectId id, uint32_t frame) const {
     const Obj* o = obj(id);
-    return o && stealthed_now(*o, frame);
+    return o && stealthed_now(*this, *o, frame);
 }
 bool AbilitySystem::bribed(ObjectId id) const {
     const Obj* o = obj(id);
@@ -250,16 +252,10 @@ ObjectId AbilitySystem::special_target(ObjectId id, uint32_t crc) const {
 const SpecialAbilityDesc* AbilitySystem::jamming_special(ObjectId id, float& radius) const {
     const Obj* o = obj(id);
     if (!o || o->dead) return nullptr;
-    for (const SpecialState& sp : o->specials) {
-        if (!sp.applied || data_->specials[sp.desc].cls != SpecialClass::SensorJamming) continue;
-        // The radius the update (0x719620) jams with: unit ability 63's Effective_Radius, else Passive_Missile_Shield_Radius.
-        float r = 0.0f;
-        if (o->combat_unit) r = combat_->data().units[combat_->desc_index(o->id)].passive_missile_shield_radius;
-        if (const UnitAbilityRecord* r63 = own_record(*o, kSensorJamming)) r = r63->effective_radius;
-        radius = r;
-        return &data_->specials[sp.desc];
-    }
-    return nullptr;
+    const SpecialState* sp = applied_jamming(*this, *o);
+    if (!sp) return nullptr;
+    radius = jamming_radius(*this, *o);
+    return &desc(*sp);
 }
 
 // presentation-only reads and the visual record (no state the sim reads, hashes or saves).

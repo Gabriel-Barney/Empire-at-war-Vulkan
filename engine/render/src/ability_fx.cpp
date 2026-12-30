@@ -20,7 +20,7 @@ namespace {
 
 // SnapshotEffect::percent of a one-shot (the key is fx_seq; the percent only labels it) [port].
 constexpr uint8_t kEffectAbilityShot = 236;
-constexpr int32_t kForceLightningAnim = 0x28;  // #728 FL_Attack (ModelAnimType; ability_classes.cpp kAnimFlAttack)
+constexpr int32_t kForceLightningAnim = 0x28;  // #728 FL_Attack (ModelAnimType; abilities/src/classes/force_lightning.cpp)
 
 // A particle object type's model, else the name itself as a particle file (as the jammer / lob particles do).
 std::string particle_asset(const std::string& name, const SnapshotTypeTable* table) {

@@ -195,6 +195,7 @@ public:
     std::span<const AbilityObject> objects() const override { return objects_; }
     bool direct_order() const override { return direct; }
     std::vector<PlayerEntry>& player_entries() override { return player_lists; }
+    const std::vector<PlayerEntry>& player_entries() const override { return player_lists; }
     std::vector<SourceEntry>& source_entries() override { return sources; }
     std::vector<Mine>& mines() override { return mine_list; }
     std::vector<BuzzCloud>& buzz_clouds() override { return clouds; }
@@ -224,7 +225,6 @@ public:
     }
     void start_behavior(ObjectId id, UnitBehavior b, float, uint32_t) override { started.emplace_back(id, b); }
     void end_behavior(ObjectId id, UnitBehavior b, uint32_t) override { ended.emplace_back(id, b); }
-    void break_stealth(AbilityObject& o, uint32_t) override { o.stealthed = 0; }
     void set_special_enabled(int32_t player, uint32_t, bool on) override { enabled.emplace_back(player, on); }
 
 private:

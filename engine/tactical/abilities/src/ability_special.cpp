@@ -1,21 +1,10 @@
 #include "alamo/tactical/abilities/ability_system.hpp"
-#include "alamo/tactical/abilities/x86_int.hpp"
 
 #include <algorithm>
 
-#include "alamo/core/dmath.hpp"
 #include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
-
-using combat::CombatSystem;
-using combat::ModList;
-
-namespace {
-
-constexpr int32_t kAnimRevealBegin = 0x69, kAnimRevealLoop = 0x6a, kAnimRevealEnd = 0x6b;  // Force_Sight (§4.14)
-
-}  // namespace
 
 // ================================================================================================
 // special abilities (3)
@@ -77,407 +66,32 @@ bool AbilitySystem::activate_by_name(Obj& o, uint32_t crc, ObjectId target, int3
 }
 
 bool AbilitySystem::accepts(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame) const {
-    // vfunc +0x28 per class
-    switch (s.cls) {
-        case SpecialClass::TractorBeam: {
-            if (!alive_unit(target) || !combat_->is_enemy(o.owner, combat_->owner(target))) return false;
-            if (!target_filter(s, target)) return false;
-            if (!combat_->clash_allows(o.id, target)) return false;  // 0x710540 pairing rule (HERO_CLASH §5.2)
-            if (combat_->flags(target) & combat::kUnitLocomotorBusy) return false;
-            if (!can(o, kTractorBeam, false, true, frame)) return false;
-            if (const Obj* to = obj(target))
-                if (to->locomotor_busy || in_nebula_lockout(*to, frame)) return false;
-            return true;
-        }
-        case SpecialClass::IonCannonShot:
-        case SpecialClass::LuckyShot:
-        case SpecialClass::ConcentrateFire:
-        case SpecialClass::EnergyWeapon:
-            // the pairing rule (HERO_CLASH §5.2: 0x704a80 / 0x706410 / 0x6eef00 / 0x6f9ca0)
-            return alive_unit(target) && combat_->is_enemy(o.owner, combat_->owner(target)) && target_filter(s, target) &&
-                   combat_->clash_allows(o.id, target);
-        case SpecialClass::Unsupported: return false;
-        case SpecialClass::Stealth:
-        case SpecialClass::SensorJamming:
-        case SpecialClass::LaserDefense:
-        case SpecialClass::RedirectBlaster:
-        case SpecialClass::AbsorbBlaster:
-        case SpecialClass::ForceSight: return true;
-        default: return class_accepts(o, s, target, frame);  // OI abilities (ability_classes.cpp)
-    }
-}
-
-void AbilitySystem::shot_units(Obj& o, std::array<Obj*, 64>& out, uint32_t& n) {
-    n = 0;
-    if (o.combat_unit) out[n++] = &o;
-    for (ObjectId m : o.members) {
-        Obj* mo = obj(m);
-        if (mo && !mo->dead && n < out.size()) out[n++] = mo;
-    }
+    const ClassRules* rules = class_rules(s.cls);
+    return rules && (!rules->accepts || rules->accepts(*this, o, s, target, frame));
 }
 
 bool AbilitySystem::apply(Obj& o, SpecialState& sp, ObjectId target, int32_t hp, uint32_t frame) {
-    const SpecialAbilityDesc& s = data_->specials[sp.desc];
-    const uint32_t crc = desc(o).name_crc;
-    switch (s.cls) {
-        case SpecialClass::TractorBeam: {  // 0x710130 [H]
-            if (!alive_unit(target) || !in_range(o, s, target)) return false;
-            if (sp.applied) remove_special(o, sp, frame);
-            if (!set_active(o, kTractorBeam, true, frame, target)) return false;
-            float v = -s.target_speed_decrease;
-            const Obj* to = obj(target);
-            const combat::UnitDesc& td = combat_->data().units[combat_->desc_index(target)];
-            const bool hero = to && desc(*to).hero;
-            if ((td.category_mask & cfg_.corvette_category) && !hero) v = v * 2.0f;  // corvettes x2
-            combat_->set_unit_modifier(target, ModList::MaxSpeed, s.stacking_category, v, combat::kPermanent, crc, o.id);
-            sp.applied = 1;
-            sp.target = target;
-            sp.hp = -1;
-            event(AbilityEventKind::EffectOn, kTractorBeam, o.id, target, frame);
-            return true;
-        }
-        case SpecialClass::IonCannonShot:
-        case SpecialClass::LuckyShot: {  // 0x704980 / 0x706320
-            const bool ion = s.cls == SpecialClass::IonCannonShot;
-            const uint32_t t = ion ? kIonCannonShot : kLuckyShot;
-            const size_t k = ion ? 0u : 1u;
-            std::array<Obj*, 64> units{};
-            uint32_t n = 0;
-            shot_units(o, units, n);
-            if (o.active[t]) return false;
-            for (uint32_t i = 0; i < n; ++i)
-                if (units[i]->active[t]) return false;
-            if (!alive_unit(target) || !in_range(o, s, target)) return false;
-            sp.applied = 1;
-            sp.target = target;
-            sp.hp = hp;
-            sp.fired = 0;
-            o.active[t] = 1;
-            o.shot_target[k] = target;
-            o.shot_hp[k] = hp;
-            o.lucky_fired = 0;
-            for (uint32_t i = 0; i < n; ++i) {
-                Obj& u = *units[i];
-                u.active[t] = 1;
-                u.shot_target[k] = target;
-                u.shot_hp[k] = hp;
-                u.shot_proj[k] = -1;
-                const UnitAbilityRecord* r = own_record(u, t);
-                if (!r) r = record_of(o, t);
-                if (r)
-                    for (int32_t p : r->projectile_override)
-                        if (p >= 0) {
-                            u.shot_proj[k] = p;
-                            break;
-                        }
-                u.lucky_fired = 0;
-                combat_->reset_weapon_burst(u.id);
-                combat_->order_attack(u.id, target, hp);
-                sync_combat(u);
-            }
-            event(AbilityEventKind::EffectOn, static_cast<uint8_t>(t), o.id, target, frame);
-            return true;
-        }
-        case SpecialClass::ConcentrateFire: {  // 0x6f5550
-            const UnitAbilityRecord* r37 = record_of(o, kConcentrateFire);
-            if (!r37 || !(r37->expiration_seconds > 0.0f) || !desc(o).countdown) return false;
-            if (!alive_unit(target) || !in_range(o, s, target)) return false;
-            const Vec3 c = position(o);
-            const size_t count = combat_->unit_count();
-            for (size_t i = 0; i < count; ++i) {  // owner's units within Effective_Radius, ascending id
-                const ObjectId u = combat_->unit_id_at(i);
-                if (combat_->owner(u) != o.owner || !combat_->can_attack(u)) continue;
-                if (const Obj* uo = obj(u))
-                    if (active_state(*uo, kHunt)) continue;
-                if (combat::distance_xy(c, combat_->position(u)) > r37->effective_radius) continue;
-                combat_->order_attack(u, target);  // Attack command (6) executed directly
-            }
-            if (!set_active(o, kConcentrateFire, true, frame, target)) return false;
-            start_active(o, kConcentrateFire);
-            combat_->set_unit_modifier(target, ModList::MaxSpeed, s.stacking_category, -s.target_speed_decrease, combat::kPermanent,
-                                       crc, o.id);
-            sp.applied = 1;
-            sp.target = target;
-            event(AbilityEventKind::EffectOn, kConcentrateFire, o.id, target, frame);
-            return true;
-        }
-        case SpecialClass::EnergyWeapon: {  // 0x6f9ad0 [M]
-            if (!alive_unit(target) || !in_range(o, s, target)) return false;
-            if (!set_active(o, kEnergyWeapon, true, frame, target)) return false;
-            start_active(o, kEnergyWeapon);
-            sp.applied = 1;
-            sp.target = target;
-            event(AbilityEventKind::EffectOn, kEnergyWeapon, o.id, target, frame);
-            return true;
-        }
-        case SpecialClass::Stealth: {  // 0x5926e0 [H]
-            if (!o.combat_unit) return false;
-            const uint8_t t = sp.trigger ? sp.trigger : static_cast<uint8_t>(kStealth);
-            const UnitAbilityRecord* r = record_of(o, t);
-            const float e = r ? r->expiration_seconds : 0.0f;
-            // (1 + s), s = the owner player's stealth-duration list +0x268 (OI abilities: the Battlefield_Modifier entries,
-            // its only writer, §2.3.11)
-            float f = 1.0f + player_reduce(o.owner, static_cast<uint8_t>(PlayerList::StealthDuration));
-            if (f <= 0.0f) f = 1.0f;
-            o.stealth_frames = trunc_i32(static_cast<float>(cfg_.fps) * f * e);
-            o.stealthed = 1;
-            o.last_detected = 0;
-            combat_->clear_targets(o.id);
-            sp.applied = 1;
-            sp.target = o.id;
-            refresh_stealth_flag(o, frame);
-            event(AbilityEventKind::StealthOn, t, o.id, kNoObject, frame);
-            return true;
-        }
-        case SpecialClass::SensorJamming: {  // 0x719000 [H]
-            const UnitAbilityRecord* r63 = own_record(o, kSensorJamming);
-            sp.frames = r63 ? trunc_i32(static_cast<float>(cfg_.fps) * r63->expiration_seconds)
-                            : trunc_i32(static_cast<float>(cfg_.fps) * s.duration_secs);
-            sp.applied = 1;
-            sp.target = o.id;
-            if (o.combat_unit) combat_->add_emitter_entry(o.id);  // OI abilities: Add_Emitter on every apply (§1.7)
-            update_emitter(o);
-            event(AbilityEventKind::EffectOn, kSensorJamming, o.id, kNoObject, frame);
-            return true;
-        }
-        case SpecialClass::LaserDefense: {  // 0x7161b0 [H]
-            start_recharge(o, kLaserDefense);  // "recharge bookkeeping" [M]
-            sp.frames = trunc_i32(static_cast<float>(cfg_.fps) * s.defense_duration);
-            sp.cooldown = 0;
-            sp.applied = 1;
-            sp.target = o.id;
-            event(AbilityEventKind::EffectOn, kLaserDefense, o.id, kNoObject, frame);
-            return true;
-        }
-        case SpecialClass::RedirectBlaster:
-        case SpecialClass::AbsorbBlaster: return false;  // only through the Take_Damage trigger
-        default: return class_apply(o, sp, target, hp, frame);  // OI abilities (ability_classes.cpp)
-        case SpecialClass::ForceSight: {  // fog follow-up: ForceSightAbilityClass 0x713ba0 (legacy docs/re/FOG_OF_WAR.md §3.3)
-            // While channelling (Force_Sight_Duration_In_Secs [M]): Reveal_All for the owner; the recharge starts at
-            // activation [port].
-            {  // §4.14 gates: busy -> refused; Force_Revel_Begin / Loop -> already running; Force_Revel_End -> refused
-                const AnimView v = anim_before(o, frame);
-                if (anim_busy(o, frame) || v.type == kAnimRevealEnd) return false;
-                if (v.type == kAnimRevealBegin || v.type == kAnimRevealLoop) return true;
-            }
-            if (sp.applied) return false;
-            // OI abilities: the apply stops the unit (animation 0x69, §2.3.10); Force Reveal begin 0x713a90 is a
-            // stop-and-hold 0x3a9880 (MOVEMENT §4.7.2): one ctor draw.
-            stop_order(o.id, frame, kStopHold);
-            play_anim(o, kAnimRevealBegin, {}, kDrawVariant, false, 1.0f, kAnimHoldLoop, frame);  // §4.14: Begin, then the Loop
-            sp.frames = trunc_i32(static_cast<float>(cfg_.fps) * s.force_sight_duration);
-            sp.applied = 1;
-            sp.target = o.id;
-            sp.player = o.owner;
-            start_recharge(o, sp.trigger ? sp.trigger : static_cast<uint8_t>(kForceSight));
-            if (host_.fog_reveal_all && sp.player >= 0) host_.fog_reveal_all(sp.player, true);
-            event(AbilityEventKind::EffectOn, kForceSight, o.id, kNoObject, frame);
-            return true;
-        }
-        case SpecialClass::Unsupported: return false;
-    }
+    const ClassRules* rules = class_rules(desc(sp).cls);
+    if (!rules || !rules->apply) return false;
+    ClassCall c{*this, o, sp, desc(sp), frame};
+    return rules->apply(c, target, hp);
 }
 
 void AbilitySystem::remove_special(Obj& o, SpecialState& sp, uint32_t frame) {
-    const SpecialAbilityDesc& s = data_->specials[sp.desc];
-    const uint32_t crc = desc(o).name_crc;
     const ObjectId target = sp.target;
     sp.applied = 0;
-    switch (s.cls) {
-        case SpecialClass::TractorBeam:  // 0x710880
-            set_active(o, kTractorBeam, false, frame, kNoObject);
-            combat_->remove_unit_modifiers_in_list(target, ModList::MaxSpeed, o.id, crc);
-            if (Obj* to = obj(target)) to->tractored = 0;
-            deactivate_early(o, kTractorBeam, frame);
-            break;
-        case SpecialClass::IonCannonShot:
-        case SpecialClass::LuckyShot: {  // 0x705250 / 0x7069e0
-            const bool ion = s.cls == SpecialClass::IonCannonShot;
-            const uint32_t t = ion ? kIonCannonShot : kLuckyShot;
-            const size_t k = ion ? 0u : 1u;
-            std::array<Obj*, 64> units{};
-            uint32_t n = 0;
-            shot_units(o, units, n);
-            bool fired = o.lucky_fired != 0;
-            uint32_t still = 0, members = 0;  // OI abilities: k members still active of n (0x705250)
-            for (uint32_t i = 0; i < n; ++i)
-                if (units[i] != &o) {
-                    ++members;
-                    if (units[i]->active[t]) ++still;
-                }
-            for (uint32_t i = 0; i < n; ++i) {
-                Obj& u = *units[i];
-                fired = fired || u.lucky_fired;
-                u.active[t] = 0;
-                u.shot_target[k] = kNoObject;
-                u.shot_hp[k] = -1;
-                u.shot_proj[k] = -1;
-                sync_combat(u);
-            }
-            o.active[t] = 0;
-            o.shot_target[k] = kNoObject;
-            o.shot_hp[k] = -1;
-            // Recharge (TACTICAL_GAPS §1.11 [H]): ion -> only a team-container owner with some member that fired (k < n);
-            // a non-team owner never recharges on this path. Lucky -> only if the shot fired.
-            if (ion ? (o.is_container && still < members) : fired) start_recharge(o, t);
-            o.lucky_fired = 0;
-            break;
-        }
-        case SpecialClass::ConcentrateFire:  // 0x6f5d50
-            if (active_state(o, kConcentrateFire)) set_active(o, kConcentrateFire, false, frame, kNoObject);
-            combat_->remove_unit_modifiers_in_list(target, ModList::MaxSpeed, o.id, crc);
-            break;
-        case SpecialClass::EnergyWeapon:
-            if (active_state(o, kEnergyWeapon)) {
-                set_active(o, kEnergyWeapon, false, frame, kNoObject);
-                deactivate_early(o, kEnergyWeapon, frame);
-            }
-            break;
-        case SpecialClass::Stealth:
-            if (o.stealthed) break_stealth(o, frame);
-            break;
-        case SpecialClass::SensorJamming:
-            sp.frames = 0;
-            update_emitter(o);
-            break;
-        case SpecialClass::LaserDefense:
-            sp.frames = 0;
-            break;
-        case SpecialClass::ForceSight:  // fog follow-up: 0x713d20 Undo Reveal_All for the player it was applied for
-            if (host_.fog_reveal_all && sp.player >= 0) host_.fog_reveal_all(sp.player, false);
-            sp.player = -1;
-            sp.frames = 0;
-            play_anim(o, kAnimRevealEnd, {}, kDrawVariant, false, 1.0f, kAnimIdleService, frame, 0.5f);  // §4.14: End, then IDLE
-            break;
-        default: class_remove(o, sp, frame); break;  // OI abilities
-    }
+    ClassCall c{*this, o, sp, desc(sp), frame};
+    end_effect(c);
     sp.target = kNoObject;
     sp.hp = -1;
     event(AbilityEventKind::Ended, sp.trigger, o.id, target, frame);
 }
 
 void AbilitySystem::update_special(Obj& o, SpecialState& sp, uint32_t frame) {
-    const SpecialAbilityDesc& s = data_->specials[sp.desc];
-    switch (s.cls) {
-        case SpecialClass::TractorBeam: {  // 0x710710
-            const bool keep = active_state(o, kTractorBeam) && can(o, kTractorBeam, false, true, frame) &&
-                              alive_unit(sp.target) && in_range(o, s, sp.target) &&
-                              !(obj(sp.target) && in_nebula_lockout(*obj(sp.target), frame));
-            if (!keep) {
-                remove_special(o, sp, frame);
-                return;
-            }
-            if (Obj* to = obj(sp.target)) to->tractored = 1;
-            return;
-        }
-        case SpecialClass::IonCannonShot:
-        case SpecialClass::LuckyShot: {  // 0x704f50 / 0x706850
-            const bool ion = s.cls == SpecialClass::IonCannonShot;
-            const uint32_t t = ion ? kIonCannonShot : kLuckyShot;
-            if (!alive_unit(sp.target) || (obj(sp.target) && in_nebula_lockout(*obj(sp.target), frame))) {
-                remove_special(o, sp, frame);
-                return;
-            }
-            std::array<Obj*, 64> units{};
-            uint32_t n = 0;
-            shot_units(o, units, n);
-            bool any = false;
-            for (uint32_t i = 0; i < n; ++i)
-                if (units[i]->active[t] && can(*units[i], t, false, true, frame)) any = true;
-            if (!any) {
-                remove_special(o, sp, frame);
-                return;
-            }
-            const size_t k = ion ? 0u : 1u;
-            if (sp.hp >= 0 && !combat_->hardpoint_targetable(sp.target, static_cast<uint32_t>(sp.hp))) {
-                sp.hp = -1;  // chosen hardpoint died / untargetable
-                o.shot_hp[k] = -1;
-                for (uint32_t i = 0; i < n; ++i) units[i]->shot_hp[k] = -1;
-            }
-            for (uint32_t i = 0; i < n; ++i) {
-                Obj& u = *units[i];
-                if (!u.active[t]) continue;
-                if (combat_->current_target(u.id) != sp.target || combat_->ordered_hardpoint(u.id) != sp.hp)
-                    combat_->order_attack(u.id, sp.target, sp.hp);
-            }
-            return;
-        }
-        case SpecialClass::ConcentrateFire:  // 0x6f5cc0
-            if (!active_state(o, kConcentrateFire)) remove_special(o, sp, frame);
-            return;
-        case SpecialClass::EnergyWeapon: {  // 0x6f9e60 [M]
-            const bool keep = active_state(o, kEnergyWeapon) && can(o, kEnergyWeapon, false, true, frame) &&
-                              alive_unit(sp.target) && in_range(o, s, sp.target) &&
-                              !(obj(sp.target) && in_nebula_lockout(*obj(sp.target), frame));
-            if (!keep) {
-                remove_special(o, sp, frame);
-                return;
-            }
-            combat::DamageRequest r;
-            r.victim = sp.target;
-            r.amount = s.damage_per_frame;
-            r.kind = combat::kKindNormal;
-            r.source = o.id;
-            r.hardpoint = combat_->choose_target_hardpoint(o.id, sp.target);
-            combat_->take_damage(r, frame);
-            return;
-        }
-        case SpecialClass::Stealth:  // 0x592e80
-            if (!o.stealthed) {
-                sp.applied = 0;
-                return;
-            }
-            o.stealth_frames = dec_wrap(o.stealth_frames);
-            if (o.stealth_frames <= 0) {
-                remove_special(o, sp, frame);
-                return;
-            }
-            detect(o, frame);
-            refresh_stealth_flag(o, frame);
-            return;
-        case SpecialClass::SensorJamming: {  // 0x719620
-            if (s.style == ActivationStyle::CombatAutomatic) sp.frames = 10;
-            if (in_nebula_lockout(o, frame)) {
-                remove_special(o, sp, frame);
-                return;
-            }
-            float r = combat_->data().units[combat_->desc_index(o.id)].passive_missile_shield_radius;
-            if (const UnitAbilityRecord* r63 = own_record(o, kSensorJamming)) r = r63->effective_radius;
-            if (o.combat_unit) combat_->apply_jamming(o.owner, position(o), r, frame);
-            sp.frames = dec_wrap(sp.frames);
-            if (sp.frames <= 0) remove_special(o, sp, frame);
-            return;
-        }
-        case SpecialClass::LaserDefense: {  // 0x716730
-            if (sp.cooldown <= 0) {
-                // 0x716230: first enemy projectile of a targeted category that flew far enough and is
-                // within Protection_Radius (3D) is destroyed; serial order (= creation order).
-                const Vec3 c = position(o);
-                const size_t np = combat_->projectile_count();
-                for (size_t i = 0; i < np; ++i) {
-                    const combat::ProjectileView v = combat_->projectile(i);
-                    if (!v.alive || !combat_->is_enemy(o.owner, v.owner)) continue;
-                    if (!(s.targeted_categories & (1u << static_cast<uint32_t>(v.category)))) continue;
-                    if (!(v.travelled > s.dist_travelled)) continue;
-                    if (combat::distance3(v.pos, c) > s.protection_radius) continue;
-                    combat_->detonate_projectile(i, frame);
-                    event(AbilityEventKind::Zap, kLaserDefense, o.id, v.shooter, frame);
-                    break;
-                }
-                sp.cooldown = trunc_i32(static_cast<float>(cfg_.fps) * s.zap_recharge);
-            } else {
-                sp.cooldown = dec_wrap(sp.cooldown);
-            }
-            sp.frames = dec_wrap(sp.frames);
-            if (sp.frames <= 0) remove_special(o, sp, frame);
-            return;
-        }
-        case SpecialClass::ForceSight:  // fog follow-up: channelling countdown
-            sp.frames = dec_wrap(sp.frames);
-            if (sp.frames <= 0) remove_special(o, sp, frame);
-            return;
-        default: class_update(o, sp, frame); return;  // OI abilities
-    }
+    const ClassRules* rules = class_rules(desc(sp).cls);
+    if (!rules || !rules->update) return;
+    ClassCall c{*this, o, sp, desc(sp), frame};
+    rules->update(c);
 }
 
 void AbilitySystem::sap_update(Obj& o, uint32_t frame) {
@@ -519,64 +133,7 @@ void AbilitySystem::apply_automatic(Obj& o, uint32_t frame) {
     for (SpecialState& sp : o.specials) {
         const SpecialAbilityDesc& s = data_->specials[sp.desc];
         if (!style_automatic(s.style) || !allowed(s) || !enabled(o, s)) continue;
-        if (const ClassRules* rules = class_rules(s.cls)) {
-            if (rules->automatic) apply(o, sp, o.id, -1, frame);
-            continue;
-        }
-        switch (s.cls) {
-            case SpecialClass::SensorJamming:
-            case SpecialClass::Stealth:
-            case SpecialClass::LaserDefense: apply(o, sp, o.id, -1, frame); break;
-            default: break;
-        }
-    }
-}
-
-// ================================================================================================
-// stealth (3.7)
-// ================================================================================================
-
-bool AbilitySystem::stealthed_now(const Obj& o, uint32_t frame) const {
-    if (!o.stealthed) return false;
-    const auto d = static_cast<uint32_t>(trunc_i32(static_cast<float>(cfg_.fps) * cfg_.stealth_detection_time));
-    return o.last_detected + d < frame;
-}
-
-void AbilitySystem::refresh_stealth_flag(const Obj& o, uint32_t frame) {
-    if (o.combat_unit && !o.dead) combat_->set_flag(o.id, combat::kUnitStealthed, stealthed_now(o, frame));
-}
-
-void AbilitySystem::break_stealth(Obj& o, uint32_t frame) {
-    // 0x592d00
-    o.stealth_frames = 0;
-    o.stealthed = 0;
-    for (SpecialState& sp : o.specials)
-        if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::Stealth) {
-            sp.applied = 0;
-            sp.target = kNoObject;
-        }
-    refresh_stealth_flag(o, frame);
-    event(AbilityEventKind::StealthBroken, kStealth, o.id, kNoObject, frame);
-}
-
-void AbilitySystem::detect(Obj& o, uint32_t frame) {
-    // 0x592ae0: the first live enemy (ascending id) within 3D distance < its detection range. #67 t02: Is_Stealthed is
-    // read before the scan; stealthed before and not after -> the reveal (SFX_Stealth_Reveal, presentation).
-    const bool was_stealthed = stealthed_now(o, frame);
-    const Vec3 p = position(o);
-    const size_t count = combat_->unit_count();
-    for (size_t i = 0; i < count; ++i) {
-        const ObjectId u = combat_->unit_id_at(i);
-        if (!alive_unit(u) || !combat_->is_enemy(o.owner, combat_->owner(u))) continue;
-        const Obj* uo = obj(u);
-        const float range = uo ? desc(*uo).stealth_detection_range : 0.0f;
-        if (!(range > 0.0f)) continue;
-        if (combat::distance3(combat_->position(u), p) < range) {
-            if (o.last_detected != frame) event(AbilityEventKind::StealthDetected, kStealth, o.id, u, frame);
-            o.last_detected = frame;
-            if (was_stealthed && !stealthed_now(o, frame)) event(AbilityEventKind::StealthRevealed, kStealth, o.id, u, frame);
-            return;
-        }
+        if (const ClassRules* rules = class_rules(s.cls); rules && rules->automatic) apply(o, sp, o.id, -1, frame);
     }
 }
 

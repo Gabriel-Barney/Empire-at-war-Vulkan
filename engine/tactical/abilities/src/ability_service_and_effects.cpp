@@ -6,6 +6,7 @@
 #include "alamo/tactical/abilities/x86_int.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/category_reduce.hpp"
+#include "classes/stealth.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -202,7 +203,7 @@ void AbilitySystem::unit_effect(ObjectId id, combat::UnitEffect effect, int32_t 
             // locomotor); STUNNABLE resumed with its next service := now + frames (combat stun_end, a plain assignment);
             // stealth breaks (0.3 s); Stunned_Effect attached (host / render).
             if (!o->weapons_disabled) o->weapons_disabled = 1;
-            if (o->stealthed) break_stealth(*o, frame);
+            if (o->stealthed) break_stealth(*this, *o, frame);
             o->stunned = 1;
             AbilityEvent e;
             e.kind = AbilityEventKind::Stunned;

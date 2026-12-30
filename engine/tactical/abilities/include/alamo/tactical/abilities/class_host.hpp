@@ -37,6 +37,7 @@ public:
     virtual std::span<const AbilityObject> objects() const = 0;
     virtual bool direct_order() const = 0;  // the apply comes from a direct order, not from autofire
     virtual std::vector<PlayerEntry>& player_entries() = 0;
+    virtual const std::vector<PlayerEntry>& player_entries() const = 0;
     virtual std::vector<SourceEntry>& source_entries() = 0;
     virtual std::vector<Mine>& mines() = 0;
     virtual std::vector<BuzzCloud>& buzz_clouds() = 0;  // request order
@@ -55,7 +56,6 @@ public:
     virtual uint32_t request_spawn(SpawnRequest r) = 0;  // the request's serial
     virtual bool can(const AbilityObject& o, uint32_t t, bool check_recharge, bool check_nebula, uint32_t frame) const = 0;  // 0x39b480
     virtual bool set_active(AbilityObject& o, uint32_t t, bool on, uint32_t frame, ObjectId target) = 0;  // 0x38a350
-    virtual void break_stealth(AbilityObject& o, uint32_t frame) = 0;
     virtual void start_behavior(ObjectId unit, UnitBehavior b, float secs, uint32_t frame) = 0;
     virtual void end_behavior(ObjectId unit, UnitBehavior b, uint32_t frame) = 0;
     // The player's use of the named special ability (AbilitySystem::set_special_enabled).
@@ -73,6 +73,8 @@ public:
     float own_recharge_bonus(const AbilityObject& o) const;  // list 9 of the object's own set only
     void start_recharge(AbilityObject& o, uint32_t t);
     void start_active(AbilityObject& o, uint32_t t);
+    void deactivate_early(AbilityObject& o, uint32_t t, uint32_t frame);
+    bool in_nebula_lockout(const AbilityObject& o, uint32_t frame) const;
     bool has(const AbilityObject& o, uint32_t t) const;
     bool active_state(const AbilityObject& o, uint32_t t) const;
     void sync_combat(const AbilityObject& o);  // hands the activity of the first two unit abilities to the combat system
@@ -81,6 +83,8 @@ public:
     // the retail ally test (0x39a230 / 0x39a2c0 / 0x6f1130: relation == 0, own player included, a neutral
     // relation-2 player is not allied).
     bool friendly(int32_t a, int32_t b) const { return world().allied(a, b); }
+    // Battlefield_Modifier player lists (max-then-sum over stacking categories, ascending; 0 when empty).
+    float player_list(int32_t player, PlayerList l) const;
     void change_owner(AbilityObject& o, int32_t owner, uint32_t frame);
     void move_order(ObjectId id, Vec3 p, uint32_t frame, uint8_t type = 0);  // type: the ability issuing it (event)
     void stop_order(ObjectId id, uint32_t frame, int32_t hold = kStopPlain);  // AbilityEventKind::StopOrder
@@ -111,6 +115,11 @@ public:
     int32_t draw_int(int32_t lo, int32_t hi);
 
     // ---- clips (ABILITIES_HARDPOINTS §4.13 / §4.14) ----
+    // Animation-driven timings [port]: the sim never reads a playing clock. A clip position is a pure function of the sim
+    // frames n since the clip started: n x rate x speed, rate = clip fps / 30 (the sim animation's clock, anim_state.hpp).
+    // "At animation frame N" (Damage_Frame_Number, Fire_Frame, ...) = the first update whose position >= N. "At the animation
+    // end" = position >= max(count - 2, 0), where a one-shot finishes. Without a clip (no host, no model, no such clip) rate is
+    // 1 and the class names its own end.
     ClipTiming clip_timing(ObjectId id, int32_t anim_type, std::string_view anim_name, uint32_t variant = 0) const;
     int32_t anim_type_of(std::string_view anim_name) const;
     uint32_t variant_count(ObjectId id, int32_t type) const;

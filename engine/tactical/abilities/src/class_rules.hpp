@@ -26,6 +26,9 @@ struct ClassRules {
     void (*update)(ClassCall& c) = nullptr;
     // The class's part of the end of the effect, called with `applied` already 0. Null: clear_effect.
     void (*remove)(ClassCall& c) = nullptr;
+    // A shot of `source` hits the user, whose ability has the Take_Damage style and lists `source` as a target. True: the hit is
+    // handled, neither the next listener nor the damage follows. Null: no listener.
+    bool (*take_damage)(ClassCall& c, ObjectId source, const combat::ListenerShot& shot, SimRng& rng) = nullptr;
     // The class's own XML fields (SpecialAbilityDesc::fields).
     void (*parse)(const ClassParse& p, SpecialAbilityDesc& s) = nullptr;
     // vf18: another combat unit was added while this effect is applied. Null: not told.
@@ -66,14 +69,18 @@ inline void clear_effect(SpecialState& sp) {
     sp.victims.clear();
 }
 
+const ClassRules* class_rules(SpecialClass cls);  // null: Unsupported
+
+// The class's part of the end of an effect.
+inline void end_effect(ClassCall& c) {
+    if (const ClassRules* rules = class_rules(c.s.cls); rules && rules->remove) rules->remove(c);
+    else clear_effect(c.sp);
+}
+
 #define ALAMO_SPECIAL_CLASS(name, tag) extern const ClassRules k##name##Rules;
-#define ALAMO_SPECIAL_CLASS_OLD(name, tag)
 #include "alamo/tactical/abilities/special_classes.inc"
 #undef ALAMO_SPECIAL_CLASS
-#undef ALAMO_SPECIAL_CLASS_OLD
 
-// Null: a class whose rules are still in the system's switches, or Unsupported.
-const ClassRules* class_rules(SpecialClass cls);
 void service_classes(ClassHost& h, uint32_t frame);  // every ClassRules::service
 
 }  // namespace alamo::tactical::abilities

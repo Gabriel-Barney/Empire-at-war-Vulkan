@@ -2,18 +2,17 @@
 // A line makes the enum value SpecialClass::name, its element name and its row of the rules table, k<name>Rules, which the
 // class's module under src/classes/ defines: a line without a module does not link.
 // Sections: n.n is legacy docs/re/ABILITIES_HARDPOINTS.md, §n.n is legacy docs/re/TACTICAL_GAPS.md.
-// ALAMO_SPECIAL_CLASS_OLD: the class's rules are still in the switches of ability_special.cpp and ability_classes*.cpp.
-ALAMO_SPECIAL_CLASS_OLD(TractorBeam, "Tractor_Beam_Attack_Ability")  // 3.2
-ALAMO_SPECIAL_CLASS_OLD(IonCannonShot, "Ion_Cannon_Shot_Attack_Ability")  // 3.3
-ALAMO_SPECIAL_CLASS_OLD(LuckyShot, "Lucky_Shot_Attack_Ability")  // 3.4
-ALAMO_SPECIAL_CLASS_OLD(ConcentrateFire, "Concentrate_Fire_Attack_Ability")  // 3.5
-ALAMO_SPECIAL_CLASS_OLD(EnergyWeapon, "Energy_Weapon_Attack_Ability")  // 3.6
-ALAMO_SPECIAL_CLASS_OLD(Stealth, "Stealth_Ability")  // 3.7
-ALAMO_SPECIAL_CLASS_OLD(SensorJamming, "Sensor_Jamming_Ability")  // 3.8
-ALAMO_SPECIAL_CLASS_OLD(LaserDefense, "Laser_Defense_Ability")  // 3.10
-ALAMO_SPECIAL_CLASS_OLD(RedirectBlaster, "Redirect_Blaster_Ability")  // 4.6, TACTICAL_COMBAT 3.8
-ALAMO_SPECIAL_CLASS_OLD(AbsorbBlaster, "Absorb_Blaster_Ability")  // 4.6 [L]
-ALAMO_SPECIAL_CLASS_OLD(ForceSight, "Force_Sight_Ability")  // FOG_OF_WAR §3.3
+ALAMO_SPECIAL_CLASS(TractorBeam, "Tractor_Beam_Attack_Ability")  // 3.2
+ALAMO_SPECIAL_CLASS(IonCannonShot, "Ion_Cannon_Shot_Attack_Ability")  // 3.3
+ALAMO_SPECIAL_CLASS(LuckyShot, "Lucky_Shot_Attack_Ability")  // 3.4
+ALAMO_SPECIAL_CLASS(ConcentrateFire, "Concentrate_Fire_Attack_Ability")  // 3.5
+ALAMO_SPECIAL_CLASS(EnergyWeapon, "Energy_Weapon_Attack_Ability")  // 3.6
+ALAMO_SPECIAL_CLASS(Stealth, "Stealth_Ability")  // 3.7
+ALAMO_SPECIAL_CLASS(SensorJamming, "Sensor_Jamming_Ability")  // 3.8
+ALAMO_SPECIAL_CLASS(LaserDefense, "Laser_Defense_Ability")  // 3.10
+ALAMO_SPECIAL_CLASS(RedirectBlaster, "Redirect_Blaster_Ability")  // 4.6, TACTICAL_COMBAT 3.8
+ALAMO_SPECIAL_CLASS(AbsorbBlaster, "Absorb_Blaster_Ability")  // 4.6 [L]
+ALAMO_SPECIAL_CLASS(ForceSight, "Force_Sight_Ability")  // FOG_OF_WAR §3.3
 ALAMO_SPECIAL_CLASS(CombatBonus, "Combat_Bonus_Ability")  // TACTICAL_COMBAT §4.3
 ALAMO_SPECIAL_CLASS(EnhanceDefense, "Enhance_Defense_Ability")  // TACTICAL_COMBAT §5.4.4 3c
 ALAMO_SPECIAL_CLASS(BattlefieldModifier, "Battlefield_Modifier_Ability")  // §2.3.11
@@ -34,7 +33,7 @@ ALAMO_SPECIAL_CLASS(SuperLaser, "Super_Laser_Ability")  // §2.3.9
 ALAMO_SPECIAL_CLASS(DrainLife, "Drain_Life_Ability")  // §2.3.10
 ALAMO_SPECIAL_CLASS(LeechShields, "Leech_Shields_Ability")
 ALAMO_SPECIAL_CLASS(Blast, "Blast_Ability")
-ALAMO_SPECIAL_CLASS_OLD(ForceCloak, "Force_Cloak_Ability")
+ALAMO_SPECIAL_CLASS(ForceCloak, "Force_Cloak_Ability")
 ALAMO_SPECIAL_CLASS(Hack, "Hack_Ability")
 ALAMO_SPECIAL_CLASS(Repair, "Repair_Ability")
 ALAMO_SPECIAL_CLASS(VehicleThief, "Vehicle_Thief_Ability")

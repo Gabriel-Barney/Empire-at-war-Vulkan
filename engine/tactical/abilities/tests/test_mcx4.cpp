@@ -37,9 +37,9 @@ void test_mcx4_absorb_blaster() {
     s.applicable_categories = ~uint64_t{0};
     s.name = "Absorb";
     s.cls = SpecialClass::AbsorbBlaster;
-    s.absorb_chance = 1.0f;
-    s.damage_absorb_percentage = 0.2f;  // Damage_Absorb_Percentage (Yoda 0.2)
-    s.damage_absorb_amount = 1.0f;      // Damage_Absorb_Amount (Yoda 1)
+    edit_fields<AbsorbBlasterFields>(s).chance = 1.0f;
+    edit_fields<AbsorbBlasterFields>(s).damage_share = 0.2f;  // Damage_Absorb_Percentage (Yoda 0.2)
+    edit_fields<AbsorbBlasterFields>(s).heal_amount = 1.0f;      // Damage_Absorb_Amount (Yoda 1)
     const uint32_t absorb = add_special(w.ad, s);
     UnitDesc jedi;
     jedi.name = "Jedi";
@@ -183,8 +183,8 @@ void test_mcx4_redirect_chance_modifiers() {
         s.applicable_categories = ~uint64_t{0};
         s.name = "Deflect";
         s.cls = SpecialClass::RedirectBlaster;
-        s.redirect_chance = 1.0f;
-        s.block_chance = 1.0f;
+        edit_fields<RedirectBlasterFields>(s).redirect_chance = 1.0f;
+        edit_fields<RedirectBlasterFields>(s).block_chance = 1.0f;
         const uint32_t sd = add_special(w.ad, s);
         UnitDesc jedi;
         jedi.name = "Jedi";
@@ -234,11 +234,11 @@ static void test_mcx4_redirect_blaster_shots() {
             s.applicable_categories = ~uint64_t{0};
             s.name = "Deflect";
             s.cls = SpecialClass::RedirectBlaster;
-            s.redirect_chance = redirect;
-            s.block_chance = block;
-            s.reaction_arc_deg = 180.0f;  // h = 90
-            s.max_redirect_angle_deg = angle;
-            s.turn_to_face_unblockable = turn;
+            edit_fields<RedirectBlasterFields>(s).redirect_chance = redirect;
+            edit_fields<RedirectBlasterFields>(s).block_chance = block;
+            edit_fields<RedirectBlasterFields>(s).reaction_arc_deg = 180.0f;  // h = 90
+            edit_fields<RedirectBlasterFields>(s).max_angle_deg = angle;
+            edit_fields<RedirectBlasterFields>(s).turn_to_unblockable = turn;
             const uint32_t sd = add_special(w.ad, s);
             UnitDesc jedi;
             jedi.name = "Jedi";
@@ -311,7 +311,7 @@ static void test_mcx4_redirect_blaster_shots() {
         CHECK(!r.hit(Vec3{-1, 0, 0}));
         CHECK(r.w.sys->projectile_count() == 1u);
     }
-    CHECK(SpecialAbilityDesc{}.max_redirect_angle_deg == 0.0f && !SpecialAbilityDesc{}.turn_to_face_unblockable);
+    CHECK(RedirectBlasterFields{}.max_angle_deg == 0.0f && !RedirectBlasterFields{}.turn_to_unblockable);
 }
 
 // ledger: verifies HardPoint.Allow_Opportunity_Fire_When_Idle
