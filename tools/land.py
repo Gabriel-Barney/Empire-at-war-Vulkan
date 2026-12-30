@@ -196,6 +196,12 @@ def main_checkout(git=git) -> str | None:
     return None
 
 
+def run_shown(cmd: list[str], cwd: str) -> int:
+    # With CREATE_NO_WINDOW a child gets no output handles unless they are passed explicitly.
+    return subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=subprocess.STDOUT,
+                          creationflags=CREATION_FLAGS).returncode
+
+
 def sync(build: bool) -> None:
     checkout = main_checkout()
     if checkout is None:
@@ -203,8 +209,7 @@ def sync(build: bool) -> None:
         return
     command = [str(Path(checkout) / "dev.cmd"), "sync", *([] if build else ["--no-build"])]
     print(f"syncing {checkout}", flush=True)
-    if subprocess.run([os.environ["COMSPEC"], "/d", "/c", *command], cwd=checkout,
-                      creationflags=CREATION_FLAGS).returncode:
+    if run_shown([os.environ["COMSPEC"], "/d", "/c", *command], checkout):
         raise LandError(f"the pull request is merged, but dev.cmd sync failed in {checkout}; run it there again")
 
 
@@ -373,6 +378,13 @@ class _Tests(unittest.TestCase):
             merge(_pr(), gh=lambda *a: "", view=lambda n: _pr())
         with self.assertRaisesRegex(LandError, "result is unknown"):
             merge(_pr(), gh=lambda *a: "", view=lost)
+
+    def test_sync_output_is_shown(self):
+        script = ("import sys; sys.path.insert(0, sys.argv[1]); import land; "
+                  "sys.exit(land.run_shown([sys.executable, '-c', 'print(6 * 7); raise SystemExit(3)'], '.'))")
+        p = subprocess.run([sys.executable, "-I", "-c", script, str(ROOT / "tools")], capture_output=True,
+                           encoding="utf-8", creationflags=CREATION_FLAGS)
+        self.assertEqual((p.stdout.strip(), p.returncode), ("42", 3), p.stderr)
 
     def test_main_checkout(self):
         listing = "worktree E:/a\nHEAD 1\nbranch refs/heads/topic\n\nworktree E:/b c\nHEAD 2\nbranch refs/heads/main\n"
