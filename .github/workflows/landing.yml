@@ -130,8 +130,20 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           PRIVATE: ${{ github.event.repository.private }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          rerun_test_shards=1
+          if [ "$EVENT" = "pull_request" ] && [ "$CODE" = "true" ] && [ "$ATTEMPT" -gt 1 ] && [ "$SAME_REPO" = "true" ] && [ "$PRIVATE" != "true" ]; then
+            # On "Re-run failed jobs" after a classify failure, speculative engine-primary may have already passed on
+            # attempt 1 with test_shards=3 (uploading ctest-shard-0). Keep test_shards=3 so shards 1..2 still run.
+            has_shard0=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts?name=ctest-shard-0&per_page=5" \
+              --jq '[.artifacts[] | select(.expired == false)] | length' 2>/dev/null || echo 0)
+            if [ "${has_shard0:-0}" -gt 0 ]; then
+              rerun_test_shards=3
+            fi
+          fi
+          RERUN_TEST_SHARDS="$rerun_test_shards" python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
           same_repo_pr = (
               os.environ.get("EVENT") == "pull_request"
@@ -140,7 +152,7 @@ jobs:
               and os.environ.get("SAME_REPO") == "true"
               and os.environ.get("PRIVATE") != "true"
           )
-          test_shards = 3 if same_repo_pr else 1
+          test_shards = 3 if same_repo_pr else int(os.environ.get("RERUN_TEST_SHARDS") or "1")
           can_split = same_repo_pr and os.environ.get("SPLIT") == "true"
           compile_shards = max(test_shards, min(16, int(os.environ.get("SHARDS") or "1"))) if can_split else 1
           scope = (os.environ.get("SCOPE") or "affected") if can_split else "all"
