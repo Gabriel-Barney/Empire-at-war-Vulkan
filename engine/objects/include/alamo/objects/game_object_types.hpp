@@ -51,6 +51,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -285,9 +286,10 @@ private:
     void rebuild_bits(TypeIndex t);
     void fixup(TypeIndex t);
     bool try_resolve(TypeIndex t, uint8_t pass);
-    void after_pass();
-    void derive(TypeIndex t);
-    void load_registries(const FileProvider& provider);
+    using HardpointIndex = std::unordered_map<std::string, uint32_t>;
+    void after_pass(const HardpointIndex& hp_index);
+    void derive(TypeIndex t, const HardpointIndex& hp_index);
+    void load_registries(const FileProvider& provider, HardpointIndex& hp_index);
     void warn(std::string message);
 
     const ObjectTypeDatabase* raw_ = nullptr;

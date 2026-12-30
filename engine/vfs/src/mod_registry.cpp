@@ -389,8 +389,11 @@ uint64_t mod_content_hash(const std::string& root) {
          it.increment(ec)) {
         std::error_code fe;  // one file's error does not end the walk
         if (!it->is_regular_file(fe)) continue;
+        // The walk starts at Data and doesn't follow directory links. Only file symlinks need
+        // their target resolved for the save hash. fs::relative opens both paths on Windows.
+        const fs::path rel = it->is_symlink(fe) ? fs::relative(it->path(), data, fe) : it->path().lexically_relative(data);
         F f;
-        f.rel = ascii_upper(path_to_utf8(fs::relative(it->path(), data, fe)));
+        f.rel = ascii_upper(path_to_utf8(rel));
         f.size = it->file_size(fe);
         if (f.rel.ends_with(".MEG")) f.meg_head_bytes = meg_head(it->path(), f.size);
         files.push_back(std::move(f));

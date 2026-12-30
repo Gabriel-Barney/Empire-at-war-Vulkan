@@ -232,9 +232,11 @@ static void test_loader_synthetic() {
     CHECK(saw_nested && saw_attr);
     CHECK(ty.attr_count[0] == 2);
 
-    // Determinism: a second load gives identical columns.
+    // Determinism: a second load gives identical columns and ordered diagnostics.
     ObjectTypeDatabase db2;
-    CHECK(db2.load(dp));
+    std::vector<std::string> diag2;
+    CHECK(db2.load(dp, &diag2));
+    CHECK(!diag.empty() && diag == diag2);
     CHECK(same_columns(db, db2));
     ObjectTypeDatabase moved = std::move(db2);
     CHECK(same_columns(db, moved));
@@ -642,7 +644,7 @@ static void test_s1_rules() {
                "  <Space_Layer>Capital | Frigate</Space_Layer><UnitCollisionClass> large vehicle </UnitCollisionClass>\n"
                "  <Ship_Class>Tank</Ship_Class><Projectile_Category>laser</Projectile_Category>\n"
                "  <Property_Flags>HealsInfantry</Property_Flags><Affiliation>rebel, Unknown</Affiliation>\n"
-               "  <Faction_Anim_Subindex>Rebel, 1</Faction_Anim_Subindex><HardPoints>HP_A</HardPoints></SpaceUnit>\n"
+               "  <Faction_Anim_Subindex>Rebel, 1</Faction_Anim_Subindex><HardPoints>HP_B, Unknown, hp\\A, HP_B</HardPoints></SpaceUnit>\n"
                " <SpaceUnit Name=\"M2\"><CategoryMask>Fighter</CategoryMask><CategoryMask>Fighter, Nope</CategoryMask>\n"
                "  <MovementClass>Bogus</MovementClass><Ship_Class>boat</Ship_Class><Projectile_Category>foo</Projectile_Category></SpaceUnit>\n"
                " <SpaceUnit Name=\"M3\"><CategoryMask> | , </CategoryMask></SpaceUnit>\n"
@@ -668,9 +670,10 @@ static void test_s1_rules() {
                "</R>\n");
     write_file(root / "Data/XML/HardPointDataFiles.xml", "<L><File>HP1.xml</File><File>HP2.xml</File></L>");
     write_file(root / "Data/XML/HP1.xml",
-               "<H><HardPoint Name=\"HP_A\"><Fire_Min_Range_Distance>10</Fire_Min_Range_Distance></HardPoint></H>");
+               "<H><HardPoint Name=\"HP/A\"><Fire_Min_Range_Distance>10</Fire_Min_Range_Distance></HardPoint>"
+               "<HardPoint Name=\"HP_B\"/></H>");
     write_file(root / "Data/XML/HP2.xml",
-               "<H><HardPoint Name=\"hp_a\"><Fire_Min_Range_Distance>30</Fire_Min_Range_Distance></HardPoint></H>");
+               "<H><HardPoint Name=\"hp\\a\"><Fire_Min_Range_Distance>30</Fire_Min_Range_Distance></HardPoint></H>");
     write_file(root / "Data/XML/FactionFiles.xml", "<L><File>F.xml</File></L>");
     write_file(root / "Data/XML/F.xml",
                "<R><Faction Name=\"Rebel\"><Is_Neutral>No</Is_Neutral></Faction>\n"
@@ -712,9 +715,14 @@ static void test_s1_rules() {
     CHECK(std::vector<std::string_view>(ty.get_list(mv, "Faction_Anim_Subindex").begin(),
                                         ty.get_list(mv, "Faction_Anim_Subindex").end()) ==
           (std::vector<std::string_view>{"Rebel", "1", "Empire", "2", "Pirates", "3"}));
-    // Hardpoints: last definition wins.
-    CHECK(ty.hardpoint_names().size() == 1 && ty.hardpoint_min_range()[0] == 30.0f &&
-          ty.stats().hardpoints_redefined == 1 && ty.get_float(m1, "Targeting_Min_Attack_Distance") == 30.0f);
+    // Hardpoints keep their first spelling and index, but the last definition sets the range.
+    CHECK(ty.hardpoint_names() == (std::vector<std::string_view>{"HP/A", "HP_B"}));
+    CHECK(ty.hardpoint_min_range() == (std::vector<float>{30.0f, 0.0f}));
+    CHECK(ty.stats().hardpoints_redefined == 1 && ty.get_float(m1, "Targeting_Min_Attack_Distance") == 30.0f);
+    for (TypeIndex t : {m1, mv}) {
+        const auto ids = ty.hardpoints(t);
+        CHECK(ids.size() == 3 && ids[0] == 1 && ids[1] == 0 && ids[2] == 1);
+    }
     // Factions: all definitions kept, first match wins; default = first Is_Neutral.
     CHECK(ty.faction_names().size() == 4 && ty.default_faction() == 1 && ty.default_faction_name() == "WILD");
     CHECK(ty.factions(m1).size() == 1 && ty.factions(m1)[0] == 0);  // "rebel" -> first definition, Unknown dropped

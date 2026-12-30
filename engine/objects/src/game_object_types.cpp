@@ -488,7 +488,7 @@ bool GameObjectTypes::try_resolve(TypeIndex t, uint8_t pass) {
     return true;
 }
 
-void GameObjectTypes::derive(TypeIndex t) {
+void GameObjectTypes::derive(TypeIndex t, const HardpointIndex& hp_index) {
     const Ids& I = ids();
     State& s = state_[t];
     // 1. Weather_Category -1 -> 0.
@@ -598,9 +598,8 @@ void GameObjectTypes::derive(TypeIndex t) {
     if (have_hardpoints_) {
         std::vector<uint32_t> out;
         for (std::string_view n : effective(t, I.hardpoints).items) {
-            uint32_t k = 0;
-            while (k < hp_name_.size() && !iequals(hp_name_[k], n)) ++k;
-            if (k < hp_name_.size()) out.push_back(k);
+            const auto it = hp_index.find(normalize_name(n));
+            if (it != hp_index.end()) out.push_back(it->second);
         }
         if (!list_has(effective(t, I.behavior).items, "WEAPON")) {
             float d = effective(t, I.min_attack).f;
@@ -628,13 +627,13 @@ void GameObjectTypes::derive(TypeIndex t) {
     }
 }
 
-void GameObjectTypes::after_pass() {
+void GameObjectTypes::after_pass(const HardpointIndex& hp_index) {
     // Lazy references are resolved on read (resolve_name = first definition; all types exist after
     // pass 0), so only the derivations run here, on every type in index order.
-    for (TypeIndex t = 0; t < state_.size(); ++t) derive(t);
+    for (TypeIndex t = 0; t < state_.size(); ++t) derive(t, hp_index);
 }
 
-void GameObjectTypes::load_registries(const FileProvider& provider) {
+void GameObjectTypes::load_registries(const FileProvider& provider, HardpointIndex& hp_index) {
     // the shared list walk. Every child element of the list's root is an entry (not only <File>), in list
     // order; the listed documents stay alive in registry_docs_ (the tables keep views into them).
     data::ListedXmlOptions list_options;
@@ -671,12 +670,12 @@ void GameObjectTypes::load_registries(const FileProvider& provider) {
         if (name.empty()) return;
         const std::string_view rt = last_child_text(n, "Fire_Min_Range_Distance");
         const float range = rt.empty() ? 0.0f : static_cast<float>(c_atof(rt));
-        for (size_t k = 0; k < hp_name_.size(); ++k)
-            if (iequals(hp_name_[k], name)) {
-                hp_min_range_[k] = range;
-                ++stats_.hardpoints_redefined;
-                return;
-            }
+        const auto [it, inserted] = hp_index.try_emplace(normalize_name(name), static_cast<uint32_t>(hp_name_.size()));
+        if (!inserted) {
+            hp_min_range_[it->second] = range;
+            ++stats_.hardpoints_redefined;
+            return;
+        }
         hp_name_.push_back(name);
         hp_min_range_.push_back(range);
     });
@@ -734,12 +733,13 @@ bool GameObjectTypes::build(const ObjectTypeDatabase& raw, const FileProvider* p
     for (auto& b : bits_) b.assign(n, BehaviorBits{});
     hardpoint_ids_.assign(n, {});
     faction_ids_.assign(n, {});
+    HardpointIndex hp_index;  // lookup only during the build; hp_name_ keeps first-seen order
     if (provider) {
         // Enum converters are created before the object databases (§9.1).
         std::vector<std::string> enum_diag;
         enums_.load_dynamic(*provider, &enum_diag);
         for (std::string& d : enum_diag) warn(std::move(d));
-        load_registries(*provider);
+        load_registries(*provider, hp_index);
     }
     stats_.types = static_cast<uint32_t>(n);
 
@@ -757,7 +757,7 @@ bool GameObjectTypes::build(const ObjectTypeDatabase& raw, const FileProvider* p
             try_resolve(t, 0);
         }
     }
-    after_pass();
+    after_pass(hp_index);
     stats_.passes = 1;
     auto all_resolved = [&] {
         for (TypeIndex t = 0; t < n; ++t)
@@ -780,7 +780,7 @@ bool GameObjectTypes::build(const ObjectTypeDatabase& raw, const FileProvider* p
                 }
             begin = end;
         }
-        after_pass();
+        after_pass(hp_index);
     }
     for (TypeIndex t = 0; t < n; ++t) {
         if (variant_name(t).empty()) continue;
