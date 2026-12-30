@@ -499,7 +499,8 @@ void add_soak_steps(std::vector<ScriptStep>& s, int seconds, const std::string& 
         bool battle = false;
         std::optional<int> back;  // the second the battle was over
     };
-    s.push_back(step_wait_owner("soak", [seconds, st = std::make_shared<Soak>()](AppProbe& a) {
+    auto st = std::make_shared<Soak>();
+    s.push_back(step_wait_owner("soak", [seconds, st](AppProbe& a) {
         const bool battle = a.screen() == Screen::Battle;
         if (!battle && a.screen() != Screen::Galactic) return false;
         const auto now = std::chrono::steady_clock::now();
