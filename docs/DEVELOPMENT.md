@@ -342,10 +342,9 @@ the requested output. Client permissions and repository protections still apply.
    and branch from it. Use a separate worktree if the checkout has unrelated work. Keep other changes
    out of the index, commits and branch history.
 2. **Publish the verified commit.** After verification and review, stage only task changes and inspect
-   `git diff --cached` before committing. Record `git rev-parse HEAD` as `<sha>` and run required local
-   suites at that commit. Check `git log origin/main..HEAD` and `git diff origin/main...HEAD` for unrelated
+   `git diff --cached` before committing. Run required local suites at that commit. Check `git log origin/main..HEAD` and `git diff origin/main...HEAD` for unrelated
    work before running `git push -u origin HEAD`. Push as soon as the work is verified, even when other PRs are
-   waiting to land. Do not bring in `main` first unless it changed code files this branch also changes.
+   waiting to land. `dev.cmd land` says whether the branch needs `main` first.
 3. **Open or update the PR.** Use `eaw-pr` for the body. Include the required `Behaviour:` line for
    simulation changes. Update the task's existing PR or run
    `gh pr create --base main --head <branch> --draft --title <title> --body-file <file>`.
@@ -359,10 +358,10 @@ the requested output. Client permissions and repository protections still apply.
      commits the PR lacks;
    - `landing` failed. Inspect the failure and fix task-related problems through the same verification and review
      steps, refresh the PR evidence, push and land again;
-   - `main` changed code files this PR also changes after the PR's run started. Shared lists (`CMakeLists.txt` and other
-     `.txt` files) do not count unless they conflict. Update the branch once: merge
-     `origin/main`, run `dev.cmd check` and the affected local suites, push and land again;
-   - `main`'s own last `landing` run failed. Rerun it if the runner was at fault. Otherwise land the repair with
+   - `main` changed code files this PR also changes after the PR's run started. Prose and
+     lists (`.md` and `.txt` files, `CMakeLists.txt` included) count only when they conflict. Update the branch once:
+     merge `origin/main`, run `dev.cmd check` and the affected local suites, push, refresh the evidence and land again;
+   - `main`'s own last `landing` run did not pass. Rerun it if the runner was at fault. Otherwise land the repair with
      `--fix-main` before anything else.
 5. **Confirm.** Report the PR URL, merge SHA and sync result. When `land` says that `main` checks the tree in full,
    look at that run before the task ends. The next merge does not wait for it.
@@ -383,7 +382,8 @@ To verify reuse, check both runs in Actions.
    repository's PR workflow qualifies it for reuse.
 2. Find the push run for the squash commit with
    `gh run list --workflow landing.yml --event push --branch main --commit <merge-sha>`.
-   In `gh run view <run-id>`, expect `seed`, `launcher` and `landing` to pass and the engine job to be skipped.
+   In `gh run view <run-id>`, expect `seed` and `landing` to pass, the engine job to be skipped, and `launcher` to be
+   skipped unless `launcher/` or `toolchain/` changed (or to pass when it did).
    The `landing` summary names the PR run that tested the tree.
 
 If the engine runs, compare `git rev-parse "<merge-sha>^{tree}"` with the artifact name and check the
@@ -392,7 +392,7 @@ Let it finish. The local `dev.cmd sync` rebuild is independent of this hosted CI
 
 ### Several pull requests at once
 
-A branch takes in `main` for one reason: `main` changed the same code files. Plan the work so that rarely happens, and
+A branch takes in `main` only when `dev.cmd land` stops it: it conflicts, or `main` changed the same code files. Plan the work so that rarely happens, and
 let every PR's CI run at the same time.
 
 - **Give each module one owner at a time.** Branch each PR from `origin/main` and give it files no other open PR
@@ -402,8 +402,8 @@ let every PR's CI run at the same time.
   Put dependent tickets in one PR with one commit each. A simulation behaviour change still gets its own PR
   (`docs/SIMULATION.md` "Declared behaviour changes"), so work that needs it starts after it has merged.
 - **Push each PR when it is finished.** Its CI runs beside the others.
-- **Land one at a time, in any order**, with `dev.cmd land`. Land the next as soon as the last has merged, without
-  waiting for `main`'s run.
+- **Land in any order** with `dev.cmd land`. Several can wait for CI at once; they merge and sync one at a time, without
+  waiting for `main`'s run. Use `--no-build` for all but the last, since a rebuild holds the next one's turn.
 - **Group small related work.** One PR with several small related tickets needs one engine run. Put a docs change in
   the code PR it belongs to. Keep risky or unrelated changes in their own PRs.
 - **When a branch must be updated**, merge `origin/main` into it; never rebase or force-push a pushed branch. Update only
@@ -422,12 +422,13 @@ What a change runs:
 | Change | What runs |
 | --- | --- |
 | Prose or skills only | Ubuntu runs the doc-reference lint and self-test. Skill changes also require the generated skill check and skill, hook and gate self-tests during classification |
-| Under `launcher\` | The launcher job instead of the engine build: the pinned MSVC and Rust toolchains, the doc-reference and mod-system lints and `dev.cmd launcher-test`, with the Rust toolchain and the release build's dependencies cached by `main`'s push runs |
+| Under `launcher\` | The launcher job instead of the engine build: the pinned MSVC and Rust toolchains, the doc-reference and mod-system lints, git commit timestamp restoration on `launcher\` (`tools/pr_cache.py restore-mtimes`), and `dev.cmd launcher-test` (using Cargo's `test-fast` profile: release optimization without ThinLTO, keeping `lto = "thin"` for `dev.cmd launcher` and `dev.cmd package`), with the Rust toolchain and `test-fast` dependencies cached by `main`'s push runs |
 | `launcher\src\testdata\game_flags.json`, `launcher\src\testdata\video_options.json`, or launcher changes mixed with engine changes | Both Windows jobs |
-| Anything else | The engine job and parallel Ubuntu `lints` job: Windows installs the pinned toolchain without Rust (`2_setup.cmd --engine-only --accept-msvc-license`, cached by the setup scripts' hash), then runs `dev.cmd doctor` and `dev.cmd check --preset fast --no-source-lints` with compiles going through `ccache` direct mode and tests four at a time (`CTEST_PARALLEL_LEVEL=4`); Ubuntu runs all pure Python source-tree lints and selftests (`tools/source_lints.py`, listed in `tests/source_lints.txt`) in parallel |
-| Push to `main` of a source tree that already passed as a pull request | The launcher job, and the `seed` job instead of the engine and `lints` jobs (`docs\DECISIONS.md` "A tree is checked once") |
-| Push to `main` that adds only prose or skills to a commit whose own `landing` passed | The launcher job, which includes the doc-reference lint, and the skill checks when needed |
-| Any other push to `main`, or a manual run | Engine, `lints`, and launcher jobs |
+| Anything else | The engine job and parallel Ubuntu `lints` job: Windows restores or installs the slim CI toolchain (`2_setup.cmd --engine-only --slim --accept-msvc-license`, cached under `toolchain-engine-ci-*` by the setup scripts' hash, with bundled `ccache`), then runs `dev.cmd doctor --engine-only --slim` and `dev.cmd check --preset fast --no-source-lints` with compiles going through `ccache` direct mode and tests four at a time (`CTEST_PARALLEL_LEVEL=4`); Ubuntu runs all pure Python source-tree lints and selftests (`tools/source_lints.py`, listed in `tests/source_lints.txt`) in parallel |
+| Push to `main` of a source tree that already passed as a pull request | The `seed` job instead of the engine and `lints` jobs (`docs\DECISIONS.md` "A tree is checked once"); `launcher` runs only when `launcher\` changed since `before` or `before`'s `landing` did not pass |
+| Push to `main` that adds only prose or skills to a commit whose own `landing` passed | The `docs` job (doc-reference lint), and the skill checks in `classify` when needed; both engine and `launcher` are skipped |
+| Push to `main` of an untested code change with no `launcher\` change onto a commit whose own `landing` passed | Engine and `lints` jobs (`launcher` skipped) |
+| Any other push to `main` (including `launcher\` changes or a non-passing `before`), or a manual run | Engine, `lints`, and launcher jobs |
 
 Prose includes the root README, AGENTS and CLAUDE Markdown files and Markdown directly under `docs/`,
 `docs/agents/`, `docs/evidence/` and `docs/research/`. Skills include `workflow/skills/`, `.agents/skills/`,
@@ -456,20 +457,29 @@ Caches:
 - A passing engine check on a same-repository PR with a warm cache uploads `tested-tree-<tree>`. It lists the
   objects the build used and includes the new ones. On a push of that tree, `seed` adds them to `main`'s cache
   and drops the least recently used objects over the cap. Cold builds and builds with more than 512 MiB of new
-  objects skip the upload. Artifacts expire after 7 days. The launcher job saves `main`'s toolchain cache when
-  it is missing, since `seed` does not install one.
-- Hosted CI builds through pinned `ccache` 4.14.4 (`CCACHE_DEPEND=1`, `CCACHE_COMPILERCHECK=content`,
-  `CCACHE_NOHASHDIR=1`, and `CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros,pch_defines`) with
-  `ALAMO_PCH=ON`, avoiding preprocessing on cache hits and avoiding any background server process. Engine libraries
-  share `alamo_pch` at `/O2`, while test-only executables (`*_tests`, `*_selftest`) compile at `/Od`
-  (`ALAMO_FAST_TEST_COMPILE`) with `alamo_pch_test` (keeping the 12 compute-heavy test targets at `/O2`). Before
-  checkout, Windows runners check the Defender real-time protection registry keys first to skip importing the slow
-  Defender PowerShell compatibility module when real-time monitoring is already off.
+  objects skip the upload. Artifacts expire after 7 days. On a seeded `main` push, `seed` runs `lookup-only` checks
+  for `main`'s slim `toolchain-engine-ci-*` cache (and, when `launcher` is skipped, the full `toolchain-engine-*` and
+  `toolchain-compiled-*` caches), installing and saving only on a miss; when `launcher` runs on a push, `launcher`
+  saves the full caches if missing.
+- Hosted CI builds through bundled `ccache` 4.14.4 (`toolchain\15_ccache.cmd`, `CCACHE_DEPEND=1`,
+  `CCACHE_COMPILERCHECK=string:<toolchain-hash>`, `CCACHE_NOHASHDIR=1`, and
+  `CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros,pch_defines`) with `ALAMO_PCH=ON`, avoiding
+  preprocessing and `clang-cl.exe` content hashing on cache hits and avoiding any background server process. Engine
+  libraries share `alamo_pch` at `/O2`, while test-only executables (`*_tests`, `*_selftest`) compile at `/Od`
+  (`ALAMO_FAST_TEST_COMPILE`) with `alamo_pch_test` (keeping the 12 compute-heavy test targets at `/O2`) and link
+  directly through `lld-link.exe` with `/MANIFEST:NO` (skipping CMake's `vs_link_exe` manifest wrapper while shipped
+  binaries keep their manifest settings unchanged). Before checkout, Windows runners check the Defender real-time
+  protection registry keys first to skip importing the slow Defender PowerShell compatibility module when real-time
+  monitoring is already off.
+- The `landing` engine runners use a slim toolchain cache (`toolchain-engine-ci-*`, `2_setup.cmd --engine-only --slim`)
+  that omits the validation layers, upscaler DLLs, MSVC `VC\bin`, debug CRT libraries and extra LLVM analysis tools,
+  while `launcher`, `nightly` and `release` use the full engine toolchain cache (`toolchain-engine-*`).
 - The validation layers and FFmpeg are compiled from source, 18 of a toolchain install's 20 minutes on the hosted runner.
   They also have their own cache entry, so only a change to their own setup scripts builds them again
   (`.github/actions/toolchain`).
 - After a push to `main` that saves a compiler cache, the `prune` job deletes the caches of closed PRs, older compiler
-  caches, and `main`'s toolchains unused for two days once a newer one exists (`tools/pr_cache.py`).
+  caches, and `main`'s toolchains unused for two days once a newer one exists in each toolchain family
+  (`toolchain-engine-ci-*` and `toolchain-engine-*`; `tools/pr_cache.py`).
 - A repeat push or rerun on a same-repository PR can also reuse its own compiled objects. After restoring
   the shared cache, `tools/pr_cache.py` copies in only missing objects. The first successful eligible run
   can save one set of new objects per PR and toolchain, up to 512 MiB, while repository cache usage is below
@@ -534,7 +544,7 @@ directly including `game_app.hpp` or `tactical_battle.hpp`. The latter has a har
 
 A count below its budget passes, and the check says how many budgets can be lowered. Do not lower them in a feature
 PR: nearly every PR would then change `tools/lint/maintainability.txt` and conflict with the others. After a batch of
-work has landed, run `python -I tools/lint/check_maintainability.py --update` from the root and land the lower limits
+work has landed, or when the check reports ten or more, run `python -I tools/lint/check_maintainability.py --update` from the root and land the lower limits
 in a PR of their own. Files that shrink to 1,500 lines or less leave the list.
 The command refuses to rewrite the baseline while any budget is exceeded.
 

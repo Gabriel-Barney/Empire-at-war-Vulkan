@@ -136,9 +136,10 @@ def try_acquire(command: str, d: str, count: int) -> Slot | None:
     return None
 
 
-def acquire(command: str, d: str | None = None, count: int | None = None, poll: float | None = None, say=print) -> Slot:
+def acquire(command: str, d: str | None = None, count: int | None = None, poll: float | None = None, say=print,
+            what: str = "a test slot", source: str = ", ALAMO_TEST_SLOTS") -> Slot:
     """Waits for a slot. It says which jobs hold the slots, once their records are written, and repeats that every
-    REPORT_EVERY_S seconds while it waits."""
+    REPORT_EVERY_S seconds while it waits. tools/land.py takes its turn to merge the same way, in a folder of its own."""
     d = d or slot_dir()
     count = count if count is not None else slot_count()
     poll = poll_interval() if poll is None else poll
@@ -148,14 +149,14 @@ def acquire(command: str, d: str | None = None, count: int | None = None, poll: 
         slot = try_acquire(command, d, count)
         if slot:
             if said_at is not None:
-                say(f"dev.cmd: got a test slot after {time.monotonic() - start:.0f} s")
+                say(f"dev.cmd: got {what} after {time.monotonic() - start:.0f} s")
             return slot
         now = time.monotonic()
         held = [h for h in (holder(d, i) for i in range(count)) if h]
         # The holder writes its record just after taking the lock: wait a moment for it rather than print "pid ?".
         ready = held and all("pid" in h for h in held)
         if (said_at is None and (ready or now - start > 2.0)) or (said_at is not None and now - said_at >= REPORT_EVERY_S):
-            say(f"dev.cmd: waiting for a test slot ({count} on this machine, ALAMO_TEST_SLOTS) "
+            say(f"dev.cmd: waiting for {what} ({count} on this machine{source}) "
                 f"for {now - start:.0f} s: " + "; ".join(describe(h) for h in held))
             said_at = now
         time.sleep(poll)

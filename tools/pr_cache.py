@@ -207,10 +207,17 @@ def stale_caches(caches: list[dict], open_prs: set[int], tip: str, own_save: str
             stale += sccache
 
     # Runner images change Python gradually, so two toolchains can be in use at once.
-    toolchains = sorted((c for c in on_main if c["key"].startswith("toolchain-engine-")),
-                        key=lambda c: c["lastAccessedAt"])
+    # Keep the slim CI cache (toolchain-engine-ci-*) and full cache (toolchain-engine-*) as separate families
+    # so activity on one never evicts the latest entry of the other.
     cutoff = (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S")  # GitHub's UTC format, so text order is time order
-    stale += [c for c in toolchains[:-1] if c["lastAccessedAt"] < cutoff]
+    slim_toolchains = sorted((c for c in on_main if c["key"].startswith("toolchain-engine-ci-")),
+                             key=lambda c: c["lastAccessedAt"])
+    full_toolchains = sorted(
+        (c for c in on_main if c["key"].startswith("toolchain-engine-") and not c["key"].startswith("toolchain-engine-ci-")),
+        key=lambda c: c["lastAccessedAt"],
+    )
+    stale += [c for c in slim_toolchains[:-1] if c["lastAccessedAt"] < cutoff]
+    stale += [c for c in full_toolchains[:-1] if c["lastAccessedAt"] < cutoff]
     return stale
 
 
@@ -234,10 +241,66 @@ def cache_dir() -> Path:
     return Path(value)
 
 
+def restore_git_mtimes(target: Path, repo_root: Path | None = None) -> int:
+    """Set each tracked file under `target` to its last-modifying git commit timestamp so Cargo sees stable mtimes
+    across CI checkouts. On a merge commit (such as a GitHub PR merge candidate), files changed relative to `HEAD^1`
+    keep their checkout mtime so edits on the branch are never backdated behind a newer `main` cache."""
+    root = (Path(__file__).resolve().parent.parent if repo_root is None else repo_root).resolve()
+    rel_target = target.as_posix().rstrip("/") or "."
+
+    def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-c", "core.quotepath=off", *args],
+            cwd=root,
+            capture_output=True,
+            encoding="utf-8",
+            check=check,
+        )
+
+    tracked = {p for p in git("ls-files", "-z", "--", rel_target).stdout.split("\0") if p}
+    if not tracked:
+        print(f"restore-mtimes: no tracked files under {rel_target}")
+        return 0
+
+    keep_fresh: set[str] = set()
+    if git("rev-parse", "--verify", "-q", "HEAD^2", check=False).returncode == 0:
+        diff_out = git("diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD", "--", rel_target).stdout
+        keep_fresh = {p for p in diff_out.split("\0") if p} & tracked
+
+    remaining = tracked - keep_fresh
+    restored = 0
+    if remaining:
+        current_ts: int | None = None
+        log_out = git("log", "--format=COMMIT:%ct", "--name-only", "--no-renames", "--", rel_target).stdout
+        for line in log_out.splitlines():
+            if not line:
+                continue
+            if line.startswith("COMMIT:"):
+                current_ts = int(line[7:])
+                continue
+            if current_ts is not None and line in remaining:
+                full = root / line
+                if full.is_file():
+                    os.utime(full, (current_ts, current_ts))
+                    restored += 1
+                remaining.remove(line)
+                if not remaining:
+                    break
+
+    note = f" ({len(keep_fresh)} merge-changed kept fresh)" if keep_fresh else ""
+    print(f"restore-mtimes: restored {restored} file(s) under {rel_target}{note}")
+    return restored
+
+
 def main(command: str, args: list[str] | None = None) -> None:
     args = args or []
     if command == "prune":
         prune()
+        return
+    if command == "restore-mtimes":
+        if len(args) > 1:
+            raise SystemExit("restore-mtimes accepts at most one path")
+        restore_git_mtimes(Path(args[0]) if args else Path("launcher"))
         return
     cache = cache_dir()
     if command == "has-objects":
@@ -407,6 +470,35 @@ class CacheTests(unittest.TestCase):
                                 cache("toolchain-engine-old", day=17), cache("launcher-old", day=1)]),
                          ["toolchain-engine-old"])
         self.assertEqual(stale([cache("toolchain-engine-only", day=1)]), [])
+
+    def test_stale_caches_separates_slim_and_full_toolchain_families(self):
+        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+
+        def cache(key, ref="refs/heads/main", day=24):
+            stamp = f"2026-12-{day:02}T00:00:00.123456Z"
+            return {"id": key + ref, "key": key, "ref": ref, "createdAt": stamp, "lastAccessedAt": stamp}
+        stale = lambda caches: [c["key"] for c in stale_caches(caches, set(), "c", "c-1", now)]
+
+        # A recent slim CI cache must never cause the sole older full cache to be pruned (or vice versa).
+        self.assertEqual(
+            stale([cache("toolchain-engine-ci-new", day=24), cache("toolchain-engine-full-only", day=1)]),
+            [],
+        )
+        self.assertEqual(
+            stale([cache("toolchain-engine-full-new", day=24), cache("toolchain-engine-ci-only", day=1)]),
+            [],
+        )
+        # Within each family, entries older than 2 days behind a newer entry in the same family are pruned.
+        self.assertEqual(
+            stale([
+                cache("toolchain-engine-ci-new", day=24),
+                cache("toolchain-engine-ci-recent", day=23),
+                cache("toolchain-engine-ci-old", day=17),
+                cache("toolchain-engine-full-new", day=20),
+                cache("toolchain-engine-full-old", day=10),
+            ]),
+            ["toolchain-engine-ci-old", "toolchain-engine-full-old"],
+        )
 
     def test_stale_caches_ccache_and_legacy_sccache_cleanup(self):
         now = datetime(2026, 12, 24, tzinfo=timezone.utc)
@@ -675,6 +767,57 @@ class CacheTests(unittest.TestCase):
                         os.environ.pop(k, None)
                     else:
                         os.environ[k] = v
+
+    def test_restore_git_mtimes_linear_and_pr_merge_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            def git(*args: str, ts: int | None = None) -> None:
+                env = dict(os.environ)
+                env.update({"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+                            "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@example.invalid"})
+                if ts is not None:
+                    env["GIT_AUTHOR_DATE"] = f"{ts} +0000"
+                    env["GIT_COMMITTER_DATE"] = f"{ts} +0000"
+                subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, text=True, check=True)
+
+            git("init", "-b", "main")
+            (repo / "launcher" / "src").mkdir(parents=True)
+            (repo / "launcher" / "Cargo.toml").write_text("v1\n", encoding="utf-8")
+            (repo / "launcher" / "src" / "a.rs").write_text("fn a() {}\n", encoding="utf-8")
+            (repo / "launcher" / "src" / "b.rs").write_text("fn b() {}\n", encoding="utf-8")
+            git("add", "launcher")
+            git("commit", "-m", "initial", ts=1700000100)
+
+            (repo / "launcher" / "src" / "b.rs").write_text("fn b() { /* v2 */ }\n", encoding="utf-8")
+            git("add", "launcher/src/b.rs")
+            git("commit", "-m", "update b", ts=1700000200)
+
+            # Simulate fresh checkout timestamps (now) on all files.
+            fresh = 1790000000
+            for rel in ("launcher/Cargo.toml", "launcher/src/a.rs", "launcher/src/b.rs"):
+                os.utime(repo / rel, (fresh, fresh))
+
+            self.assertEqual(restore_git_mtimes(Path("launcher"), repo), 3)
+            self.assertEqual(int((repo / "launcher" / "Cargo.toml").stat().st_mtime), 1700000100)
+            self.assertEqual(int((repo / "launcher" / "src" / "a.rs").stat().st_mtime), 1700000100)
+            self.assertEqual(int((repo / "launcher" / "src" / "b.rs").stat().st_mtime), 1700000200)
+
+            # Simulate a PR branch committed BEFORE a newer main commit, merged into main.
+            git("checkout", "-b", "pr", "HEAD~1")
+            (repo / "launcher" / "src" / "a.rs").write_text("fn a() { /* pr */ }\n", encoding="utf-8")
+            git("add", "launcher/src/a.rs")
+            git("commit", "-m", "pr edit a", ts=1700000150)
+
+            git("checkout", "main")
+            git("merge", "--no-ff", "pr", "-m", "merge pr", ts=1700000500)
+            for rel in ("launcher/Cargo.toml", "launcher/src/a.rs", "launcher/src/b.rs"):
+                os.utime(repo / rel, (fresh, fresh))
+
+            # Unchanged Cargo.toml and b.rs get their main commit timestamps; PR-edited a.rs stays fresh.
+            self.assertEqual(restore_git_mtimes(Path("launcher"), repo), 2)
+            self.assertEqual(int((repo / "launcher" / "Cargo.toml").stat().st_mtime), 1700000100)
+            self.assertEqual(int((repo / "launcher" / "src" / "b.rs").stat().st_mtime), 1700000200)
+            self.assertEqual(int((repo / "launcher" / "src" / "a.rs").stat().st_mtime), fresh)
 
 
 if __name__ == "__main__":

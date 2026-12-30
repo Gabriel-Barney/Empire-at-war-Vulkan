@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The development command behind dev.cmd (docs/DECISIONS.md "One development entry point").
 
-  dev.cmd doctor [--engine-only]          toolchain, SDK, dependencies and game data, with remediation;
-                                          warns when the shell is elevated
+  dev.cmd doctor [--engine-only] [--slim] toolchain, SDK, dependencies and game data, with remediation;
+                                          warns when the shell is elevated (suppressed with --slim)
   dev.cmd configure [--preset P]          configure the preset's build tree (CMakePresets.json; default: fast)
   dev.cmd build [TARGET] [--preset P]     configure, check TARGET exists, build it (default: everything)
   dev.cmd build-objects primary|helper [--shard N] [--shards K] [--scope all|affected] [--base REF]
@@ -89,6 +89,7 @@ from test_suite import game_resources  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLCHAIN = os.path.join(ROOT, "toolchain")
 LLVM_VERSION = "22.1.8"  # toolchain\\14_llvm.cmd installs it
+CCACHE_VERSION = "4.14.4"  # toolchain\\15_ccache.cmd installs it
 LLVM = os.path.join(TOOLCHAIN, f"llvm-{LLVM_VERSION}")
 CMAKE_TOOLCHAIN = os.path.join(ROOT, "cmake", "clang-cl.cmake")
 PRESETS_FILE = os.path.join(ROOT, "CMakePresets.json")
@@ -189,7 +190,11 @@ def msvc_env() -> dict[str, str]:
         if sep and k:
             env[k] = v
     path_key = _find_key(env, "PATH")
-    extra = [os.path.join(TOOLCHAIN, "cmake", "bin"), os.path.join(TOOLCHAIN, "venv", "Scripts")]
+    extra = [
+        os.path.join(TOOLCHAIN, "cmake", "bin"),
+        os.path.join(TOOLCHAIN, "venv", "Scripts"),
+        os.path.join(TOOLCHAIN, f"ccache-{CCACHE_VERSION}", "bin"),
+    ]
     env[path_key] = os.pathsep.join([d for d in extra if os.path.isdir(d)] + [env.get(path_key, "")])
     env["VSLANG"] = "1033"  # English compiler messages, so diagnostics match the patterns above
     return env
@@ -399,20 +404,25 @@ def elevation_warning(elevated: bool) -> str:
             "  process, so the pinned validation layer in toolchain\\vvl\\bin cannot be enabled and the GPU tests'\n"
             "  validation-layer check fails (alamo_rhi_gpu_tests, alamo_shaderxlat_gpu_tests).\n"
             "  Fix: run dev.cmd from an unelevated shell, or register toolchain\\vvl\\bin\\VkLayer_khronos_validation.json\n"
-            "  under HKLM\\SOFTWARE\\Khronos\\Vulkan\\ExplicitLayers (as .github/workflows/landing.yml does).")
+            "  under HKLM\\SOFTWARE\\Khronos\\Vulkan\\ExplicitLayers (as .github/workflows/nightly.yml does).")
 
 
 def cmd_doctor(r: Runner, args: list[str]) -> None:
     engine_only = "--engine-only" in args
+    slim = "--slim" in args
+    unknown = [a for a in args if a not in ("--engine-only", "--slim")]
+    if unknown:
+        raise SystemExit(f"dev.cmd doctor: unknown argument(s) {' '.join(unknown)}")
     print(f"python: {sys.version.split()[0]} ({sys.executable})")
-    warning = elevation_warning(is_elevated())
+    warning = elevation_warning(is_elevated() and not slim)
     if warning:
         print(warning)
-    check = [os.path.join(TOOLCHAIN, "2_setup.cmd"), "--check", *(["--engine-only"] if engine_only else [])]
+    flags = [*(["--engine-only"] if engine_only else []), *(["--slim"] if slim else [])]
+    check = [os.path.join(TOOLCHAIN, "2_setup.cmd"), "--check", *flags]
     try:
         r.run("toolchain check", check)
     except StepFailed as e:
-        e.remediation = "run toolchain\\2_setup.cmd" + (" --engine-only" if engine_only else "")
+        e.remediation = "run toolchain\\2_setup.cmd" + (" " + " ".join(flags) if flags else "")
         raise
     r.env = msvc_env()
     for k, v in tool_identity(r.env).items():
@@ -861,8 +871,15 @@ def sync_refusal(branch: str, status: str) -> str | None:
     return None
 
 
+def launcher_cargo_args(verb: str, args: list[str]) -> list[str]:
+    cargo_args = args[:args.index("--")] if "--" in args else args
+    has_profile = any(a in ("--release", "--profile") or a.startswith("--profile=") for a in cargo_args)
+    profile_args = [] if has_profile else (["--profile", "test-fast"] if verb == "test" else ["--release"])
+    return [verb, *profile_args, "--locked", *args]
+
+
 def cmd_launcher(r: Runner, args: list[str], verb: str, stage: bool = True) -> None:
-    r.run(f"cargo {verb}", [os.path.join(ROOT, "launcher", "cargo.cmd"), verb, "--release", "--locked", *args])
+    r.run(f"cargo {verb}", [os.path.join(ROOT, "launcher", "cargo.cmd"), *launcher_cargo_args(verb, args)])
     if verb == "build" and stage:
         dest = stage_command_center(build_dir(DEFAULT_PRESET))
         line = f"dev.cmd: staged {os.path.relpath(dest, ROOT)}"
@@ -1857,6 +1874,32 @@ class _Tests(unittest.TestCase):
             with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
                 self.assertEqual(set(re.findall(pattern, f.read())), {LLVM_VERSION}, rel)
 
+    def test_every_ccache_pin_names_one_version(self):
+        for rel, pattern in ((".github/workflows/landing.yml", r'ALAMO_CCACHE_VERSION:\s*"([\d.]+)"'),
+                             ("toolchain/15_ccache.cmd", r"CCACHE_VER=([\d.]+)"),
+                             ("toolchain/2_setup.cmd", r"ccache-([\d.]+)\\")):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+                self.assertEqual(set(re.findall(pattern, f.read())), {CCACHE_VERSION}, rel)
+
+    def test_doctor_slim_flag_and_unknown_args(self):
+        from unittest import mock
+
+        calls: list[list[str]] = []
+
+        class _FakeRunner:
+            env = None
+
+            def run(self, step: str, cmd: list[str], env=None, cwd=ROOT) -> None:
+                calls.append(cmd)
+
+        with mock.patch.object(sys.modules[__name__], "is_elevated", return_value=True), \
+             mock.patch.object(sys.modules[__name__], "msvc_env", return_value={}), \
+             mock.patch.object(sys.modules[__name__], "tool_identity", return_value={}):
+            cmd_doctor(_FakeRunner(), ["--engine-only", "--slim"])
+            self.assertEqual(calls[-1], [os.path.join(TOOLCHAIN, "2_setup.cmd"), "--check", "--engine-only", "--slim"])
+            with self.assertRaises(SystemExit):
+                cmd_doctor(_FakeRunner(), ["--bogus"])
+
     def test_package_dependency_versions_from_the_toolchain(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
@@ -1979,6 +2022,14 @@ class _Tests(unittest.TestCase):
         self.assertIn("uncommitted", sync_refusal("main", " M tools/dev.py"))
         self.assertIsNone(sync_refusal("main", '?? notes.txt\n?? "more notes.txt"'))
         self.assertIn("uncommitted", sync_refusal("main", "?? notes.txt\n M tools/dev.py"))
+
+    def test_launcher_cargo_args_uses_no_thinlto_profile_for_tests(self):
+        self.assertEqual(launcher_cargo_args("build", []), ["build", "--release", "--locked"])
+        self.assertEqual(launcher_cargo_args("test", []), ["test", "--profile", "test-fast", "--locked"])
+        self.assertEqual(launcher_cargo_args("test", ["--", "--nocapture"]),
+                         ["test", "--profile", "test-fast", "--locked", "--", "--nocapture"])
+        self.assertEqual(launcher_cargo_args("test", ["--release"]), ["test", "--locked", "--release"])
+        self.assertEqual(launcher_cargo_args("test", ["--profile=release"]), ["test", "--locked", "--profile=release"])
 
 
 def selftest() -> int:

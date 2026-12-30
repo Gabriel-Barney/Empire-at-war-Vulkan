@@ -10,6 +10,14 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT CMAKE_CXX_COMPILER STREQUAL "${ALAMO_LLVM_DIR}/bin/clang-cl.exe")
   message(FATAL_ERROR "The engine builds only with the pinned clang-cl (cmake/clang-cl.cmake). Run dev.cmd configure.")
 endif()
+# Strip CMake's default MSVC vs_link_exe wrapper from CMAKE_CXX_LINK_EXECUTABLE so test executables invoke
+# lld-link.exe directly with /MANIFEST:NO; alamo_skip_test_exe_manifests() re-attaches vs_link_exe via
+# CXX_LINKER_LAUNCHER on non-test executables so shipped binaries keep manifest embedding unchanged.
+set(_ALAMO_STRIPPED_VS_LINK_EXE OFF)
+if(CMAKE_CXX_LINK_EXECUTABLE MATCHES "^<CMAKE_COMMAND> -E vs_link_exe .* -- (<CMAKE_LINKER> .*)$")
+  set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_MATCH_1}")
+  set(_ALAMO_STRIPPED_VS_LINK_EXE ON)
+endif()
 # ccache 4.x rejects clang-cl's -clang:-MD/-MT/-MF depfile flags; use /showIncludes when a compiler launcher is active
 # so ccache direct+depend mode achieves 100% cacheability while keeping full Ninja dependency tracking.
 if(CMAKE_C_COMPILER_LAUNCHER OR CMAKE_CXX_COMPILER_LAUNCHER
@@ -152,12 +160,47 @@ function(alamo_apply_fast_test_compile)
   endforeach()
 endfunction()
 
+function(alamo_skip_test_exe_manifests)
+  _alamo_collect_targets("${PROJECT_SOURCE_DIR}" _all_targets)
+  foreach(_t IN LISTS _all_targets)
+    if(NOT TARGET "${_t}")
+      continue()
+    endif()
+    get_target_property(_type "${_t}" TYPE)
+    if(NOT _type STREQUAL "EXECUTABLE")
+      continue()
+    endif()
+    if(_t MATCHES "(_tests|_selftest)$")
+      target_link_options("${_t}" PRIVATE /MANIFEST:NO)
+    elseif(_ALAMO_STRIPPED_VS_LINK_EXE)
+      get_target_property(_t_sources "${_t}" SOURCES)
+      foreach(_src IN LISTS _t_sources)
+        if(_src MATCHES "\\.manifest$")
+          message(FATAL_ERROR "alamo_skip_test_exe_manifests: target '${_t}' has manifest source '${_src}'; forward it to vs_link_exe --manifests")
+        endif()
+      endforeach()
+      get_target_property(_t_bin_dir "${_t}" BINARY_DIR)
+      set(_vs_link_launcher
+        "${CMAKE_COMMAND}" -E vs_link_exe
+        "--msvc-ver=${MSVC_VERSION}"
+        "--intdir=${_t_bin_dir}/CMakeFiles/${_t}.dir"
+        "--rc=${CMAKE_RC_COMPILER}"
+        "--mt=${CMAKE_MT}"
+        --manifests --)
+      set_property(TARGET "${_t}" PROPERTY CXX_LINKER_LAUNCHER "${_vs_link_launcher}")
+    endif()
+  endforeach()
+endfunction()
+
 # Apply the shared engine PCH to engine targets created in deferred calls of this directory.
 cmake_language(DEFER CALL alamo_apply_deferred_pch_targets)
 
 # Compile non-PCH / non-engine test-only executables at /Od in Release builds (skipping ALAMO_O2_TEST_TARGETS, ASan,
 # ThinLTO, stack-usage, PGO, fuzzers, benchmarks, and packaged binaries).
 cmake_language(DEFER CALL alamo_apply_fast_test_compile)
+
+# Skip manifest embedding on test executables so Ninja invokes lld-link.exe directly without vs_link_exe.
+cmake_language(DEFER CALL alamo_skip_test_exe_manifests)
 
 # A tests/test_suites.txt rule that matches no configured test is stale (renamed test, or module not configured).
 # Deferred: engine/render and engine/apps/game add some tests in deferred calls of this directory.

@@ -82,6 +82,7 @@ SOURCE_LINTS: dict[str, list[str]] = {
     "alamo_objects_tag_reads_lint_selftest": ["-I", "{root}/tools/lint/check_tag_reads.py", "--selftest"],
     "alamo_package_smoke_selftest": ["-I", "{root}/tools/package_smoke.py", "selftest"],
     "alamo_pr_cache_selftest": ["-I", "{root}/tools/pr_cache.py", "selftest"],
+    "alamo_prune_slim_selftest": ["-I", "{root}/toolchain/prune_slim.py", "selftest"],
     "alamo_roadmap_flow_selftest": ["-I", "{root}/tools/roadmap_flow.py", "selftest"],
     "alamo_sim_ai_orders_lint": ["-I", "{root}/tools/lint/check_ai_orders.py"],
     "alamo_sim_ai_orders_lint_selftest": ["-I", "{root}/tools/lint/check_ai_orders.py", "--selftest"],

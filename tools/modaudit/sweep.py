@@ -80,6 +80,9 @@ def measured_text(t: dict, failed: str) -> str:
         m = t.get("speed")
         if MEASURES[k]:
             m = next((w.get(MEASURES[k]) for w in t.get("weapons", []) if f'{w["type"]}/{w["weapon"]}' == name), None)
+    elif k == "ability":
+        why = next((a.get("reject_reason") for a in t.get("abilities", []) if a["ability"] == name), None)
+        return f"{failed} ({why})" if why else failed
     elif k in ABILITY_MEASURES or k == "ability_effect":
         ability, _, stat = name.partition("/")
         a = next((a for a in t.get("abilities", []) if a["ability"] == ability), {})
@@ -414,6 +417,8 @@ def sweep(exe: str, kind: str, out: str, extra: list[str], exit_at: str | None =
 
 
 def selftest(exe: str | None, out: str | None) -> int:
+    assert measured_text({"abilities": [{"ability": "HUNT", "reject_reason": "invalid target"}]},
+                         "ability:HUNT") == "ability:HUNT (invalid target)"
     doc = {"schema": SWEEP_SCHEMA, "kind": "space", "types": [
         {"type": "Good", "failed": [], "error": ""},
         {"type": "Mute", "failed": ["fired:Mute/HP_A", "damage"], "error": ""},
@@ -496,13 +501,14 @@ def selftest(exe: str | None, out: str | None) -> int:
         got = sweep_family({}, Sweeps.from_paths([path]))
         assert [(x["name"], x["kind"]) for x in got["findings"]] == [
             ("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired"), ("SWP_Misread_Corvette", "speed"),
-            ("SWP_Stalled_Frigate", "moved"), ("SWP_Misread_Turbo_Corvette", "ability_effect")], got
+            ("SWP_Stalled_Frigate", "moved"), ("SWP_Lua_Corvette", "lua"),
+            ("SWP_Misread_Turbo_Corvette", "ability_effect")], got
         misread = next(x for x in got["findings"] if x["name"] == "SWP_Misread_Corvette")
         assert "speed (measured " in misread["text"] and ", data 3)" in misread["text"], misread
         turbo = next(x for x in got["findings"] if x["name"] == "SWP_Misread_Turbo_Corvette")
         assert turbo["failed"] == ["ability_effect:TURBO/SPEED", "ability_duration:TURBO"], turbo
         assert "SPEED (measured 1.5, data 0.75)" in turbo["text"] and "TURBO (measured 59, data 30)" in turbo["text"], turbo
-        assert got["figures"]["types"] == 15, got
+        assert got["figures"]["types"] == 17, got
         # #1865: the killed first run wrote no run coverage; its resume wrote what it ran (SWP_Dud_Frigate, after the crash)
         assert not os.path.exists(coverage_path(path, 0)), path
         resumed = load_coverage(coverage_path(path, 1))
@@ -516,8 +522,9 @@ def selftest(exe: str | None, out: str | None) -> int:
         got = sweep_family({}, Sweeps.from_paths([scripts]))
         assert [(x["name"], x["stages"], x["types"]) for x in got["findings"]] == [
             ("SWP_Base_Error", ["Base_Definitions", "release"], ["SWP_Base_Error_A", "SWP_Base_Error_B"]),
+            *([("SWP_Four_Errors", ["thread"], ["SWP_Lua_Corvette"])] * 4),
             ("SWP_Resume_Error", ["thread"], ["SWP_Resume_Error"])], got["findings"]
-        assert got["figures"]["scripts"]["scripted_types"] == 5, got
+        assert got["figures"]["scripts"]["scripted_types"] == 6, got
         ran = load_coverage(coverage_path(scripts, 0))  # #1865: the scripts the sweep ran are in its run coverage
         assert any(x["path"].endswith("SWP_Clean.lua") for x in ran["scripts"]), ran["scripts"]
         # #1864: --sweep-types takes NAME, PREFIX*, *SUFFIX and *INFIX*; a pattern that names no type is an error

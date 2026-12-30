@@ -886,15 +886,23 @@ Extended the same day (Gabriel): a push that adds only prose or skills to a comm
 also skips the engine job, as such a pull request already does. If that earlier run is unfinished or failed, the push
 gets the full run.
 
+Amended 2026-12-30 (Gabriel, #2435, Option 7B): a push to `main` also skips the `launcher` job when no `launcher/` or
+`toolchain/` path changed since `github.event.before` and `before`'s `landing` passed on `main`. On a seeded `main`
+push, `seed` checks and ensures `main`'s slim engine toolchain cache (and, when `launcher` is skipped, the full engine
+toolchain cache) exists for subsequent pull requests. Any push that touches `launcher/` or `toolchain/`, lacks a passing
+`landing` on `before`, fails the lookup, or runs via `workflow_dispatch` still runs `launcher` in full. Why: unchanged
+`main` pushes were spinning up a Windows runner and rebuilding the launcher crate on every non-launcher merge despite
+nothing under `launcher/` or `toolchain/` changing.
+
 ## A branch is updated only when its files overlap
 
 Gabriel, 2026-12-30.
 
 A finished pull request is pushed at once and lands without taking in `main` first. `dev.cmd land` stops it for an
 update only when `main` changed a code file the pull request also changes after its `landing` run started. Lists such as
-`CMakeLists.txt` and `tests/required_synthetic.txt` count only when they conflict: many pull requests add a line. Merges
-still happen one at a time, but the next one does not wait for `main`'s run; it stops only while `main`'s last finished
-run is a failure. Dependent tickets share a pull request instead of stacking. This replaces the instruction of
+`CMakeLists.txt` and `tests/required_synthetic.txt` count only when they conflict: many pull requests add a line. So does
+prose. Merges still happen one at a time, but the next one does not wait for `main`'s run; it stops only while `main`'s
+last finished run did not pass. Dependent tickets share a pull request instead of stacking. This replaces the instruction of
 2026-12-24 to bring in `main` before every push. "A tree is checked once" still applies when `main` has not moved.
 
 Why: the last 100 pull requests held 53 separate merges of `main`. 24 had no conflict, 14 conflicted only because a
