@@ -1136,10 +1136,6 @@ def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool
     return preset, target, quick, no_source_lints, skip_configure, test_shard
 
 
-def _escape_ninja_path(path: str) -> str:
-    return path.replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
-
-
 def write_shard_targets_ninja(bdir: str, targets: list[str]) -> str:
     """Write `<bdir>/shard_targets.ninja` with a single phony target covering `targets`."""
     ninja_targets_list = [_escape_ninja_path(os.path.normpath(t)) for t in targets]

@@ -36,7 +36,15 @@ function parseTarNumber(buf, offset, length) {
     return val;
   }
   const str = buf.subarray(offset, offset + length).toString("ascii").replace(/\0.*$/, "").trim();
-  return str ? parseInt(str, 8) : 0;
+  if (!str) return 0;
+  if (!/^[0-7]+$/.test(str)) {
+    throw new Error(`corrupt tar octal header field: ${JSON.stringify(str)}`);
+  }
+  const val = parseInt(str, 8);
+  if (!Number.isSafeInteger(val) || val < 0) {
+    throw new Error(`invalid tar size: ${str}`);
+  }
+  return val;
 }
 
 function readCString(buf, offset, length) {
@@ -319,9 +327,11 @@ async function getSignedDownloadUrl(resultsUrl, runtimeToken, key, version) {
 async function restoreShard(resultsUrl, runtimeToken, destRoot, shard, entry) {
   const t0 = Date.now();
   const shardDir = path.join(destRoot, `shard-${shard}`);
+  const tmpDir = path.join(destRoot, `shard-${shard}.tmp`);
   let lastErr = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
       const signedUrl = await getSignedDownloadUrl(resultsUrl, runtimeToken, entry.key, entry.version);
       if (!signedUrl) {
         console.log(`Shard ${shard}: cache entry ${entry.key} not downloadable (miss).`);
@@ -331,12 +341,18 @@ async function restoreShard(resultsUrl, runtimeToken, destRoot, shard, entry) {
       if (!resp.ok || !resp.body) {
         throw new Error(`blob download HTTP ${resp.status}`);
       }
-      const stats = await extractResponseBody(resp.body, shardDir);
+      const stats = await extractResponseBody(resp.body, tmpDir);
+      fs.rmSync(shardDir, { recursive: true, force: true });
+      if (fs.existsSync(tmpDir)) {
+        fs.mkdirSync(path.dirname(shardDir), { recursive: true });
+        fs.renameSync(tmpDir, shardDir);
+      }
       const sec = ((Date.now() - t0) / 1000).toFixed(2);
       const mib = (stats.bytesWritten / (1024 * 1024)).toFixed(2);
       console.log(`Shard ${shard}: restored ${stats.filesWritten} objects (${mib} MiB) in ${sec}s.`);
       return { shard, ok: true, ...stats };
     } catch (err) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
       lastErr = err;
       if (attempt < 2) await sleep(500);
     }
@@ -364,6 +380,37 @@ function peerShardFromJobName(name) {
   return m ? parseInt(m[1], 10) : null;
 }
 
+function peerCompileDone(job) {
+  if (job.status === "completed") return true;
+  if (!Array.isArray(job.steps)) return false;
+  // Test-shard and primary jobs stay in_progress while running restore-helpers and CTest.
+  // Once their peer-object upload step has completed (success, skipped, or failure), they will not publish more objects.
+  const uploadStepName = job.name === "engine-primary"
+    ? "Send primary objects to peer test shards"
+    : (job.name.includes("test-shard") ? "Send objects to peers" : null);
+  if (!uploadStepName) return false;
+  return job.steps.some((s) => s && s.name === uploadStepName && s.status === "completed");
+}
+
+function summarizePeerJobs(jobs, shards, excludeShard, startedShards) {
+  let active = 0;
+  let peerCount = 0;
+  let classifyOk = false;
+  for (const j of jobs) {
+    if (!j || typeof j.name !== "string") continue;
+    if (j.name === "classify") {
+      if (j.status !== "completed") active++;
+      if (j.conclusion === "success") classifyOk = true;
+      continue;
+    }
+    const shard = peerShardFromJobName(j.name);
+    if (shard === null || shard < 0 || shard >= shards || shard === excludeShard) continue;
+    peerCount++;
+    if (!startedShards.has(shard) && !peerCompileDone(j)) active++;
+  }
+  return { active, helperCount: peerCount, classifyOk };
+}
+
 async function pollHelperJobState(apiUrl, repo, runId, token, shards, excludeShard, startedShards) {
   const data = await fetchJson(`${apiUrl}/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, {
     headers: {
@@ -374,23 +421,7 @@ async function pollHelperJobState(apiUrl, repo, runId, token, shards, excludeSha
     },
   });
   const jobs = Array.isArray(data.jobs) ? data.jobs : [];
-  let active = 0;
-  let peerCount = 0;
-  let classifyOk = false;
-  for (const j of jobs) {
-    if (typeof j.name !== "string") continue;
-    if (j.name === "classify") {
-      if (j.status !== "completed") active++;
-      if (j.conclusion === "success") classifyOk = true;
-      continue;
-    }
-    const shard = peerShardFromJobName(j.name);
-    if (shard === null || shard < 0 || shard >= shards || shard === excludeShard) continue;
-    peerCount++;
-    // Once a peer's compile cache is already discovered, do not wait for it to finish CTest.
-    if (j.status !== "completed" && !startedShards.has(shard)) active++;
-  }
-  return { active, helperCount: peerCount, classifyOk };
+  return summarizePeerJobs(jobs, shards, excludeShard, startedShards);
 }
 
 async function run() {
@@ -510,4 +541,6 @@ module.exports = {
   isObjectName,
   parsePaxRecords,
   parseTarNumber,
+  peerCompileDone,
+  summarizePeerJobs,
 };

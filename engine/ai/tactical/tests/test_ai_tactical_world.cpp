@@ -4530,9 +4530,10 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_world_tests") {
             const char* slash = std::strchr(spec, '/');
             char* end1 = nullptr;
             char* end2 = nullptr;
-            const unsigned long idx = slash ? std::strtoul(spec, &end1, 10) : 0;
-            const unsigned long tot = slash ? std::strtoul(slash + 1, &end2, 10) : 0;
-            if (!slash || end1 == spec || end1 != slash || !end2 || end2 == slash + 1 || *end2 != '\0' || tot == 0 ||
+            const bool valid_digits = slash && spec[0] >= '0' && spec[0] <= '9' && slash[1] >= '0' && slash[1] <= '9';
+            const unsigned long idx = valid_digits ? std::strtoul(spec, &end1, 10) : 0;
+            const unsigned long tot = valid_digits ? std::strtoul(slash + 1, &end2, 10) : 0;
+            if (!valid_digits || end1 == spec || end1 != slash || !end2 || end2 == slash + 1 || *end2 != '\0' || tot == 0 ||
                 idx >= tot) {
                 std::printf("alamo_ai_tactical_world_tests: invalid --shard '%s' (expected <i>/<N> with 0 <= i < N)\n",
                             spec);

@@ -299,11 +299,21 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     if(NOT ALAMO_BEHAVIOUR_PYTHON)
       message(FATAL_ERROR "alamo_sim_save_continue_reference: no python for the behaviour check")
     endif()
-    add_test(NAME alamo_sim_save_continue_reference
+    # Independent per-half golden reference checks keep the two fixture chains decoupled so CTest sharding
+    # places half 0 (fixtures 0..11) and half 1 (fixtures 12..16) on separate runners against the untouched golden.
+    add_test(NAME alamo_sim_save_continue_0_reference
              COMMAND ${ALAMO_BEHAVIOUR_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/goldens/behaviour_check.py
-                     compare alamo_sim_save_continue ${alamo_sim_save_continue_0_CRC} ${alamo_sim_save_continue_1_CRC})
-    set_tests_properties(alamo_sim_save_continue_reference PROPERTIES
-                         FIXTURES_REQUIRED "alamo_sim_save_continue_0_w0;alamo_sim_save_continue_1_w0"
+                     compare --sections 0:12/17 alamo_sim_save_continue ${alamo_sim_save_continue_0_CRC})
+    set_tests_properties(alamo_sim_save_continue_0_reference PROPERTIES
+                         FIXTURES_REQUIRED alamo_sim_save_continue_0_w0
+                         RESOURCE_LOCK alamo_sim_save_continue_regen
+                         TIMEOUT 60 LABELS "behaviour;determinism")
+    add_test(NAME alamo_sim_save_continue_1_reference
+             COMMAND ${ALAMO_BEHAVIOUR_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/goldens/behaviour_check.py
+                     compare --sections 12:17/17 alamo_sim_save_continue ${alamo_sim_save_continue_1_CRC})
+    set_tests_properties(alamo_sim_save_continue_1_reference PROPERTIES
+                         FIXTURES_REQUIRED alamo_sim_save_continue_1_w0
+                         RESOURCE_LOCK alamo_sim_save_continue_regen
                          TIMEOUT 60 LABELS "behaviour;determinism")
     find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
     find_program(ALAMO_LINT_PYTHON NAMES python python3)

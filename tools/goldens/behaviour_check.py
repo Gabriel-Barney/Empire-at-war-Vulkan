@@ -77,7 +77,36 @@ def difference(reference: str, actual: str) -> str | None:
     return None
 
 
-def compare(name: str, actual_path: str | list[str], refs: str = REFS, out=sys.stdout) -> int:
+def _split_sections(text: str) -> list[str]:
+    """Split a multi-section digest log into `# <name>` blocks preserving exact lines."""
+    sections: list[str] = []
+    cur: list[str] = []
+    for line in text.splitlines(True):
+        if line.startswith("# ") and cur:
+            sections.append("".join(cur))
+            cur = [line]
+        else:
+            cur.append(line)
+    if cur:
+        sections.append("".join(cur))
+    return sections
+
+
+def parse_sections_spec(spec: str) -> tuple[int, int, int]:
+    """Parse '<begin>:<end>/<total>' into (begin, end, total)."""
+    try:
+        span, raw_total = spec.split("/", 1)
+        raw_lo, raw_hi = span.split(":", 1)
+        lo, hi, total = int(raw_lo), int(raw_hi), int(raw_total)
+    except ValueError:
+        raise ValueError(f"invalid --sections {spec!r} (expected <begin>:<end>/<total>)") from None
+    if not (0 <= lo < hi <= total):
+        raise ValueError(f"invalid --sections bounds {spec!r}")
+    return lo, hi, total
+
+
+def compare(name: str, actual_path: str | list[str], refs: str = REFS, out=sys.stdout,
+            sections: tuple[int, int, int] | None = None) -> int:
     ref_path = os.path.join(refs, name + ".crc")
     try:
         shown = os.path.relpath(ref_path, ROOT).replace("\\", "/")
@@ -94,6 +123,16 @@ def compare(name: str, actual_path: str | list[str], refs: str = REFS, out=sys.s
     actual = "".join(parts)
     if os.environ.get(REGEN_ENV) == "1":
         os.makedirs(refs, exist_ok=True)
+        if sections is not None and os.path.exists(ref_path):
+            lo, hi, total = sections
+            ref_secs = _split_sections(_read(ref_path))
+            act_secs = _split_sections(reference_text(actual))
+            if len(ref_secs) == total and len(act_secs) == (hi - lo):
+                ref_secs[lo:hi] = act_secs
+                with open(ref_path, "w", encoding="utf-8", newline="\n") as f:
+                    f.write("".join(ref_secs))
+                print(f"behaviour check {name}[{lo}:{hi}/{total}]: updated {shown}", file=out)
+                return 0
         with open(ref_path, "w", encoding="utf-8", newline="\n") as f:
             f.write(reference_text(actual))
         print(f"behaviour check {name}: wrote {shown}", file=out)
@@ -101,9 +140,18 @@ def compare(name: str, actual_path: str | list[str], refs: str = REFS, out=sys.s
     if not os.path.exists(ref_path):
         print(f"behaviour check {name}: no reference {shown}. {REGEN_HINT}", file=out)
         return 1
-    diff = difference(_read(ref_path), actual)
+    reference = _read(ref_path)
+    if sections is not None:
+        lo, hi, total = sections
+        ref_secs = _split_sections(reference)
+        if len(ref_secs) != total:
+            print(f"behaviour check {name}: expected {total} sections in {shown}, found {len(ref_secs)}", file=out)
+            return 1
+        reference = "".join(ref_secs[lo:hi])
+    diff = difference(reference, actual)
     if diff is None:
-        print(f"behaviour check {name}: same as {shown}", file=out)
+        tag = f"[{sections[0]}:{sections[1]}/{sections[2]}]" if sections is not None else ""
+        print(f"behaviour check {name}{tag}: same as {shown}", file=out)
         return 0
     print(f"behaviour check {name}: the scenario's CRC log differs from {shown}: {diff}. {REGEN_HINT}", file=out)
     return 1
@@ -236,6 +284,26 @@ class Tests(_Case):
         self.assertEqual(compare("multi", [p1, p0], self.refs, io.StringIO()), 1)
         self.assertEqual(compare("multi", [p0, os.path.join(self.dir, "missing.crc")], self.refs, io.StringIO()), 2)
 
+    def test_section_slice_compare_and_partial_regen(self):
+        import io
+        sec_a = "# alpha\n0 aaa\n64 bbb\n"
+        sec_b = "# beta\n0 ccc\n64 ddd\n"
+        sec_c = "# gamma\n0 eee\n64 fff\n"
+        self.store("sec", sec_a + sec_b + sec_c)
+        p0 = self.write("s0.crc", sec_a + sec_b)
+        p1 = self.write("s1.crc", sec_c)
+        self.assertEqual(compare("sec", p0, self.refs, io.StringIO(), sections=(0, 2, 3)), 0)
+        self.assertEqual(compare("sec", p1, self.refs, io.StringIO(), sections=(2, 3, 3)), 0)
+        self.assertEqual(compare("sec", p0, self.refs, io.StringIO(), sections=(0, 2, 4)), 1)
+        self.assertEqual(compare("sec", p1, self.refs, io.StringIO(), sections=(0, 2, 3)), 1)
+        # Partial regen updates only its slice in place.
+        p1_new = self.write("s1_new.crc", "# gamma\n0 999\n64 fff\n")
+        os.environ[REGEN_ENV] = "1"
+        self.assertEqual(compare("sec", p1_new, self.refs, io.StringIO(), sections=(2, 3, 3)), 0)
+        os.environ.pop(REGEN_ENV)
+        self.assertEqual(compare("sec", p0, self.refs, io.StringIO(), sections=(0, 2, 3)), 0)
+        self.assertEqual(compare("sec", p1_new, self.refs, io.StringIO(), sections=(2, 3, 3)), 0)
+
 
 class StoredReferences(unittest.TestCase):
     """Every stored reference reads, and a one-record change to it is caught (the injected failure on real data)."""
@@ -263,7 +331,17 @@ def main(argv: list[str]) -> int:
     if argv == ["selftest"]:
         return selftest()
     if len(argv) >= 3 and argv[0] == "compare":
-        return compare(argv[1], argv[2:])
+        rest = argv[1:]
+        sections = None
+        if rest[:1] == ["--sections"] and len(rest) >= 4:
+            try:
+                sections = parse_sections_spec(rest[1])
+            except ValueError as e:
+                print(f"behaviour check: {e}", file=sys.stderr)
+                return 2
+            rest = rest[2:]
+        if len(rest) >= 2:
+            return compare(rest[0], rest[1:], sections=sections)
     if argv[:1] == ["regen"]:
         rest = argv[1:]
         return regen(rest[1:] if rest[:1] == ["--"] else rest)

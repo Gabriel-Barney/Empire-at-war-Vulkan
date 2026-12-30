@@ -140,9 +140,9 @@ jobs:
               and os.environ.get("SAME_REPO") == "true"
               and os.environ.get("PRIVATE") != "true"
           )
-          can_split = same_repo_pr and os.environ.get("SPLIT") == "true"
-          compile_shards = max(2, min(16, int(os.environ.get("SHARDS") or "1"))) if can_split else 1
           test_shards = 3 if same_repo_pr else 1
+          can_split = same_repo_pr and os.environ.get("SPLIT") == "true"
+          compile_shards = max(test_shards, min(16, int(os.environ.get("SHARDS") or "1"))) if can_split else 1
           scope = (os.environ.get("SCOPE") or "affected") if can_split else "all"
           test_entries = [
               {"shard": i, "test_shards": test_shards, "compile_shards": compile_shards, "scope": scope}
@@ -352,6 +352,8 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           PRIVATE: ${{ github.event.repository.private }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           py=""
@@ -370,7 +372,17 @@ jobs:
           : > "$tmp_out"
           GITHUB_OUTPUT="$tmp_out" "$py" -I tools/landing_gate.py classify \
             --event "$EVENT" --base "$BASE" --head "$HEAD" --merge-commit --skip-behaviour
-          "$py" -I - "$tmp_out" <<'PY' >> "$GITHUB_OUTPUT"
+          # On "Re-run failed jobs" (ATTEMPT > 1), classify from attempt 1 may still expect test_shards=3;
+          # detect existing engine-test-shard jobs so primary matches classify's expected shard count.
+          rerun_test_shards=1
+          if [ "$ATTEMPT" -gt 1 ] && [ "$SAME_REPO" = "true" ] && [ "$PRIVATE" != "true" ]; then
+            existing=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name | contains("engine-test-shard"))] | length' 2>/dev/null || echo 0)
+            if [ "${existing:-0}" -gt 0 ]; then
+              rerun_test_shards=$((existing + 1))
+            fi
+          fi
+          RERUN_TEST_SHARDS="$rerun_test_shards" "$py" -I - "$tmp_out" <<'PY' >> "$GITHUB_OUTPUT"
           import os, sys
           kv = {}
           with open(sys.argv[1], encoding="utf-8") as f:
@@ -385,9 +397,9 @@ jobs:
               and os.environ.get("SAME_REPO") == "true"
               and os.environ.get("PRIVATE") != "true"
           )
+          test_shards = 3 if same_repo_pr else (int(os.environ.get("RERUN_TEST_SHARDS") or "1") if code == "true" else 1)
           can_split = same_repo_pr and kv.get("split") == "true"
-          shards = max(2, min(16, int(kv.get("shards") or "1"))) if can_split else 1
-          test_shards = 3 if same_repo_pr else 1
+          shards = max(test_shards, min(16, int(kv.get("shards") or "1"))) if can_split else 1
           scope = (kv.get("split_scope") or "affected") if can_split else "all"
           print(f"code={code}")
           print(f"shards={shards}")
@@ -532,8 +544,17 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           HELPER_SHARD: "0"
-        run: python -I tools/pr_cache.py stage-helper
+        run: |
+          room=$(gh cache list --limit 100 --json sizeInBytes --jq 'length < 100 and (map(.sizeInBytes) | add // 0) < 6000000000' 2>/dev/null || echo false)
+          unset GH_TOKEN
+          if [ "$room" = true ]; then
+            python -I tools/pr_cache.py stage-helper
+          else
+            echo "Skipping peer upload to reserve space for main"
+          fi
       - name: Send primary objects to peer test shards
         if: steps.stage-primary-peer.outputs.save == 'true'
         continue-on-error: true
@@ -588,6 +609,7 @@ jobs:
           path: |
             build/test-results/shard-0.json
             build/test-results/shard-0.xml
+          overwrite: true
           if-no-files-found: warn
           retention-days: 7
       - name: Report
@@ -813,7 +835,7 @@ jobs:
         shell: bash
         run: rm -rf "$RUNNER_TEMP/helper-objects/shard-${{ matrix.shard }}"
       - name: Stream and restore peer compile shards in parallel
-        if: matrix.compile_shards > 1 && steps.mode.outputs.ccache == 'true' && steps.objects.outcome == 'success'
+        if: matrix.compile_shards > 1 && needs.classify.outputs.cache_room == 'true' && steps.mode.outputs.ccache == 'true' && steps.objects.outcome == 'success'
         continue-on-error: true
         uses: ./.github/actions/restore-helpers
         with:
@@ -825,7 +847,7 @@ jobs:
           poll-seconds: "2"
           token: ${{ github.token }}
       - name: Import peer objects
-        if: matrix.compile_shards > 1 && steps.mode.outputs.ccache == 'true' && steps.objects.outcome == 'success'
+        if: matrix.compile_shards > 1 && needs.classify.outputs.cache_room == 'true' && steps.mode.outputs.ccache == 'true' && steps.objects.outcome == 'success'
         continue-on-error: true
         run: python -I tools/pr_cache.py merge-helpers
       - name: dev.cmd check --test-shard ${{ matrix.shard }}/${{ matrix.test_shards }}
@@ -848,6 +870,7 @@ jobs:
           path: |
             build/test-results/shard-${{ matrix.shard }}.json
             build/test-results/shard-${{ matrix.shard }}.xml
+          overwrite: true
           if-no-files-found: warn
           retention-days: 7
 

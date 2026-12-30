@@ -495,20 +495,22 @@ Caches:
 - A pull request with no compatible cache entry skips `ccache` and builds directly with the shared PCHs (about 22
   minutes against a cold uncached build), so every push of a pull request that changes the toolchain builds that way
   until it lands.
-- On public, same-repository PRs, `tools/landing_gate.py` computes the static reverse `#include` closure across
-  `engine/` and `tools/`. When at least 40 translation units are affected (or a global CMake/PCH/toolchain file
-  changed), the first attempt fans out across 2 to 8 standard Windows runners (`engine-primary` as shard 0 plus 1–7
-  `engine-helpers` shards; 6 shards on global rebuilds). `engine-primary` computes the same shard plan inline so it
-  starts compiling shard 0 immediately while `classify` fans out `engine-helpers`. `dev.cmd build-objects`
-  automatically excludes objects whose `build.ninja` order-only dependencies pull in compiled binaries (such as
-  `alamo_cpu_check_tests` and `alamo_render_anim_tests`), and on affected-header PRs restricts shards to the affected
-  translation units. Helpers also restore `main`'s compact `ccache` cache (~4 s) so every shard gets a direct hit on
-  `main`'s exact `alamo_pch.pch` and `alamo_pch_test.pch` hashes, and upload only their newly compiled objects under
-  run-specific keys within the same budget checks. Primary waits up to 180 s (stopping immediately once all helper
-  caches or jobs finish), merges available shards via `tools/pr_cache.py merge-helpers`, runs
-  `dev.cmd check --preset fast --no-source-lints --skip-configure` (reusing the configure from `build-objects` while
-  falling back to a full configure when `build/build.ninja` is absent), rebuilds any misses, and deletes the temporary
-  helper caches. Reruns use one runner.
+- On public, same-repository PRs (`attempt == 1`), `tools/landing_gate.py` computes the static reverse `#include`
+  closure across `engine/` and `tools/`. The run pre-warms `T = 3` Windows CTest shard runners (`engine-primary` as
+  shard 0 plus 2 required `engine-test-shards` runners, `continue-on-error: false`) and, when at least 40 translation
+  units are affected (or a global CMake/PCH/toolchain file changed), scales compile sharding up to 14–16 runners
+  (`14` on global rebuilds, `~28` TUs/shard, with compile-only `engine-helpers` shards `>= 3` staying
+  `continue-on-error: true`). `engine-primary` computes the same shard plan inline so it starts compiling shard 0 at
+  `T+0s` while `classify` checks cache budget once and fans out `engine-test-shards` and `engine-helpers`.
+  `dev.cmd build-objects` packs objects by LPT using `$CCACHE_DIR/tu-timings.json` (recorded on `main`, with a
+  `cpp_bytes + 0.08 * trans_hdr_bytes` fallback), pins direct shader-gen targets to primary so helpers run zero DXC
+  compiles, and excludes objects whose `build.ninja` dependencies pull in compiled binaries. Peers exchange newly
+  compiled objects via `.github/actions/restore-helpers` (2 s poll, parallel streaming download/decompression) and
+  `tools/pr_cache.py merge-helpers`; `engine-primary` builds `all` while test shards `1..T-1` link only the ~28
+  executables their LPT CTest shard runs (`dev.cmd check --test-shard i/T`). Ubuntu `landing` downloads all
+  `ctest-shard-*` artifacts and verifies `union(passed + quarantined) ∪ source_lints.txt ⊇ required_synthetic.txt`
+  fail-closed (`tools/test_suite.py --merge-shards`), while a non-blocking Ubuntu `cleanup-helpers` job removes
+  temporary helper caches off primary's critical path. Pushes to `main`, forks, and reruns fall back to `T = 1`.
 - Every push to `main` gets its own run, which is never cancelled or replaced by a later push, so no
   untested tree on `main` goes unchecked. A run of the engine or `seed` job saves the caches new pull requests start from.
 

@@ -1077,13 +1077,13 @@ class _Tests(_RunsMain, unittest.TestCase):
         self.assertEqual(summary, "")
 
     def test_shallow_depth_2_merge_commit_and_push_diff_resolution(self):
-        with tempfile.TemporaryDirectory() as d:
-            origin = Path(d) / "origin"
+        with tempfile.TemporaryDirectory(prefix="lg_") as d:
+            origin = Path(d) / "o"
             origin.mkdir()
 
             def git(repo: Path, *args: str) -> str:
                 return subprocess.run(
-                    ["git", "-C", str(repo), *args],
+                    ["git", "-C", str(repo), "-c", "core.longpaths=true", *args],
                     capture_output=True, encoding="utf-8", check=True,
                 ).stdout.strip()
 
@@ -1097,6 +1097,7 @@ class _Tests(_RunsMain, unittest.TestCase):
                 return git(repo, "rev-parse", "HEAD")
 
             git(origin, "init", "-q", "-b", "main")
+            git(origin, "config", "core.longpaths", "true")
             git(origin, "config", "user.email", "ci@example.com")
             git(origin, "config", "user.name", "CI")
             c0 = commit(origin, {
@@ -1123,8 +1124,8 @@ class _Tests(_RunsMain, unittest.TestCase):
                              ["tests/goldens/behaviour/new_case.crc", "tools/dev.py"])
 
             # Shallow fetch-depth: 2 clone of the merge commit (merge-base between HEAD^1 and HEAD^2 is absent).
-            shallow_pr = Path(d) / "shallow-pr"
-            subprocess.run(["git", "clone", "-q", "--depth=2", "--branch", "pr-merge",
+            shallow_pr = Path(d) / "sp"
+            subprocess.run(["git", "-c", "core.longpaths=true", "clone", "-q", "--depth=2", "--branch", "pr-merge",
                             origin.as_uri(), str(shallow_pr)], check=True)
             self.assertFalse(_has_merge_base(base_tip, pr_head, cwd=shallow_pr))
 
@@ -1155,8 +1156,8 @@ class _Tests(_RunsMain, unittest.TestCase):
                 _changed_files(base_tip, c1, merge_commit=True, cwd=shallow_pr)
 
             # Shallow fetch-depth: 2 clone of main (single-parent commit).
-            shallow_push = Path(d) / "shallow-push"
-            subprocess.run(["git", "clone", "-q", "--depth=2", "--branch", "main",
+            shallow_push = Path(d) / "su"
+            subprocess.run(["git", "-c", "core.longpaths=true", "clone", "-q", "--depth=2", "--branch", "main",
                             origin.as_uri(), str(shallow_push)], check=True)
             # --merge-commit fails closed on a 1-parent commit.
             with self.assertRaises(GateError):
