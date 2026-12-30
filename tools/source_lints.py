@@ -532,6 +532,34 @@ def selftest(root: Path) -> int:
                 if not was_enabled:
                     repo_cache.disable()
 
+        def test_repo_cache_ignores_the_build_folder(self) -> None:
+            # dev.cmd points TEMP at build/tmp/<run>, so fixtures are written inside the checkout.
+            lint_dir = str(root / "tools" / "lint")
+            if lint_dir not in sys.path:
+                sys.path.insert(0, lint_dir)
+            import repo_cache  # type: ignore[import-not-found]
+            was_enabled = repo_cache.is_enabled()
+            with tempfile.TemporaryDirectory() as td:
+                source, fixture = Path(td) / "engine" / "a.cpp", Path(td) / "build" / "tmp" / "run" / "a.cpp"
+                for p in (source, fixture):
+                    p.parent.mkdir(parents=True)
+                    p.write_text("v1", encoding="utf-8")
+                repo_cache.enable(td)
+                try:
+                    for p in (source, fixture):
+                        self.assertEqual(repo_cache.read_text(p), "v1")
+                        self.assertEqual(repo_cache.walk_files(p.parent, "", (), {".cpp"}), [p])
+                        p.write_text("v2", encoding="utf-8")
+                        (p.parent / "b.cpp").write_text("", encoding="utf-8")
+                    self.assertEqual(repo_cache.read_text(source), "v1", "source files are cached")
+                    self.assertEqual(repo_cache.read_text(fixture), "v2")
+                    self.assertEqual(len(repo_cache.walk_files(source.parent, "", (), {".cpp"})), 1)
+                    self.assertEqual(len(repo_cache.walk_files(fixture.parent, "", (), {".cpp"})), 2)
+                finally:
+                    repo_cache.enable(root)
+                    if not was_enabled:
+                        repo_cache.disable()
+
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(SourceLintsTests)
     return 0 if unittest.TextTestRunner().run(suite).wasSuccessful() else 1
 

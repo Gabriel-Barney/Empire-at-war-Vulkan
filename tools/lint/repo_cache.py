@@ -5,8 +5,9 @@ always read fresh disk state. Multi-lint runners such as tools/source_lints.py
 call enable(root) inside worker processes so repeated engine/ walks and reads
 across lints hit memory instead of disk.
 
-Files outside the configured repository root (for example TemporaryDirectory
-fixtures created by --selftest) are never cached. Standard library only.
+Files outside the configured repository root, and files in its build/ folder, are
+never cached: --selftest fixtures change while a lint runs, and dev.cmd points TEMP
+at build/tmp/<run>. Standard library only.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ _root_str: str = str(REPO_ROOT)
 _root_str_sep: str = _root_str + os.sep
 _root_norm: str = os.path.normcase(_root_str)
 _root_norm_sep: str = _root_norm + os.sep
+_build_norm_sep: str = _root_norm_sep + "build" + os.sep
 _engine_dir: Path = REPO_ROOT / "engine"
 _engine_norm: str = os.path.normcase(str(_engine_dir))
 _engine_norm_sep: str = _engine_norm + os.sep
@@ -44,7 +46,7 @@ _ENCODING_ALIASES = {
 def enable(root: Path | str | None = None) -> None:
     """Enable read-only caching for paths inside `root` (defaults to the repo root)."""
     global _enabled, _root, _root_str, _root_str_sep, _root_norm, _root_norm_sep
-    global _engine_dir, _engine_norm, _engine_norm_sep
+    global _build_norm_sep, _engine_dir, _engine_norm, _engine_norm_sep
     new_root = Path(root).resolve() if root is not None else REPO_ROOT
     if not _enabled or new_root != _root:
         clear()
@@ -53,6 +55,7 @@ def enable(root: Path | str | None = None) -> None:
         _root_str_sep = _root_str if _root_str.endswith(os.sep) else _root_str + os.sep
         _root_norm = os.path.normcase(_root_str)
         _root_norm_sep = _root_norm if _root_norm.endswith(os.sep) else _root_norm + os.sep
+        _build_norm_sep = _root_norm_sep + "build" + os.sep
         _engine_dir = _root / "engine"
         _engine_norm = os.path.normcase(str(_engine_dir))
         _engine_norm_sep = _engine_norm + os.sep
@@ -84,11 +87,13 @@ def _norm_encoding(encoding: str) -> str:
 
 
 def _in_repo(path: Path | str) -> str | None:
-    """Return a normalized cache key if caching is enabled and `path` lies inside `_root`, else None."""
+    """Return a normalized cache key if caching is enabled and `path` is a source path inside `_root`, else None."""
     if not _enabled:
         return None
     ap = os.path.abspath(os.fspath(path))
     nc = os.path.normcase(ap)
+    if nc.startswith(_build_norm_sep):
+        return None
     if nc == _root_norm or nc.startswith(_root_norm_sep):
         return nc
     return None
@@ -201,7 +206,7 @@ def walk_files(
 
 
 def read_text(path: Path | str, encoding: str = "utf-8", errors: str = "replace") -> str:
-    """Read a text file, serving from the per-process cache when enabled and inside the repo root."""
+    """Read a text file, serving source files of the repo from the per-process cache when it is enabled."""
     norm_enc = _norm_encoding(encoding)
     key_path = _in_repo(path)
     if key_path is None:

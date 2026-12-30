@@ -10,7 +10,8 @@
 //   Release  live operator new blocks (heap_count.cpp; link alamo_test_heap_count)
 //
 // The CRT is static, so allocations inside DLLs are on other heaps and never counted. Whatever a unit starts (threads,
-// job systems) must end inside it.
+// job systems) must end inside it, and a job system it uses must start inside it: a worker allocates its scratch arena
+// when its thread first runs, which on a loaded machine can be after the warm-up. Joining the workers frees it.
 #pragma once
 #include <cstdint>
 #include <cstdio>
