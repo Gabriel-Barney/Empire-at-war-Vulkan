@@ -57,6 +57,7 @@ jobs:
       simulation: ${{ steps.paths.outputs.simulation }}
       has_helpers: ${{ steps.matrix.outputs.has_helpers }}
       helpers_matrix_json: ${{ steps.matrix.outputs.helpers_matrix_json }}
+      cache_room: ${{ steps.budget.outputs.cache_room }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -134,7 +135,7 @@ jobs:
               and os.environ.get("SAME_REPO") == "true"
               and os.environ.get("PRIVATE") != "true"
           )
-          shards = max(2, min(8, int(os.environ.get("SHARDS") or "1"))) if can_split else 1
+          shards = max(2, min(16, int(os.environ.get("SHARDS") or "1"))) if can_split else 1
           scope = (os.environ.get("SCOPE") or "affected") if can_split else "all"
           helpers = [{"shard": i, "shards": shards, "scope": scope} for i in range(1, shards)]
           print("has_helpers=" + ("true" if helpers else "false"))
@@ -142,6 +143,20 @@ jobs:
           matrix = {"include": helpers or [{"shard": 1, "shards": 1, "scope": "all"}]}
           print("helpers_matrix_json=" + json.dumps(matrix, separators=(",", ":")))
           PY
+
+      # Check Actions cache headroom once for the whole PR run instead of repeating gh cache list on every helper.
+      # Leave room for two concurrent 1 GiB main saves plus optional PR/helper uploads.
+      - id: budget
+        name: Check Actions cache budget
+        if: github.event_name == 'pull_request' && steps.paths.outputs.code == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          room=$(gh cache list --limit 100 --json sizeInBytes --jq 'length < 100 and (map(.sizeInBytes) | add // 0) < 6000000000' 2>/dev/null || echo false)
+          echo "cache_room=$room" >> "$GITHUB_OUTPUT"
+          echo "Actions cache budget has room: $room"
 
       # A squash merge of an up-to-date pull request pushes the same tree its run tested. Any doubt means a full check;
       # a manual run is always full.
@@ -293,7 +308,7 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read
-      actions: write  # reading helper job status and removing temporary helper caches; forks get read-only
+      actions: read  # reading helper caches and helper job status during streaming parallel restore
     env:
       CTEST_PARALLEL_LEVEL: 4
       CCACHE_DEPEND: "1"
@@ -352,7 +367,7 @@ jobs:
               and os.environ.get("SAME_REPO") == "true"
               and os.environ.get("PRIVATE") != "true"
           )
-          shards = max(2, min(8, int(kv.get("shards") or "1"))) if can_split else 1
+          shards = max(2, min(16, int(kv.get("shards") or "1"))) if can_split else 1
           scope = (kv.get("split_scope") or "affected") if can_split else "all"
           print(f"code={code}")
           print(f"shards={shards}")
@@ -485,103 +500,19 @@ jobs:
             ./dev.cmd build-report --preset fast --top 10 --json build/logs/objects.json >> "$GITHUB_STEP_SUMMARY" || true
           fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      # Wait briefly (up to 180s) for helper shards that are almost done, exiting immediately once all caches exist or
-      # classify and all helper jobs finish. Never blocks on a failed or stuck helper.
-      - name: Wait briefly for helper shards
+      # Poll every 2s (up to 180s) and download/extract each helper shard in parallel as soon as its cache appears,
+      # overlapping downloads with waiting for the slowest helper. Helpers remain optional; primary compiles misses.
+      - name: Stream and restore helper shards in parallel
         if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 1 && steps.objects.outcome == 'success'
         continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          NEEDED: ${{ steps.classify.outputs.shards }}
-          KEY_PREFIX: ${{ env.HELPER_KEY_PREFIX }}
-        run: |
-          set -euo pipefail
-          helpers=$((NEEDED - 1))
-          deadline=$(($(date +%s) + 180))
-          grace_used=0
-          while true; do
-            ready=$(gh cache list --ref "$GITHUB_REF" --key "$KEY_PREFIX" --limit 20 --json key --jq 'length' 2>/dev/null || echo 0)
-            if [ "$ready" -ge "$helpers" ]; then
-              echo "All $ready/$helpers helper caches ready."
-              break
-            fi
-            read -r active helper_count classify_ok < <(
-              gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=30" --jq '
-                [
-                  ([.jobs[] | select((.name == "classify" or (.name | contains("helper"))) and .status != "completed")] | length),
-                  ([.jobs[] | select(.name | contains("helper"))] | length),
-                  ([.jobs[] | select(.name == "classify" and .conclusion == "success")] | length)
-                ] | @tsv
-              ' 2>/dev/null || printf '0\t0\t0\n'
-            )
-            if [ "$active" -eq 0 ]; then
-              if [ "$helper_count" -eq 0 ] && [ "$classify_ok" -gt 0 ] && [ "$grace_used" -eq 0 ]; then
-                grace_used=1
-                echo "classify just succeeded; waiting briefly for helper jobs to register..."
-                sleep 3
-                continue
-              fi
-              echo "All helper jobs completed ($ready/$helpers caches available)."
-              break
-            fi
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "Wait limit reached ($ready/$helpers caches ready, $active job(s) still running); continuing."
-              break
-            fi
-            echo "Waiting for helpers ($ready/$helpers caches ready, $active active)..."
-            sleep 5
-          done
-      - name: Receive helper shard 1
-        if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 1 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/restore-helpers
         with:
-          path: ${{ runner.temp }}\helper-objects\shard-1
-          key: ${{ env.HELPER_KEY_PREFIX }}1
-      - name: Receive helper shard 2
-        if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 2 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-2
-          key: ${{ env.HELPER_KEY_PREFIX }}2
-      - name: Receive helper shard 3
-        if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 3 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-3
-          key: ${{ env.HELPER_KEY_PREFIX }}3
-      - name: Receive helper shard 4
-        if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 4 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-4
-          key: ${{ env.HELPER_KEY_PREFIX }}4
-      - name: Receive helper shard 5
-        if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 5 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-5
-          key: ${{ env.HELPER_KEY_PREFIX }}5
-      - name: Receive helper shard 6
-        if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 6 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-6
-          key: ${{ env.HELPER_KEY_PREFIX }}6
-      - name: Receive helper shard 7
-        if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 7 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-7
-          key: ${{ env.HELPER_KEY_PREFIX }}7
+          shards: ${{ steps.classify.outputs.shards }}
+          key-prefix: ${{ env.HELPER_KEY_PREFIX }}
+          dest-root: ${{ runner.temp }}\helper-objects
+          timeout-seconds: "180"
+          poll-seconds: "2"
+          token: ${{ github.token }}
       - name: Import helper objects
         if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 1 && steps.objects.outcome == 'success'
         continue-on-error: true
@@ -632,18 +563,6 @@ jobs:
             echo "::warning::Compiler cache contains no cached objects; skipping cache and tested-tree publication."
           fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - name: Remove this run's temporary helper caches
-        if: always() && steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 1 && steps.mode.outputs.ccache == 'true'
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          KEY_PREFIX: ${{ env.HELPER_KEY_PREFIX }}
-        run: |
-          for key in $(gh cache list --ref "$GITHUB_REF" --key "$KEY_PREFIX" --limit 20 --json key --jq '.[].key'); do
-            gh cache delete "$key" --ref "$GITHUB_REF" || true
-          done
       # Avoid pushing out main/toolchain caches. Leave room for two concurrent 1 GiB main saves plus
       # this upload (512 MiB maximum). If the listing is incomplete or unavailable, skip this optional save.
       - name: Stage new compiler objects within the cache budget
@@ -722,7 +641,7 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read
-      actions: write
+      actions: read
     env:
       CCACHE_DEPEND: "1"
       CCACHE_NOHASHDIR: "1"
@@ -830,21 +749,12 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Stage helper objects within the cache budget
         id: stage-pr
-        if: success() && steps.objects.outcome == 'success'
+        if: success() && needs.classify.outputs.cache_room == 'true' && steps.objects.outcome == 'success'
         continue-on-error: true
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           HELPER_SHARD: ${{ matrix.shard }}
-        run: |
-          room=$(gh cache list --limit 100 --json sizeInBytes --jq 'length < 100 and (map(.sizeInBytes) | add // 0) < 6000000000')
-          unset GH_TOKEN
-          if [ "$room" = true ]; then
-            python -I tools/pr_cache.py stage-helper
-          else
-            echo "Skipping upload to reserve space for main"
-          fi
+        run: python -I tools/pr_cache.py stage-helper
       - name: Send objects to this run's primary
         if: steps.stage-pr.outputs.save == 'true'
         continue-on-error: true
@@ -994,6 +904,11 @@ jobs:
             echo "::warning::Compiler cache contains no cached objects; skipping cache publication."
           fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+      # Record compact per-TU compile timings inside CCACHE_DIR for LPT shard packing on PRs.
+      - name: Save per-TU compile timings
+        if: ${{ success() && github.event_name == 'push' && steps.stats.outputs.populated == 'true' }}
+        continue-on-error: true
+        run: python -I tools/pr_cache.py save-tu-timings
       # Only a successful push to main saves the full cache.
       - name: Save the compiler cache
         timeout-minutes: 5
@@ -1082,6 +997,27 @@ jobs:
             toolchain/rust
             launcher/target
           key: ${{ steps.cargo.outputs.cache-primary-key }}
+
+  # Remove this run's temporary helper caches off primary's critical path. landing does not wait for it.
+  cleanup-helpers:
+    needs: [classify, engine-primary, engine-helpers]
+    if: ${{ always() && github.event_name == 'pull_request' && needs.classify.outputs.has_helpers == 'true' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Remove this run's temporary helper caches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY_PREFIX: helper-objects-${{ github.run_id }}-${{ github.run_attempt }}-
+        run: |
+          for key in $(gh cache list --ref "$GITHUB_REF" --key "$KEY_PREFIX" --limit 30 --json key --jq '.[].key'); do
+            gh cache delete "$key" --ref "$GITHUB_REF" || true
+          done
 
   # Delete the caches nothing will restore again, which otherwise fill the budget the pull request caches need
   # (tools/pr_cache.py stale_caches). landing does not wait for it. If it fails, GitHub evicts old entries itself.

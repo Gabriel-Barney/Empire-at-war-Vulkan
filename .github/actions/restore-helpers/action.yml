@@ -1,0 +1,24 @@
+name: Restore helper compiler caches in parallel
+description: Polls for helper shard caches and downloads/extracts each shard in parallel as soon as it becomes available.
+inputs:
+  shards:
+    description: Total shard count including primary (helper shards are 1..shards-1).
+    required: true
+  key-prefix:
+    description: Cache key prefix shared by helper shards (e.g. helper-objects-<run_id>-<attempt>-).
+    required: true
+  dest-root:
+    description: Root directory into which each shard is extracted under shard-<N>.
+    required: true
+  timeout-seconds:
+    description: Maximum seconds to wait for helper caches before continuing.
+    default: "180"
+  poll-seconds:
+    description: Seconds between polls for newly saved helper caches.
+    default: "2"
+  token:
+    description: GitHub token with actions:read permission to list caches and helper job status.
+    required: true
+runs:
+  using: node24
+  main: index.js
