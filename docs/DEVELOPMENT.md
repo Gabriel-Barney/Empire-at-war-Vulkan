@@ -459,10 +459,13 @@ Caches:
   and drops the least recently used objects over the cap. Cold builds and builds with more than 512 MiB of new
   objects skip the upload. Artifacts expire after 7 days. The launcher job saves `main`'s toolchain cache when
   it is missing, since `seed` does not install one.
-- Hosted CI builds through pinned `ccache` (`CCACHE_DEPEND=1`, `CCACHE_COMPILERCHECK=content`, `CCACHE_NOHASHDIR=1`,
-  and `CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros,pch_defines`), avoiding preprocessing on
-  cache hits and avoiding any background server process. In non-PCH Release builds (hosted CI), test-only executables
-  (`*_tests`, `*_selftest`) compile at `/Od` (`ALAMO_FAST_TEST_COMPILE`) while engine libraries stay at `/O2 /Ob2`.
+- Hosted CI builds through pinned `ccache` 4.14.4 (`CCACHE_DEPEND=1`, `CCACHE_COMPILERCHECK=content`,
+  `CCACHE_NOHASHDIR=1`, and `CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros,pch_defines`) with
+  `ALAMO_PCH=ON`, avoiding preprocessing on cache hits and avoiding any background server process. Engine libraries
+  share `alamo_pch` at `/O2`, while test-only executables (`*_tests`, `*_selftest`) compile at `/Od`
+  (`ALAMO_FAST_TEST_COMPILE`) with `alamo_pch_test` (keeping the 7 compute-heavy test targets at `/O2`). Before
+  checkout, Windows runners check the Defender real-time protection registry keys first to skip importing the slow
+  Defender PowerShell compatibility module when real-time monitoring is already off.
 - The validation layers and FFmpeg are compiled from source, 18 of a toolchain install's 20 minutes on the hosted runner.
   They also have their own cache entry, so only a change to their own setup scripts builds them again
   (`.github/actions/toolchain`).
@@ -472,18 +475,21 @@ Caches:
   the shared cache, `tools/pr_cache.py` copies in only missing objects. The first successful eligible run
   can save one set of new objects per PR and toolchain, up to 512 MiB, while repository cache usage is below
   6 GB. An unavailable cache or a failed budget check skips this optimization. Forks and first runs skip it.
-- A pull request with no such entry builds with the shared PCH instead (about 22 minutes against a cold uncached
-  build), so every push of a pull request that changes the toolchain builds that way until it lands.
+- A pull request with no compatible cache entry skips `ccache` and builds directly with the shared PCHs (about 22
+  minutes against a cold uncached build), so every push of a pull request that changes the toolchain builds that way
+  until it lands.
 - On public, same-repository PRs, `tools/landing_gate.py` computes the static reverse `#include` closure across
   `engine/` and `tools/`. When at least 40 translation units are affected (or a global CMake/PCH/toolchain file
-  changed), the first attempt fans out across 2 to 6 standard Windows runners (1 primary + 1–5 helpers).
-  `dev.cmd build-objects` automatically excludes objects whose `build.ninja` order-only dependencies pull in
-  compiled binaries (such as `alamo_cpu_check_tests` and `alamo_render_anim_tests`), and on affected-header PRs
-  restricts shards to the affected translation units so helpers skip restoring `main`'s full cache. Helpers upload
-  only their newly compiled objects under run-specific keys within the same budget checks. Primary waits up to 90 s
+  changed), the first attempt fans out across 2 to 8 standard Windows runners (1 primary + 1–7 helpers; 6 shards on
+  global rebuilds). `dev.cmd build-objects` automatically excludes objects whose `build.ninja` order-only dependencies
+  pull in compiled binaries (such as `alamo_cpu_check_tests` and `alamo_render_anim_tests`), and on affected-header
+  PRs restricts shards to the affected translation units. Helpers also restore `main`'s compact `ccache` cache (~4 s)
+  so every shard gets a direct hit on `main`'s exact `alamo_pch.pch` and `alamo_pch_test.pch` hashes, and upload only
+  their newly compiled objects under run-specific keys within the same budget checks. Primary waits up to 180 s
   (stopping immediately once all helper caches or jobs finish), merges available shards via `tools/pr_cache.py
-  merge-helpers`, runs `dev.cmd check --preset fast --no-source-lints`, rebuilds any misses, and deletes the
-  temporary helper caches. Reruns use one runner.
+  merge-helpers`, runs `dev.cmd check --preset fast --no-source-lints --skip-configure` (reusing the configure from
+  `build-objects` while falling back to a full configure when `build/build.ninja` is absent), rebuilds any misses,
+  and deletes the temporary helper caches. Reruns use one runner.
 - Every push to `main` gets its own run, which is never cancelled or replaced by a later push, so no
   untested tree on `main` goes unchecked. A run of the engine or `seed` job saves the caches new pull requests start from.
 

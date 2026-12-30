@@ -19,8 +19,10 @@ runs:
         key: toolchain-engine-${{ inputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
     # The two parts that are compiled from source take 18 of an install's 20 minutes. They have their own entry, keyed on
     # their own scripts, so that a change to another part (a new LLVM) does not build them again: those scripts leave a
-    # finished build alone. With a full toolchain this only looks whether the entry exists, for the save below.
+    # finished build alone. With a full toolchain hit, only runners that may save check whether this entry exists,
+    # skipping the redundant lookup on helper runners.
     - id: compiled
+      if: steps.toolchain.outputs.cache-hit != 'true' || inputs.save == 'true'
       uses: actions/cache/restore@v6
       with:
         path: |

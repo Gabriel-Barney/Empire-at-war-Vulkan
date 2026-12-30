@@ -458,7 +458,7 @@ if(ALAMO_GOLDEN_PYTHON)
     add_test(NAME alamo_modaudit_sweep_tests
              COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modaudit/sweep.py --selftest
                      --exe $<TARGET_FILE:alamo_headless> --out ${CMAKE_CURRENT_BINARY_DIR}/modaudit_sweep_tests)
-    set_tests_properties(alamo_modaudit_sweep_tests PROPERTIES TIMEOUT 300)
+    set_tests_properties(alamo_modaudit_sweep_tests PROPERTIES TIMEOUT 300 COST 10)
   endif()
 endif()
 

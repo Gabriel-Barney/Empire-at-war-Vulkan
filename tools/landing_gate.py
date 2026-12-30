@@ -186,10 +186,10 @@ def split_plan(event: str, files: list[str], root: Path | None = None) -> tuple[
         return 1, "affected", 0
     scope, affected = affected_translation_units(REPO_ROOT if root is None else root, files)
     if scope == "all":
-        return 4, "all", 0
+        return 6, "all", 0
     count = len(affected)
     if count >= 40:
-        return min(6, max(2, (count + 49) // 50)), "affected", count
+        return min(8, max(2, (count + 39) // 40)), "affected", count
     return 1, "affected", count
 
 
@@ -535,11 +535,11 @@ class _Tests(_RunsMain, unittest.TestCase):
             scope, affected = affected_translation_units(root, ["engine/bar/src/unrelated.cpp"])
             self.assertEqual((scope, affected), ("affected", {"engine/bar/src/unrelated.cpp"}))
 
-            # Global rebuild triggers -> scope="all" & shards=4
+            # Global rebuild triggers -> scope="all" & shards=6
             for trig in ("CMakeLists.txt", "CMakePresets.json", "cmake/clang-cl.cmake",
                          "engine/CMakeLists.txt", "engine/pch/pch.hpp", "toolchain/14_llvm.cmd"):
                 self.assertEqual(affected_translation_units(root, [trig]), ("all", set()), trig)
-                self.assertEqual(split_plan("pull_request", [trig], root), (4, "all", 0), trig)
+                self.assertEqual(split_plan("pull_request", [trig], root), (6, "all", 0), trig)
                 self.assertEqual(split_plan("push", [trig], root), (1, "affected", 0), trig)
 
             # Module CMakeLists.txt is NOT a global trigger
@@ -549,9 +549,9 @@ class _Tests(_RunsMain, unittest.TestCase):
             with tempfile.TemporaryDirectory() as empty:
                 self.assertEqual(affected_translation_units(Path(empty), ["engine/foo/a.hpp"]), ("affected", set()))
 
-            # Shard count scaling thresholds: <40 -> 1, 50 -> 2, 160 -> 4, 350 -> 6
+            # Shard count scaling thresholds: <40 -> 1, 40 -> 2, 160 -> 4, 240 -> 6, 320 -> 8, 400 -> 8
             write("engine/scale/include/alamo/scale/big.hpp", "// big\n")
-            for total, want_shards in ((39, 1), (50, 2), (160, 4), (350, 6)):
+            for total, want_shards in ((39, 1), (40, 2), (160, 4), (240, 6), (320, 8), (400, 8)):
                 for i in range(total):
                     p = root / f"engine/scale/src/tu_{i:03d}.cpp"
                     if not p.exists():
@@ -566,7 +566,7 @@ class _Tests(_RunsMain, unittest.TestCase):
                 ["classify", "--event", "pull_request", "--root", str(root)],
                 ["engine/scale/include/alamo/scale/big.hpp"])
             self.assertEqual(code, 0, out)
-            self.assertIn("split=true\nshards=6\nsplit_scope=affected\naffected_tus=350\n", flags)
+            self.assertIn("split=true\nshards=8\nsplit_scope=affected\naffected_tus=400\n", flags)
 
     def test_docs_only_change_needs_docs_job(self):
         self.assertFalse(needs_code(["README.md", "docs/DECISIONS.md", "docs/agents/preplanning.md"]))
