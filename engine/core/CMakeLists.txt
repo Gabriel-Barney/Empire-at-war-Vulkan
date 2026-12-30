@@ -194,6 +194,7 @@ if(ALAMO_LINT_PYTHON)
   # compile error fails dev.cmd at the build step with the compiler's diagnostic, a wrong result fails the suite run.
   add_test(NAME alamo_injected_compile_failure
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/injected_failures.py compile)
+  set_tests_properties(alamo_injected_compile_failure PROPERTIES COST 8)
   add_test(NAME alamo_injected_wrong_result
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/injected_failures.py wrong-result)
   # A quarantined wrong result is reported and passes until its entry expires, then fails (tests/quarantine.txt).

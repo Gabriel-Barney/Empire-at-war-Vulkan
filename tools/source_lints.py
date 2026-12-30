@@ -104,6 +104,8 @@ SUBPROCESS_ONLY: frozenset[str] = frozenset({
     "alamo_claude_hooks_selftest",
     "alamo_injected_quarantine",
     "alamo_injected_wrong_result",
+    "alamo_landing_gate_selftest",
+    "alamo_pr_cache_selftest",
     "alamo_source_lints_selftest",
     "alamo_test_suite_selftest",
     "parity_mod_refs_selftest",

@@ -10,6 +10,10 @@ inputs:
   slim:
     description: "'true' uses the slim CI fast-build cache (excludes VVL, upscaler DLLs, MSVC tools, debug libs and extra LLVM tools)."
     default: "false"
+outputs:
+  cache-hit:
+    description: "'true' when the toolchain directory was restored from cache."
+    value: ${{ steps.toolchain.outputs.cache-hit }}
 runs:
   using: composite
   steps:

@@ -7,7 +7,7 @@
   dev.cmd build [TARGET] [--preset P]     configure, check TARGET exists, build it (default: everything)
   dev.cmd build-objects primary|helper [--shard N] [--shards K] [--scope all|affected] [--base REF]
                                           compile one shard of the fast build's objects for CI
-  dev.cmd check [--preset P] [--target T] [--quick] [--no-source-lints] [--skip-configure]
+  dev.cmd check [--preset P] [--target T] [--quick] [--no-source-lints] [--skip-configure] [--test-shard i/T]
                                           build, then run the preset's tests:
                                             fast  build\\       suite synthetic (--quick: without slow tests;
                                                                --target T: only T and the tests named T*)
@@ -84,7 +84,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I leaves the script's folder off sys.path
 import dev_job  # noqa: E402
 import test_slots  # noqa: E402
-from test_suite import game_resources  # noqa: E402
+from test_suite import game_resources, parse_shard_spec  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLCHAIN = os.path.join(ROOT, "toolchain")
@@ -576,17 +576,394 @@ def ninja_object_sources(build_ninja_text: str, root: str = ROOT) -> dict[str, s
     return _ninja_object_sources_from_edges(obj_edges, root)
 
 
-def object_group(inputs: list[str], role: str = "primary", *, shard: int | None = None, shards: int = 2,
-                 excluded: set[str] | frozenset[str] | None = None) -> list[str]:
-    """Partitions .obj inputs across CI compile runners.
+def _escape_ninja_path(path: str) -> str:
+    return path.replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
+
+
+def _parse_ninja_custom_commands(build_ninja_text: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Returns (custom_cmds, obj_includes) from build.ninja text.
+    custom_cmds maps each CUSTOM_COMMAND output to its COMMAND line.
+    obj_includes maps each normalized .obj output to its INCLUDES line."""
+    joined = build_ninja_text.replace("$\r\n", "").replace("$\n", "")
+    lines = joined.splitlines()
+    custom_cmds: dict[str, str] = {}
+    obj_includes: dict[str, str] = {}
+    n = len(lines)
+    i = 0
+    while i < n:
+        line = lines[i]
+        if line.startswith("build "):
+            m = _NINJA_BUILD_RE.match(line)
+            if m:
+                outs_raw, rule, _ = m.groups()
+                outs_parts = _NINJA_IMPLICIT_SPLIT_RE.split(outs_raw, maxsplit=1)
+                outs = _split_ninja_paths(outs_parts[0])
+                if len(outs_parts) > 1:
+                    outs += _split_ninja_paths(outs_parts[1])
+                j = i + 1
+                cmd_val = ""
+                inc_val = ""
+                while j < n and lines[j].startswith("  "):
+                    if lines[j].startswith("  COMMAND = "):
+                        cmd_val = lines[j][12:]
+                    elif lines[j].startswith("  INCLUDES = "):
+                        inc_val = lines[j][13:]
+                    j += 1
+                if rule == "CUSTOM_COMMAND":
+                    for out in outs:
+                        custom_cmds[out] = cmd_val
+                elif inc_val:
+                    for out in outs:
+                        if out.endswith(".obj"):
+                            obj_includes[out.replace("\\", "/")] = inc_val
+                i = j
+                continue
+        i += 1
+    return custom_cmds, obj_includes
+
+
+def _ninja_shader_gen_plan_from_parsed(
+    build_ninja_text: str,
+    all_deps: dict[str, list[str]],
+    obj_edges: dict[str, tuple[list[str], list[str], list[str]]],
+) -> tuple[set[str], set[str]]:
+    """Returns (pinned_objs, dxc_reaching_nodes) for build.ninja.
+    pinned_objs are normalized .obj paths that directly depend on DXC shader generation (or include a DXC
+    generated header directory) and should be pinned to primary (shard 0).
+    dxc_reaching_nodes are all build nodes that transitively reach a DXC CUSTOM_COMMAND, so helper shards can
+    strip transitive shader-gen order-only dependencies from unrelated downstream targets."""
+    custom_cmds, obj_includes = _parse_ninja_custom_commands(build_ninja_text)
+    dxc_outs = {out for out, cmd in custom_cmds.items() if "dxc" in cmd.lower()}
+    if not dxc_outs:
+        return set(), set()
+
+    memo: dict[str, bool] = {}
+
+    def reaches_dxc(node: str, visiting: set[str]) -> bool:
+        if node in memo:
+            return memo[node]
+        if node in dxc_outs:
+            memo[node] = True
+            return True
+        if node in visiting or node not in all_deps:
+            return False
+        visiting.add(node)
+        hit = any(reaches_dxc(dep, visiting) for dep in all_deps[node])
+        visiting.remove(node)
+        memo[node] = hit
+        return hit
+
+    dxc_reaching = {node for node in all_deps if reaches_dxc(node, set())} | dxc_outs
+    dxc_gen_dirs = {
+        os.path.dirname(out.replace("\\", "/")).lower()
+        for out in custom_cmds
+        if out in dxc_reaching and os.path.dirname(out.replace("\\", "/"))
+    }
+
+    direct_shader_order = {
+        node for node, deps in all_deps.items()
+        if node.startswith("cmake_object_order_depends_target_")
+        and any(not dep.startswith("cmake_object_order_depends_target_") and dep in dxc_reaching for dep in deps)
+    }
+
+    pinned: set[str] = set()
+    for obj, (_, implicit, order) in obj_edges.items():
+        if any(dep in direct_shader_order for dep in (*implicit, *order)):
+            pinned.add(obj)
+            continue
+        if any(not dep.startswith("cmake_object_order_depends_target_") and dep in dxc_reaching
+               for dep in (*implicit, *order)):
+            pinned.add(obj)
+            continue
+        inc = obj_includes.get(obj, "").replace("\\", "/").lower()
+        if inc and any(f"/{gen_dir}" in inc or inc.endswith(gen_dir) for gen_dir in dxc_gen_dirs):
+            pinned.add(obj)
+    return pinned, dxc_reaching
+
+
+def ninja_shader_gen_objects(build_ninja_text: str) -> set[str]:
+    """Objects in build.ninja that directly depend on DXC shader generation and should be pinned to primary."""
+    all_deps, obj_edges = _parse_ninja_edges(build_ninja_text)
+    pinned, _ = _ninja_shader_gen_plan_from_parsed(build_ninja_text, all_deps, obj_edges)
+    return pinned
+
+
+def strip_ninja_shader_deps(build_ninja_text: str, dxc_reaching: set[str]) -> str:
+    """Rewrites cmake_object_order_depends_target_* phony edges in build.ninja to omit non-order-depends
+    DXC/shader-gen prerequisites, so helper shards (which never compile shader-gen targets) run 0 DXC steps
+    while preserving PCH and all other order-only dependencies."""
+    if not dxc_reaching:
+        return build_ninja_text
+    raw_lines = build_ninja_text.splitlines(keepends=True)
+    out_lines: list[str] = []
+    i, n = 0, len(raw_lines)
+    while i < n:
+        line = raw_lines[i]
+        if not line.startswith("build cmake_object_order_depends_target_"):
+            out_lines.append(line)
+            i += 1
+            continue
+        logical = line
+        while logical.endswith("$\r\n") or logical.endswith("$\n"):
+            logical = logical[:-3] if logical.endswith("$\r\n") else logical[:-2]
+            i += 1
+            if i < n:
+                logical += raw_lines[i]
+        i += 1
+        stripped = logical.rstrip("\r\n")
+        m = _NINJA_BUILD_RE.match(stripped)
+        if not m or m.group(2) != "phony":
+            out_lines.append(logical)
+            continue
+        outs_raw, _, rest = m.groups()
+        order_parts = _NINJA_ORDER_SPLIT_RE.split(rest, maxsplit=1)
+        order = _split_ninja_paths(order_parts[1]) if len(order_parts) > 1 else []
+        imp_parts = _NINJA_IMPLICIT_SPLIT_RE.split(order_parts[0], maxsplit=1)
+        explicit = _split_ninja_paths(imp_parts[0])
+        implicit = _split_ninja_paths(imp_parts[1]) if len(imp_parts) > 1 else []
+        keep = lambda deps: [d for d in deps if d.startswith("cmake_object_order_depends_target_") or d not in dxc_reaching]
+        new_exp, new_imp, new_ord = keep(explicit), keep(implicit), keep(order)
+        if len(new_exp) == len(explicit) and len(new_imp) == len(implicit) and len(new_ord) == len(order):
+            out_lines.append(logical)
+            continue
+        rebuilt = f"build {outs_raw}: phony"
+        if new_exp:
+            rebuilt += " " + " ".join(_escape_ninja_path(d) for d in new_exp)
+        if new_imp:
+            rebuilt += " | " + " ".join(_escape_ninja_path(d) for d in new_imp)
+        if new_ord:
+            rebuilt += " || " + " ".join(_escape_ninja_path(d) for d in new_ord)
+        out_lines.append(rebuilt + "\n")
+    return "".join(out_lines)
+
+
+_TU_INCLUDE_RE = re.compile(rb'^\s*#\s*include\s*["<]([^">]+)[">]', re.M)
+_TU_SCAN_ROOTS = ("engine", "tools")
+_TU_SCAN_SKIP_DIRS = frozenset({"third_party", "testdata", "build", ".git"})
+_TU_HDR_EXTS = (".h", ".hpp", ".inl", ".inc")
+_TU_CPP_EXTS = (*_TU_HDR_EXTS, ".c", ".cc", ".cpp")
+
+
+def load_tu_timings(cache_dir: str | None = None) -> dict[str, float]:
+    """Loads historical .obj -> ms compile timings from <cache_dir>/tu-timings.json if present."""
+    base = cache_dir if cache_dir is not None else (os.environ.get("CCACHE_DIR") or os.environ.get("SCCACHE_DIR") or "")
+    if not base:
+        return {}
+    path = os.path.join(base, "tu-timings.json")
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for k, v in raw.items():
+        if isinstance(k, str) and isinstance(v, (int, float)) and v > 0:
+            out[k.replace("\\", "/")] = float(v)
+    return out
+
+
+def _source_cost_estimates(root: str, target_sources: set[str]) -> dict[str, float]:
+    """Estimates compile cost as `cpp_bytes + 0.08 * trans_hdr_bytes` (r = 0.914) for each repo-relative source
+    path in target_sources by computing its transitive local #include closure under engine/ and tools/."""
+    if not target_sources:
+        return {}
+    root_str = os.path.abspath(root).rstrip("/\\")
+    prefix_len = len(root_str) + 1
+    file_info: dict[str, tuple[str, str, int]] = {}  # rel -> (full_path, rel_dir, size)
+    by_include: dict[str, list[str]] = {}
+    by_module_src: dict[tuple[str, str], list[str]] = {}
+
+    for top in _TU_SCAN_ROOTS:
+        top_dir = os.path.join(root_str, top)
+        if not os.path.isdir(top_dir):
+            continue
+        for dirpath, dirnames, filenames in os.walk(top_dir):
+            dirnames[:] = [d for d in dirnames if d not in _TU_SCAN_SKIP_DIRS]
+            rel_dir = dirpath[prefix_len:].replace("\\", "/")
+            for fn in filenames:
+                if not fn.lower().endswith(_TU_CPP_EXTS):
+                    continue
+                full = os.path.join(dirpath, fn)
+                try:
+                    size = os.path.getsize(full)
+                except OSError:
+                    continue
+                rel = f"{rel_dir}/{fn}"
+                file_info[rel] = (full, rel_dir, size)
+                inc_idx = rel.find("/include/")
+                if inc_idx != -1:
+                    by_include.setdefault(rel[inc_idx + 9:], []).append(rel)
+                else:
+                    src_idx = rel.find("/src/")
+                    if src_idx != -1:
+                        by_module_src.setdefault((rel[:src_idx], rel[src_idx + 5:]), []).append(rel)
+
+    norm_targets = {s.replace("\\", "/") for s in target_sources}
+    for norm in norm_targets:
+        if norm not in file_info:
+            full = os.path.join(root_str, norm.replace("/", os.sep))
+            if os.path.isfile(full):
+                try:
+                    file_info[norm] = (full, os.path.dirname(norm), os.path.getsize(full))
+                except OSError:
+                    pass
+
+    direct_cache: dict[str, list[str]] = {}
+
+    def direct_includes(rel: str) -> list[str]:
+        cached = direct_cache.get(rel)
+        if cached is not None:
+            return cached
+        info = file_info.get(rel)
+        if info is None:
+            direct_cache[rel] = []
+            return []
+        full, rel_dir, _ = info
+        try:
+            with open(full, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            direct_cache[rel] = []
+            return []
+        resolved: list[str] = []
+        if b"include" in data:
+            for m in _TU_INCLUDE_RE.finditer(data):
+                inc = m.group(1).decode("utf-8", "replace").replace("\\", "/")
+                matched = False
+                if ".." in inc or inc.startswith("./"):
+                    cand = os.path.normpath(f"{rel_dir}/{inc}").replace("\\", "/")
+                else:
+                    cand = f"{rel_dir}/{inc}" if rel_dir else inc
+                if cand in file_info:
+                    resolved.append(cand)
+                    matched = True
+                if inc in file_info and inc != cand:
+                    resolved.append(inc)
+                    matched = True
+                targets = by_include.get(inc)
+                if targets:
+                    resolved.extend(targets)
+                    matched = True
+                if not matched and rel_dir:
+                    parts = rel_dir.split("/")
+                    for k in range(len(parts), 1, -1):
+                        stargets = by_module_src.get(("/".join(parts[:k]), inc))
+                        if stargets:
+                            resolved.extend(stargets)
+                            break
+        direct_cache[rel] = resolved
+        return resolved
+
+    estimates: dict[str, float] = {}
+    for norm in norm_targets:
+        info = file_info.get(norm)
+        if info is None:
+            continue
+        cpp_bytes = info[2]
+        seen = {norm}
+        stack = list(direct_includes(norm))
+        trans_hdr_bytes = 0
+        while stack:
+            hdr = stack.pop()
+            if hdr in seen:
+                continue
+            seen.add(hdr)
+            h_info = file_info.get(hdr)
+            if h_info is not None:
+                trans_hdr_bytes += h_info[2]
+                stack.extend(direct_includes(hdr))
+        estimates[norm] = max(1.0, float(cpp_bytes) + 0.08 * float(trans_hdr_bytes))
+    return estimates
+
+
+def estimate_tu_weights(
+    root: str,
+    obj_sources: dict[str, str],
+    objs: list[str],
+    tu_timings: dict[str, float] | None = None,
+) -> tuple[dict[str, float], int, int]:
+    """Computes compile weight per normalized .obj path using historical tu-timings.json (ms) when present
+    and `cpp_bytes + 0.08 * trans_hdr_bytes` (scaled to ms when mixed with historical timings) for brand-new TUs.
+    Returns (weights, historical_count, estimated_count)."""
+    timings = {k.replace("\\", "/"): float(v) for k, v in (tu_timings or {}).items() if v > 0}
+    norm_objs = [o.replace("\\", "/") for o in objs]
+    missing = [o for o in norm_objs if o not in timings]
+    if not missing:
+        return ({o: timings[o] for o in norm_objs}, len(norm_objs), 0)
+
+    known = [o for o in norm_objs if o in timings]
+    needed_sources = {
+        obj_sources[o].replace("\\", "/")
+        for o in (norm_objs if known else missing)
+        if o in obj_sources
+    }
+    est = _source_cost_estimates(root, needed_sources)
+
+    scale = 1.0
+    if known:
+        matched = [
+            (timings[o], est[src])
+            for o in known
+            if (src := obj_sources.get(o, "").replace("\\", "/")) in est
+        ]
+        known_est_sum = sum(e for _, e in matched)
+        if known_est_sum > 0:
+            scale = sum(ms for ms, _ in matched) / known_est_sum
+
+    weights: dict[str, float] = {}
+    resolved_vals: list[float] = []
+    hist_count = 0
+    est_count = 0
+    for o in norm_objs:
+        if o in timings:
+            w = timings[o]
+            weights[o] = w
+            resolved_vals.append(w)
+            hist_count += 1
+        else:
+            src = obj_sources.get(o, "").replace("\\", "/")
+            if src in est:
+                w = max(1.0, est[src] * scale)
+                weights[o] = w
+                resolved_vals.append(w)
+                est_count += 1
+
+    fallback = 1.0
+    if resolved_vals:
+        ordered = sorted(resolved_vals)
+        fallback = ordered[len(ordered) // 2]
+    for o in norm_objs:
+        if o not in weights:
+            weights[o] = fallback
+    return weights, hist_count, est_count
+
+
+def object_group(
+    inputs: list[str],
+    role: str = "primary",
+    *,
+    shard: int | None = None,
+    shards: int = 2,
+    excluded: set[str] | frozenset[str] | None = None,
+    weights: dict[str, float] | None = None,
+    pinned_primary: set[str] | frozenset[str] | None = None,
+    primary_weight: float = 0.95,
+) -> list[str]:
+    """Partitions .obj inputs across CI compile runners using Longest Processing Time (LPT) bin-packing.
     When `excluded` is given, excludes those normalized .obj paths; otherwise falls back to excluding
-    alamo_render_anim_tests. In legacy 2-shard mode (shard=None, shards=2), keeps the 60/40 primary/helper
-    interleave. In sharded mode (shard is not None or shards > 2), uses weighted round-robin giving primary
-    (shard 0) 0.9x weight (9 slots) and each helper (shard >= 1) full weight (10 slots)."""
+    alamo_render_anim_tests. In legacy 2-shard mode (shard=None, shards=2, no weights/pins), keeps the
+    60/40 primary/helper interleave. In sharded mode, pins `pinned_primary` objects to shard 0 (primary)
+    and LPT-packs the remaining objects by descending weight with primary capacity `primary_weight` (0.95x)."""
     if shards < 1:
         raise ValueError(f"shards must be >= 1, got {shards}")
     if shard is not None and not (0 <= shard < shards):
         raise ValueError(f"shard {shard} out of range 0..{shards - 1}")
+    if primary_weight <= 0:
+        raise ValueError(f"primary_weight must be > 0, got {primary_weight}")
     if excluded is None:
         objects = sorted({path for path in inputs if path.endswith(".obj")
                           and "CMakeFiles/alamo_render_anim_tests.dir/" not in path.replace("\\", "/")})
@@ -596,18 +973,32 @@ def object_group(inputs: list[str], role: str = "primary", *, shard: int | None 
                           and path.replace("\\", "/") not in excluded_norm})
     if shards == 1:
         return objects
-    if shard is None and shards == 2:
+    if shard is None and shards == 2 and weights is None and not pinned_primary:
         return [path for i, path in enumerate(objects) if (i % 5 >= 3) == (role == "helper")]
     idx = (0 if role == "primary" else 1) if shard is None else shard
-    # 10 rounds: helpers 1..shards-1 take every round (weight 10); primary 0 takes 9 rounds (weight 9 = 0.9x)
-    # after helpers, guaranteeing len(primary) <= len(helper) for every object count.
-    cycle: list[int] = []
-    for round_idx in range(10):
-        cycle.extend(range(1, shards))
-        if round_idx != 4:
-            cycle.append(0)
-    period = len(cycle)
-    return [path for i, path in enumerate(objects) if cycle[i % period] == idx]
+    weight_map = {k.replace("\\", "/"): float(v) for k, v in (weights or {}).items() if v > 0}
+    pinned_norm = {p.replace("\\", "/") for p in (pinned_primary or ())}
+    obj_weights = {path: weight_map.get(path.replace("\\", "/"), 1.0) for path in objects}
+
+    buckets: list[list[str]] = [[] for _ in range(shards)]
+    loads = [0.0] * shards
+    caps = [float(primary_weight), *([1.0] * (shards - 1))]
+
+    unpinned: list[str] = []
+    for path in objects:
+        if path.replace("\\", "/") in pinned_norm:
+            buckets[0].append(path)
+            loads[0] += obj_weights[path]
+        else:
+            unpinned.append(path)
+
+    buckets[0].sort(key=lambda p: (-obj_weights[p], p))
+    unpinned.sort(key=lambda p: (-obj_weights[p], p))
+    for path in unpinned:
+        best = min(range(shards), key=lambda s: (loads[s] / caps[s], s == 0, s))
+        buckets[best].append(path)
+        loads[best] += obj_weights[path]
+    return buckets[idx]
 
 
 def parse_build_objects_args(args: list[str]) -> dict:
@@ -655,8 +1046,11 @@ def cmd_build_objects(r: Runner, args: list[str]) -> None:
     bdir = configure(r, "fast")
     build_ninja_path = os.path.join(bdir, "build.ninja")
     with open(build_ninja_path, encoding="utf-8", errors="replace") as f:
-        all_deps, obj_edges = _parse_ninja_edges(f.read())
+        build_ninja_text = f.read()
+    all_deps, obj_edges = _parse_ninja_edges(build_ninja_text)
     excluded = _ninja_excluded_objects_from_edges(all_deps, obj_edges)
+    pinned_primary, dxc_reaching = _ninja_shader_gen_plan_from_parsed(build_ninja_text, all_deps, obj_edges)
+    obj_sources = _ninja_object_sources_from_edges(obj_edges, ROOT)
     # Only objects reachable from all. A compilation database also includes excluded targets.
     ninja = resolve(["ninja", "-C", bdir], r.env)
     result = run_captured([*ninja, "-t", "inputs", "-E", "all"], env=r.env, cwd=ROOT, text=True)
@@ -675,7 +1069,6 @@ def cmd_build_objects(r: Runner, args: list[str]) -> None:
             import landing_gate
             eff_scope, affected_sources = landing_gate.affected_translation_units(ROOT, changed)
             if eff_scope == "affected" and affected_sources:
-                obj_sources = _ninja_object_sources_from_edges(obj_edges, ROOT)
                 affected_lower = {p.replace("\\", "/").lower() for p in affected_sources}
                 candidates = [p for p in inputs if p.endswith(".obj")
                               and obj_sources.get(p.replace("\\", "/"), "").lower() in affected_lower]
@@ -684,24 +1077,46 @@ def cmd_build_objects(r: Runner, args: list[str]) -> None:
                 print(msg, flush=True)
                 r.log.write(msg + "\n")
 
-    group = object_group(candidates, opts["role"], shard=opts["shard"], shards=opts["shards"], excluded=excluded)
+    active_candidates = sorted({p for p in candidates if p.endswith(".obj") and p.replace("\\", "/") not in excluded})
+    weights, hist_count, est_count = estimate_tu_weights(ROOT, obj_sources, active_candidates, load_tu_timings())
+    group = object_group(
+        candidates,
+        opts["role"],
+        shard=opts["shard"],
+        shards=opts["shards"],
+        excluded=excluded,
+        weights=weights,
+        pinned_primary=pinned_primary,
+    )
     eff_shard = (0 if opts["role"] == "primary" else 1) if opts["shard"] is None else opts["shard"]
     label = (f"{opts['role']} shard {eff_shard}/{opts['shards']}"
              if opts["shard"] is not None or opts["shards"] != 2 else opts["role"])
+    pinned_in_scope = sum(1 for p in active_candidates if p.replace("\\", "/") in pinned_primary)
+    plan_msg = (f"dev.cmd: LPT {label}: {len(group)}/{len(active_candidates)} objects "
+                f"(weights: {hist_count} historical, {est_count} estimated; {pinned_in_scope} shader-gen pinned to primary)")
+    print(plan_msg, flush=True)
+    r.log.write(plan_msg + "\n")
     if not group:
         msg = f"dev.cmd: no objects assigned to {label}; skipping compile"
         print(msg, flush=True)
         r.log.write(msg + "\n")
         return
-    # One phony target avoids the Windows command length limit. Ninja still owns generated prerequisites.
-    targets = " ".join(p.replace("$", "$$").replace(" ", "$ ").replace(":", "$:") for p in group)
+    # One phony target avoids the Windows command length limit. Helper shards include a stripped ninja graph
+    # without transitive DXC order-only edges (all shader-gen targets are pinned to primary) so helpers run 0 DXC steps.
+    include_ninja = "build.ninja"
+    if opts["role"] == "helper" and dxc_reaching:
+        include_ninja = "helper_build.ninja"
+        with open(os.path.join(bdir, include_ninja), "w", encoding="utf-8", newline="\n") as f:
+            f.write(strip_ninja_shader_deps(build_ninja_text, dxc_reaching))
+    targets = " ".join(_escape_ninja_path(p) for p in group)
     with open(os.path.join(bdir, "objects.ninja"), "w", encoding="utf-8") as f:
-        f.write(f"include build.ninja\nbuild ci_objects: phony {targets}\n")
+        f.write(f"include {include_ninja}\nbuild ci_objects: phony {targets}\n")
     r.run(f"compile {len(group)} objects ({label})", [*ninja, "-f", "objects.ninja", "ci_objects"], r.env)
 
 
-def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool]:
+def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool, tuple[int, int] | None]:
     preset, target, quick, no_source_lints, skip_configure = DEFAULT_PRESET, None, False, False, False
+    test_shard: tuple[int, int] | None = None
     it = iter(args)
     for a in it:
         if a == "--preset":
@@ -714,21 +1129,71 @@ def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool
             no_source_lints = True
         elif a == "--skip-configure":
             skip_configure = True
+        elif a == "--test-shard" or a.startswith("--test-shard="):
+            raw = a.split("=", 1)[1] if "=" in a else next(it, "")
+            try:
+                test_shard = parse_shard_spec(raw)
+            except ValueError as e:
+                raise SystemExit(f"dev.cmd check: {e}") from None
         else:
             raise SystemExit(f"dev.cmd check: unknown argument '{a}'")
-    return preset, target, quick, no_source_lints, skip_configure
+    return preset, target, quick, no_source_lints, skip_configure, test_shard
+
+
+def write_shard_targets_ninja(bdir: str, targets: list[str]) -> str:
+    """Write `<bdir>/shard_targets.ninja` with a single phony target covering `targets`."""
+    ninja_targets_list = [_escape_ninja_path(os.path.normpath(t)) for t in targets]
+    path = os.path.join(bdir, "shard_targets.ninja")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"include build.ninja\nbuild ci_shard_targets: phony {' '.join(ninja_targets_list)}\n")
+    return path
+
+
+def plan_shard_build_targets(r: Runner, bdir: str, suite_args: list[str]) -> list[str]:
+    """Query tools/test_suite.py --plan-targets for the bin/<target>.exe paths needed by this test shard."""
+    py = os.path.join(TOOLCHAIN, "venv", "Scripts", "python.exe")
+    suite = suite_args[0] if suite_args and not suite_args[0].startswith("-") else "synthetic"
+    rest = suite_args[1:] if suite_args and not suite_args[0].startswith("-") else suite_args
+    if "--" in rest:
+        sep = rest.index("--")
+        plan_rest = [*rest[:sep], "--plan-targets", *rest[sep:]]
+    else:
+        plan_rest = [*rest, "--plan-targets"]
+    cmd = [py, "-I", os.path.join(ROOT, "tools", "test_suite.py"), "--build", bdir, "--suite", suite, *plan_rest]
+    p = run_captured(resolve(cmd, r.env), env=r.env, cwd=ROOT, text=True)
+    if p.returncode != 0:
+        lines = (p.stdout + "\n" + p.stderr).splitlines()
+        raise StepFailed("plan shard targets", p.returncode, lines or ["test_suite.py --plan-targets failed"])
+    return [line.strip() for line in p.stdout.splitlines() if line.strip()]
+
+
+def build_shard_targets(r: Runner, bdir: str, targets: list[str], label: str) -> None:
+    """Link only the executables needed by a helper test shard (shards 1..T-1)."""
+    if not targets:
+        msg = f"dev.cmd: no binary targets needed for {label}; skipping link"
+        print(msg, flush=True)
+        r.log.write(msg + "\n")
+        return
+    write_shard_targets_ninja(bdir, targets)
+    ninja = resolve(["ninja", "-C", bdir], r.env)
+    r.run(f"build {len(targets)} targets ({label})", [*ninja, "-f", "shard_targets.ninja", "ci_shard_targets"], r.env)
 
 
 def cmd_check(r: Runner, args: list[str]) -> None:
-    preset, target, quick, no_source_lints, skip_configure = parse_check_args(args)
-    plan = check_plan(preset, target, quick, no_source_lints=no_source_lints)
+    preset, target, quick, no_source_lints, skip_configure, test_shard = parse_check_args(args)
+    plan = check_plan(preset, target, quick, no_source_lints=no_source_lints, test_shard=test_shard)
     r.env = msvc_env()
     bdir = build_dir(preset)
     if not (skip_configure and not plan["fresh"]
             and os.path.isfile(os.path.join(bdir, "build.ninja"))
             and not other_compiler(bdir)):
         bdir = configure(r, preset, fresh=plan["fresh"])
-    build(r, bdir, target, clean=plan["clean"])
+    if test_shard is not None and test_shard[0] > 0 and test_shard[1] > 1:
+        assert plan["suite"] is not None
+        targets = plan_shard_build_targets(r, bdir, plan["suite"])
+        build_shard_targets(r, bdir, targets, f"shard {test_shard[0]}/{test_shard[1]}")
+    else:
+        build(r, bdir, target, clean=plan["clean"])
     if plan["analyze"]:
         py = os.path.join(TOOLCHAIN, "venv", "Scripts", "python.exe")
         try:
@@ -742,18 +1207,32 @@ def cmd_check(r: Runner, args: list[str]) -> None:
         test_suite(r, bdir, plan["suite"])
 
 
-def check_plan(preset: str, target: str | None, quick: bool, *, no_source_lints: bool = False) -> dict:
+def check_plan(
+    preset: str,
+    target: str | None,
+    quick: bool,
+    *,
+    no_source_lints: bool = False,
+    test_shard: tuple[int, int] | None = None,
+) -> dict:
     """What dev.cmd check does for a preset: fresh configure, clean build, the suite arguments, the analysis."""
     if preset == "analyze":
-        if target or quick or no_source_lints:
-            raise SystemExit("dev.cmd check: --target, --quick and --no-source-lints do not apply to --preset analyze")
+        if target or quick or no_source_lints or test_shard is not None:
+            raise SystemExit("dev.cmd check: --target, --quick, --no-source-lints and --test-shard do not apply to --preset analyze")
         return {"fresh": False, "clean": False, "suite": None, "analyze": True}
     if preset not in ("fast", "debug", "full", "asan", "package"):
         raise SystemExit(f"dev.cmd check: preset '{preset}' has no check yet (fast, debug, full, analyze, asan, package)")
     full = preset == "full"
+    if test_shard is not None:
+        if full:
+            raise SystemExit("dev.cmd check: --test-shard does not apply to --preset full")
+        if target:
+            raise SystemExit("dev.cmd check: --test-shard cannot be combined with --target")
     suite = ["all"] if full else ["synthetic"]
     if quick:
         suite.append("--fast")
+    if test_shard is not None:
+        suite += ["--shard", f"{test_shard[0]}/{test_shard[1]}"]
     exclude_labels: list[str] = []
     if preset == "asan":
         exclude_labels.append("no_asan")  # deliberate crashes ASan would intercept
@@ -1527,7 +2006,7 @@ class _Tests(unittest.TestCase):
 
     def test_object_groups_multi_shard_partition_and_primary_weight(self):
         objects = [f"engine/{i:03d}/CMakeFiles/t.dir/u.cpp.obj" for i in range(100)]
-        for shards in (2, 3, 4, 6, 8):
+        for shards in (2, 3, 4, 6, 8, 14, 16):
             parts = [object_group(objects, "primary" if s == 0 else "helper", shard=s, shards=shards)
                      for s in range(shards)]
             combined = [p for part in parts for p in part]
@@ -1535,21 +2014,113 @@ class _Tests(unittest.TestCase):
             self.assertEqual(len(combined), len(set(combined)), shards)
             for h in range(1, shards):
                 self.assertLessEqual(len(parts[0]), len(parts[h]), (shards, h, [len(p) for p in parts]))
-            # Full 10-round cycle gives primary 9 slots and each helper 10 slots (0.9x weight).
-            period = 10 * (shards - 1) + 9
-            cycle_objs = [f"engine/{i:03d}/CMakeFiles/t.dir/c.cpp.obj" for i in range(period)]
-            cycle_parts = [object_group(cycle_objs, "primary" if s == 0 else "helper", shard=s, shards=shards)
-                           for s in range(shards)]
-            self.assertEqual([len(p) for p in cycle_parts], [9, *([10] * (shards - 1))], shards)
+            # Determinism regardless of input order.
+            self.assertEqual(
+                parts[0],
+                object_group(list(reversed(objects)), "primary", shard=0, shards=shards),
+                shards,
+            )
+
+        # Skewed weights: LPT balances total cost across shards with primary near 0.95x helper cost.
+        skewed_weights = {o: float(10000 if i < 6 else 500 + (i % 7) * 200) for i, o in enumerate(objects)}
+        parts = [object_group(objects, "primary" if s == 0 else "helper", shard=s, shards=6, weights=skewed_weights)
+                 for s in range(6)]
+        loads = [sum(skewed_weights[o] for o in part) for part in parts]
+        self.assertEqual(sorted(o for p in parts for o in p), sorted(objects))
+        self.assertLess(max(loads[1:]) - min(loads[1:]), 2000.0)
+        self.assertLessEqual(loads[0], max(loads[1:]))
+        self.assertGreater(loads[0] / max(loads[1:]), 0.85)
+
         self.assertEqual(parse_build_objects_args(["primary"]),
                          {"role": "primary", "shard": None, "shards": 2, "scope": "all", "base": "HEAD^1"})
-        self.assertEqual(parse_build_objects_args(["helper", "--shard", "2", "--shards", "4",
+        self.assertEqual(parse_build_objects_args(["helper", "--shard", "2", "--shards", "14",
                                                    "--scope", "affected", "--base", "origin/main"]),
-                         {"role": "helper", "shard": 2, "shards": 4, "scope": "affected", "base": "origin/main"})
+                         {"role": "helper", "shard": 2, "shards": 14, "scope": "affected", "base": "origin/main"})
         for bad in ([], ["other"], ["primary", "--shards", "0"], ["helper", "--shard", "4", "--shards", "4"],
                     ["primary", "--scope", "bogus"], ["primary", "--unknown"]):
             with self.assertRaises(SystemExit, msg=bad):
                 parse_build_objects_args(bad)
+
+    def test_tu_timings_fallback_and_shader_gen_pinning(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            def write(rel: str, text: str) -> None:
+                p = os.path.join(d, rel.replace("/", os.sep))
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(text)
+
+            write("engine/a/include/alamo/a/big.hpp", "// " + ("x" * 10000) + "\n")
+            write("engine/a/include/alamo/a/mid.hpp", '#include "alamo/a/big.hpp"\n')
+            write("engine/a/src/heavy.cpp", '#include "alamo/a/mid.hpp"\n' + ("a" * 200))
+            write("engine/a/src/light.cpp", "// tiny\n")
+            write("engine/a/src/brand_new.cpp", '#include "alamo/a/mid.hpp"\n' + ("b" * 200))
+
+            obj_sources = {
+                "engine/a/heavy.cpp.obj": "engine/a/src/heavy.cpp",
+                "engine/a/light.cpp.obj": "engine/a/src/light.cpp",
+                "engine/a/brand_new.cpp.obj": "engine/a/src/brand_new.cpp",
+            }
+            objs = list(obj_sources)
+
+            # Without tu-timings.json, fallback uses cpp_bytes + 0.08 * trans_hdr_bytes.
+            w_est, hc, ec = estimate_tu_weights(d, obj_sources, objs, {})
+            self.assertEqual((hc, ec), (0, 3))
+            self.assertGreater(w_est["engine/a/heavy.cpp.obj"], w_est["engine/a/light.cpp.obj"] * 10)
+            self.assertAlmostEqual(w_est["engine/a/heavy.cpp.obj"], w_est["engine/a/brand_new.cpp.obj"], delta=5.0)
+
+            # With partial tu-timings.json, known TUs keep exact ms and brand_new scales into ms.
+            cache = os.path.join(d, "ccache")
+            os.makedirs(cache)
+            with open(os.path.join(cache, "tu-timings.json"), "w", encoding="utf-8") as f:
+                json.dump({"engine/a/heavy.cpp.obj": 5000, "engine/a/light.cpp.obj": 100}, f)
+            loaded = load_tu_timings(cache)
+            w_mix, hc2, ec2 = estimate_tu_weights(d, obj_sources, objs, loaded)
+            self.assertEqual((hc2, ec2), (2, 1))
+            self.assertEqual(w_mix["engine/a/heavy.cpp.obj"], 5000.0)
+            self.assertEqual(w_mix["engine/a/light.cpp.obj"], 100.0)
+            self.assertGreater(w_mix["engine/a/brand_new.cpp.obj"], 4000.0)
+
+            # Direct DXC shader-gen targets (and INCLUDES matching generated shader dir) pin to primary,
+            # while downstream targets only transitively chaining order-depends stay unpinned and have DXC
+            # edges stripped from helper_build.ninja while keeping PCH deps intact.
+            ninja = "\n".join([
+                r"build engine\materials\generated\alamo_materials_spirv\ff_ps.spv: CUSTOM_COMMAND shaders\ff.hlsl",
+                r"  COMMAND = cmd.exe /C toolchain\dxc\bin\x64\dxc.exe -spirv -Fo ff_ps.spv ff.hlsl",
+                r"build engine\materials\generated\alamo_materials_spirv\ff_ps.h: CUSTOM_COMMAND engine\materials\generated\alamo_materials_spirv\ff_ps.spv",
+                r"  COMMAND = cmake -P spv_to_header.cmake",
+                r"build engine\materials\alamo_materials_spirv: phony engine\materials\generated\alamo_materials_spirv\ff_ps.h",
+                r"build cmake_object_order_depends_target_alamo_pch: phony ||",
+                r"build cmake_object_order_depends_target_alamo_materials: phony || cmake_object_order_depends_target_alamo_pch engine\materials\alamo_materials_spirv engine\materials\generated\alamo_materials_spirv\ff_ps.h",
+                r"build cmake_object_order_depends_target_alamo_game_core: phony || cmake_object_order_depends_target_alamo_materials cmake_object_order_depends_target_alamo_pch",
+                r"build engine\materials\programs.cpp.obj: CXX engine\materials\src\programs.cpp || cmake_object_order_depends_target_alamo_materials",
+                r"  INCLUDES = -Ibuild\engine\materials\generated\alamo_materials_spirv",
+                r"build engine\apps\game\host.cpp.obj: CXX engine\apps\game\src\host.cpp || cmake_object_order_depends_target_alamo_game_core",
+                r"  INCLUDES = -Ibuild\generated",
+                r"build engine\other\consumer.cpp.obj: CXX engine\other\consumer.cpp || cmake_object_order_depends_target_alamo_pch",
+                r"  INCLUDES = -Ibuild\engine\materials\generated\alamo_materials_spirv",
+            ]) + "\n"
+            all_deps, obj_edges = _parse_ninja_edges(ninja)
+            pinned, dxc_nodes = _ninja_shader_gen_plan_from_parsed(ninja, all_deps, obj_edges)
+            self.assertEqual(pinned, {
+                "engine/materials/programs.cpp.obj",
+                "engine/other/consumer.cpp.obj",
+            })
+            self.assertNotIn("engine/apps/game/host.cpp.obj", pinned)
+            self.assertEqual(ninja_shader_gen_objects(ninja), pinned)
+
+            all_objs = list(obj_edges)
+            primary_grp = object_group(all_objs, "primary", shard=0, shards=4, pinned_primary=pinned)
+            helper_grps = [object_group(all_objs, "helper", shard=s, shards=4, pinned_primary=pinned) for s in range(1, 4)]
+            self.assertTrue(pinned.issubset(set(primary_grp)))
+            for hg in helper_grps:
+                self.assertEqual(set(hg) & pinned, set())
+
+            stripped = strip_ninja_shader_deps(ninja, dxc_nodes)
+            self.assertIn("build cmake_object_order_depends_target_alamo_materials: phony || cmake_object_order_depends_target_alamo_pch\n", stripped)
+            self.assertNotIn("alamo_materials_spirv", [l for l in stripped.splitlines() if l.startswith("build cmake_object_order_depends_target_alamo_materials:")][0])
+            self.assertIn("cmake_object_order_depends_target_alamo_pch", stripped)
 
     def test_first_diagnostic_prefers_compiler_error(self):
         lines = ["[3/9] Building CXX object a.obj", "FAILED: a.obj", "a.cpp(3,5): error: use of undeclared identifier 'x'",
@@ -1597,18 +2168,74 @@ class _Tests(unittest.TestCase):
                          ["synthetic", "--", "-LE", "^(no_asan|source_lint)$"])
         self.assertEqual(check_plan("full", None, False, no_source_lints=True)["suite"], ["all"])
         self.assertEqual(parse_check_args(["--preset", "fast", "--no-source-lints"]),
-                         ("fast", None, False, True, False))
+                         ("fast", None, False, True, False, None))
         self.assertEqual(parse_check_args(["--preset", "fast", "--no-source-lints", "--skip-configure"]),
-                         ("fast", None, False, True, True))
+                         ("fast", None, False, True, True, None))
         self.assertEqual(parse_check_args(["--target", "alamo_x_tests", "--quick"]),
-                         ("fast", "alamo_x_tests", True, False, False))
-        with self.assertRaises(SystemExit):
-            parse_check_args(["--bogus"])
+                         ("fast", "alamo_x_tests", True, False, False, None))
+        self.assertEqual(parse_check_args(["--preset", "fast", "--test-shard", "1/3", "--no-source-lints"]),
+                         ("fast", None, False, True, False, (1, 3)))
+        self.assertEqual(parse_check_args(["--test-shard=0/3"]),
+                         ("fast", None, False, False, False, (0, 3)))
+        self.assertEqual(check_plan("fast", None, False, no_source_lints=True, test_shard=(2, 3))["suite"],
+                         ["synthetic", "--shard", "2/3", "--", "-LE", "^source_lint$"])
+        for bad_args in (["--bogus"], ["--test-shard", "3/3"], ["--test-shard", "abc"], ["--test-shard"]):
+            with self.assertRaises(SystemExit, msg=bad_args):
+                parse_check_args(bad_args)
         for bad in (("nope", None, False), ("analyze", "alamo_x_tests", False), ("analyze", None, True)):
             with self.assertRaises(SystemExit):
                 check_plan(*bad)
         with self.assertRaises(SystemExit):
             check_plan("analyze", None, False, no_source_lints=True)
+        for bad_shard in (("analyze", None, False, (0, 3)), ("full", None, False, (0, 3)),
+                          ("fast", "alamo_x_tests", False, (0, 3))):
+            with self.assertRaises(SystemExit, msg=bad_shard):
+                check_plan(bad_shard[0], bad_shard[1], bad_shard[2], test_shard=bad_shard[3])
+
+    def test_check_test_shard_build_dispatch_and_ninja_file(self):
+        import tempfile
+        from unittest import mock
+
+        class _FakeRunner:
+            env = None
+
+        with tempfile.TemporaryDirectory() as d:
+            ninja_path = os.path.join(d, "build.ninja")
+            with open(ninja_path, "w", encoding="utf-8") as f:
+                f.write("# generated\n")
+
+            shard_ninja = write_shard_targets_ninja(d, ["bin/alamo_fuzz_smoke.exe", "bin/alamo_sim_unit_tests.exe"])
+            text = open(shard_ninja, encoding="utf-8").read()
+            self.assertIn("include build.ninja\n", text)
+            self.assertIn("build ci_shard_targets: phony ", text)
+            self.assertIn(os.path.normpath("bin/alamo_fuzz_smoke.exe"), text)
+            self.assertIn(os.path.normpath("bin/alamo_sim_unit_tests.exe"), text)
+
+            full_builds: list[tuple[str, str | None, bool]] = []
+            shard_builds: list[tuple[str, list[str], str]] = []
+            suites: list[list[str]] = []
+
+            with mock.patch.object(sys.modules[__name__], "msvc_env", return_value={}), \
+                 mock.patch.object(sys.modules[__name__], "build_dir", return_value=d), \
+                 mock.patch.object(sys.modules[__name__], "other_compiler", return_value=False), \
+                 mock.patch.object(sys.modules[__name__], "build",
+                                   side_effect=lambda r, bdir, target, clean=False: full_builds.append((bdir, target, clean))), \
+                 mock.patch.object(sys.modules[__name__], "plan_shard_build_targets",
+                                   return_value=["bin/alamo_fuzz_smoke.exe"]), \
+                 mock.patch.object(sys.modules[__name__], "build_shard_targets",
+                                   side_effect=lambda r, bdir, targets, label: shard_builds.append((bdir, targets, label))), \
+                 mock.patch.object(sys.modules[__name__], "test_suite",
+                                   side_effect=lambda r, bdir, suite: suites.append(suite)):
+                # Shard 0 builds `all` (verifying alamo_game.exe / Play.exe / alamo_render.exe link).
+                cmd_check(_FakeRunner(), ["--preset", "fast", "--skip-configure", "--no-source-lints", "--test-shard", "0/3"])
+                self.assertEqual(len(full_builds), 1)
+                self.assertEqual(len(shard_builds), 0)
+                self.assertEqual(suites[-1], ["synthetic", "--shard", "0/3", "--", "-LE", "^source_lint$"])
+                # Helper shard 1 builds ONLY the extracted shard targets.
+                cmd_check(_FakeRunner(), ["--preset", "fast", "--skip-configure", "--no-source-lints", "--test-shard", "1/3"])
+                self.assertEqual(len(full_builds), 1)
+                self.assertEqual(shard_builds, [(d, ["bin/alamo_fuzz_smoke.exe"], "shard 1/3")])
+                self.assertEqual(suites[-1], ["synthetic", "--shard", "1/3", "--", "-LE", "^source_lint$"])
 
     def test_check_skip_configure(self):
         import tempfile

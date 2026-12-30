@@ -20,6 +20,8 @@ HEX = frozenset("0123456789abcdef")
 BASE32HEX = frozenset("0123456789abcdefghijklmnopqrstuv")
 CCACHE_MAGIC = b"\xcc\xac"
 CCACHE_ENTRY_MANIFEST = 1
+TU_TIMINGS_NAME = "tu-timings.json"
+TU_TIMINGS_HIT_THRESHOLD_MS = 250
 
 
 def _is_object_name(name: str) -> bool:
@@ -30,21 +32,52 @@ def _is_object_name(name: str) -> bool:
     return name[-1] in ("R", "M") and set(name[:-1]) <= BASE32HEX
 
 
+def _scan_objects(directory: Path) -> dict[Path, tuple[int, int]]:
+    """Scan two-level hex subdirectories via os.scandir, returning {rel_path: (st_mtime_ns, st_size)}.
+    ccache (<h0>/<h1>/<38-hex> on 4.14+, <h0>/<h1>/<base32hex>[RM] on older 4.x) and sccache
+    (<h0>/<h1>/<64-hex>) shard entries under two single-hex-digit directories. Exclude CACHEDIR.TAG,
+    stats*, *.lock, tu-timings.json and other metadata files."""
+    found: dict[Path, tuple[int, int]] = {}
+    try:
+        l1_it = os.scandir(directory)
+    except OSError:
+        return found
+    with l1_it:
+        for l1 in l1_it:
+            if len(l1.name) != 1 or l1.name not in HEX:
+                continue
+            try:
+                if not l1.is_dir(follow_symlinks=False):
+                    continue
+                l2_it = os.scandir(l1.path)
+            except OSError:
+                continue
+            with l2_it:
+                for l2 in l2_it:
+                    if len(l2.name) != 1 or l2.name not in HEX:
+                        continue
+                    try:
+                        if not l2.is_dir(follow_symlinks=False):
+                            continue
+                        obj_it = os.scandir(l2.path)
+                    except OSError:
+                        continue
+                    with obj_it:
+                        for entry in obj_it:
+                            if not _is_object_name(entry.name):
+                                continue
+                            try:
+                                if not entry.is_file(follow_symlinks=False):
+                                    continue
+                                st = entry.stat(follow_symlinks=False)
+                            except OSError:
+                                continue
+                            found[Path(l1.name, l2.name, entry.name)] = (st.st_mtime_ns, st.st_size)
+    return found
+
+
 def objects(directory: Path) -> set[Path]:
-    # ccache (<h0>/<h1>/<38-hex> on 4.14+, <h0>/<h1>/<base32hex>[RM] on older 4.x) and sccache
-    # (<h0>/<h1>/<64-hex>) shard entries under two single-hex-digit directories. Exclude CACHEDIR.TAG,
-    # stats*, *.lock and other metadata files.
-    return {
-        p.relative_to(directory)
-        for p in directory.glob("?/?/*")
-        if p.is_file()
-        and not p.is_symlink()
-        and len(p.parts[-3]) == 1
-        and p.parts[-3] in HEX
-        and len(p.parts[-2]) == 1
-        and p.parts[-2] in HEX
-        and _is_object_name(p.name)
-    }
+    return set(_scan_objects(directory))
 
 
 def is_manifest(path: Path) -> bool:
@@ -69,42 +102,68 @@ def copy_entries(source: Path, dest: Path, entries: set[Path]) -> None:
 
 
 def snapshot(cache: Path, manifest: Path) -> None:
-    base = sorted(objects(cache))
+    scanned = _scan_objects(cache)
     payload = {
-        "objects": [p.as_posix() for p in base],
-        "manifests": {
-            p.as_posix(): _file_digest(cache / p)
-            for p in base
-            if is_manifest(cache / p)
-        },
+        "version": 2,
+        "objects": {p.as_posix(): [mtime_ns, size] for p, (mtime_ns, size) in sorted(scanned.items())},
     }
-    manifest.write_text(json.dumps(payload), encoding="utf-8")
-    print(f"Compiler cache: {len(base)} existing objects ({len(payload['manifests'])} manifests)")
+    manifest.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    print(f"Compiler cache: {len(scanned)} existing objects")
 
 
-def _load_snapshot(manifest: Path) -> tuple[set[Path], dict[Path, str]]:
+def _load_snapshot(manifest: Path) -> tuple[dict[Path, tuple[int, int] | None], dict[Path, str]]:
     data = json.loads(manifest.read_text(encoding="utf-8"))
     if isinstance(data, list):
-        return set(map(Path, data)), {}
-    objs = set(map(Path, data.get("objects", [])))
+        return {Path(p): None for p in data}, {}
+    raw_objs = data.get("objects", {})
+    if isinstance(raw_objs, dict):
+        objs: dict[Path, tuple[int, int] | None] = {
+            Path(k): (int(v[0]), int(v[1])) for k, v in raw_objs.items()
+        }
+    else:
+        objs = {Path(p): None for p in raw_objs}
     manifests = {Path(k): str(v) for k, v in data.get("manifests", {}).items()}
     return objs, manifests
 
 
-def changed_objects(cache: Path, base: set[Path], base_manifests: dict[Path, str]) -> set[Path]:
+def _changed_objects_from_scan(
+    cache: Path,
+    current: dict[Path, tuple[int, int]],
+    base: dict[Path, tuple[int, int] | None] | set[Path],
+    base_manifests: dict[Path, str],
+) -> set[Path]:
+    base_map: dict[Path, tuple[int, int] | None] = base if isinstance(base, dict) else {p: None for p in base}
     changed: set[Path] = set()
-    for rel in objects(cache):
-        if rel not in base:
+    for rel, stat_pair in current.items():
+        if rel not in base_map:
             changed.add(rel)
-        elif is_manifest(cache / rel) and _file_digest(cache / rel) != base_manifests.get(rel):
+            continue
+        prev_stat = base_map[rel]
+        if prev_stat is not None and stat_pair == prev_stat:
+            continue
+        full = cache / rel
+        if not is_manifest(full):
+            continue
+        if rel in base_manifests:
+            if _file_digest(full) != base_manifests[rel]:
+                changed.add(rel)
+        else:
             changed.add(rel)
     return changed
 
 
+def changed_objects(
+    cache: Path,
+    base: dict[Path, tuple[int, int] | None] | set[Path],
+    base_manifests: dict[Path, str] | None = None,
+) -> set[Path]:
+    return _changed_objects_from_scan(cache, _scan_objects(cache), base, base_manifests or {})
+
+
 def merge(cache: Path, delta: Path) -> None:
-    present = objects(cache)
+    present = _scan_objects(cache)
     extra = {
-        rel for rel in objects(delta)
+        rel for rel in _scan_objects(delta)
         if rel not in present or is_manifest(delta / rel)
     }
     copy_entries(delta, cache, extra)
@@ -117,11 +176,11 @@ def merge_helpers(cache: Path, helper_root: Path) -> None:
         print(f"Compiler cache: no helper directory at {helper_root}")
         return
     merged_any = False
-    if objects(helper_root):
+    if _scan_objects(helper_root):
         merge(cache, helper_root)
         merged_any = True
     for child in sorted(helper_root.iterdir()):
-        if child.is_dir() and not child.is_symlink() and objects(child):
+        if child.is_dir() and not child.is_symlink() and _scan_objects(child):
             merge(cache, child)
             merged_any = True
     if not merged_any:
@@ -136,8 +195,9 @@ def prepare(cache: Path, delta: Path, manifest: Path) -> None:
 
 def stage(cache: Path, delta: Path, manifest: Path, limit: int, allow_empty_base: bool = False) -> bool:
     base, base_manifests = _load_snapshot(manifest)
-    added = changed_objects(cache, base, base_manifests)
-    size = sum((cache / entry).stat().st_size for entry in added)
+    current = _scan_objects(cache)
+    added = _changed_objects_from_scan(cache, current, base, base_manifests)
+    size = sum(current[entry][1] for entry in added)
     print(f"Compiler cache: {len(added)} new or updated objects, {size} bytes")
     if (not base and not allow_empty_base) or not 0 < size <= limit or delta.exists():
         return False
@@ -145,39 +205,132 @@ def stage(cache: Path, delta: Path, manifest: Path, limit: int, allow_empty_base
     return True
 
 
-def stage_tested(cache: Path, tested: Path, manifest: Path, limit: int) -> bool:
+def parse_ninja_log_timings(ninja_log: Path) -> dict[str, int]:
+    """Parse .ninja_log and return {normalized_obj_path: duration_ms} for .obj outputs (latest record wins)."""
+    if not ninja_log.is_file():
+        return {}
+    lines = ninja_log.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not lines or not lines[0].startswith("# ninja log v"):
+        return {}
+    timings: dict[str, int] = {}
+    for line in lines[1:]:
+        parts = line.split("\t")
+        if len(parts) < 4 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        out = parts[3].replace("\\", "/")
+        if not out.endswith(".obj"):
+            continue
+        timings[out] = max(1, int(parts[1]) - int(parts[0]))
+    return timings
+
+
+def _load_tu_timings_file(path: Path) -> dict[str, int]:
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, int] = {}
+    for k, v in raw.items():
+        if isinstance(k, str) and isinstance(v, (int, float)) and v > 0:
+            out[k.replace("\\", "/")] = max(1, int(round(v)))
+    return out
+
+
+def merge_tu_timings(
+    existing: dict[str, int],
+    fresh: dict[str, int],
+    *,
+    prune_missing: bool = False,
+) -> dict[str, int]:
+    """Merge fresh .ninja_log timings into existing compile timings without letting fast ccache hits
+    (< TU_TIMINGS_HIT_THRESHOLD_MS) overwrite true historical compile durations."""
+    merged: dict[str, int] = {} if prune_missing else dict(existing)
+    for obj, ms in fresh.items():
+        prev = existing.get(obj)
+        if prev is None or ms >= TU_TIMINGS_HIT_THRESHOLD_MS or prev < TU_TIMINGS_HIT_THRESHOLD_MS:
+            merged[obj] = ms
+        else:
+            merged[obj] = prev
+    return merged
+
+
+def save_tu_timings(cache: Path, ninja_log: Path, *, prune_missing: bool = True) -> int:
+    """Update <cache>/tu-timings.json from ninja_log, returning the number of stored entries."""
+    fresh = parse_ninja_log_timings(ninja_log)
+    if not fresh:
+        print(f"TU timings: no .obj entries found in {ninja_log}")
+        return 0
+    dest = cache / TU_TIMINGS_NAME
+    existing = _load_tu_timings_file(dest)
+    merged = merge_tu_timings(existing, fresh, prune_missing=prune_missing)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(merged, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+    print(f"TU timings: saved {len(merged)} entries to {dest.name} ({dest.stat().st_size} bytes)")
+    return len(merged)
+
+
+def stage_tested(
+    cache: Path,
+    tested: Path,
+    manifest: Path,
+    limit: int,
+    ninja_log: Path | None = None,
+) -> bool:
     """Stage what a push of this same tree needs: the new/updated objects this build used and the names of all it used."""
     base, base_manifests = _load_snapshot(manifest)
     start = manifest.stat().st_mtime_ns
     # ccache and sccache update an object's modification time on every hit.
-    used = {entry for entry in objects(cache) if (cache / entry).stat().st_mtime_ns >= start}
-    delta = used & changed_objects(cache, base, base_manifests)
-    size = sum((cache / entry).stat().st_size for entry in delta)
+    current = _scan_objects(cache)
+    used = {entry for entry, (mtime_ns, _) in current.items() if mtime_ns >= start}
+    delta = used & _changed_objects_from_scan(cache, current, base, base_manifests)
+    size = sum(current[entry][1] for entry in delta)
     print(f"Compiler cache: this build used {len(used)} objects, {len(delta)} of them new or updated, {size} bytes")
     if not base or not used or size > limit:
         return False
     copy_entries(cache, tested / "objects", delta)
     tested.mkdir(parents=True, exist_ok=True)
     (tested / "used.json").write_text(json.dumps(sorted(p.as_posix() for p in used)), encoding="utf-8")
+    if ninja_log is not None and ninja_log.is_file():
+        fresh = parse_ninja_log_timings(ninja_log)
+        if fresh:
+            existing = _load_tu_timings_file(cache / TU_TIMINGS_NAME)
+            merged = merge_tu_timings(existing, fresh, prune_missing=False)
+            (tested / TU_TIMINGS_NAME).write_text(
+                json.dumps(merged, separators=(",", ":"), sort_keys=True), encoding="utf-8"
+            )
     return True
 
 
 def seed(cache: Path, tested: Path, limit: int) -> None:
     """Bring main's cache to where building the tested tree would leave it, least recently used objects dropped."""
-    if not objects(cache):
+    if not _scan_objects(cache):
         raise SystemExit("no compiler cache to extend")
     merge(cache, tested / "objects")
-    present = objects(cache)
+    tested_timings = tested / TU_TIMINGS_NAME
+    if tested_timings.is_file():
+        fresh = _load_tu_timings_file(tested_timings)
+        if fresh:
+            dest = cache / TU_TIMINGS_NAME
+            merged = merge_tu_timings(_load_tu_timings_file(dest), fresh, prune_missing=False)
+            dest.write_text(json.dumps(merged, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+    present = _scan_objects(cache)
     used = set(map(Path, json.loads((tested / "used.json").read_text(encoding="utf-8"))))
-    for entry in used & present:
+    present_used = used & present.keys()
+    now_ns = time.time_ns()
+    for entry in present_used:
         os.utime(cache / entry)
-    print(f"Compiler cache: {len(used & present)} of the {len(used)} objects the tested build used are present")
+        present[entry] = (now_ns, present[entry][1])
+    print(f"Compiler cache: {len(present_used)} of the {len(used)} objects the tested build used are present")
     size = sum(p.stat().st_size for p in cache.rglob("*") if p.is_file())
     dropped = 0
-    for entry in sorted(present, key=lambda e: (cache / e).stat().st_mtime_ns):
+    for entry in sorted(present, key=lambda e: present[e][0]):
         if size <= limit:
             break
-        size -= (cache / entry).stat().st_size
+        size -= present[entry][1]
         (cache / entry).unlink()
         dropped += 1
     print(f"Compiler cache: {dropped} old objects dropped, {size} bytes kept")
@@ -304,8 +457,13 @@ def main(command: str, args: list[str] | None = None) -> None:
         return
     cache = cache_dir()
     if command == "has-objects":
-        if not objects(cache):
+        if not _scan_objects(cache):
             raise SystemExit(1)
+        return
+    if command == "save-tu-timings":
+        if len(args) > 1:
+            raise SystemExit("save-tu-timings accepts at most one .ninja_log path")
+        save_tu_timings(cache, Path(args[0]) if args else Path("build/.ninja_log"))
         return
     if command in ("merge-helper", "merge-helpers") and args:
         if len(args) != 1:
@@ -329,7 +487,8 @@ def main(command: str, args: list[str] | None = None) -> None:
         merge_helpers(cache, helper)
     elif command in ("stage", "stage-helper", "stage-tested"):
         if command == "stage-tested":
-            save = stage_tested(cache, tested, manifest, DELTA_LIMIT)
+            default_log = Path("build/.ninja_log")
+            save = stage_tested(cache, tested, manifest, DELTA_LIMIT, ninja_log=default_log if default_log.is_file() else None)
         elif command == "stage-helper":
             shard = os.environ.get("HELPER_SHARD", "").strip()
             helper_dest = helper / f"shard-{shard}" if shard else helper
@@ -563,12 +722,18 @@ class CacheTests(unittest.TestCase):
 
             # Entry type 0 = immutable result; entry type 1 = mutable manifest.
             manifest_entry = Path("1/e/d3026822e5c1bcd7c6362c53dc22bb4a7a5577")
-            unchanged_manifest = Path("1/f/0123456789abcdef0123456789abcdef012345")
+            same_size_manifest = Path("1/d/abcdef0123456789abcdef0123456789abcdef")
+            same_mtime_manifest = Path("1/c/fedcba9876543210fedcba9876543210fedcba")
+            untouched_manifest = Path("1/f/0123456789abcdef0123456789abcdef012345")
             base_result = Path("2/a/11111111111111111111111111111111111111")
             new_result = Path("2/b/22222222222222222222222222222222222222")
 
             m_v1 = b"\xcc\xac\x01\x01manifest-main-v1"
             m_v2 = b"\xcc\xac\x01\x01manifest-pr-v2-after-header-edit"
+            m_same_len_v1 = b"\xcc\xac\x01\x01manifest-len-aaaa"
+            m_same_len_v2 = b"\xcc\xac\x01\x01manifest-len-bbbb"
+            m_same_ts_v1 = b"\xcc\xac\x01\x01manifest-ts-v1"
+            m_same_ts_v2 = b"\xcc\xac\x01\x01manifest-ts-v2-longer"
             m_static = b"\xcc\xac\x01\x01manifest-unchanged"
             r_base_main = b"\xcc\xac\x01\x00result-main"
             r_base_tamper = b"\xcc\xac\x01\x00result-tamper"
@@ -577,37 +742,50 @@ class CacheTests(unittest.TestCase):
             for cache in (pr_cache, main_cache):
                 for rel, data in (
                     (manifest_entry, m_v1),
-                    (unchanged_manifest, m_static),
+                    (same_size_manifest, m_same_len_v1),
+                    (same_mtime_manifest, m_same_ts_v1),
+                    (untouched_manifest, m_static),
                     (base_result, r_base_main),
                 ):
                     (cache / rel).parent.mkdir(parents=True, exist_ok=True)
                     (cache / rel).write_bytes(data)
 
+            orig_ts_ns = (pr_cache / same_mtime_manifest).stat().st_mtime_ns
             prepare(pr_cache, root / "no-prev", manifest_snap)
 
-            # Simulate header edit: ccache updates manifest_entry in place and writes new_result.
+            # Simulate header edit: ccache updates manifest_entry (size+mtime), same_size_manifest (mtime only,
+            # identical size), same_mtime_manifest (size only, identical mtime), writes new_result, and touches
+            # base_result (cache hit on immutable result). untouched_manifest is untouched.
             later = time.time() + 1
             (pr_cache / manifest_entry).write_bytes(m_v2)
             os.utime(pr_cache / manifest_entry, (later, later))
+            (pr_cache / same_size_manifest).write_bytes(m_same_len_v2)
+            os.utime(pr_cache / same_size_manifest, (later, later))
+            (pr_cache / same_mtime_manifest).write_bytes(m_same_ts_v2)
+            os.utime(pr_cache / same_mtime_manifest, ns=(orig_ts_ns, orig_ts_ns))
             (pr_cache / new_result).parent.mkdir(parents=True, exist_ok=True)
             (pr_cache / new_result).write_bytes(r_new)
             os.utime(pr_cache / new_result, (later, later))
-            # Unchanged manifest gets touched (cache hit) without changing bytes.
-            os.utime(pr_cache / unchanged_manifest, (later, later))
+            os.utime(pr_cache / base_result, (later, later))
 
             self.assertTrue(is_manifest(pr_cache / manifest_entry))
             self.assertFalse(is_manifest(pr_cache / new_result))
 
-            # stage() must include both the mutated manifest and the new result, NOT unchanged_manifest.
+            # stage() must include all three mutated manifests + new_result, NOT untouched_manifest or base_result.
             self.assertTrue(stage(pr_cache, delta, manifest_snap, limit=1024))
-            self.assertEqual(objects(delta), {manifest_entry, new_result})
+            self.assertEqual(
+                objects(delta),
+                {manifest_entry, same_size_manifest, same_mtime_manifest, new_result},
+            )
             self.assertEqual((delta / manifest_entry).read_bytes(), m_v2)
+            self.assertEqual((delta / same_size_manifest).read_bytes(), m_same_len_v2)
+            self.assertEqual((delta / same_mtime_manifest).read_bytes(), m_same_ts_v2)
 
-            # stage_tested() must copy both mutated manifest and new result while listing all used entries.
+            # stage_tested() copies used new/updated entries while listing all touched entries in used.json.
             self.assertTrue(stage_tested(pr_cache, tested, manifest_snap, limit=1024))
-            self.assertEqual(objects(tested / "objects"), {manifest_entry, new_result})
+            self.assertEqual(objects(tested / "objects"), {manifest_entry, same_size_manifest, new_result})
             used = set(map(Path, json.loads((tested / "used.json").read_text(encoding="utf-8"))))
-            self.assertEqual(used, {manifest_entry, unchanged_manifest, new_result})
+            self.assertEqual(used, {manifest_entry, same_size_manifest, base_result, new_result})
 
             # Add an immutable result collision to delta; merge/merge_helpers/seed must overwrite manifests
             # while never overwriting existing immutable results.
@@ -620,23 +798,110 @@ class CacheTests(unittest.TestCase):
             copy_entries(delta, shard_root / "shard-1", objects(delta))
             merge_helpers(helper_dst, shard_root)
             self.assertEqual((helper_dst / manifest_entry).read_bytes(), m_v2)
+            self.assertEqual((helper_dst / same_size_manifest).read_bytes(), m_same_len_v2)
+            self.assertEqual((helper_dst / same_mtime_manifest).read_bytes(), m_same_ts_v2)
             self.assertEqual((helper_dst / new_result).read_bytes(), r_new)
             self.assertEqual((helper_dst / base_result).read_bytes(), r_base_main)
 
-            # seed() on main_cache updates the manifest in place and adds new_result.
+            # seed() on main_cache updates the manifests in place and adds new_result.
             (tested / "objects" / base_result).parent.mkdir(parents=True, exist_ok=True)
             (tested / "objects" / base_result).write_bytes(r_base_tamper)
             seed(main_cache, tested, limit=4096)
             self.assertEqual((main_cache / manifest_entry).read_bytes(), m_v2)
+            self.assertEqual((main_cache / same_size_manifest).read_bytes(), m_same_len_v2)
             self.assertEqual((main_cache / new_result).read_bytes(), r_new)
             self.assertEqual((main_cache / base_result).read_bytes(), r_base_main)
 
-            # Legacy JSON list snapshot format still loads cleanly.
+            # Legacy JSON list and v1 digest snapshot formats still load cleanly.
             legacy_snap = root / "legacy.json"
             legacy_snap.write_text(json.dumps([base_result.as_posix()]), encoding="utf-8")
             objs, manifests = _load_snapshot(legacy_snap)
-            self.assertEqual(objs, {base_result})
+            self.assertEqual(set(objs), {base_result})
             self.assertEqual(manifests, {})
+
+            v1_snap = root / "v1.json"
+            v1_snap.write_text(
+                json.dumps({
+                    "objects": [untouched_manifest.as_posix()],
+                    "manifests": {untouched_manifest.as_posix(): _file_digest(pr_cache / untouched_manifest)},
+                }),
+                encoding="utf-8",
+            )
+            v1_objs, v1_manifests = _load_snapshot(v1_snap)
+            self.assertNotIn(untouched_manifest, changed_objects(pr_cache, v1_objs, v1_manifests))
+
+    def test_tu_timings_save_merge_and_seed_preservation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / "cache"
+            cache.mkdir()
+            log1 = root / "run1.ninja_log"
+            log1.write_text(
+                "# ninja log v7\n"
+                "0\t4500\t1\tengine\\sim\\a.cpp.obj\th1\n"
+                "100\t900\t1\tengine/core/b.cpp.obj\th2\n"
+                "0\t120\t1\tengine/core/tiny.cpp.obj\th3\n"
+                "0\t2000\t1\tbin/alamo_game.exe\th4\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(save_tu_timings(cache, log1), 3)
+            timings = json.loads((cache / TU_TIMINGS_NAME).read_text(encoding="utf-8"))
+            self.assertEqual(timings, {
+                "engine/core/b.cpp.obj": 800,
+                "engine/core/tiny.cpp.obj": 120,
+                "engine/sim/a.cpp.obj": 4500,
+            })
+
+            # Warm build: a.cpp.obj is a 35ms ccache hit (must preserve 4500ms); b.cpp.obj recompiled in 1400ms;
+            # tiny.cpp.obj dropped from build -> pruned; c.cpp.obj is newly added.
+            log2 = root / "run2.ninja_log"
+            log2.write_text(
+                "# ninja log v7\n"
+                "0\t35\t2\tengine/sim/a.cpp.obj\th1\n"
+                "0\t1400\t2\tengine/core/b.cpp.obj\th2\n"
+                "0\t3200\t2\tengine/new/c.cpp.obj\th5\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(save_tu_timings(cache, log2), 3)
+            timings2 = json.loads((cache / TU_TIMINGS_NAME).read_text(encoding="utf-8"))
+            self.assertEqual(timings2, {
+                "engine/core/b.cpp.obj": 1400,
+                "engine/new/c.cpp.obj": 3200,
+                "engine/sim/a.cpp.obj": 4500,
+            })
+            # tu-timings.json is never mistaken for a cache object.
+            self.assertEqual(objects(cache), set())
+
+            # stage_tested + seed preserves existing tu-timings.json and merges newly compiled TUs even when LRU evicts.
+            obj_a = Path("a/b") / ("ab" * 32)
+            obj_b = Path("a/b") / ("ab" * 31 + "cd")
+            old = time.time() - 10
+            for p, data in ((obj_a, b"x" * 10), (obj_b, b"y" * 10)):
+                (cache / p).parent.mkdir(parents=True, exist_ok=True)
+                (cache / p).write_bytes(data)
+                os.utime(cache / p, (old, old))
+            snap = root / "snap.json"
+            prepare(cache, root / "no-delta", snap)
+            later = time.time() + 1
+            os.utime(cache / obj_a, (later, later))
+            pr_log = root / "pr.ninja_log"
+            pr_log.write_text(
+                "# ninja log v7\n"
+                "0\t40\t3\tengine/sim/a.cpp.obj\th1\n"
+                "0\t2750\t3\tengine/pr/d.cpp.obj\th6\n",
+                encoding="utf-8",
+            )
+            tested = root / "tested"
+            self.assertTrue(stage_tested(cache, tested, snap, limit=1024, ninja_log=pr_log))
+            self.assertTrue((tested / TU_TIMINGS_NAME).is_file())
+
+            # Tight limit evicts unused obj_b, keeps used obj_a AND preserves/merges tu-timings.json.
+            seed(cache, tested, limit=(tested / TU_TIMINGS_NAME).stat().st_size + 10)
+            self.assertEqual(objects(cache), {obj_a})
+            self.assertTrue((cache / TU_TIMINGS_NAME).is_file())
+            seeded = json.loads((cache / TU_TIMINGS_NAME).read_text(encoding="utf-8"))
+            self.assertEqual(seeded["engine/sim/a.cpp.obj"], 4500)
+            self.assertEqual(seeded["engine/pr/d.cpp.obj"], 2750)
 
     def test_stage_helper_with_shard_env_and_merge_helpers(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -414,17 +414,17 @@ let every PR's CI run at the same time.
 `.github/workflows/landing.yml` runs on every pull request into `main` and reports one required status, `landing`.
 `tools\landing_gate.py` classifies the changed paths and turns the job results into that status: a skipped, cancelled,
 failed or missing result of the job a change needs fails it, naming the job. Only `seed` can stand in for a skipped
-engine job. The `landing` job's summary records the
-pull request's head, its base and the tested merge candidate.
+`engine` job on a push to `main` (pull requests require `engine-primary` directly when code changed). The `landing`
+job's summary records the pull request's head, its base and the tested merge candidate.
 
 What a change runs:
 
 | Change | What runs |
 | --- | --- |
-| Prose or skills only | Ubuntu runs the doc-reference lint and self-test. Skill changes also require the generated skill check and skill, hook and gate self-tests during classification |
-| Under `launcher\` | The launcher job instead of the engine build: the pinned MSVC and Rust toolchains, the doc-reference and mod-system lints, git commit timestamp restoration on `launcher\` (`tools/pr_cache.py restore-mtimes`), and `dev.cmd launcher-test` (using Cargo's `test-fast` profile: release optimization without ThinLTO, keeping `lto = "thin"` for `dev.cmd launcher` and `dev.cmd package`), with the Rust toolchain and `test-fast` dependencies cached by `main`'s push runs |
+| Prose or skills only | Ubuntu runs the doc-reference lint and self-test. Skill changes also require the generated skill check and skill, hook and gate self-tests during classification. On pull requests, speculative `engine-primary` exits cleanly after its inline path check without restoring caches |
+| Under `launcher\` | The launcher job instead of the engine build: the pinned MSVC and Rust toolchains, the doc-reference and mod-system lints, git commit timestamp restoration on `launcher\` (`tools/pr_cache.py restore-mtimes`), and `dev.cmd launcher-test` (using Cargo's `test-fast` profile: release optimization without ThinLTO, keeping `lto = "thin"` for `dev.cmd launcher` and `dev.cmd package`), with the Rust toolchain and `test-fast` dependencies cached by `main`'s push runs. On pull requests, speculative `engine-primary` exits cleanly after its inline path check |
 | `launcher\src\testdata\game_flags.json`, `launcher\src\testdata\video_options.json`, or launcher changes mixed with engine changes | Both Windows jobs |
-| Anything else | The engine job and parallel Ubuntu `lints` job: Windows restores or installs the slim CI toolchain (`2_setup.cmd --engine-only --slim --accept-msvc-license`, cached under `toolchain-engine-ci-*` by the setup scripts' hash, with bundled `ccache`), then runs `dev.cmd doctor --engine-only --slim` and `dev.cmd check --preset fast --no-source-lints` with compiles going through `ccache` direct mode and tests four at a time (`CTEST_PARALLEL_LEVEL=4`); Ubuntu runs all pure Python source-tree lints and selftests (`tools/source_lints.py`, listed in `tests/source_lints.txt`) in parallel |
+| Anything else | The Windows engine job (`engine-primary` on pull requests, starting speculatively in parallel with `classify`; `engine` on pushes and manual runs) and parallel Ubuntu `lints` job: Windows restores or installs the slim CI toolchain (`2_setup.cmd --engine-only --slim --accept-msvc-license`, cached under `toolchain-engine-ci-*` by the setup scripts' hash, with bundled `ccache`), runs `dev.cmd doctor --engine-only --slim` on cold toolchain installs and `push` to `main` (skipped on warm PR cache hits), and runs `dev.cmd check --preset fast --no-source-lints` with compiles going through `ccache` direct mode and tests four at a time (`CTEST_PARALLEL_LEVEL=4`); Ubuntu runs all pure Python source-tree lints and selftests (`tools/source_lints.py`, listed in `tests/source_lints.txt`) in parallel |
 | Push to `main` of a source tree that already passed as a pull request | The `seed` job instead of the engine and `lints` jobs (`docs\DECISIONS.md` "A tree is checked once"); `launcher` runs only when `launcher\` changed since `before` or `before`'s `landing` did not pass |
 | Push to `main` that adds only prose or skills to a commit whose own `landing` passed | The `docs` job (doc-reference lint), and the skill checks in `classify` when needed; both engine and `launcher` are skipped |
 | Push to `main` of an untested code change with no `launcher\` change onto a commit whose own `landing` passed | Engine and `lints` jobs (`launcher` skipped) |
@@ -435,10 +435,15 @@ Prose includes the root README, AGENTS and CLAUDE Markdown files and Markdown di
 `.claude/skills/` and `tools/skills.py`. For launcher changes mixed with skills, Ubuntu checks the skills and
 the launcher job covers the doc lint.
 
-Classification, `lints`, and the aggregate run on Ubuntu. The Windows engine, Ubuntu `lints`, and Windows launcher
-jobs run in parallel. CTest starts long tests early on fresh runners (`COST` and `PROCESSORS` hints). The engine
-summary shows the requested base, restored key, Ninja timings and compiler cache statistics when available. The test
-results and `build\logs\` are attached.
+`classify`, `docs`, `lints`, `prune`, and `landing` run on Ubuntu with preinstalled `python3`. `classify` uses a
+`fetch-depth: 2` checkout (diffing `HEAD^1..HEAD` on pull-request merge commits, deepening on demand for multi-commit
+pushes) and fetches the PR description via `gh pr view` lazily only when simulation paths or behaviour references
+change; `landing` fetches `tools/landing_gate.py` directly via `gh api` without checking out the repository. On pull
+requests, `engine-primary` starts speculatively at `T+0s` in parallel with `classify` while `classify` fans out
+`engine-helpers`, `lints`, `docs`, and `launcher`; on pushes to `main` and manual runs, `engine` waits on `classify`
+and `seed`. CTest starts long tests early on fresh runners (`COST` and `PROCESSORS` hints). The engine summary shows
+the requested base, restored key, Ninja timings and compiler cache statistics when available. The test results and
+`build\logs\` are attached.
 
 Rules for simulation changes:
 
@@ -487,18 +492,22 @@ Caches:
 - A pull request with no compatible cache entry skips `ccache` and builds directly with the shared PCHs (about 22
   minutes against a cold uncached build), so every push of a pull request that changes the toolchain builds that way
   until it lands.
-- On public, same-repository PRs, `tools/landing_gate.py` computes the static reverse `#include` closure across
-  `engine/` and `tools/`. When at least 40 translation units are affected (or a global CMake/PCH/toolchain file
-  changed), the first attempt fans out across 2 to 8 standard Windows runners (1 primary + 1–7 helpers; 6 shards on
-  global rebuilds). `dev.cmd build-objects` automatically excludes objects whose `build.ninja` order-only dependencies
-  pull in compiled binaries (such as `alamo_cpu_check_tests` and `alamo_render_anim_tests`), and on affected-header
-  PRs restricts shards to the affected translation units. Helpers also restore `main`'s compact `ccache` cache (~4 s)
-  so every shard gets a direct hit on `main`'s exact `alamo_pch.pch` and `alamo_pch_test.pch` hashes, and upload only
-  their newly compiled objects under run-specific keys within the same budget checks. Primary waits up to 180 s
-  (stopping immediately once all helper caches or jobs finish), merges available shards via `tools/pr_cache.py
-  merge-helpers`, runs `dev.cmd check --preset fast --no-source-lints --skip-configure` (reusing the configure from
-  `build-objects` while falling back to a full configure when `build/build.ninja` is absent), rebuilds any misses,
-  and deletes the temporary helper caches. Reruns use one runner.
+- On public, same-repository PRs (`attempt == 1`), `tools/landing_gate.py` computes the static reverse `#include`
+  closure across `engine/` and `tools/`. The run pre-warms `T = 3` Windows CTest shard runners (`engine-primary` as
+  shard 0 plus 2 required `engine-test-shards` runners, `continue-on-error: false`) and, when at least 40 translation
+  units are affected (or a global CMake/PCH/toolchain file changed), scales compile sharding up to 14–16 runners
+  (`14` on global rebuilds, `~28` TUs/shard, with compile-only `engine-helpers` shards `>= 3` staying
+  `continue-on-error: true`). `engine-primary` computes the same shard plan inline so it starts compiling shard 0 at
+  `T+0s` while `classify` checks cache budget once and fans out `engine-test-shards` and `engine-helpers`.
+  `dev.cmd build-objects` packs objects by LPT using `$CCACHE_DIR/tu-timings.json` (recorded on `main`, with a
+  `cpp_bytes + 0.08 * trans_hdr_bytes` fallback), pins direct shader-gen targets to primary so helpers run zero DXC
+  compiles, and excludes objects whose `build.ninja` dependencies pull in compiled binaries. Peers exchange newly
+  compiled objects via `.github/actions/restore-helpers` (2 s poll, parallel streaming download/decompression) and
+  `tools/pr_cache.py merge-helpers`; `engine-primary` builds `all` while test shards `1..T-1` link only the ~28
+  executables their LPT CTest shard runs (`dev.cmd check --test-shard i/T`). Ubuntu `landing` downloads all
+  `ctest-shard-*` artifacts and verifies `union(passed + quarantined) ∪ source_lints.txt ⊇ required_synthetic.txt`
+  fail-closed (`tools/test_suite.py --merge-shards`), while a non-blocking Ubuntu `cleanup-helpers` job removes
+  temporary helper caches off primary's critical path. Pushes to `main`, forks, and reruns fall back to `T = 1`.
 - Every push to `main` gets its own run, which is never cancelled or replaced by a later push, so no
   untested tree on `main` goes unchecked. A run of the engine or `seed` job saves the caches new pull requests start from.
 

@@ -825,7 +825,8 @@ struct VmLeakTracker {
 
 inline std::string run_all_campaign_transition_fixtures(const battle_fixture::Data& base_data,
                                                         const battle_fixture::Data& s4_data,
-                                                        const DirectoryProvider& story_files, uint32_t workers) {
+                                                        const DirectoryProvider& story_files, uint32_t workers,
+                                                        size_t shard_index = 0, size_t shard_total = 1) {
     const CampaignScenario kScenarios[] = {
         {"campaign_vote_autoresolve", CampaignKind::BattleVoteAutoResolve, 500, false},
         {"campaign_vote_fight_space", CampaignKind::BattleVoteFightSpace, 600, false},
@@ -837,9 +838,15 @@ inline std::string run_all_campaign_transition_fixtures(const battle_fixture::Da
         {"campaign_victory_win", CampaignKind::CampaignVictoryWin, 320, false},
         {"campaign_victory_defeat", CampaignKind::CampaignVictoryDefeat, 320, false},
     };
+    const size_t total_count = std::size(kScenarios);
+    const size_t base = total_count / shard_total;
+    const size_t rem = total_count % shard_total;
+    const size_t sc_begin = shard_index * base + std::min(shard_index, rem);
+    const size_t sc_end = sc_begin + base + (shard_index < rem ? 1 : 0);
 
     std::ostringstream crc_out;
-    for (const CampaignScenario& sc : kScenarios) {
+    for (size_t si = sc_begin; si < sc_end; ++si) {
+        const CampaignScenario& sc = kScenarios[si];
         const battle_fixture::Data& d = sc.use_s4_data ? s4_data : base_data;
         {
             std::lock_guard<std::mutex> lk(VmLeakTracker::mu);
