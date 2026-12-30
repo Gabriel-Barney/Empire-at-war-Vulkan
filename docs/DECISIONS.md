@@ -964,6 +964,10 @@ the chart moved from `docs/roadmap/flow.json` into the open issue labelled `road
 the other issues, and the README keeps no copy of the progress. A box is done when its issues are closed; a chart change
 is an issue edit (`tools/roadmap_flow.py pull` / `push`). Only a change to the page itself needs a pull request.
 
+Amended 2026-12-30 (Gabriel: issues are sorted into boxes automatically, without being asked): whoever files an issue
+labels its box, and `.github/workflows/sort-issues.yml` gives every open issue without one the box of the earlier issues
+most like it, or a new box when none is, marked `box-auto` until triage confirms it (`tools/roadmap_flow.py sort`).
+
 ## Each new game draws its own seed
 
 Gabriel, 2026-11-22 (#192, relayed by the #58 planning session).
