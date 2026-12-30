@@ -786,13 +786,13 @@ void test_repeated_restarts_and_same_save_reloads(const Fixture& f) {
     std::error_code ec;
     fs::create_directories(run_saves, ec);
 
-    jobs::JobSystem js(jobs::JobSystemConfig{2});
     uint64_t prev_gen = 0;
 
     int cycle = 0;
     std::vector<uint64_t> private_bytes;
     private_bytes.reserve(6);  // before the measured cycles
     const auto run_cycle = [&] {
+        jobs::JobSystem js(jobs::JobSystemConfig{2});  // per cycle: heap_leak.hpp
         game::CommandAdmissionQueue queue;
         game::LiveSessionHost host;
         game::LiveSessionConfig cfg;
@@ -1324,7 +1324,6 @@ void test_battle_capture_autofire_pruning_and_reset_2409(const Fixture& f) {
 // #2269 / #2409: active battle ticks + BattleCapture / BattleAudioCapture / BattleObservers steady state.
 void test_active_battle_capture_steady_state(const Fixture& f) {
     const uint64_t base_vms = lua::live_lua_vm_count();
-    jobs::JobSystem js(jobs::JobSystemConfig{2});
     auto table = std::make_shared<render::SnapshotTypeTable>();
     table->build(f.data.types, objects::ModeKind::Space);
     game::BattleCaptureResources resources;
@@ -1336,6 +1335,7 @@ void test_active_battle_capture_steady_state(const Fixture& f) {
 
     game::BattleStartInfo seed_start;
     {
+        jobs::JobSystem js(jobs::JobSystemConfig{2});
         game::GameSession probe(f.data, js, spec);
         std::vector<std::string> diag;
         CHECK(probe.start(&diag));
@@ -1348,6 +1348,7 @@ void test_active_battle_capture_steady_state(const Fixture& f) {
     uint64_t cycle = 0;
     const auto run_cycle = [&] {
         ++cycle;
+        jobs::JobSystem js(jobs::JobSystemConfig{2});  // per cycle: heap_leak.hpp
         capture.reset(cycle, cycle);
         game::GameSession session(f.data, js, spec);
         std::vector<std::string> diag;
