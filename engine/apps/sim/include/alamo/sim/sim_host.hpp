@@ -248,9 +248,9 @@ public:
     bool tick_once();
     // Headless: `ticks` ticks back to back. Returns ticks run.
     uint64_t run_fast(uint64_t ticks);
-    // One main-loop iteration at wall time now_ms: pacing test, at most one tick, then the
+    // One main-loop iteration at wall time now: pacing test, at most one tick, then the
     // per-frame update with d = 0.03 per tick done (legacy docs/re/MAIN_LOOP.md Â§1.4 R1). True if it ticked.
-    bool loop_iteration(uint32_t now_ms);
+    bool loop_iteration(PacingTime now);
     // Real-time loop until `ticks` ticks ran: now_ms() is the wall clock (timeGetTime-style ms),
     // sleep_ms(n) waits; the FPS cap (floor(1000/cap) - 1 ms per iteration) paces iterations.
     // after_tick (optional) runs right after every tick (input between ticks).

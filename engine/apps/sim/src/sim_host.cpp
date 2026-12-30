@@ -746,10 +746,10 @@ uint64_t SimHost::run_fast(uint64_t ticks) {
     return n;
 }
 
-bool SimHost::loop_iteration(uint32_t now_ms) {
+bool SimHost::loop_iteration(PacingTime now) {
     pacing_.set_stopped(modes_.empty());
     // [port] no per-frame mode update (vtable +0xb8, R1 d = 0.03 per tick): no mode overrides it.
-    return pacing_.pace(now_ms) && tick_once();
+    return pacing_.pace(now) && tick_once();
 }
 
 uint64_t SimHost::run_realtime(uint64_t ticks, const std::function<uint32_t()>& now_ms,

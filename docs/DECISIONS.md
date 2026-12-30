@@ -462,6 +462,18 @@ Work is no longer limited to tier-1 and tier-2 parity, and tier-3 work (internal
 needs no named exception. The sections that were exceptions to the focus keep their scope and conditions. Why: the rule no longer
 steered the work (Gabriel: "it doesn't seem like it's doing anything that helps us anymore").
 
+## Inline tick timing
+
+Codex, 2026-12-30, following the recommended option in #2115 during automatic implementation.
+
+At 30 ticks/s, inline play and real-time benchmarks measure elapsed time in microseconds and accept a tick up
+to 1 ms before its 1/30 s period ends. Each tick starts the next interval at the actual sample time, with no
+catch-up. Other speeds, dedicated and headless pacing keep the retail millisecond gate. The simulation still
+advances by 1/30 s per tick.
+
+Two refreshes at 60 Hz can take 32.8 ms. Rounding the timestamps to milliseconds could make that interval
+look like 32 ms and hold the tick for another refresh, leaving the drawn motion almost still for a frame.
+
 ## Graphics and display
 
 Gabriel, 2026-10-28 (later rows dated). Port features beyond the original. Presentation only, never read by the sim;

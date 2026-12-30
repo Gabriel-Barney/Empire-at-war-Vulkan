@@ -21,6 +21,7 @@
 // `alamo_sim_tests --regen` rewrites the streams and goldens;
 // `--regen-story` only the story logs; `--story-only` runs pacing + the synthetic story test.
 #include <algorithm>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -183,6 +184,28 @@ static void test_pacing() {
     CHECK(fs.pace(0xFFFFFFF0u) && !fs.pace(0x10u) && fs.pace(0x11u));  // timeGetTime wrap
     fs.set_stopped(true);
     CHECK(!fs.pace(0x1000u));
+
+    // Two 60 Hz refreshes can take just 32.8 ms. Keep ticking on every second refresh.
+    FrameSynchronizer live;
+    live.set_stopped(false);
+    const auto refresh = [&](uint32_t us) { return live.pace(PacingTime(std::chrono::microseconds(us))); };
+    CHECK(refresh(0));
+    CHECK(!refresh(16667));
+    CHECK(refresh(32800));
+    CHECK(!refresh(50000));
+    CHECK(refresh(66667));
+
+    // The 1 ms tolerance starts at 32,334 us, even across a millisecond boundary.
+    live.reset();
+    CHECK(refresh(500));
+    CHECK(!refresh(32833));
+    CHECK(refresh(32834));
+    CHECK(refresh(200000));
+    CHECK(!refresh(216667));  // no catch-up after a stall
+    live.set_fast(true);
+    CHECK(refresh(216667));
+    CHECK(!refresh(223999));
+    CHECK(refresh(224000));  // fast still uses the retail 8 ms gate
 }
 
 // ---------------------------------------------------------------------------------- synthetic world
