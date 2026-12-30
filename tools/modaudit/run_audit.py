@@ -126,6 +126,7 @@ def unloaded_scripts(report: dict, ctx: Context) -> set[str]:
 # port returns where retail's nil stops the script; then an indexed nil with no retail count, a count retail rejects too
 # and a used value retail lacks; last a used nil with no retail count and a binding whose ranges differ.
 CALL_SHAPE_WEIGHT = {("rejected", "accepts"): 5, ("retail_rejects", "rejects"): 5, ("ignored", "accepts"): 4,
+                     ("literal_type", "rejects"): 4,
                      ("rejected", "unknown"): 3, ("rejected", "rejects"): 2, ("range_differs", "differs"): 1}
 RESULT_WEIGHT = {("no_result", "returns", "indexed"): 5, ("no_result", "returns", "used"): 4,
                  ("extra_result", "none", "indexed"): 4, ("no_result", "unknown", "indexed"): 3,
@@ -792,6 +793,14 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     shapes = family_of(shaped, "call_shapes")
     assert shapes["measured"] and [x["binding"] for x in shapes["findings"]] == ["Z", "R", "N", "Y", "E", "X"], shapes
     assert "| Call shapes | 6 | 6 of 9 engine calls in 2 mod scripts" in markdown(shaped)
+    cases = [{"file": "PROBE.LUA", "line": i, "kind": k, "binding": b, "retail": "rejects", "use": "dropped",
+              "args": n, "text": message} for i, (k, b, n, message) in enumerate([
+                  ("rejected", "Add_Objective", 3, "at least 3 arguments"),
+                  ("literal_type", "Find_Player", 1, "expected string"),
+                  ("rejected", "GameObjectWrapper.Invade", 1, "expected no arguments")], 1)]
+    checked = call_shapes_family({"audit": {"call_shapes": {"ran": True, "findings": cases}}})
+    assert [(x["binding"], x["args"]) for x in checked["findings"]] == [
+        ("Find_Player", 1), ("Add_Objective", 3), ("GameObjectWrapper.Invade", 1)]
     if exe:
         assert fixture and out, "--selftest with --mod-check needs --fixture and --out"
         game = os.path.join(os.path.abspath(fixture), "corruption")  # a relative MODPATH is relative to the game folder

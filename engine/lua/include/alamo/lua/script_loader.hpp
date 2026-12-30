@@ -46,7 +46,12 @@ struct CallSite {
     bool variable = false;
     char receiver = 0;  // 0: a global (a bare name or _G.name); '.' or ':': a field or method of any receiver
     CallUse use = CallUse::Discarded;
+    std::string_view receiver_class;          // inferred wrapper class, empty if unknown
+    std::vector<std::string_view> literals;   // types of literal arguments, empty for expressions
 };
+
+// The unambiguous literal type in a numbered parameter message in lua_api.json, or "".
+std::string_view retail_argument_type(std::string_view binding, uint32_t position);
 
 // Static scan of script sources (no execution): which globals / methods they call and define.
 // A small Lua lexer (comments, long strings and strings skipped). Calls are `Name(`, `Name "s"`,
@@ -62,6 +67,7 @@ struct ScriptScan {
     // With collect_sites: every global and field / method call (standard library calls left out) in source order, and the
     // field names scripts define (`function A.B(`, `function A:B(`, `A.B = function`).
     bool collect_sites = false;
+    bool object_context = false;  // the GameObject script host supplies Object
     std::vector<CallSite> sites;
     std::set<std::string> defined_fields;
 };

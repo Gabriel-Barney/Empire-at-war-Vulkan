@@ -575,6 +575,38 @@ void test_value_census() {
     fs::remove_all(root, ec);
 }
 
+void test_call_shapes() {
+    const auto root = fs::temp_directory_path() / "alamo_game_mod_check_shapes";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const auto foc = root / "corruption", mod = root / "Mods/Shapes", scripts = mod / "Data/Scripts";
+    write_base(foc);
+    write_file(foc / "Data/Scripts/Library/Helper.lua", "function Find_Player() return nil end\nT={}\nfunction T.Invade() return nil end");
+    write_file(scripts / "Library/Nested.lua", "require('Helper')");
+    write_file(scripts / "Story/Dependent.lua", "require('Nested')\nfunction F(p) Find_Player(3) p.Invade(1) end");
+    write_file(scripts / "GameObject/Probe.lua",
+               "function F(x)\n"
+               "  Find_Player(1)\n"
+               "  Add_Objective('A', true, 3, g())\n"
+               "  Add_Objective('A', g())\n"
+               "  local unit = Find_First_Object('Y')\n"
+               "  unit.Invade(1)\n"
+               "  Object.Invade(2)\n"
+               "  x.Invade(1)\n"
+               "  Find_Player('Empire')\n"
+               "end\n");
+    const auto r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
+    const auto& f = r.audit.call_shapes.findings;
+    CHECK(r.loaded && r.audit.call_shapes.ran && f.size() == 4);
+    if (f.size() == 4) {
+        CHECK(f[0].kind == "literal_type" && f[0].binding == "Find_Player" && f[0].line == 2);
+        CHECK(f[1].kind == "rejected" && f[1].args == 3 && f[1].line == 3 && f[1].retail == "rejects");
+        CHECK(f[2].binding == "GameObjectWrapper.Invade" && f[2].kind == "rejected" && f[2].line == 6);
+        CHECK(f[3].binding == f[2].binding && f[3].line == 7);
+    }
+    fs::remove_all(root, ec);
+}
+
 // #692: token coverage. AverageStarbase / AverageGroundbase / IsBuilding are evaluated (no token_missing), and
 // Location.Force, which retail's location evaluators do not register, is retail-equivalent rather than a port gap.
 void test_token_coverage_location_leaf() {
@@ -607,6 +639,7 @@ ALAMO_TEST_MAIN("alamo_game_mod_check_tests") {
         test_fake_install();
         test_quirk_comments();
         test_value_census();
+        test_call_shapes();
     }
     if (alamo::test::run_retail_part()) {
         test_shipped_data();

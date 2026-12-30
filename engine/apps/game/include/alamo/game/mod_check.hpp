@@ -307,13 +307,14 @@ struct CallShapeFinding {
     std::string file;     // game-relative, upper case
     uint32_t line = 0;
     // "rejected": the port rejects the argument count; "retail_rejects": the port runs a count retail's test rejects;
+    // "literal_type": a literal contradicts a retail argument type message;
     // "ignored": the port reads fewer arguments than the call passes and retail's count admits; "no_result": the call's
     // value is used, the port binding returns nothing and retail's returns a value or is not recovered; "extra_result":
     // the value is used, the port binding returns one and retail's returns nothing; "range_differs": the
     // first call of a binding whose port range differs from retail's (the line of that call)
     std::string kind;
     std::string binding;  // "Name", "Class.Name", or "Name" alone for a method several classes have
-    uint32_t args = 0;    // the arguments passed (a ':' call's receiver included); 0 for range_differs
+    uint32_t args = 0;    // minimum arguments passed (a ':' call's receiver included); 0 for range_differs
     // on that count: "accepts", "rejects" or "unknown" (no count message); "differs" for range_differs; for no_result and
     // extra_result retail's result (lua_api.json `returns`): "returns", "none" or "unknown"
     std::string retail;

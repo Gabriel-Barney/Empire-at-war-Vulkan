@@ -944,6 +944,24 @@ W(1, a + X(2), obj:Y())
     ScriptScan plain;
     scan_script("A(1)", plain);
     CHECK(plain.sites.empty() && plain.global_calls.at("A") == 1);  // sites only on request
+    ScriptScan inferred;
+    inferred.collect_sites = true;
+    scan_script(R"lua(
+        local p = Find_Player("Empire")
+        p.Get_Name()
+        p = nil
+        p.Get_Name()
+        Find_First_Object("X").Invade(1)
+        local t = Find_Object_Type("X")
+        t.Get_Name()
+        f("ok", -2, nil, {}, false, 2 + 1, x, ...)
+    )lua", inferred);
+    CHECK(inferred.sites.size() == 8);
+    if (inferred.sites.size() == 8) {
+        CHECK(inferred.sites[1].receiver_class == "PlayerWrapper" && inferred.sites[2].receiver_class.empty());
+        CHECK(inferred.sites[4].receiver_class == "GameObjectWrapper" && inferred.sites[6].receiver_class == "GameObjectTypeWrapper");
+        CHECK((inferred.sites[7].literals == std::vector<std::string_view>{"string", "number", "nil", "table", "boolean", "", "", ""}));
+    }
 }
 
 // ------------------------------------------------------------------------------------------

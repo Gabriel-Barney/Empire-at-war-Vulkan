@@ -1,5 +1,5 @@
 // Mod check, audit family "call shapes" (mod_check_detail.hpp, docs/MODS.md "Audit"): the mod's own calls of engine
-// bindings whose argument count, receiver syntax or use of the result the port treats differently from retail's argument
+// bindings whose argument count, literal type, receiver syntax or use of the result may differ from retail's argument
 // contract, from the Lua static scan (lua::scan_script call sites) and the binding table's argument columns.
 #include "mod_check_detail.hpp"
 
@@ -42,7 +42,53 @@ bool from_mod(const vfs::Vfs& v, const std::string& path) {
     return layer && layer->from_mod();
 }
 
-// The rows a call can reach: the global of that name, or every class's method of that name (the receiver is unknown).
+// A script sees its own definitions and those of its transitive literal requires. Resolve once along LUA_PATH.
+struct Script {
+    lua::ScriptScan scan;
+    std::vector<std::string> dependencies;
+    bool mod = false;
+};
+using Scripts = std::map<std::string, Script>;
+
+Scripts scan_scripts(const vfs::Vfs& v) {
+    Scripts scripts;
+    std::map<std::string, std::string> resolved;
+    std::vector<uint8_t> bytes;
+    for (const std::string& path : v.list("Data\\Scripts\\**.lua")) {
+        if (!under_script_root(path) || !v.read(path, bytes) || lua::is_bytecode(bytes)) continue;
+        const auto file = normalize_path(path);
+        Script& s = scripts[file];
+        s.mod = from_mod(v, path);
+        s.scan.collect_sites = true;
+        s.scan.object_context = file.starts_with("DATA\\SCRIPTS\\GAMEOBJECT\\");
+        lua::scan_script(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), s.scan);
+        for (const auto& name : s.scan.required_scripts) {
+            auto [it, inserted] = resolved.try_emplace(name);
+            if (inserted) it->second = normalize_path(lua::read_script(v, name, bytes));
+            if (!it->second.empty()) s.dependencies.push_back(it->second);
+        }
+    }
+    return scripts;
+}
+
+struct Definitions {
+    std::set<std::string_view> globals, fields;
+    Definitions(const Scripts& scripts, const Script& root) {
+        std::set<const Script*> seen;
+        std::vector<const Script*> pending{&root};
+        while (!pending.empty()) {
+            const auto* s = pending.back();
+            pending.pop_back();
+            if (!seen.insert(s).second) continue;
+            globals.insert(s->scan.defined.begin(), s->scan.defined.end());
+            fields.insert(s->scan.defined_fields.begin(), s->scan.defined_fields.end());
+            for (const auto& file : s->dependencies)
+                if (const auto it = scripts.find(file); it != scripts.end()) pending.push_back(&it->second);
+        }
+    }
+};
+
+// The rows a call can reach before filtering by the receiver class.
 struct Rows {
     std::map<std::string, const lua::BindingInfo*, std::less<>> globals;
     std::map<std::string, std::vector<const lua::BindingInfo*>, std::less<>> methods;
@@ -94,9 +140,21 @@ void judge(CallShapes& out, const Shape& s, const std::vector<const lua::Binding
     const lua::CallSite& c = s.site;
     const std::string binding = rows.size() == 1 ? key_of(*rows[0]) : c.name;
     const bool colon = c.receiver == ':';
-    const uint32_t n = c.args + (colon ? 1 : 0);
+    const uint32_t n = c.args + (colon ? 1 : 0) - (c.variable ? 1 : 0);
     const char* receiver_note = colon ? "; called with ':', so the receiver is argument 1" : "";
-    if (!c.variable) {
+    if (c.variable) {
+        // The last argument may supply zero results. Only an exceeded upper bound proves a rejection.
+        const bool port = std::all_of(rows.begin(), rows.end(), [&](const auto* b) {
+            return b->args.max != lua::kArgsAny && n > b->args.max;
+        });
+        const bool retail = std::all_of(rows.begin(), rows.end(), [&](const auto* b) {
+            return b->retail_known && b->retail_args.max != lua::kArgsAny && n > b->retail_args.max;
+        });
+        if (port || retail)
+            add(out, s, port ? "rejected" : "retail_rejects", binding, n, retail ? "rejects" : "unknown",
+                binding + " with at least " + std::to_string(n) + " arguments exceeds " +
+                    (port ? "the port's" : "retail's") + " maximum" + receiver_note);
+    } else {
         const bool rejected = std::all_of(rows.begin(), rows.end(), [&](const auto* b) { return !b->args.accepts(n); });
         const bool ignored = std::all_of(rows.begin(), rows.end(), [&](const auto* b) {
             return b->args.accepts(n) && b->args_read != lua::kArgsAny && n > b->args_read && b->retail_known && b->retail_args.accepts(n);
@@ -115,6 +173,20 @@ void judge(CallShapes& out, const Shape& s, const std::vector<const lua::Binding
             add(out, s, "ignored", binding, n, retail,
                 binding + " with " + std::to_string(n) + " arguments: the port reads " + std::to_string(rows[0]->args_read) +
                     ", retail's count admits " + std::to_string(n) + receiver_note);
+        }
+    }
+    for (uint32_t i = 0; i < c.literals.size(); ++i) {
+        if (c.literals[i].empty()) continue;
+        const uint32_t position = i + (colon ? 2 : 1);
+        const auto expected = lua::retail_argument_type(key_of(*rows.front()), position);
+        if (expected.empty() || expected == c.literals[i]) continue;
+        if (std::all_of(rows.begin() + 1, rows.end(), [&](const auto* b) {
+                return lua::retail_argument_type(key_of(*b), position) == expected;
+            })) {
+            add(out, s, "literal_type", binding, n, "rejects",
+                binding + " argument " + std::to_string(position) + " is " + std::string(c.literals[i]) +
+                    ", retail expects " + std::string(expected) + receiver_note);
+            break;
         }
     }
     if (c.use == lua::CallUse::Discarded) return;
@@ -136,22 +208,16 @@ void check_call_shapes(const GameData& d, ModCheckReport& r) {
     const vfs::Vfs& v = *d.vfs;
     CallShapes& out = r.audit.call_shapes;
     out.ran = true;
-    // Names any loadable script defines are the scripts' own: a global function replaces the engine's in its VM, and a
-    // field or method name a script defines may be its own table's.
-    std::set<std::string, std::less<>> defined, fields;
+    Scripts scripts = scan_scripts(v);
     std::vector<Shape> sites;
-    std::vector<uint8_t> bytes;
-    for (const std::string& path : v.list("Data\\Scripts\\**.lua")) {
-        if (!under_script_root(path) || !v.read(path, bytes)) continue;
-        lua::ScriptScan scan;
-        scan.collect_sites = true;
-        lua::scan_script(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), scan);
-        defined.insert(scan.defined.begin(), scan.defined.end());
-        fields.insert(scan.defined_fields.begin(), scan.defined_fields.end());
-        if (!from_mod(v, path)) continue;
+    for (auto& [file, script] : scripts) {
+        if (!script.mod) continue;
         ++out.scripts;
-        const std::string file = ascii_upper(path);
-        for (lua::CallSite& c : scan.sites) sites.push_back({file, std::move(c)});
+        const Definitions defined(scripts, script);
+        for (auto& c : script.scan.sites) {
+            if ((c.receiver ? defined.fields : defined.globals).contains(c.name)) continue;
+            sites.push_back({file, std::move(c)});
+        }
     }
     const Rows rows;
     struct Called {
@@ -164,16 +230,20 @@ void check_call_shapes(const GameData& d, ModCheckReport& r) {
         std::vector<const lua::BindingInfo*> reach;
         if (s.site.receiver == 0) {
             const auto it = rows.globals.find(s.site.name);
-            if (it == rows.globals.end() || defined.count(s.site.name)) continue;
+            if (it == rows.globals.end()) continue;
             reach = {it->second};
         } else {
             const auto it = rows.methods.find(s.site.name);
-            if (it == rows.methods.end() || fields.count(s.site.name)) continue;
+            if (it == rows.methods.end()) continue;
             reach = it->second;
+            if (!s.site.receiver_class.empty()) {
+                std::erase_if(reach, [&](const auto* b) { return b->cls != s.site.receiver_class; });
+                if (reach.empty()) continue;
+            }
         }
         ++out.engine_calls;
         judge(out, s, reach);
-        Called& c = called[(s.site.receiver ? "." : "") + s.site.name];
+        Called& c = called[reach.size() == 1 ? key_of(*reach.front()) : "." + s.site.name];
         if (c.calls++ == 0) c.first = &s, c.rows = reach;
     }
     for (const auto& [name, c] : called) {

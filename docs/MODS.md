@@ -819,7 +819,7 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | `quirk_comments` | The load report's `audit.quirk_comments` (`mod_check_quirks.cpp`) | A comment in the mod's own XML or Lua (loose, or in a MEG the mod mounts; only the copy the game reads) that describes engine behaviour the mod relies on |
 | `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets |
 | `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer sites | A tag the mod sets whose retail readers and the port's disagree |
-| `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
+| `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, literal type, `.` / `:` or use of the value conflicts with the port or retail contract |
 | `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the `alamo.run_coverage` documents of the corpus runs and the directed sweeps | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
 | `runtime_telemetry` | Coverage documents and standalone sweeps | Live compatibility issues and rejected operations, ranked by severity and number of occurrences |
 | `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep; an object-script error the scripted-object sweep raised, once per distinct text with the scripts and types that raised it; a story sweep's Lua and reward errors, campaigns whose story did not start and the events it could not drive ("Directed sweep") |
@@ -953,11 +953,14 @@ port consumer sites, never the retail table.
 **Call shapes.** `audit.call_shapes` (`mod_check_call_shapes.cpp`) reads every call the mod's own scripts (the copy
 the game reads, under a script root, so an EmmyLua stub in `Data\Scripts` itself does not count) make of an implemented
 engine binding, from the Lua static scan: the arguments written (the string and table call forms pass one; a last
-argument that is a call or `...` makes the count variable and no count finding is made), `.` or `:` (a `:` call passes
+argument that is a call or `...` contributes zero to the minimum count), `.` or `:` (a `:` call passes
 the receiver as argument 1, in retail and in the port alike: retail's methods take dot calls) and whether the value is
-dropped, used or indexed / called. A method is matched by name on every class that has it (the scan does not know the
-receiver), and a finding needs all of them to agree; a name a loadable script defines as a global function or a field
-is the script's own and is skipped. Against the binding table's call shapes ("Binding effect ledger"), `kind` is
+dropped, used or indexed / called. A variable count is flagged only if the fixed part exceeds a known maximum.
+Definitions suppress checks in the defining script and scripts that transitively require it by literal name.
+The scan infers receivers from simple assignments and direct calls to `Find_Player`, `Find_First_Object` and
+`Find_Object_Type`, plus `Object` in GameObject scripts. With an unknown receiver all candidate classes must agree.
+`literal_type` flags a string, number, nil, table or boolean literal incompatible with a numbered parameter in
+`lua_api.json`'s `arg_contract` messages. Nonliteral expressions remain unknown. The other kinds are
 `rejected` (the port rejects the count; `retail` says whether retail's count `accepts` or `rejects` it, or is
 `unknown`), `retail_rejects` (the port runs a count retail's test rejects: retail stops the script), `ignored` (the port
 reads fewer arguments than passed where retail's count admits them), `no_result` (the value is used, the port binding

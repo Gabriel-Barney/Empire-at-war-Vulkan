@@ -214,6 +214,9 @@ def check_bindings(gen):
             print("binding ledger: stale:\n  " + d)
         print("binding ledger: regenerate with: python engine/lua/tools/gen_bindings.py")
         return 1
+    if not gen.TYPES_OUT.is_file() or repo_cache.read_text(gen.TYPES_OUT, encoding="utf-8", errors="strict") != gen.render_types():
+        print("binding ledger: engine/lua/src/argument_types.inc is stale: regenerate with: python engine/lua/tools/gen_bindings.py")
+        return 1
     if hasattr(gen, "render_hooks"):  # the hook list of the three hook structs
         if repo_cache.read_text(gen.HOOKS_OUT, encoding="utf-8", errors="strict") != gen.render_hooks():
             print("binding ledger: engine/lua/src/bridge_hooks.inc is stale: regenerate with: python engine/lua/tools/gen_bindings.py")
