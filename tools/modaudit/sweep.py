@@ -369,8 +369,12 @@ def run_once(cmd: list[str], progress: str, stall: float) -> tuple[int, str]:
         p = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT, text=True)
         last = time.monotonic()
         seen = None
-        while p.poll() is None:
-            time.sleep(1.0)
+        while True:
+            try:
+                p.wait(timeout=1.0)
+                break
+            except subprocess.TimeoutExpired:
+                pass
             stamp = os.path.getmtime(progress) if os.path.exists(progress) else None
             if stamp != seen:
                 seen, last = stamp, time.monotonic()
