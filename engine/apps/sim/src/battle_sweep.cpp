@@ -181,12 +181,14 @@ private:
                 if (hp < data.hardpoints.size() && data.hardpoints[hp].projectile >= 0) {
                     const tc::HardpointDesc& hd = data.hardpoints[hp];
                     const size_t slot = weapon_slot(u.name, hd.name, r);
+                    weapons_[slot] = {d, hp};
                     // a special weapon fires only charged, at its Blast ability's Damage_Multiplier (#1867's to measure)
                     if (hd.kind != tc::HardpointKind::WeaponSpecial) shot_kind(d, hd.projectile, slot, hd.projectile_damage);
                     if (std::count(u.hardpoints.begin(), u.hardpoints.end(), hp) == 1) single_hardpoint_.insert(hp);
                 }
             if (u.weapon_projectile >= 0 || !u.weapon_projectiles.empty()) {
                 const size_t slot = weapon_slot(u.name, kUnitWeapon, r);
+                weapons_[slot] = {d};
                 shot_kind(d, u.weapon_projectile, slot, 0.0f);
                 for (const int32_t p : u.weapon_projectiles) shot_kind(d, p, slot, 0.0f);
             }
@@ -296,6 +298,7 @@ private:
                                                 : kUnitWeapon;
             const size_t slot = weapon_slot(type, weapon, r);
             ++r.weapons[slot].shots;
+            r.weapons[slot].silence_reason.clear();
             measure_shot(s, d, slot, r.weapons[slot], flights);
         }
         for (const tc::DamageEvent& e : b->combat().damage_events())
@@ -678,15 +681,49 @@ private:
         return range > 0.0f ? std::clamp(range * 0.7f, 80.0f, 3000.0f) : fallback;
     }
 
-    // `d`, or less when a hard point of member `id` that has not fired yet has a shorter range.
-    float reach_unfired(float d, ObjectId id, const SweepResult& r) {
-        const tc::UnitDesc& u = battle()->combat().data().units[battle()->combat().desc_index(id)];
-        for (const uint32_t hp : u.hardpoints) {
-            const tc::HardpointDesc& hd = battle()->combat().data().hardpoints[hp];
-            const auto slot = weapon_index_.find({u.name, hd.name});
-            if (slot != weapon_index_.end() && r.weapons[slot->second].shots == 0) d = std::min(d, hd.fire_range * 0.7f);
+    struct Weapon {
+        uint32_t desc;
+        uint32_t hp = std::numeric_limits<uint32_t>::max();
+
+        const tc::HardpointDesc* hardpoint(const tc::CombatData& data) const {
+            return hp < data.hardpoints.size() ? &data.hardpoints[hp] : nullptr;
         }
-        return std::max(d, 80.0f);
+    };
+
+    // Use observations before the kill phase: that phase destroys even functioning hardpoints.
+    std::string_view silence(ObjectId id, ObjectId target, const Weapon& weapon) {
+        const auto& c = battle()->combat();
+        const auto* hp = weapon.hardpoint(c.data());
+        const auto& u = c.data().units[weapon.desc];
+        const auto& victim = c.data().units[c.desc_index(target)];
+        if ((u.attack_category_restrictions | (hp ? hp->fire_category_restrictions : 0)) & victim.category_mask)
+            return "no_target_in_category";
+        const bool deployed = (c.flags(id) & tc::kUnitDeploying) != 0;
+        const bool enabled = hp ? (deployed ? hp->fire_when_deployed : hp->fire_when_undeployed)
+                                : (deployed ? u.fire_weapon_when_deployed : u.fire_weapon_when_undeployed);
+        if (!enabled || (c.flags(id) & tc::kUnitWeaponsSuspended)) return "disabled_or_undeployed";
+        if (!hp) return "no_shot_observed";
+        const auto& abilities = battle()->abilities();
+        if (!(abilities.is_active(id, ta::kRocketAttack) ? hp->fire_when_rocket_attack : hp->fire_when_normal_attack))
+            return "disabled_or_undeployed";
+        const int32_t slot = c.hardpoint_by_name(id, hp->name);
+        if (slot < 0) return "hardpoint_missing";
+        if (c.hardpoint_destroyed(id, static_cast<uint32_t>(slot))) return "hardpoint_destroyed";
+        if (c.hardpoint_disabled(id, static_cast<uint32_t>(slot))) return "disabled_or_undeployed";
+        Vec3 from = position(id);
+        if (tactical::Vec3 p; c.hardpoint_world(id, slot, p)) from = {p.x, p.y, p.z};
+        const Vec3 at = position(target);
+        const float distance = dist2d(from, at);
+        if (distance < hp->fire_min_range) return "below_min_range";
+        if (distance > tc::fire_range(hp->fire_range, c.modifier_cached(id, tc::ModList::FireRange)) + victim.radius)
+            return "out_of_range";
+        if (!hp->turret && !hp->has_fire_frame && hp->fire_cone_width < 360.0f) {
+            const Vec3 f = mode()->primary().facing(mode()->primary().find(id));
+            const float x = at.x - from.x, y = at.y - from.y;
+            const float angle = mv::heading_deg({x, y}) - mv::heading_deg({f.x, f.y});
+            if (std::abs(mv::wrap_deg(angle - hp->fire_yaw_deg)) > hp->fire_cone_width * 0.5f) return "out_of_arc";
+        }
+        return "no_shot_observed";
     }
 
     static auto silent(const SweepResult& r) {
@@ -718,6 +755,15 @@ private:
                 }
             }
             if (foes.empty()) return;
+            for (const auto& [slot, weapon] : weapons_) {
+                auto& w = r.weapons[slot];
+                if (w.shots) continue;
+                for (const ObjectId id : live)
+                    if (alive(id) && battle()->combat().desc_index(id) == weapon.desc && alive(foes.front())) {
+                        w.silence_reason = silence(id, foes.front(), weapon);
+                        break;
+                    }
+            }
             battle()->order_attack(*mode(), player_, live, foes.front(), rng());
             if (phase == 0 && !use_abilities(r)) return;
             const uint32_t frames = phase == 0 ? lim_.attack_frames : lim_.attack_frames / 2;
@@ -735,40 +781,63 @@ private:
     // Whether every weapon fired and the group, when armed, dealt damage.
     bool dealt_with(const SweepResult& r) const { return r.weapons.empty() || (all_fired(r) && r.damage > 0.0); }
 
-    // A group of the own type took no damage, or a weapon does not fire at it (a bomb at fighters): the plain targets in
-    // turn, until every weapon fired and one took damage: on the group's left, so that it has to turn or aim its turret to
-    // fire, as in play; then on its right and ahead of it, for a gun whose arc never bears on the left. Each round fields the
-    // group anew: the fights before may have cost it members or hard points, and an ability it has on can hold its fire
-    // (locked S-foils). A unit stops at its longest range, so the later rounds put the target within the shortest range of
-    // the hard points that have not fired.
+    // Retry each missing weapon on a target its exclusions allow. Use a fresh shooter each
+    // round so a disabled hardpoint or a previous ability does not poison later attempts.
     void attack_plain(uint32_t type, bool company, SweepResult& r) {
         if (!battle() || !mode()) return;
-        for (const auto& [target, target_company] : lim_.plain_targets) {
-            float d = reach();
-            static constexpr float kSides[][2] = {{0.0f, 1.0f}, {0.0f, -1.0f}, {1.0f, 0.0f}};  // forward, left
-            for (size_t round = 0; round < std::size(kSides); ++round) {
-                const auto [ahead, left] = kSides[round];
+        const auto& combat = battle()->combat();
+        for (const auto& [slot, weapon] : weapons_) {
+            if (r.weapons[slot].shots && r.damage > 0.0) continue;
+            const auto* initial = weapon.hardpoint(combat.data());
+            const auto& u = combat.data().units[weapon.desc];
+            const uint64_t excluded = u.attack_category_restrictions | (initial ? initial->fire_category_restrictions : 0);
+            const auto target = std::find_if(lim_.plain_targets.begin(), lim_.plain_targets.end(),
+                                             [&](const SweepTarget& t) { return !(t.category & excluded); });
+            if (target == lim_.plain_targets.end()) continue;
+            // Far ahead and slightly off-axis last, to put targets beyond a large ship's nose.
+            struct Approach { float ahead, left, fraction; };
+            static constexpr Approach approaches[] = {{0, 1, 0.6f}, {0, -1, 0.6f}, {1, 0, 0.9f}, {0.96f, 0.28f, 0.95f}};
+            for (const auto& [ahead, left, fraction] : approaches) {
                 remove(targets_);
                 targets_.clear();
                 remove(group_);
-                std::vector<ObjectId> live = spawn(type, company, base(), player_);
-                group_.insert(group_.end(), live.begin(), live.end());
-                arrive(live, r);
-                if (live.empty() || !battle() || !mode()) return;
-                for (size_t i = 0; round > 0 && i < live.size(); ++i) d = reach_unfired(d, live[i], r);
-                const Vec3 c = centroid(live), f = mode()->primary().facing(mode()->primary().find(live.front()));
-                const Vec3 at{c.x + (f.x * ahead - f.y * left) * d, c.y + (f.y * ahead + f.x * left) * d, c.z};
-                targets_ = spawn(target, target_company, place(at), enemy_);
-                if (targets_.empty()) break;
-                arrive(targets_, r);
+                group_ = spawn(type, company, base(), player_);
+                arrive(group_, r);
                 if (!battle() || !mode()) return;
+                const auto shooter = std::find_if(group_.begin(), group_.end(), [&](ObjectId id) {
+                    return alive(id) && combat.desc_index(id) == weapon.desc;
+                });
+                if (shooter == group_.end()) break;
+                const auto* hp = weapon.hardpoint(combat.data());
+                const float min = hp ? std::max(0.0f, hp->fire_min_range) : 0.0f;
+                const float max = hp ? tc::fire_range(hp->fire_range, combat.modifier_cached(*shooter, tc::ModList::FireRange)) : reach();
+                if (max < min || !std::isfinite(max)) {
+                    if (!r.weapons[slot].shots) r.weapons[slot].silence_reason = "invalid_range";
+                    break;
+                }
+                const float distance = min + (max - min) * fraction;
+                const Vec3 c = position(*shooter), f = mode()->primary().facing(mode()->primary().find(*shooter));
+                const Vec3 at{c.x + (f.x * ahead - f.y * left) * distance, c.y + (f.y * ahead + f.x * left) * distance, c.z};
                 const double damage = r.damage;
                 const auto unfired = silent(r);
-                battle()->order_attack(*mode(), player_, live, targets_.front(), rng());
-                for (uint32_t n = 1; n <= lim_.attack_frames && !dealt_with(r) && !living(group_).empty() && tick(r); ++n) {}
+                targets_ = spawn(target->type, target->company, place(at), enemy_);
+                arrive(targets_, r);
                 if (!battle() || !mode()) return;
-                if (r.damage > damage || silent(r) < unfired) r.plain_target = std::string(mode()->types().name(target));
+                const auto foe = std::find_if(targets_.begin(), targets_.end(), [&](ObjectId id) {
+                    return alive(id) && combat.data().units[combat.desc_index(id)].category_mask == target->category;
+                });
+                if (foe != targets_.end() && alive(*shooter) && !dealt_with(r)) {
+                    battle()->order_attack(*mode(), player_, group_, *foe, rng());
+                    if (ahead > 0 && !use_abilities(r, true)) return;
+                    for (uint32_t n = 0; n < lim_.attack_frames && alive(*shooter) && alive(*foe); ++n) {
+                        if (r.weapons[slot].shots && r.damage > 0.0) break;
+                        if (!r.weapons[slot].shots) r.weapons[slot].silence_reason = silence(*shooter, *foe, weapon);
+                        if (!tick(r)) return;
+                    }
+                }
+                if (r.damage > damage || silent(r) < unfired) r.plain_target = std::string(mode()->types().name(target->type));
                 if (dealt_with(r)) return;
+                if (r.weapons[slot].shots && r.damage > 0.0) break;
             }
         }
     }
@@ -796,9 +865,12 @@ private:
 
     // Give measure_abilities a separate tick for each multiplier change. A previous ability may have
     // killed a member or target, so refresh both before the next command.
-    bool use_abilities(SweepResult& r) {
+    bool use_abilities(SweepResult& r, bool gates_only = false) {
+        bool first = true;
         for (const auto& [type, index] : ability_index_) {
-            if (index != 0 && !tick(r)) return false;
+            if (gates_only && type != ta::kDeploy && type != ta::kRocketAttack && type != ta::kBlast) continue;
+            if (!first && !tick(r)) return false;
+            first = false;
             const auto live = living(group_);
             if (live.empty()) return false;
             commands::EventData on(commands::EventType::SetUnitAbilityMode);
@@ -858,8 +930,11 @@ private:
         if (r.stuck && !skipped(r, "stuck")) r.failed.push_back("stuck");
         if (r.moved == 1 && !skipped(r, "moved") && r.speed.expected >= 0.0 && r.speed.measured > r.speed.expected * (1.0 + kSpeedOver))
             r.failed.push_back("speed");
-        for (const SweepWeapon& w : r.weapons)
-            if (w.shots == 0) r.failed.push_back("fired:" + w.type + "/" + w.weapon);
+        for (SweepWeapon& w : r.weapons)
+            if (w.shots == 0) {
+                if (w.silence_reason.empty()) w.silence_reason = "no_live_target";
+                r.failed.push_back("fired:" + w.type + "/" + w.weapon);
+            }
         for (const SweepWeapon& w : r.weapons) {
             const std::string name = w.type + "/" + w.weapon;
             if (w.damage.measured >= 0.0 &&
@@ -896,6 +971,7 @@ private:
     Vec3 centre_{};
     std::vector<ObjectId> group_, targets_;
     std::map<std::pair<std::string, std::string>, size_t> weapon_index_;
+    std::map<size_t, Weapon> weapons_;
     std::map<uint8_t, size_t> ability_index_;
     struct ShotKind {
         float most = 0.0f, least = 0.0f;  // the damage before multipliers (least 0: no least)

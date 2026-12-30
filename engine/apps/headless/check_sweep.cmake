@@ -73,7 +73,8 @@ set(_expected "SWP_Frigate=" "SWP_Corvette=" "SWP_Dud_Frigate=fired:SWP_Dud_Frig
               "SWP_Misread_Turbo_Corvette=ability_effect:TURBO/SPEED,ability_duration:TURBO"
               "SWP_Stalled_Frigate=moved,stuck" "SWP_Spawner_Dummy="
               "SWP_Ghost_Corvette=" "SWP_Warded_Corvette=" "SWP_Assignment=" "SWP_Squadron=" "SWP_Carrier="
-              "SWP_Choosy_Corvette=" "SWP_Dual_Frigate=" "SWP_Lua_Corvette=lua")
+              "SWP_Choosy_Corvette=" "SWP_Dual_Frigate=" "SWP_Lua_Corvette=lua"
+              "SWP_Bomber=" "SWP_Artillery=")
 foreach(_pair ${_expected})
   string(FIND "${_pair}" "=" _eq)
   string(SUBSTRING "${_pair}" 0 ${_eq} _type)
@@ -133,7 +134,13 @@ string(JSON _reject GET "${_assignment}" 0 reject_reason)
 if(NOT _reject STREQUAL "ability not ready")
   message(FATAL_ERROR "Expected a rejected DEFEND: ${_assignment}")
 endif()
+value_of(SWP_Dud_Frigate weapons _weapons)
+string(JSON _why GET "${_weapons}" 0 silence_reason)
+if(NOT _why STREQUAL "no_target_in_category")
+  message(FATAL_ERROR "Expected a category restriction: ${_weapons}")
+endif()
 foreach(_want "SWP_Ghost_Corvette|plain_target|SWP_Frigate" "SWP_Corvette|plain_target|" "SWP_Squadron|fielded|2"
+              "SWP_Artillery|plain_target|SWP_Bomber"
               "SWP_Carrier|plain_target|" "SWP_Choosy_Corvette|plain_target|SWP_Frigate")
   string(REPLACE "|" ";" _parts "${_want}")
   list(GET _parts 0 _type)
@@ -144,6 +151,19 @@ foreach(_want "SWP_Ghost_Corvette|plain_target|SWP_Frigate" "SWP_Corvette|plain_
     message(FATAL_ERROR "${_type}: ${_key} '${_got}', expected '${_value}'")
   endif()
 endforeach()
+
+execute_process(COMMAND "${EXE}" --sweep synthetic --flat-arena --quiet --sweep-out "${OUT}/land.json"
+                RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(NOT _rc EQUAL 0)
+  message(FATAL_ERROR "Flat land arena failed (exit ${_rc}):\n${_out}${_err}")
+endif()
+file(READ "${OUT}/land.json" _land)
+list_of("${_land}" SWP_Tank failed _failed)
+string(JSON _map GET "${_land}" map)
+string(JSON _moved GET "${_land}" types 0 moved)
+if(NOT _map STREQUAL "SWP_Flat_Land" OR NOT _moved OR NOT _failed STREQUAL "")
+  message(FATAL_ERROR "Expected a moving land unit: ${_land}")
+endif()
 
 execute_process(COMMAND "${EXE}" --sweep synthetic --quiet --sweep-out "${OUT}/crash.json" --sweep-exit-at SWP_Corvette
                 RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)

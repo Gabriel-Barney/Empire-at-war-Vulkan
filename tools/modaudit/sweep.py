@@ -76,6 +76,9 @@ def measured_text(t: dict, failed: str) -> str:
     """#1866 / #1867: a failed measured invariant with its values, "speed (measured 6, data 3)"; else `failed`."""
     k = invariant(failed)
     name = failed.split(":", 1)[1] if ":" in failed else ""
+    if k == "fired":
+        why = next((w.get("silence_reason") for w in t.get("weapons", []) if f'{w["type"]}/{w["weapon"]}' == name), None)
+        return f"{failed} ({why})" if why else failed
     if k in MEASURES:
         m = t.get("speed")
         if MEASURES[k]:
@@ -425,6 +428,8 @@ def sweep(exe: str, kind: str, out: str, extra: list[str], exit_at: str | None =
 
 
 def selftest(exe: str | None, out: str | None) -> int:
+    assert measured_text({"weapons": [{"type": "G", "weapon": "W", "silence_reason": "below_min_range"}]},
+                         "fired:G/W") == "fired:G/W (below_min_range)"
     assert measured_text({"abilities": [{"ability": "HUNT", "reject_reason": "invalid target"}]},
                          "ability:HUNT") == "ability:HUNT (invalid target)"
     doc = {"schema": SWEEP_SCHEMA, "kind": "space", "types": [
@@ -522,7 +527,8 @@ def selftest(exe: str | None, out: str | None) -> int:
         turbo = next(x for x in got["findings"] if x["name"] == "SWP_Misread_Turbo_Corvette")
         assert turbo["failed"] == ["ability_effect:TURBO/SPEED", "ability_duration:TURBO"], turbo
         assert "SPEED (measured 1.5, data 0.75)" in turbo["text"] and "TURBO (measured 59, data 30)" in turbo["text"], turbo
-        assert got["figures"]["types"] == 17, got
+        assert got["figures"]["types"] == 19, got
+        assert "no_target_in_category" in got["findings"][1]["text"], got
         # The completed frigate precedes the forced crash. The resumed process counts only its own groups.
         first = load_coverage(coverage_path(path, 0))
         assert "SWP_Frigate" in {c["type"] for c in first["objects_created"]}, first
@@ -609,6 +615,7 @@ def main() -> int:
     ap.add_argument("--exe", default=os.path.join(ROOT, "build", "bin", "alamo_headless.exe"))
     ap.add_argument("--game", default=os.environ.get("ALAMO_FOC_DATA", ""))
     ap.add_argument("--map")
+    ap.add_argument("--flat-arena", action="store_true", help="field land units on an open map instead of loading terrain")
     ap.add_argument("--factions")
     ap.add_argument("--types", help="NAME,PREFIX*,*SUFFIX,*INFIX*,... (case-insensitive; a pattern that names no type is an error)")
     ap.add_argument("--limit", type=int)
@@ -625,6 +632,8 @@ def main() -> int:
         return selftest(a.exe if os.path.isfile(a.exe) and a.out else None, a.out)
     if not a.kind or not (a.out or a.setup):
         ap.error("--kind and --out (or --setup) are needed")
+    if a.flat_arena and (a.kind not in ("land", "synthetic") or a.map):
+        ap.error("--flat-arena needs --kind land or synthetic without --map")
     mod_args = list(a.mod_args)
     if a.setup:
         if a.kind in ("synthetic", "story-synthetic") or mod_args or not a.game:
@@ -633,15 +642,18 @@ def main() -> int:
             corpus = json.load(f)
         report = check_report(a.mod_check or os.path.join(os.path.dirname(os.path.abspath(a.exe)), "alamo_mod_check.exe"), a.game, a.setup)
         mod_args, picked = setup_plan(a.setup, a.kind, report, corpus)
-        a.map = a.map or (picked if a.kind != "story" else None)  # a story sweep takes every campaign, or --map CAMPAIGN
-        if not a.map and a.kind != "story":
-            ap.error(f"setup {a.setup} mounts no {a.kind} skirmish map: give --map")
+        if a.kind != "story" and not a.flat_arena:
+            a.map = a.map or picked
+            if not a.map:
+                ap.error(f"setup {a.setup} mounts no {a.kind} skirmish map: give --map")
         a.out = a.out or os.path.join(corpus_folder(a.corpus_root, a.setup, datetime.date.today().isoformat()),
-                                      f'{a.kind}{".scripts" if a.scripts else ""}.sweep.json')
-        print(f"sweep {a.kind}: setup {a.setup} ({' '.join(mod_args)}) on {a.map or 'every campaign'} -> {a.out}")
+                                      f'{a.kind}{".flat" if a.flat_arena else ""}{".scripts" if a.scripts else ""}.sweep.json')
+        arena = "flat arena" if a.flat_arena else a.map or "every campaign"
+        print(f"sweep {a.kind}: setup {a.setup} ({' '.join(mod_args)}) on {arena} -> {a.out}")
     extra = ["--workers", str(a.workers)] + (["--game", a.game] if a.game else []) + (["--map", a.map] if a.map else []) \
         + (["--factions", a.factions] if a.factions else []) + (["--sweep-types", a.types] if a.types else []) \
-        + (["--sweep-limit", str(a.limit)] if a.limit else []) + (["--sweep-scripts"] if a.scripts else []) + mod_args
+        + (["--sweep-limit", str(a.limit)] if a.limit else []) + (["--sweep-scripts"] if a.scripts else []) \
+        + (["--flat-arena"] if a.flat_arena else []) + mod_args
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     return sweep(a.exe, a.kind, a.out, extra, stall=a.stall)
 

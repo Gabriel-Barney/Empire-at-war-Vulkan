@@ -64,6 +64,7 @@ struct Args {
     int32_t workers = 0;
     uint32_t seed = 1, limit = 0, group = 3, batch = 25;
     bool resume = false, quiet = false;
+    bool flat_arena = false;
     bool scripts = false;  // --sweep-scripts (#1858): every scripted type of the battle kind, not the unit groups
 };
 
@@ -93,6 +94,15 @@ const char* kTypes = R"(<SWP>
   <HardPoints>HP_SWP_Laser_B</HardPoints><Custom_Soft_Footprint_Radius>30</Custom_Soft_Footprint_Radius></SpaceUnit>
  <SpaceUnit Name="SWP_Dud_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <HardPoints>HP_SWP_Dud</HardPoints></SpaceUnit>
+ <SpaceUnit Name="SWP_Bomber"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <CategoryMask>Bomber</CategoryMask><Tactical_Health>300</Tactical_Health></SpaceUnit>
+ <SpaceUnit Name="SWP_Artillery"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <HardPoints>HP_SWP_Artillery</HardPoints></SpaceUnit>
+ <GroundUnit Name="SWP_Tank"><Behavior>DUMMY_GROUND_COMPANY, SELECTABLE, DAMAGE_TRACKING</Behavior>
+  <LandBehavior>WALK_LOCOMOTOR</LandBehavior><Custom_Soft_Footprint_Radius>6</Custom_Soft_Footprint_Radius>
+  <MovementClass>Infantry</MovementClass><Max_Speed>1.5</Max_Speed><Max_Rate_Of_Turn>12</Max_Rate_Of_Turn>
+  <Tactical_Health>500</Tactical_Health><CategoryMask>Vehicle</CategoryMask>
+  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></GroundUnit>
  <SpaceUnit Name="SWP_Misread_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type></SpaceUnit>
  <SpaceUnit Name="SWP_Turbo_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
   <Behavior>DUMMY_STARSHIP, SELECTABLE, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior>
@@ -223,6 +233,9 @@ const char* kHardpoints = R"(<HardPoints>
   <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height></HardPoint>
  <HardPoint Name="HP_SWP_Laser_B"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type><Health>100</Health></HardPoint>
  <HardPoint Name="HP_SWP_Dud"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
+  <Fire_Category_Restrictions>Frigate | Corvette | Fighter | Bomber</Fire_Category_Restrictions></HardPoint>
+ <HardPoint Name="HP_SWP_Artillery"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
+  <Fire_Min_Range_Distance>1200</Fire_Min_Range_Distance>
   <Fire_Category_Restrictions>Frigate | Corvette | Fighter</Fire_Category_Restrictions></HardPoint>
  <HardPoint Name="HP_SWP_Choosy"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
   <Fire_Category_Restrictions>Corvette</Fire_Category_Restrictions></HardPoint>
@@ -348,7 +361,7 @@ bool make_galaxy(Data& d, const Args& a, std::string& err) {
 bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
     d.synthetic = a.kind == "synthetic" || a.kind == "story-synthetic";
     d.story = a.kind == "story" || a.kind == "story-synthetic";
-    d.land = a.kind == "land";
+    d.land = a.kind == "land" || a.flat_arena;
     if (d.synthetic) synthetic_files(d);
     else {
         const std::string root = game::game_data_root(a.game_dir);
@@ -371,7 +384,15 @@ bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
         return false;
     }
     if (d.story) return !d.synthetic || make_galaxy(d, a, err);  // a story sweep fights no battle: the campaigns' galaxies
-    if (!d.synthetic) {
+    if (a.flat_arena) {
+        d.map_name = "SWP_Flat_Land";
+        d.map = {};
+        auto& terrain = d.map.terrain;
+        terrain.present = true;
+        terrain.width = terrain.height = 255;
+        terrain.heights.assign(terrain.width * terrain.height, 0);
+        terrain.material.assign(terrain.heights.size(), 0);
+    } else if (!d.synthetic) {
         d.map_name = !a.map.empty() ? a.map : d.land ? "_MP_LAND_UTAPAU" : "_MP_SPACE_KUAT";
         std::string map_err;
         if (!terrain::load_map(*d.files, d.map_name, d.map, &map_err) || d.map.is_space() == d.land) {
@@ -435,11 +456,10 @@ bool is_group(const Data& d, uint32_t t) { return !group_members(d, t).empty(); 
 // The alamo.sweep document's version (docs/MODS.md "Every JSON document the tools write").
 constexpr const char* kSweepVersion = "4";
 
-// SweepLimits::plain_targets: the toughest type whose every unit a shot can hit and hurt and which is no hero and has no ability,
-// one that flies and one that does not.
-std::vector<std::pair<uint32_t, bool>> plain_targets(const Data& d) {
-    std::pair<uint32_t, bool> best[2];
-    float health[2] = {0.0f, 0.0f};
+// Keep the toughest plain group for each target category mask. A company can have different
+// masks on its members: the battle picks the first live member with the requested mask.
+std::vector<sim::SweepTarget> plain_targets(const Data& d) {
+    std::map<uint64_t, sim::SweepTarget> best;
     for (uint32_t t = 0; t < d.rules.types.size() && t < d.types.size(); ++t) {
         if (!unit_fits(d, t)) continue;
         std::vector<objects::TypeIndex> units = group_members(d, t);
@@ -457,20 +477,16 @@ std::vector<std::pair<uint32_t, bool>> plain_targets(const Data& d) {
                    !d.types.get(u, d.land ? objects::tags::LandBehavior : objects::tags::SpaceBehavior).empty();
         };
         if (!std::all_of(units.begin(), units.end(), solid)) continue;
-        const float h = d.types.columns().tactical_health[units.front()];
-        const std::span<const std::string_view> behaviors =
-            d.types.get(units.front(), d.land ? objects::tags::LandBehavior : objects::tags::SpaceBehavior);
-        const size_t air = std::any_of(behaviors.begin(), behaviors.end(), [](std::string_view b) {
-            return ascii_iequals(b, "FLYING_LOCOMOTOR") || ascii_iequals(b, "FIGHTER_LOCOMOTOR");
-        });
-        if (h > health[air]) {
-            health[air] = h;
-            best[air] = {t, group};
+        for (const auto u : units) {
+            const float h = d.types.columns().tactical_health[u];
+            const uint64_t mask = d.types.get(u, objects::tags::CategoryMask);
+            if (h > best[mask].health) best[mask] = {t, group, mask, h};
         }
     }
-    std::vector<std::pair<uint32_t, bool>> out;
-    for (const size_t air : {size_t{0}, size_t{1}})
-        if (health[air] > 0.0f) out.push_back(best[air]);
+    std::vector<sim::SweepTarget> out;
+    for (const auto& [mask, target] : best)
+        if (target.health > 0.0f) out.push_back(target);
+    std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.health > b.health; });
     return out;
 }
 
@@ -596,7 +612,8 @@ std::string result_json(const sim::SweepResult& r) {
                     measure_json(r.speed) + ", \"weapons\": [";
     for (size_t i = 0; i < r.weapons.size(); ++i)
         o += (i ? ", " : "") + std::string("{\"type\": ") + json_string(r.weapons[i].type) + ", \"weapon\": " + json_string(r.weapons[i].weapon) +
-             ", \"shots\": " + std::to_string(r.weapons[i].shots) + ", \"shot_damage\": " + measure_json(r.weapons[i].damage) +
+             ", \"shots\": " + std::to_string(r.weapons[i].shots) + ", \"silence_reason\": " + json_string(r.weapons[i].silence_reason) +
+             ", \"shot_damage\": " + measure_json(r.weapons[i].damage) +
              ", \"interval\": " + measure_json(r.weapons[i].interval) + ", \"range\": " + measure_json(r.weapons[i].range) + "}";
     o += "], \"abilities\": [";
     for (size_t i = 0; i < r.abilities.size(); ++i) {
@@ -1166,6 +1183,7 @@ int sweep_main(int argc, char** argv) {
         else if (s == "--sweep-exit-at") a.exit_at = next();
         else if (s == "--sweep-resume") a.resume = true;
         else if (s == "--sweep-scripts") a.scripts = true;
+        else if (s == "--flat-arena") a.flat_arena = true;
         else if (s == "--audit-out") alamo_headless::audit_out_path() = next();
         else if (s == "--quiet") a.quiet = true;
         else if (s == "--sweep-types") {
@@ -1184,6 +1202,10 @@ int sweep_main(int argc, char** argv) {
     }
     if ((a.kind == "story" || a.kind == "story-synthetic") && (a.scripts || !a.types.empty())) {
         std::fprintf(stderr, "--sweep %s takes no --sweep-scripts or --sweep-types (--map CAMPAIGN picks one campaign)\n", a.kind.c_str());
+        return 2;
+    }
+    if (a.flat_arena && ((a.kind != "land" && a.kind != "synthetic") || !a.map.empty())) {
+        std::fprintf(stderr, "--flat-arena needs --sweep land or synthetic without --map\n");
         return 2;
     }
     if (a.resume && a.out.empty()) {

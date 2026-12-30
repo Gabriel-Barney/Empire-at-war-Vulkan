@@ -4,6 +4,7 @@
 //   space: the galactic SpaceUnit and Squadron types (a squadron is one group); land: the GroundUnit types (a company is
 //          one group). --game DIR (or ALAMO_FOC_DATA) with MODPATH= / STEAMMOD= arguments; --map NAME (default
 //          _MP_SPACE_KUAT / _MP_LAND_UTAPAU); the first two playable factions, or --factions A,B.
+//          --flat-arena on land or synthetic replaces the map with an open land field.
 //   synthetic: space data written to a temporary folder, with planted types: a weapon that never fires, a ship too slow
 //          to move, a dummy as slow whose class skips the movement checks, a ship shots pass through, an invulnerable one,
 //          a type no battle fields and a squadron.

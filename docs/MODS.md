@@ -1062,11 +1062,12 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    group, then to its left and right, with a new target group when the last one is dead;
 4. when a weapon still has not fired or the group dealt no damage, fields the group anew (the fight before may have cost
    it members, and locked S-foils hold their fire) and attacks a plain target on its left instead, so that it has to turn
-   or aim: the toughest type of the kind that every shot can hit and hurt (`Collidable_By_Projectile_Living`,
-   `Is_Valid_Target`, not `Immune_To_Damage`) and that is no hero and has no ability, one that does not fly and then one
-   that does (shots pass through a group whose own type is not collidable, some types ward them off, and a bomb does not
-   fire at fighters); while that does not help, the target stands on the group's right and then ahead of it, within the
-   shortest range of the hard points that have not fired. A type that passes only here is listed in the audit's
+   or aim. The sweep keeps the toughest candidate per `CategoryMask` with `Collidable_By_Projectile_Living`,
+   `Is_Valid_Target`, no damage immunity, no hero and no ability. Each silent weapon tries the toughest target
+   its unit and hardpoint category exclusions allow. The sweep places it between `Fire_Min_Range_Distance` and
+   `Fire_Range_Distance`, trying the other side and two far forward positions (one offset) for nose guns.
+   Forward retries also exercise weapon modes such as `DEPLOY` and `ROCKET_ATTACK`.
+   A type that passes only here is listed in the audit's
    `plain_target` figure: its pass says less;
 5. waits (up to 1800 frames) for an ability that lets a member take no damage to run out, deals every member and target
    damage it cannot survive (a survivor with `Redirect_Damage_To_Teammates`, which passed that hit on, once more), then removes
@@ -1141,19 +1142,28 @@ its 900 frames. Modifier-list bonuses (from specials and upgrades) are not unit 
 here. On Forces of Corruption (2026-12-17, the same maps) no ability measurement fails.
 
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
-[{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `shot_damage`, `interval`, `range`}],
+[{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `silence_reason`, `shot_damage`, `interval`, `range`}],
 `abilities` [{`ability`, `used`, `reject_reason` (the last command rejection, empty when used), `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, or that a weapon silent until then fired at; else empty), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (all distinct error texts, object ids stripped), `error`, `failed`}], in type
 order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage`,
 `least` when the data gives one. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
 the finished types, records a type begun and never finished as failed `crash`, and goes on after it.
+For silent weapons, `silence_reason` records an observed obstacle such as `no_target_in_category`,
+`below_min_range`, `hardpoint_destroyed` or `disabled_or_undeployed`. Range and arc checks approximate aim
+from the target centre. `no_shot_observed` means those checks could not explain the silence.
+
+`--sweep land --flat-arena` (or `sweep.py --kind land --flat-arena`) uses an open level field without loading a
+skirmish map. Compare it with a normal land sweep to separate terrain traps from locomotor failures.
+The default setup output is `land.flat.sweep.json` so both runs can be audited together.
+
 `python -I tools/modaudit/sweep.py --kind space|land --out FILE <mod args>` runs the sweep and resumes it after each
 early end (a crash, or no progress for `--stall` seconds, 900 by default: the run is killed). `--setup KEY` (a corpus
 setup) takes the setup's stack as `alamo_mod_check --resolve` resolves it, its map (the corpus entry's `space_map` /
 `land_map` when the stack mounts it, else the first skirmish map of the kind as the corpus runner picks one: the Official
 tab first, the mod's own maps first) and, without `--out`, writes `space.sweep.json` / `land.sweep.json`
 (`space.scripts.sweep.json` with `--scripts`) to the setup's newest corpus folder (`<corpus root>/<date>/<setup>/`,
-today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps seventeen types on a box map. `SWP_Dual_Frigate` measures both TURBO and POWER_TO_WEAPONS, and
+today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps nineteen types on a box map.
+`SWP_Artillery` requires a bomber beyond minimum range. `SWP_Dual_Frigate` measures both TURBO and POWER_TO_WEAPONS, and
 `SWP_Lua_Corvette` records four distinct script errors. Of the others,
 `SWP_Dud_Frigate` has a weapon that can never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot,
 `SWP_Spawner_Dummy`, as slow, is a `self_destruct` dummy and the sweep reads `SWP_Misread_Corvette`'s `Max_Speed` at half

@@ -14,6 +14,13 @@ namespace alamo::sim {
 class SimHost;
 class CampaignBattles;
 
+struct SweepTarget {
+    uint32_t type = 0;
+    bool company = false;
+    uint64_t category = 0;
+    float health = 0.0f;
+};
+
 struct SweepLimits {
     uint32_t group = 3;             // members fielded for a type that is not a company or squadron (one of those is the group)
     uint32_t move_frames = 450;     // the move order's time limit; four times it while a member has not left its spot yet
@@ -23,10 +30,8 @@ struct SweepLimits {
     uint32_t arrival_frames = 300;  // the hyperspace arrival an object script gives its ship at spawn
     uint32_t immune_frames = 1800;  // how long the kill waits for a member's TAKE_DAMAGE x0 ability to run out
     uint32_t kill_frames = 60;      // after the kill, for the deaths to be processed
-    // {type, company}: groups a shot can hit, that carry no ability. Attacked in turn once a group has dealt no damage to a
-    // group of its own type, or a weapon has not fired at it: one no shot hits (Collidable_By_Projectile_Living No), one
-    // that wards shots off, or fighters a bomb does not fire at.
-    std::vector<std::pair<uint32_t, bool>> plain_targets;
+    // One target per category mask, toughest first. No heroes or abilities.
+    std::vector<SweepTarget> plain_targets;
     // Test only (the synthetic sweep's planted misreads): the step reads `misread_type`'s Max_Speed, and the
     // Expiration_Seconds and Mod_Multiplier bonuses of `misread_ability_type`'s abilities, times `misread_scale`, as a
     // port that misread the tag would, so what it measures disagrees with the data. Empty: none.
@@ -46,6 +51,7 @@ struct SweepMeasure {
 struct SweepWeapon {
     std::string type{}, weapon{};
     uint64_t shots = 0;
+    std::string silence_reason{};  // observed impediment for a weapon with no shots
     SweepMeasure damage{};  // the hit that came closest to (or went furthest over) the most the formulas give it
     SweepMeasure interval{};  // frames: the gap between two shots of one hardpoint that fell furthest under the formula's least
     SweepMeasure range{};   // the shot fired furthest beyond (or closest to) the range test's limit: distance, limit
