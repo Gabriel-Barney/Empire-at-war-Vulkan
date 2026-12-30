@@ -59,6 +59,7 @@ struct SweepAbilityStat {
 struct SweepAbility {
     std::string ability{};
     bool used = false;  // the command was accepted or the ability raised a use event (run_coverage's USED events)
+    std::string reject_reason{};  // last command rejection, empty if used
     SweepMeasure duration{};  // frames: on until it ran out, against Expiration_Seconds through the countdown
     SweepMeasure recharge{};  // frames: from running out (or going off) to recharged, against Recharge_Seconds x (1 + list 9)
     std::vector<SweepAbilityStat> stats{};  // in kind order
@@ -85,7 +86,7 @@ struct SweepResult {
     uint32_t survivors = 0;  // members still alive after the kill step
     bool non_finite = false; // a member's position was not finite at the end of a tick
     uint64_t lua_errors = 0; // object script errors raised while the group was fielded
-    std::vector<std::string> lua_texts;  // the first 3 of their distinct texts (object ids stripped), in text order
+    std::vector<std::string> lua_texts;  // distinct texts (object ids stripped), in text order
     std::string error;       // an exception thrown by the step (the battle may be unusable afterwards)
     std::vector<std::string> failed;  // the invariants that failed: created, moved, stuck, speed, fired:<type>/<weapon>,
                                       // shot_damage: / fire_rate: / range:<type>/<weapon>, damage, destroyed, finite, lua,

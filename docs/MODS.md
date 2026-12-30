@@ -925,7 +925,7 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    orders a short move: to the first of the four sides whose order sends a member at least half the way off (a large
    walker's order can resolve to the spot it stands on);
 2. spawns a group of the same type for player 1 in front of it at 0.7 of its range, orders an attack on it, and uses
-   every unit ability the group's types have (switched on, or used on the target when it cannot be switched on), for up
+   every unit ability the group's types have on separate ticks (switched on, or used on the target when it cannot be switched on), for up
    to 900 frames: less once every weapon fired and dealt damage and every ability was used, 300 once only abilities
    are missing;
 3. while a weapon has not fired (a hardpoint whose fire cone faces another way), moves the target group behind the
@@ -1012,7 +1012,7 @@ here. On Forces of Corruption (2026-12-17, the same maps) no ability measurement
 
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
 [{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `shot_damage`, `interval`, `range`}],
-`abilities` [{`ability`, `used`, `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, or that a weapon silent until then fired at; else empty), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
+`abilities` [{`ability`, `used`, `reject_reason` (the last command rejection, empty when used), `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, or that a weapon silent until then fired at; else empty), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (all distinct error texts, object ids stripped), `error`, `failed`}], in type
 order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage`,
 `least` when the data gives one. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
@@ -1023,7 +1023,8 @@ setup) takes the setup's stack as `alamo_mod_check --resolve` resolves it, its m
 `land_map` when the stack mounts it, else the first skirmish map of the kind as the corpus runner picks one: the Official
 tab first, the mod's own maps first) and, without `--out`, writes `space.sweep.json` / `land.sweep.json`
 (`space.scripts.sweep.json` with `--scripts`) to the setup's newest corpus folder (`<corpus root>/<date>/<setup>/`,
-today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps fifteen types on a box map:
+today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps seventeen types on a box map. `SWP_Dual_Frigate` measures both TURBO and POWER_TO_WEAPONS, and
+`SWP_Lua_Corvette` records four distinct script errors. Of the others,
 `SWP_Dud_Frigate` has a weapon that can never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot,
 `SWP_Spawner_Dummy`, as slow, is a `self_destruct` dummy and the sweep reads `SWP_Misread_Corvette`'s `Max_Speed` at half
 (a test-only misread, as a port that misread the tag would), so it fails `speed`; `SWP_Turbo_Corvette`'s `TURBO` (x1.5
@@ -1054,8 +1055,8 @@ no object), `lua` (an object-script error), `exception` and `crash`. The documen
 scripted-object sweep's `types` are empty. The audit makes one finding per distinct error text, whichever script, stage
 or sweep raised it, with its file and line, the scripts and the types (`count`): a script that does not load or whose
 `Base_Definitions` fails weighs 4, a thread error or a `SCRIPT ERROR` message 3, an error of the release only 2; a type
-that crashed the process or threw is one finding of its own. `--sweep synthetic --sweep-scripts` sweeps five scripted
-markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (#1855), two types
+that crashed the process or threw is one finding of its own. `--sweep synthetic --sweep-scripts` sweeps `SWP_Lua_Corvette`
+and five markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (#1855), two types
 sharing a script whose `Base_Definitions` fails, one whose `main` fails at its first resume, and a clean one
 (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map
 object or a story its battle does not have fails here without a fault: on Thrawn's Revenge (2026-12-17) the main-menu
