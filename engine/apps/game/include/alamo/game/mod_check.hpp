@@ -76,7 +76,7 @@ struct ModCheckOptions {
     bool assets = true;     // with compat: decode every asset the mod layers serve (asset_audit.hpp)
     bool audit = true;      // with compat: the audit families (docs/MODS.md "Audit"; the report's `audit`)
     bool strict = false;    // --strict: an asset that loads only under a salvage rule counts as rejected (mod authors)
-    std::string asset_cache_dir;  // --corpus-cache: the asset audit's content-hash cache folder; "" = none
+    std::string asset_cache_dir;  // --corpus-cache: content-hash cache for assets and the base census; "" = none
     bool shader_compile = true;  // with shaders: also compile each translated pass with the runtime DXC when it loads
     bool fx_prebuild = true;     // with shaders and a mod mounted: prebuild_mod_effects first
     std::string fx_cache_dir;    // the FxCache the prebuild and the audit use; empty = the default (tests set their own)
@@ -273,14 +273,13 @@ struct QuirkComment {
     std::string phrase;  // the phrase that matched, lower case
     std::string text;    // the comment on one line, cut after 240 characters
 };
-// A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets
-// (docs/MODS.md "Audit", value census). One per (class, tag), under the heaviest kind its values have.
+// One finding per (class, tag, kind) outside base usage (docs/MODS.md "Audit", value census).
 struct ValueCensusFinding {
     std::string cls;              // the descriptor segment owner: "GameObjectType", "Unit_Ability", ...
     std::string tag;              // as the descriptor table writes it
-    std::string kind;             // "base_unused", "overflow", "shape", "sign", "zero", "list_length" or "range"
+    std::string kind;             // "base_unused", "base_unused_token", "overflow", "shape", "sign", "zero", "list_length" or "range"
     std::string state;            // the tag ledger's state ("" without a row)
-    uint32_t values = 0;          // the mod's values that leave the base game's (any kind)
+    uint32_t values = 0;          // mod values with this kind
     uint32_t base_values = 0;     // values the base game sets
     uint32_t base_numbers = 0;    // of them numbers of a numeric field: base_min / base_max are theirs
     double base_min = 0, base_max = 0;
@@ -291,6 +290,7 @@ struct ValueCensusFinding {
     double factor = 0;            // range: how far outside the base range; list_length: mod_items / base_max_items; else 0
     std::string type, file;       // the type that sets mod_value, and its file (game-relative)
     uint32_t line = 0;
+    bool operator==(const ValueCensusFinding&) const = default;
 };
 // A ledger row the mod's own files set to a non-default value (docs/MODS.md "Audit", reader sites).
 struct TagSet {

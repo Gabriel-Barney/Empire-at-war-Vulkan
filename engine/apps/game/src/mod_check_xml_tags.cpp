@@ -95,14 +95,14 @@ std::vector<std::pair<data::XmlNode, data::XmlNode>> checked_elements(const data
 }
 
 // The Data\XML files of a database in load order, each once.
-std::vector<std::string> database_files(const GameData& d, const XmlDatabase& db) {
+std::vector<std::string> database_files(const FileProvider& files, const XmlDatabase& db) {
     std::vector<std::string> out;
     if (db.list.empty()) {
         out.push_back("Data\\XML\\" + std::string(db.file));
         return out;
     }
     std::vector<uint8_t> bytes;
-    if (!d.files->read("Data\\XML\\" + std::string(db.list), bytes)) return out;
+    if (!files.read("Data\\XML\\" + std::string(db.list), bytes)) return out;
     const data::XmlDocument doc = data::XmlDocument::parse(bytes, std::string(db.list));
     std::set<std::string> seen;
     for (data::ListedXmlEntry& en : data::listed_xml_entries(doc))  // cu5 t02 (none when !doc.ok())
@@ -124,7 +124,7 @@ void check_database_tags(const GameData& d, const XmlDatabase& db, ModCheckRepor
     };
     std::map<std::string, Seen> unknown;  // by lower-case tag: sorted, deterministic
     std::vector<uint8_t> bytes;
-    for (const std::string& path : database_files(d, db)) {
+    for (const std::string& path : database_files(*d.files, db)) {
         if (!d.files->read(path, bytes)) continue;  // a missing list entry is reported by the files check
         const data::XmlDocument doc = data::XmlDocument::parse(bytes, path);
         if (!doc.ok()) continue;  // its loader reports the parse error

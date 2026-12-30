@@ -1,6 +1,7 @@
 // alamo_game_mod_check_tests (Q5 mod diagnostics, mod_check.hpp): the report on a fake FoC install with a mod folder in its
 // own temp folder (new and replaced files, a campaign with an unknown planet, a campaign without planets, a script that
 // does not compile); and, with ALAMO_FOC_DATA, on the shipped data (loads, no errors).
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -474,7 +475,7 @@ void test_quirk_comments() {
 
 // The audit's value census (docs/MODS.md "Audit"): a mod that replaces the whole base unit file, whose new type has one
 // number outside the base range, one tag the base game never sets and one list longer than any base list, and sets a
-// retail-unused tag and in-range values besides: those three findings, compared against the base copy of the file.
+// retail-unused tag and in-range values besides. The new behaviour also exercises a token the base file never sets.
 void test_value_census() {
     const fs::path root = fs::temp_directory_path() / "alamo_game_mod_check_values";
     std::error_code ec;
@@ -501,18 +502,19 @@ void test_value_census() {
     const ModCheckReport r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
     CHECK(r.loaded && r.audit.check_errors.empty());
     const auto& v = r.audit.value_census;
-    CHECK(v.size() == 3);
-    if (v.size() == 3) {
-        CHECK(v[0].tag == "Behavior" && v[0].kind == "list_length" && v[0].mod_items == 3 && v[0].base_max_items == 2 &&
-              v[0].factor == 1.5 && v[0].base_shapes == "name, names");
-        CHECK(v[1].tag == "Shield_Points" && v[1].kind == "base_unused" && v[1].base_values == 0 && v[1].state == "consumed");
-        CHECK(v[2].cls == "GameObjectType" && v[2].tag == "Tactical_Health" && v[2].kind == "range" && v[2].factor == 10 &&
-              v[2].base_min == 100 && v[2].base_max == 300 && v[2].base_numbers == 2 && v[2].mod_value == "3000");
-        CHECK(v[2].type == "U_Mod" && v[2].file == "Data\\XML\\MCUnits.xml" && v[2].line == 5 && v[2].values == 1);
+    CHECK(v.size() == 4);
+    if (v.size() == 4) {
+        CHECK(v[0].tag == "Behavior" && v[0].kind == "base_unused_token" && v[0].mod_value == "HIDE_WHEN_FOGGED");
+        CHECK(v[1].tag == "Behavior" && v[1].kind == "list_length" && v[1].mod_items == 3 && v[1].base_max_items == 2 &&
+              v[1].factor == 1.5 && v[1].base_shapes == "name, names");
+        CHECK(v[2].tag == "Shield_Points" && v[2].kind == "base_unused" && v[2].base_values == 0 && v[2].state == "consumed");
+        CHECK(v[3].cls == "GameObjectType" && v[3].tag == "Tactical_Health" && v[3].kind == "range" && v[3].factor == 10 &&
+              v[3].base_min == 100 && v[3].base_max == 300 && v[3].base_numbers == 2 && v[3].mod_value == "3000");
+        CHECK(v[3].type == "U_Mod" && v[3].file == "Data\\XML\\MCUnits.xml" && v[3].line == 5 && v[3].values == 1);
     }
     const std::string js = alamo::game::format_mod_report_json(r);
     CHECK(js.find("\"value_census\": [") != std::string::npos && js.find("\"kind\": \"list_length\"") != std::string::npos);
-    CHECK(alamo::game::format_mod_report(r).find("value census: 3 tags") != std::string::npos);
+    CHECK(alamo::game::format_mod_report(r).find("value census: 4 findings") != std::string::npos);
 
     // zero, which the base game never writes for Max_Speed, although it is the tag's default; a sign the base never has
     // (the more negative value is the example).
@@ -520,13 +522,56 @@ void test_value_census() {
                "<Units>\n" + base_units +
                    "<SpaceUnit Name=\"U_Zero\"><Max_Speed>0</Max_Speed><Tactical_Health>-5</Tactical_Health></SpaceUnit>\n"
                    "<SpaceUnit Name=\"U_Neg\"><Tactical_Health>-50</Tactical_Health></SpaceUnit>\n"
+                   "<SpaceUnit Name=\"U_Bad\"><Tactical_Health>bogus</Tactical_Health></SpaceUnit>\n"
                    "</Units>\n");
     const auto z = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()}).audit.value_census;
-    CHECK(z.size() == 2);
-    if (z.size() == 2) {
+    CHECK(z.size() == 3);
+    if (z.size() == 3) {
         CHECK(z[0].tag == "Max_Speed" && z[0].kind == "zero" && z[0].type == "U_Zero");
-        CHECK(z[1].tag == "Tactical_Health" && z[1].kind == "sign" && z[1].values == 2 && z[1].mod_value == "-50");
+        CHECK(z[1].tag == "Tactical_Health" && z[1].kind == "shape" && z[1].values == 1);
+        CHECK(z[2].tag == "Tactical_Health" && z[2].kind == "sign" && z[2].values == 2 && z[2].mod_value == "-50");
     }
+    write_file(foc / "Data/XML/GameConstants.xml", "<GameConstants><Production_Speed_Factor>1</Production_Speed_Factor></GameConstants>");
+    write_file(mod / "Data/XML/GameConstants.xml", "<GameConstants><Production_Speed_Factor>3</Production_Speed_Factor></GameConstants>");
+    write_file(foc / "Data/XML/HardPointDataFiles.xml", "<Files><File>MCGuns.xml</File></Files>");
+    write_file(foc / "Data/XML/MCGuns.xml",
+               "<Guns><HardPoint Name='A'><Fire_Range_Distance>20</Fire_Range_Distance></HardPoint>"
+               "<HardPoint Name='B'><Fire_Range_Distance>40</Fire_Range_Distance></HardPoint></Guns>");
+    write_file(mod / "Data/XML/MCGuns.xml",
+               "<Guns><HardPoint Name='C'><Fire_Range_Distance>200</Fire_Range_Distance></HardPoint></Guns>");
+    const auto extra = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()}).audit.value_census;
+    CHECK(extra.size() == 5);
+    if (extra.size() == 5) {
+        CHECK(extra[0].cls == "GameConstants" && extra[0].tag == "Production_Speed_Factor" && extra[0].factor == 3);
+        CHECK(extra[4].cls == "HardPoint" && extra[4].type == "C" && extra[4].factor == 5);
+    }
+    alamo::game::ModCheckOptions opt;
+    const auto cache = root / "cache";
+    opt.assets = false;
+    opt.asset_cache_dir = cache.string();
+    const auto cached = [&] { return alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()}, opt).audit.value_census; };
+    CHECK(cached() == extra);
+    const bool saved = fs::is_directory(cache) && !fs::is_empty(cache);
+    CHECK(saved);
+    if (saved) {
+        const auto file = fs::directory_iterator(cache)->path();
+        fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::hours(1));
+        const auto written = fs::last_write_time(file);
+        CHECK(cached() == extra && fs::last_write_time(file) == written);
+        write_file(file, "truncated");
+        CHECK(cached() == extra && fs::file_size(file) > 9);
+        write_file(foc / "Data/XML/GameConstants.xml", "<GameConstants><Production_Speed_Factor>3</Production_Speed_Factor></GameConstants>");
+        CHECK(cached().size() == 4);
+    }
+    write_file(mod / "Data/XML/MCUnits.xml",
+               "<Units><SpaceUnit Name='U'><Unit_Abilities_Data><Unit_Ability><Type>DEPLOY</Type></Unit_Ability></Unit_Abilities_Data>"
+               "<Abilities><Combat_Bonus_Ability/></Abilities><CategoryMask>Infantry</CategoryMask>"
+               "<Behavior>selectable, NONEXISTENT</Behavior></SpaceUnit></Units>");
+    std::vector<std::string> tokens;
+    for (const auto& finding : cached())
+        if (finding.kind == "base_unused_token") tokens.push_back(finding.cls + "." + finding.tag + ":" + finding.mod_value);
+    CHECK((tokens == std::vector<std::string>{"GameObjectType.Abilities:Combat_Bonus_Ability", "GameObjectType.CategoryMask:Infantry",
+                                              "Unit_Ability.Type:DEPLOY"}));
     fs::remove_all(root, ec);
 }
 

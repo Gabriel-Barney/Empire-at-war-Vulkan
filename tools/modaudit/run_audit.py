@@ -154,7 +154,7 @@ def call_shapes_family(report: dict, ctx: Context | None = None) -> dict:
 
 # Value census: a tag the base game never sets that the port consumes first (the port's code for it has never run on
 # data), then how far the value is from anything the base game exercises; within a weight, the larger factor first.
-CENSUS_WEIGHT = {"overflow": 4, "shape": 3, "sign": 3, "zero": 2, "list_length": 2, "range": 2}
+CENSUS_WEIGHT = {"overflow": 4, "base_unused_token": 4, "shape": 3, "sign": 3, "zero": 2, "list_length": 2, "range": 2}
 CONSUMED = ("consumed", "verified")
 
 
@@ -168,6 +168,8 @@ def census_text(v: dict) -> str:
     where = f'{v["class"]}.{v["tag"]} = {v["mod_value"]} on {v["type"]}'
     if v["kind"] == "base_unused":
         base = "the base game never sets it"
+    elif v["kind"] == "base_unused_token":
+        base = "the base game never uses this token for the field"
     elif v["kind"] == "list_length":
         base = f'{v["mod_items"]} items, the base game at most {v["base_max_items"]} (x{v["factor"]:.3g})'
     elif v["base_numbers"]:
@@ -186,12 +188,13 @@ def census_family(report: dict, ctx: Context | None = None) -> dict:
         return {"family": "value_census", "title": "Value census", "measured": False,
                 "summary": "not measured: the report has no value census for a mounted mod", "findings": []}
     findings = [{"weight": census_weight(v), "file": v["file"], "line": v["line"], "kind": v["kind"], "text": census_text(v),
-                 "class": v["class"], "tag": v["tag"], "state": v["state"], "factor": v["factor"]}
+                 "class": v["class"], "tag": v["tag"], "state": v["state"], "factor": v["factor"],
+                 "type": v["type"], "values": v["values"]}
                 for v in audit["value_census"]]
     findings.sort(key=lambda f: (-f["weight"], -f["factor"]))  # stable: the report's class and tag order last
     unused = sum(1 for f in findings if f["kind"] == "base_unused" and f["state"] in CONSUMED)
     return {"family": "value_census", "title": "Value census", "measured": True,
-            "summary": f"{len(findings)} tags whose mod values leave the base game's; {unused} of them the base game "
+            "summary": f"{len(findings)} findings on values outside the base game's usage; {unused} of them the base game "
                        "never sets and the port consumes",
             "findings": findings}
 
@@ -622,7 +625,7 @@ def audit_setup(setup: dict, exe: str, game: str, corpus_root: str, root: str, s
     for f in ("audit.json", "audit.md"):
         if os.path.exists(os.path.join(out, f)):
             os.remove(os.path.join(out, f))
-    report = run_mod_check(exe, game, ["--resolve", setup["arg"]], out)
+    report = run_mod_check(exe, game, ["--resolve", setup["arg"], "--corpus-cache", os.path.join(root, ".cache")], out)
     if report is None:
         raise RuntimeError(f"alamo_mod_check wrote no report (see {os.path.join(out, 'check.txt')})")
     folder = sweep.setup_folder(setup["key"])
@@ -734,6 +737,13 @@ def census_selftest() -> dict:
         row("Shield_Points", "base_unused", "consumed"), row("Tactical_Health", "range", "consumed", 2, 9)]}}
     family = census_family(report)
     assert family["measured"] and "1 of them the base game never sets and the port consumes" in family["summary"], family
+    report["audit"]["value_census"] += [
+        dict(row("Behavior", "base_unused_token", "consumed"), mod_value="UNIT_AI"),
+        row("Fire_Range_Distance", "shape", "consumed") | {"class": "HardPoint"},
+        row("Fire_Range_Distance", "sign", "consumed") | {"class": "HardPoint", "values": 4}]
+    expanded = census_family(report)["findings"]
+    assert expanded[1]["kind"] == "base_unused_token" and "UNIT_AI" in expanded[1]["text"], expanded
+    assert [(v["kind"], v["values"]) for v in expanded if v["class"] == "HardPoint"] == [("shape", 1), ("sign", 4)]
     assert not census_family({"audit": {"ran": True}})["measured"]  # a report from before the family
     return family
 
@@ -790,6 +800,11 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         assert local.startswith("MODPATH="), local
         report = run_mod_check(exe, game, ["--resolve", local], out)
         assert report is not None
+        with tempfile.TemporaryDirectory(dir=out) as cache:
+            for _ in range(2):  # first the miss, then the hit
+                again = run_mod_check(exe, game, ["MODPATH=Mods\\FixtureMod", "--corpus-cache", cache], os.path.join(cache, "run"))
+                assert again and again["audit"]["value_census"] == report["audit"]["value_census"]
+            assert any(name.startswith("base_census_") for name in os.listdir(cache))
         fixture_table = os.path.join(HERE, "testdata", "reader_sites_fixture.tsv")
         # the port's consumer sites pinned (the real scan changes with the port): Tactical_Health at one site
         consumers = {("GameObjectType", "tactical_health"): {("engine/objects/src/game_object_types.cpp", 1)}}

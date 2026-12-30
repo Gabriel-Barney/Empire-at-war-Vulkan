@@ -100,7 +100,7 @@ TagUses tag_uses(const GameData& d, LedgerFilter keep);
 std::span<const XmlDatabase> xml_databases();
 
 // The Data\XML files of a database in load order, each once.
-std::vector<std::string> database_files(const GameData& d, const XmlDatabase& db);
+std::vector<std::string> database_files(const FileProvider& files, const XmlDatabase& db);
 
 // The (entry, child) element pairs of `doc` the database's checks look at: for a walk database every element with text
 // at any depth with its parent, else every direct child of each entry element.
@@ -122,7 +122,7 @@ void check_honour_gaps(const GameData& d, ModCheckReport& r);                  /
 void check_story(const GameData& d, ModCheckReport& r);                        // story
 void check_token_coverage(const GameData& d, ModCheckReport& r);               // token coverage
 void check_quirk_comments(const GameData& d, ModCheckReport& r);               // audit: quirk comments
-void check_value_census(const GameData& d, ModCheckReport& r);                 // audit: value census
+void check_value_census(const GameData& d, ModCheckReport& r, const std::string& cache_dir);
 void list_tags_set(const GameData& d, ModCheckReport& r);                      // audit: tags set
 void check_call_shapes(const GameData& d, ModCheckReport& r);                  // audit: call shapes
 void list_run_inventory(const GameData& d, ModCheckReport& r);                 // audit: run inventory

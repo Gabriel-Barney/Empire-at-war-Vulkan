@@ -92,7 +92,7 @@ void uses_object_types(const GameData& d, TagUses& m, LedgerFilter keep) {
 void uses_databases(const GameData& d, TagUses& m, LedgerFilter keep) {
     std::vector<uint8_t> bytes;
     for (const XmlDatabase& db : xml_databases()) {
-        for (const std::string& path : database_files(d, db)) {
+        for (const std::string& path : database_files(*d.files, db)) {
             if (!d.files->read(path, bytes)) continue;
             const data::XmlDocument doc = data::XmlDocument::parse(bytes, path);
             if (!doc.ok()) continue;

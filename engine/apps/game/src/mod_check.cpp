@@ -99,7 +99,7 @@ ModCheckReport check_mod_data(const std::string& root, const std::vector<std::st
         // the audit keeps its own error list: an audit family that throws does not hold G3 open.
         if (options.audit) {
             guarded_into(r.audit.check_errors, "quirk comments", [&] { check_quirk_comments(d, r); });
-            guarded_into(r.audit.check_errors, "value census", [&] { check_value_census(d, r); });
+            guarded_into(r.audit.check_errors, "value census", [&] { check_value_census(d, r, options.asset_cache_dir); });
             if (r.audit.ran) guarded_into(r.audit.check_errors, "tags set", [&] { list_tags_set(d, r); });
             guarded_into(r.audit.check_errors, "call shapes", [&] { check_call_shapes(d, r); });
             if (r.audit.ran) guarded_into(r.audit.check_errors, "run inventory", [&] { list_run_inventory(d, r); });

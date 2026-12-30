@@ -893,19 +893,20 @@ every comment in a loaded file (`loaded: false`, a tenth of its kind's weight): 
 `lua.unused_scripts` (its main chunk fails on a `require` no layer has, and no data names it) that no run coverage
 document lists. An orphan script whose main chunk runs cleanly is not told apart yet.
 
-**Value census.** The census compares the values of the object types the mod's own files define (the copy the game
-reads comes from a mod, loose or in a MEG it mounts) with every value the base game's object types set for the same
-(class, tag), from a second load of the base game alone, so a mod that replaces a whole base file is still compared with
-that file's base copy. The class is the descriptor segment owner of `docs/re/xml_field_tables.md` (`GameObjectType`, or
-a sub-object such as `Unit_Ability`). A value is the text of a leaf element with a descriptor row; a tag the tag ledger
-settles as `retail_unused`, `out_of_scope` or `misfiled` is skipped. A tag the base game never sets is reported only for
-a value other than the class default (a type without the tag has the default). One finding per (class, tag), under the heaviest kind any of its values has, with the
-mod value that shows it most (the largest factor, magnitude or longest list), its type, file and line; `values` counts the mod's
-values that leave the base game's. The kinds, heaviest first:
+**Value census.** Compare object types and all 17 other databases in `xml_databases()` with the same fields in a
+separate base-game mount. Even when a mod replaces a whole file, the comparison uses the original base copy.
+The census visits leaf values from the mod's winning files (loose or in a MEG), plus the child names of
+`Abilities`. The class is the descriptor owner in `docs/re/xml_field_tables.md`, such as `GameObjectType`,
+`GameConstants`, `HardPoint` or `Unit_Ability`. Fields with named readers outside the tables, including
+`Unit_Ability.Type` and the `SpeechEvent` fields, are compared as text. The census skips ledger states
+`retail_unused`, `out_of_scope` and `misfiled` and ignores defaults for tags absent from the base game.
+Each (class, tag, kind) has its own `values` count, example, entry name, file and line. A token lead can accompany
+a list length or shape lead for the same value.
 
 | Kind | The mod's value |
 |---|---|
 | `base_unused` | sets a tag the base game never sets |
+| `base_unused_token` | uses a recognised behaviour, ability, enum, flag or base damage/armour token absent from that field in base FoC. Each value counts once and the example names its first new token |
 | `overflow` | a number outside what retail's converter for the type code holds (`int8`, `int32`, the 0..100 clamp, `float`, the 0..1 clamp: `objects::Conv`) and outside the base range |
 | `shape` | a value shape the base game never writes for the tag: number, numbers, name, names or text (a list where the base has one name, text where it has a number); one number or name where the base writes lists is a list of one |
 | `sign` | a negative number where the base game has none, or a positive one where it has none |
@@ -913,10 +914,12 @@ values that leave the base game's. The kinds, heaviest first:
 | `list_length` | more list tokens than any base value (`factor` = mod / base) |
 | `range` | a number outside the base range, on the same side of zero; `factor` (> 1) = the larger magnitude of the value and the bound it passes over the smaller (3000 over a 100..300 range: 10; 10 under it: 10) |
 
-Only `base_unused` and `overflow` are reported for a tag the base game sets once: one value is no range, shape or
-length. A boolean tag is only checked for `base_unused`. The object types are the census's whole input; the other XML
-databases (`xml_databases()`) are not compared yet. `run_audit.py` ranks a `base_unused` tag the port consumes (ledger
-`consumed` or `verified`: port code that has never run on data) first, then `overflow`, `shape` and `sign`, then the
+Shape and length comparisons need two base values. Numeric ranges also need two, except for singleton
+`GameConstants` fields, where the one value is the baseline. A boolean tag is only checked for `base_unused`.
+`alamo_mod_check --corpus-cache DIR` reuses the base summary across runs. Its key covers the field schema, XML
+lists and resolved file bytes. A missing or damaged summary triggers a fresh scan. `run_audit.py --all` shares
+this cache in the output root's `.cache` folder. `run_audit.py` ranks a `base_unused` tag the port consumes (ledger
+`consumed` or `verified`) first, then `overflow` and `base_unused_token`, then `shape` and `sign`, then the
 other kinds by `factor`, and a `base_unused` tag the port does not consume last.
 
 **Reader sites.** `audit.tags_set` lists every ledger tag the mod's own files set to a value other than the class
