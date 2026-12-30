@@ -12,6 +12,7 @@ constexpr FormatInfo kFormats[] = {
     {"BGRA8", VK_FORMAT_B8G8R8A8_UNORM, 1, 1, 4, false, false, false},
     {"RGBA8_SRGB", VK_FORMAT_R8G8B8A8_SRGB, 1, 1, 4, false, false, false},
     {"BGRA8_SRGB", VK_FORMAT_B8G8R8A8_SRGB, 1, 1, 4, false, false, false},
+    {"RGB10A2", VK_FORMAT_A2B10G10R10_UNORM_PACK32, 1, 1, 4, false, false, false},
     {"R5G6B5", VK_FORMAT_R5G6B5_UNORM_PACK16, 1, 1, 2, false, false, false},
     {"A1R5G5B5", VK_FORMAT_A1R5G5B5_UNORM_PACK16, 1, 1, 2, false, false, false},
     {"A4R4G4B4", VK_FORMAT_A4R4G4B4_UNORM_PACK16, 1, 1, 2, false, false, false},

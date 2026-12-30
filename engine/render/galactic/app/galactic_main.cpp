@@ -338,10 +338,12 @@ public:
                draw_stats.post_pending == 0;
     }
 
-    bool capture_png(const std::string& path, VkFormat fmt, uint32_t w, uint32_t h, render::InterpMode mode) {
+    // Draws into an RGBA8 image, whatever a window's swapchain presents in; the renderer stays set for it.
+    bool capture_png(const std::string& path, uint32_t w, uint32_t h, render::InterpMode mode) {
+        ring.wait_idle();
         Offscreen o;
-        if (!o.create(alloc, w, h, fmt, "galactic.offscreen")) {
-            std::fprintf(stderr, "--png: offscreen target for format %d failed\n", static_cast<int>(fmt));
+        if (!renderer.set_color_format(VK_FORMAT_R8G8B8A8_UNORM) || !o.create(alloc, w, h, {.name = "galactic.offscreen"})) {
+            std::fprintf(stderr, "--png: the offscreen target failed\n");
             return false;
         }
         bool ok = false;
@@ -479,7 +481,7 @@ int run_check(const GalOptions& opt, render::GalacticWorld& world) {
         jobs::JobSystem js(jobs::JobSystemConfig{opt.workers});
         GalacticRender r(ctx, world, js, opt);
         Offscreen o;
-        bool ok = r.init(VK_FORMAT_R8G8B8A8_UNORM) && o.create(r.alloc, opt.width, opt.height, VK_FORMAT_R8G8B8A8_UNORM, "galactic.offscreen");
+        bool ok = r.init(VK_FORMAT_R8G8B8A8_UNORM) && o.create(r.alloc, opt.width, opt.height, {.name = "galactic.offscreen"});
         if (ok) {
             render::GalacticSession s(world.types, js, world.rules, world.setup, spec);
             ok = s.ok();
@@ -502,7 +504,7 @@ int run_check(const GalOptions& opt, render::GalacticWorld& world) {
                 std::printf("rendering on: %" PRIu64 " ticks, %" PRIu64 " frames in %.0f ms, state %016" PRIx64 ", final CRC %016" PRIx64 "\n",
                             s.ticks(), frames, ms_since(t0), hash_on, final_crc(on));
                 r.print_stats("rendering on");
-                if (ok && !opt.png.empty()) ok = r.capture_png(opt.png, VK_FORMAT_R8G8B8A8_UNORM, opt.width, opt.height, opt.interp);
+                if (ok && !opt.png.empty()) ok = r.capture_png(opt.png, opt.width, opt.height, opt.interp);
             }
         }
         if (!ok) rc = 1;
@@ -662,7 +664,7 @@ int run_windowed(const GalOptions& opt, render::GalacticWorld& world) {
             if (ticks_done) {
                 ++frames_after_ticks;
                 if (r.settled() || frames_after_ticks > 1800) {
-                    if (!opt.png.empty() && !r.capture_png(opt.png, sc.format(), opt.width, opt.height, opt.interp)) rc = 1;
+                    if (!opt.png.empty() && !r.capture_png(opt.png, opt.width, opt.height, opt.interp)) rc = 1;
                     break;
                 }
             }

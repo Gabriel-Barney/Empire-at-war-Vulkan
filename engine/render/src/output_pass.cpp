@@ -1,6 +1,8 @@
 // alamo_render: the frame's last pass [port] (src/output_pass.hpp, shaders/output.hlsl).
 #include "output_pass.hpp"
 
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include <vector>
 
@@ -19,7 +21,6 @@ struct Push {
 };
 static_assert(sizeof(Push) == 32);
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;  // VS declares the block too
-constexpr VkFormat kSwapchainFormat = VK_FORMAT_B8G8R8A8_UNORM;  // rhi::Swapchain's first choice; another one is built on first use
 }  // namespace
 
 bool OutputPass::init(rhi::Context& ctx, rhi::Allocator&, const rhi::PipelineCache& cache) {
@@ -74,7 +75,9 @@ VkPipeline OutputPass::pipeline(VkFormat format) {
     return pipe;
 }
 
-bool OutputPass::warm(VkFormat format) { return pipeline(format) && pipeline(kSwapchainFormat); }
+bool OutputPass::warm() {
+    return std::all_of(std::begin(rhi::kSwapchainFormats), std::end(rhi::kSwapchainFormats), [&](VkFormat f) { return pipeline(f) != VK_NULL_HANDLE; });
+}
 
 bool OutputPass::record(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view, const rhi::CopyImage& dst,
                        VkImageView dst_view, float exponent) {
