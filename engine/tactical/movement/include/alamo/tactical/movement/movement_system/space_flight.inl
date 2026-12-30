@@ -24,6 +24,7 @@
     // Steered flight (movement_system_steered.cpp).
     void plan_steered_routes(const std::vector<uint32_t>& due, uint32_t frame, const ParallelFor& pf);
     void steer_ships(std::vector<FlightStep>& next, uint32_t frame, const ParallelFor& pf);
+    void track_steered(const Unit& u, uint32_t frame);  // the occupancy has a steered ship where it is, without its route
     struct SteerField;
     FlightStep steer_ship(uint32_t i, float pace, const SteerField& field, std::vector<SpaceOccupancy::StaticObs>& sobs) const;
     V2 steer_clear(uint32_t i, V2 v_pref, float max_spd, const SteerField& field, std::vector<SpaceOccupancy::StaticObs>& sobs) const;
