@@ -24,7 +24,6 @@ on:
 
 env:
   ALAMO_CCACHE_VERSION: "4.14.4"
-  ALAMO_CCACHE_SHA256: "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e"
 
 permissions:
   contents: read
@@ -298,23 +297,6 @@ jobs:
           echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           echo "CACHE_PREFIX=ccache-engine-pch-${{ env.ALAMO_CCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-" >> "$GITHUB_ENV"
           echo "CACHE_BASE=${{ github.event.pull_request.base.sha || github.event.before || github.sha }}" >> "$GITHUB_ENV"
-      - name: Install ccache ${{ env.ALAMO_CCACHE_VERSION }}
-        shell: pwsh
-        run: |
-          $ver = $env:ALAMO_CCACHE_VERSION
-          $url = "https://github.com/ccache/ccache/releases/download/v$ver/ccache-$ver-windows-x86_64.zip"
-          $zip = Join-Path $env:RUNNER_TEMP "ccache-$ver.zip"
-          $dest = Join-Path $env:RUNNER_TEMP "ccache-bin"
-          Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne $env:ALAMO_CCACHE_SHA256) {
-            throw "ccache SHA-256 mismatch: expected $($env:ALAMO_CCACHE_SHA256), got $hash"
-          }
-          Expand-Archive -Path $zip -DestinationPath $dest -Force
-          $binDir = (Get-ChildItem -Path $dest -Filter ccache.exe -Recurse | Select-Object -First 1).DirectoryName
-          if (-not $binDir) { throw "ccache.exe not found in archive" }
-          Add-Content -Path $env:GITHUB_PATH -Value $binDir
-          & (Join-Path $binDir 'ccache.exe') --version
       # Prefer the tested base (previous tip for pushes), then the newest compatible entry. Only main publishes under
       # this prefix. All shards (primary and helpers) restore main's compact cache (~4s) so helpers get a direct hit on
       # main's exact alamo_pch.pch and alamo_pch_test.pch (independently built clang-cl .pch files are not byte-identical).
@@ -370,27 +352,12 @@ jobs:
       - uses: ./.github/actions/toolchain
         with:
           python-version: ${{ steps.python.outputs.python-version }}
-          save: ${{ matrix.role == 'primary' }}
-      - name: Register the validation layer for the elevated Vulkan loader
-        if: matrix.role == 'primary'
-        shell: pwsh
-        # Hosted runners run elevated, and the Vulkan loader ignores VK_LAYER_PATH in an elevated process, so the GPU
-        # tests' strict "the pinned layer must load" check failed. Register the pinned layer where an elevated loader
-        # looks (HKLM ExplicitLayers); the runner is discarded after the job.
-        run: |
-          $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-          $loader = Get-Item "$env:WINDIR\System32\vulkan-1.dll" -ErrorAction SilentlyContinue
-          Write-Host "elevated: $admin; system Vulkan loader: $(if ($loader) { $loader.VersionInfo.FileVersion } else { 'none' })"
-          $json = Join-Path $env:GITHUB_WORKSPACE 'toolchain\vvl\bin\VkLayer_khronos_validation.json'
-          if (-not (Test-Path $json)) { throw "missing $json" }
-          $key = 'HKLM:\SOFTWARE\Khronos\Vulkan\ExplicitLayers'
-          New-Item -Path $key -Force | Out-Null
-          New-ItemProperty -Path $key -Name $json -Value 0 -PropertyType DWord -Force | Out-Null
-          Write-Host "registered $json"
+          save: ${{ github.event_name == 'push' && matrix.role == 'primary' }}
+          slim: "true"
       - name: dev.cmd doctor
         if: matrix.role == 'primary'
         shell: cmd
-        run: call .\dev.cmd doctor --engine-only
+        run: call .\dev.cmd doctor --engine-only --slim
       - name: Compile ${{ matrix.role }} objects (shard ${{ matrix.shard }}/${{ matrix.shards }}, ${{ matrix.scope }})
         id: objects
         if: matrix.shards > 1 && steps.mode.outputs.ccache == 'true'

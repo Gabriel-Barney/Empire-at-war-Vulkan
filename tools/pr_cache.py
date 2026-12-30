@@ -207,10 +207,17 @@ def stale_caches(caches: list[dict], open_prs: set[int], tip: str, own_save: str
             stale += sccache
 
     # Runner images change Python gradually, so two toolchains can be in use at once.
-    toolchains = sorted((c for c in on_main if c["key"].startswith("toolchain-engine-")),
-                        key=lambda c: c["lastAccessedAt"])
+    # Keep the slim CI cache (toolchain-engine-ci-*) and full cache (toolchain-engine-*) as separate families
+    # so activity on one never evicts the latest entry of the other.
     cutoff = (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S")  # GitHub's UTC format, so text order is time order
-    stale += [c for c in toolchains[:-1] if c["lastAccessedAt"] < cutoff]
+    slim_toolchains = sorted((c for c in on_main if c["key"].startswith("toolchain-engine-ci-")),
+                             key=lambda c: c["lastAccessedAt"])
+    full_toolchains = sorted(
+        (c for c in on_main if c["key"].startswith("toolchain-engine-") and not c["key"].startswith("toolchain-engine-ci-")),
+        key=lambda c: c["lastAccessedAt"],
+    )
+    stale += [c for c in slim_toolchains[:-1] if c["lastAccessedAt"] < cutoff]
+    stale += [c for c in full_toolchains[:-1] if c["lastAccessedAt"] < cutoff]
     return stale
 
 
@@ -407,6 +414,35 @@ class CacheTests(unittest.TestCase):
                                 cache("toolchain-engine-old", day=17), cache("launcher-old", day=1)]),
                          ["toolchain-engine-old"])
         self.assertEqual(stale([cache("toolchain-engine-only", day=1)]), [])
+
+    def test_stale_caches_separates_slim_and_full_toolchain_families(self):
+        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+
+        def cache(key, ref="refs/heads/main", day=24):
+            stamp = f"2026-12-{day:02}T00:00:00.123456Z"
+            return {"id": key + ref, "key": key, "ref": ref, "createdAt": stamp, "lastAccessedAt": stamp}
+        stale = lambda caches: [c["key"] for c in stale_caches(caches, set(), "c", "c-1", now)]
+
+        # A recent slim CI cache must never cause the sole older full cache to be pruned (or vice versa).
+        self.assertEqual(
+            stale([cache("toolchain-engine-ci-new", day=24), cache("toolchain-engine-full-only", day=1)]),
+            [],
+        )
+        self.assertEqual(
+            stale([cache("toolchain-engine-full-new", day=24), cache("toolchain-engine-ci-only", day=1)]),
+            [],
+        )
+        # Within each family, entries older than 2 days behind a newer entry in the same family are pruned.
+        self.assertEqual(
+            stale([
+                cache("toolchain-engine-ci-new", day=24),
+                cache("toolchain-engine-ci-recent", day=23),
+                cache("toolchain-engine-ci-old", day=17),
+                cache("toolchain-engine-full-new", day=20),
+                cache("toolchain-engine-full-old", day=10),
+            ]),
+            ["toolchain-engine-ci-old", "toolchain-engine-full-old"],
+        )
 
     def test_stale_caches_ccache_and_legacy_sccache_cleanup(self):
         now = datetime(2026, 12, 24, tzinfo=timezone.utc)
