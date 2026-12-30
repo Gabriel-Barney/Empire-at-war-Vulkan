@@ -119,6 +119,7 @@ int main(int argc, char** argv) {
     test_allocations();
     test_save_load_battle();  // N1 stage 2
     test_save_load_mines();
+    test_save_load_ownerless_mine_and_cloud();
     test_foc_data();
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);

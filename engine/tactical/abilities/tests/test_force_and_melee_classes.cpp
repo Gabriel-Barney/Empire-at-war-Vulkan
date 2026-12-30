@@ -155,7 +155,7 @@ void test_stun_and_confuse() {
     FakeClassHost c(s, kForceConfuse);
     c.add(2, c.plain, 1, {50, 0, 0});
     c.add(3, c.plain, 1, {150, 0, 0});
-    CHECK(c.apply(1, 1) && (c.confused == std::vector<ObjectId>{2}) && c.obj(1)->cd.recharging(kForceConfuse));
+    CHECK(c.apply(1, 1) && c.started.size() == 1 && c.started[0] == std::pair(ObjectId{2}, UnitBehavior::Confuse) && c.obj(1)->cd.recharging(kForceConfuse));
 }
 
 MeleeFields blow(float amount) {

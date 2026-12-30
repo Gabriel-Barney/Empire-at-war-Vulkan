@@ -23,6 +23,14 @@ inline bool facing_within(Vec3 f, Vec3 from, Vec3 p, float deg) {
     return (f.x * dx + f.y * dy) / (lf * ld) >= dmath::cos(deg * kDegToRad);
 }
 
+inline bool counting_down(const AbilityObject& o, uint8_t t) {  // unit ability t's active countdown runs
+    return o.cd.phase[t] == 1 && o.cd.counter[t] < o.cd.maximum[t];
+}
+
+// One frame of a shield drain; false: the shield is gone. [port] It sets the shield directly; 0x549ac0's depleted-shield lockout
+// stamp is not applied.
+bool drain_shield(ClassHost& h, ObjectId target, float per_second);
+
 Vec3 facing_of(const ClassHost& h, const AbilityObject& o);  // +x for a container
 bool facing_target(const ClassHost& h, const AbilityObject& o, ObjectId target, float deg);  // always, for a container
 

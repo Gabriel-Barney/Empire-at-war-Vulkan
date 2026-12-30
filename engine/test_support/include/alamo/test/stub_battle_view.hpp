@@ -268,7 +268,7 @@ public:
         const auto it = bribe_costs.find(target);
         return users.empty() || it == bribe_costs.end() ? 0.0f : it->second;
     }
-    const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId) const override { return nullptr; }
+    std::string_view spent_flame_emitter(ObjectId) const override { return {}; }
     std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const override {
         if (!has_ability(id, type)) return std::nullopt;
         tactical::abilities::AbilityDisplay state;

@@ -133,10 +133,10 @@ public:
     // #1294 (presentation): the clip position of that recorded clip at `frame` ((frame - play frame) x clip frames per sim
     // frame; the clip does not move in its play frame), -1 when there is none. Stands for 0x395550 (model +0xd0).
     float anim_clip_frame(ObjectId id, uint32_t frame) const;
-    // #1294 (presentation, 0x7060e0 -> 0x7061b0 [H]): the Personal_Flame_Thrower special of `id` that has flamed and stopped
-    // (not applied now) and names a Flame_Emitter_Model_Name, else null. The host hides that proxy while the world still
+    // #1294 (presentation, 0x7060e0 -> 0x7061b0 [H]): the Flame_Emitter_Model_Name of a Personal_Flame_Thrower of `id` that
+    // has flamed and stopped (not applied now), else "". The host hides that proxy while the world still
     // plays FLAME_ATTACK (the ability queues the clip to the world; its own record does not hold it).
-    const SpecialAbilityDesc* spent_flame(ObjectId id) const;
+    std::string_view spent_flame_emitter(ObjectId id) const;
     bool special_applied(ObjectId id, uint32_t ability_name_crc) const;
     ObjectId special_target(ObjectId id, uint32_t ability_name_crc) const;
     // R5 jamming visual (presentation only): the applied Sensor_Jamming_Ability of `id` (null when none / dead) and the radius
@@ -416,16 +416,12 @@ private:
     std::vector<AbilityAnimPlay>& clip_plays() override { return anim_plays_; }
     std::vector<ObjectId>& scratch() override { return scratch_; }
     const AbilityTypeInfo& info(uint32_t t) const { return ability_type_info(t); }
-    bool has(const Obj& o, uint32_t t) const;
-    bool active_state(const Obj& o, uint32_t t) const;
-    bool can(const Obj& o, uint32_t t, bool check_recharge, bool check_nebula, uint32_t frame) const;
+    bool can(const Obj& o, uint32_t t, bool check_recharge, bool check_nebula, uint32_t frame) const override;
     bool in_nebula_lockout(const Obj& o, uint32_t frame) const;
-    bool set_active(Obj& o, uint32_t t, bool on, uint32_t frame, ObjectId target);
+    bool set_active(Obj& o, uint32_t t, bool on, uint32_t frame, ObjectId target) override;
     void handler(Obj& o, uint32_t t, bool on, uint32_t frame, ObjectId target);
-    void sync_combat(Obj& o);
     void update_emitter(Obj& o);
     void event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectId target, uint32_t frame) override;
-    void start_active(Obj& o, uint32_t t);
     void deactivate_early(Obj& o, uint32_t t, uint32_t frame);
     void update_countdown(Obj& o, uint32_t frame);
     // TRU1 t03 (gravity_field.cpp): GRAVITY_CONTROL_FIELD service (vf6 0x61c700), apply (0x61bec0), release.
@@ -446,9 +442,6 @@ private:
     bool bm_ok(const Obj& o, uint32_t t) const;                                     // P4 tactical (unit slot)
     bool activate_by_name(Obj& o, uint32_t crc, ObjectId target, int32_t hp, uint32_t frame, uint8_t trigger);
     bool accepts(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame) const;
-    // Tactical_Bribe accept (0x5b0f70) and cost (0x5b0ec0; -1 = no cost data, [port] free).
-    bool bribe_accepts(const Obj& o, ObjectId target) const;
-    float bribe_cost(const Obj& o, ObjectId target) const;
     bool apply(Obj& o, SpecialState& sp, ObjectId target, int32_t hp, uint32_t frame);
     void update_special(Obj& o, SpecialState& sp, uint32_t frame);
     void remove_special(Obj& o, SpecialState& sp, uint32_t frame) override;
@@ -467,7 +460,6 @@ private:
     void active_by_default(Obj& o, uint32_t frame);             // §1.2
     void autofire_driver(Obj& o, ObjectId target, uint32_t frame);  // §1.3
     void stop_hold(ObjectId id, uint32_t frame);  // 0x3a9880 in this call (stop_hold_now); the event without a host
-    void change_owner(Obj& o, int32_t owner, uint32_t frame);
     uint32_t request_spawn(SpawnRequest r) override;
     bool map_rect(Vec3& lo, Vec3& hi) const;
     void unit_added(Obj& n, uint32_t frame);  // the applied effects that take a new unit (ClassRules::unit_added)
@@ -491,7 +483,6 @@ private:
     void release_troopers(Obj& o, uint32_t frame);  // state 5's end (0x392160 + LANDING resume)
     void troopers_abort(Obj& o, uint32_t frame);    // the machine's end / abort (unlock, undeploy)
     void rope_release(Obj& t, uint32_t frame, uint32_t rope_end);  // off the bone, TrooperReleased
-    SpecialState* blast_state(Obj& o);                                         // §5.5: the applied Blast, if any
     void h_behavior(Obj& o, uint32_t t, bool on, uint32_t frame);
     void behaviors_service(Obj& o, uint32_t frame);  // HUNT, SELF_DESTRUCT, CONFUSE expiry
     void hunt_decide(Obj& o, uint32_t frame);
@@ -502,11 +493,9 @@ private:
     void lure_pulse(Obj& o, const UnitAbilityRecord& r, uint32_t frame);
     void lure_victim(Obj& o, ObjectId v, uint32_t frame);
     int32_t live_squads(const Obj& o) const;
-    // cu8f t06 (§3.4): one Turn_Toward yaw step of the owner toward `target` (rate <= 0: the type's turn rate) and the
-    // Firing_Cone test.
-    void super_laser_turn(Obj& o, const SpecialAbilityDesc& s, ObjectId target);
-    bool super_laser_in_cone(const Obj& o, const SpecialAbilityDesc& s, ObjectId target) const;
-    void confuse(Obj& v, float secs, uint32_t frame) override;
+    void confuse(Obj& v, float secs, uint32_t frame);
+    void start_behavior(ObjectId unit, UnitBehavior b, float secs, uint32_t frame) override;
+    void end_behavior(ObjectId unit, UnitBehavior b, uint32_t frame) override;
     // special-ability class bodies (ability_classes.cpp)
     bool class_accepts(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, uint32_t frame) const;
     bool class_apply(Obj& o, SpecialState& sp, ObjectId target, int32_t hp, uint32_t frame);
@@ -515,8 +504,6 @@ private:
     void anim_follow_ups(uint32_t frame, SimRng& rng);  // plays that follow a one-shot finishing at `frame`
     std::vector<AbilityAnimPlay> anim_plays_;          // plays waiting for the host (saved, not hashed)
     bool locked(const Obj& o) const;  // 0x39ad40: this system's share or the host's (script lock, forced move)
-    // mcx4 (§15): the member that acts for Hack / Repair (Team_Member_With_Ability), else `o` itself.
-    ObjectId acting_member(const Obj& o, const SpecialAbilityDesc& s) const;
     // mcx4 t23 (0x4cca10): Redirect_Blaster's new shot - at `target` (a redirect), or kNoObject: sent back with `angle`.
     bool redirect_shot(ObjectId victim, ObjectId target, const combat::ListenerShot& shot, float angle, uint32_t frame,
                        SimRng& rng);

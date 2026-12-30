@@ -142,6 +142,19 @@ void AbilitySystem::hunt_decide(Obj& o, uint32_t frame) {
     move_order(o.id, dest, frame, kHunt);
 }
 
+void AbilitySystem::start_behavior(ObjectId unit, UnitBehavior b, float secs, uint32_t frame) {
+    switch (b) {
+        case UnitBehavior::Confuse:
+            if (Obj* v = obj(unit)) confuse(*v, secs, frame);
+            return;
+        case UnitBehavior::AbilitiesDisabled: set_abilities_disabled(unit, true, frame); return;
+    }
+}
+
+void AbilitySystem::end_behavior(ObjectId unit, UnitBehavior b, uint32_t frame) {
+    if (b == UnitBehavior::AbilitiesDisabled) set_abilities_disabled(unit, false, frame);
+}
+
 void AbilitySystem::confuse(Obj& v, float secs, uint32_t frame) {
     // CONFUSE (0x53) [H]: skipped with obj +0x3a2 bit 0x80; next service = now + int(FPS x time); 2 synced Get_Float
     // pick a point in the map rectangle (centre +- half extents); a move there (the whole team for a member, the leader

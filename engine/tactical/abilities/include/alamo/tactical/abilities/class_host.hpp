@@ -16,6 +16,12 @@ class SimRng;
 
 namespace alamo::tactical::abilities {
 
+// What a class may start on another unit and leave to the ability system.
+enum class UnitBehavior : uint8_t {
+    Confuse,            // CONFUSE for `secs`, two synced draws; ends by itself
+    AbilitiesDisabled,  // SAP_Disable_All, until ended by SAP_Enable_All
+};
+
 class ClassHost {
 public:
     // ---- the battle ----
@@ -47,8 +53,11 @@ public:
 
     virtual void visual(AbilityVisualKind k, uint32_t frame, ObjectId owner, ObjectId target, uint32_t special) = 0;
     virtual uint32_t request_spawn(SpawnRequest r) = 0;  // the request's serial
+    virtual bool can(const AbilityObject& o, uint32_t t, bool check_recharge, bool check_nebula, uint32_t frame) const = 0;  // 0x39b480
+    virtual bool set_active(AbilityObject& o, uint32_t t, bool on, uint32_t frame, ObjectId target) = 0;  // 0x38a350
     virtual void break_stealth(AbilityObject& o, uint32_t frame) = 0;
-    virtual void confuse(AbilityObject& victim, float secs, uint32_t frame) = 0;  // the CONFUSE behaviour, two synced draws
+    virtual void start_behavior(ObjectId unit, UnitBehavior b, float secs, uint32_t frame) = 0;
+    virtual void end_behavior(ObjectId unit, UnitBehavior b, uint32_t frame) = 0;
     // The player's use of the named special ability (AbilitySystem::set_special_enabled).
     virtual void set_special_enabled(int32_t player, uint32_t ability_name_crc, bool enabled) = 0;
 
@@ -63,11 +72,16 @@ public:
     float max_health_and_shield(ObjectId id) const;
     float own_recharge_bonus(const AbilityObject& o) const;  // list 9 of the object's own set only
     void start_recharge(AbilityObject& o, uint32_t t);
+    void start_active(AbilityObject& o, uint32_t t);
+    bool has(const AbilityObject& o, uint32_t t) const;
+    bool active_state(const AbilityObject& o, uint32_t t) const;
+    void sync_combat(const AbilityObject& o);  // hands the activity of the first two unit abilities to the combat system
     bool enemy(int32_t a, int32_t b) const { return combat().is_enemy(a, b); }
     bool not_enemy(int32_t a, int32_t b) const { return a == b || (a >= 0 && b >= 0 && !combat().is_enemy(a, b)); }
     // the retail ally test (0x39a230 / 0x39a2c0 / 0x6f1130: relation == 0, own player included, a neutral
     // relation-2 player is not allied).
     bool friendly(int32_t a, int32_t b) const { return world().allied(a, b); }
+    void change_owner(AbilityObject& o, int32_t owner, uint32_t frame);
     void move_order(ObjectId id, Vec3 p, uint32_t frame, uint8_t type = 0);  // type: the ability issuing it (event)
     void stop_order(ObjectId id, uint32_t frame, int32_t hold = kStopPlain);  // AbilityEventKind::StopOrder
     void snap_face(AbilityObject& o, ObjectId target);  // 0x20acd0 + 0x3a8710 at a thrown ability's apply (LOB_SOLVER §3.5)

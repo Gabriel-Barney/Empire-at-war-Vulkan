@@ -2,6 +2,12 @@
 
 namespace alamo::tactical::abilities {
 
+bool drain_shield(ClassHost& h, ObjectId target, float per_second) {
+    const float left = h.combat().shield(target) - per_second / static_cast<float>(h.config().fps);
+    h.combat().set_shield(target, left > 0.0f ? left : 0.0f);
+    return left > 0.0f;
+}
+
 Vec3 facing_of(const ClassHost& h, const AbilityObject& o) {
     return o.combat_unit ? h.combat().facing(o.id) : Vec3{1.0f, 0.0f, 0.0f};
 }
