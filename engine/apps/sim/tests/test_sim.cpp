@@ -61,6 +61,7 @@
 #include "alamo/lua/presentation.hpp"  // the movie state of the Esc test
 #include "alamo/galactic/conflicts.hpp"  // BattleRequest (L1/S4 wave 2a test)
 #include "alamo/lua/script_remaining.hpp"  // GlobalValueStore (q6 object-script test)
+#include "shared_sim_data.hpp"
 
 using namespace alamo;
 using namespace alamo::sim;
@@ -4248,11 +4249,9 @@ static void test_story_wave2a() {
 
 // Real FoC campaign opening: Full_Story_Campaign_Underworld (Story_Plots_Campaign_Underworld.XML +
 // Story_Campaign_Underworld.lua), 900 ticks hands-off.
-static void test_story_real(const FileProvider& files, const objects::GameObjectTypes& types) {
-    data::GameDatabase gdb;
-    galactic::GalacticRules rules;
+static void test_story_real(const FileProvider& files, const data::GameDatabase& gdb,
+                            const objects::GameObjectTypes& types, const galactic::GalacticRules& rules) {
     std::vector<std::string> diag;
-    CHECK(gdb.load(files, {}, &diag) && galactic::load_galactic_rules(files, gdb, types, rules, &diag));
     const char* name = "Full_Story_Campaign_Underworld";
     const data::CampaignDef* camp = nullptr;
     for (const auto& c : gdb.campaigns())
@@ -4301,24 +4300,18 @@ static void test_real_data() {
         std::printf("real data: ALAMO_FOC_DATA not set, skipped\n");
         return;
     }
-    vfs::VfsConfig cfg;
-    cfg.foc_root = root;
+    const alamo::sim::testing::SharedSimFocData* shared = alamo::sim::testing::shared_sim_foc_data();
+    if (!shared) return;
+    const vfs::Vfs* files = shared->files;
+    const data::GameDatabase& gdb = shared->db;
+    const objects::GameObjectTypes& types = shared->types;
+    const galactic::GalacticRules& rules = shared->rules;
     std::string err;
-    auto files = vfs::Vfs::create(cfg, &err);
-    CHECK(files != nullptr);
-    if (!files) return;
-    objects::ObjectTypeDatabase db;
-    CHECK(db.load(*files));
-    objects::GameObjectTypes types;
-    CHECK(types.build(db, files.get()));
     const TypeCrcIndex index(types);
     // S3: a FoC galactic campaign with the real economy as the galactic mode tick, then a space battle
     // pushed over it (the galaxy freezes), popped again.
     {
-        data::GameDatabase gdb;
-        galactic::GalacticRules rules;
         std::vector<std::string> diag;
-        CHECK(gdb.load(*files, {}, &diag) && galactic::load_galactic_rules(*files, gdb, types, rules, &diag));
         const galactic::GalacticSetup setup =
             galactic::build_campaign_setup(gdb, rules, "Sandbox_Heart_Of_The_Maw_Underworld", {}, &diag);
         auto run = [&](int32_t workers, bool battle) {
@@ -4358,7 +4351,7 @@ static void test_real_data() {
             CHECK(g.save(golden, &gerr));
         }
     }
-    test_story_real(*files, types);
+    test_story_real(*files, gdb, types, rules);
     for (const char* name : {"_SPACE_PLANET_CORELLIA_PIRACY", "_LAND_PLANET_BYSS_KIDNAPPING"}) {
         terrain::MapData map;
         const bool map_loaded = terrain::load_map(*files, name, map, &err);
@@ -4410,8 +4403,12 @@ static void test_real_data() {
 }  // namespace
 
 ALAMO_TEST_MAIN_ARGS("alamo_sim_tests") {
-    test_save_io_type_fields();  // #144
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    const log::Level prev_log_level = log::min_level();
+    struct RestoreLogLevel {
+        log::Level level;
+        ~RestoreLogLevel() { log::set_min_level(level); }
+    } restore_log{prev_log_level};
     log::set_min_level(log::Level::Error);
     for (int i = 1; i < argc; ++i)
         if (std::strcmp(argv[i], "--regen") == 0) g_regen = g_regen_story = true;
@@ -4424,42 +4421,47 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_tests") {
         std::printf("%s: --regen / --write-golden needs --golden-out DIR (wr1 t07: no stored goldens in the source tree)\n", "alamo_sim_tests");
         return 2;
     }
-    test_pacing();
-    const auto world = make_world();
-    test_story_synthetic(*world);
-    test_story_rewards_oi(*world);  // OI lua
-    test_story_t9_clock(*world);    // host follow-up: T9 time argument
-    test_story_load_pass(*world);   // load-time STORY_TECH_LEVEL pass, ELAPSED 0 at tick 2
-    test_story_load_construct(*world);  // starting-force / spawn CONSTRUCT and the load-time event stream
-    test_story_wave1();
-    test_story_wave2a();
-    story_test::test_many_players(*world);  // Q6
-    story_test::test_scoring_script(*world);  // q6 t06
-    story_test::test_scoring_service(*world);  // q6 t09
-    story_test::test_story_service_gate_51(*world);  // #51 t05
-    story_test::test_scoring_story(*world);    // q6 t09
-    story_test::test_scoring_deaths(*world);   // storyb t14
-    story_test::test_story_handle_esc(*world);  // bkc1 t01
-    story_test::test_story_esc_after_movie(*world);  // tst2 t02
-    story_test::test_story_dialog_text_lookup(*world);  // TR missions: Add_Dialog_Text through the host's text table
-    story_test::test_q6_story_chain(*world);   // q6: load-time resume, Perpetual ELAPSED, SWITCH_CONTROL hook
-    story_test::test_story_bounded_logs(*world);  // #2269
-    object_script_test::test_object_scripts();  // q6: game-object Lua scripts
-    if (g_story_only) {
-        std::printf(g_fail ? "alamo_sim_tests: %d failure(s)\n" : "alamo_sim_tests: OK (story only)\n", g_fail);
-        return g_fail ? 1 : 0;
+    if (::alamo::test::run_synthetic_part()) {
+        test_save_io_type_fields();  // #144
+        test_pacing();
+        const auto world = make_world();
+        test_story_synthetic(*world);
+        test_story_rewards_oi(*world);  // OI lua
+        test_story_t9_clock(*world);    // host follow-up: T9 time argument
+        test_story_load_pass(*world);   // load-time STORY_TECH_LEVEL pass, ELAPSED 0 at tick 2
+        test_story_load_construct(*world);  // starting-force / spawn CONSTRUCT and the load-time event stream
+        test_story_wave1();
+        test_story_wave2a();
+        story_test::test_many_players(*world);  // Q6
+        story_test::test_scoring_script(*world);  // q6 t06
+        story_test::test_scoring_service(*world);  // q6 t09
+        story_test::test_story_service_gate_51(*world);  // #51 t05
+        story_test::test_scoring_story(*world);    // q6 t09
+        story_test::test_scoring_deaths(*world);   // storyb t14
+        story_test::test_story_handle_esc(*world);  // bkc1 t01
+        story_test::test_story_esc_after_movie(*world);  // tst2 t02
+        story_test::test_story_dialog_text_lookup(*world);  // TR missions: Add_Dialog_Text through the host's text table
+        story_test::test_q6_story_chain(*world);   // q6: load-time resume, Perpetual ELAPSED, SWITCH_CONTROL hook
+        story_test::test_story_bounded_logs(*world);  // #2269
+        object_script_test::test_object_scripts();  // q6: game-object Lua scripts
+        if (g_story_only) {
+            std::printf(g_fail ? "alamo_sim_tests: %d failure(s)\n" : "alamo_sim_tests: OK (story only)\n", g_fail);
+            return g_fail ? 1 : 0;
+        }
+        test_realtime_polls(*world);
+        test_mode_stack(*world);
+        test_tick_order(*world);
+        test_crc_cadence(*world);
+        test_commands(*world);
+        test_select_all();  // bkc1 t04
+        test_realtime_equals_fast(*world);
+        test_save_session(*world);  // N1
+        test_fingerprint_next_level_base();  // #121
+        determinism(world->types, make_synthetic_map(), "synthetic", 600);
     }
-    test_realtime_polls(*world);
-    test_mode_stack(*world);
-    test_tick_order(*world);
-    test_crc_cadence(*world);
-    test_commands(*world);
-    test_select_all();  // bkc1 t04
-    test_realtime_equals_fast(*world);
-    test_save_session(*world);  // N1
-    test_fingerprint_next_level_base();  // #121
-    determinism(world->types, make_synthetic_map(), "synthetic", 600);
-    test_real_data();
+    if (::alamo::test::run_retail_part()) {
+        test_real_data();
+    }
     std::printf(g_fail ? "alamo_sim_tests: %d failure(s)\n" : "alamo_sim_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

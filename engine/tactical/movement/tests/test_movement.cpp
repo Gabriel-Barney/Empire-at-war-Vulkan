@@ -5454,72 +5454,76 @@ static void test_land_tail_stages() {
 
 ALAMO_TEST_MAIN("alamo_tactical_movement_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // unbuffered: a crash keeps the log
-    test_heap();
-    test_classes();
-    test_grid();
+    if (::alamo::test::run_synthetic_part()) {
+        test_heap();
+        test_classes();
+        test_grid();
 #ifdef ALAMO_MOVEMENT_HAVE_TERRAIN
-    test_legacy_passability_grid();
+        test_legacy_passability_grid();
 #endif
-    test_regions();
-    test_set_grid_prebuilt_regions();
-    test_land_paths();
-    test_locomotion();
-    test_formations();
-    test_double_click();
-    test_formation_recruit();  // s78n t26 review round 2
-    test_collision_helpers();
-    test_collision_layer();  // S7 collision priority sort
-    test_path_around();          // s78n t20
-    test_destination_offsets();  // s78n t20
-    test_walk_step_t20();        // s78n t20
-    test_collision_system();
-    test_mov1_near_end();
-    test_land_group();
-    test_push_search();
-    test_space();
-    for (const bool steering : {false, true}) test_space_special_submit(steering);  // #1242
-    test_stable_rows();
-    test_space_index();
-    test_space_bank();
-    test_space_steering_corner();
-    test_space_slow_approach();
-    test_space_retail_turn();  // #2185
-    test_space_fields();         // #2217
-    test_space_group_placement();
-    test_space_group_retail();
-    test_space_ships_meet();
-    test_space_steering_ships();
-    test_space_arrival();
-    test_space_plan_budget();
-    test_space_plan_queue();
-    test_space_facing_times();
-    test_space_fourth_try();
-    test_space_attack_arc();
-    test_space_attack_retail_places();
-    test_space_attack_retail();
-    test_space_order_during_flight();
-    test_space_group();
-    test_oi_land();  // OI tactical
-    test_space_compose_boxes();  // s78n t10
-    test_space_rank_key();       // bkm1 t05
-    test_oi_space();
-    test_determinism();
-    test_fighter_primitives();  // FIGHTER_FLYING §1-§5
-    test_fighter_grids();
-    test_fighter_moving();
-    test_fighter_orbit();
-    test_fighter_attack_run();
-    test_fighter_dogfight();
-    test_fighter_determinism();
-    test_fighter_retreat_turn();  // #88
-    test_land_tail_stages();  // REF2 t07
+        test_regions();
+        test_set_grid_prebuilt_regions();
+        test_land_paths();
+        test_locomotion();
+        test_formations();
+        test_double_click();
+        test_formation_recruit();  // s78n t26 review round 2
+        test_collision_helpers();
+        test_collision_layer();  // S7 collision priority sort
+        test_path_around();          // s78n t20
+        test_destination_offsets();  // s78n t20
+        test_walk_step_t20();        // s78n t20
+        test_collision_system();
+        test_mov1_near_end();
+        test_land_group();
+        test_push_search();
+        test_space();
+        for (const bool steering : {false, true}) test_space_special_submit(steering);  // #1242
+        test_stable_rows();
+        test_space_index();
+        test_space_bank();
+        test_space_steering_corner();
+        test_space_slow_approach();
+        test_space_retail_turn();  // #2185
+        test_space_fields();         // #2217
+        test_space_group_placement();
+        test_space_group_retail();
+        test_space_ships_meet();
+        test_space_steering_ships();
+        test_space_arrival();
+        test_space_plan_budget();
+        test_space_plan_queue();
+        test_space_facing_times();
+        test_space_fourth_try();
+        test_space_attack_arc();
+        test_space_attack_retail_places();
+        test_space_attack_retail();
+        test_space_order_during_flight();
+        test_space_group();
+        test_oi_land();  // OI tactical
+        test_space_compose_boxes();  // s78n t10
+        test_space_rank_key();       // bkm1 t05
+        test_oi_space();
+        test_determinism();
+        test_fighter_primitives();  // FIGHTER_FLYING §1-§5
+        test_fighter_grids();
+        test_fighter_moving();
+        test_fighter_orbit();
+        test_fighter_attack_run();
+        test_fighter_dogfight();
+        test_fighter_determinism();
+        test_fighter_retreat_turn();  // #88
+        test_land_tail_stages();  // REF2 t07
 #ifdef ALAMO_MOVEMENT_HAVE_TERRAIN
-    test_space_obstacle_footprint();  // S7 t07 / t08
-    test_land_obstacle_footprint();   // S8 t02
+        test_space_obstacle_footprint();  // S7 t07 / t08
+        test_land_obstacle_footprint();   // S8 t02
 #endif
+    }
+    if (::alamo::test::run_retail_part()) {
 #ifdef MOVEMENT_REAL_DATA
-    test_real_data();
+        test_real_data();
 #endif
+    }
     if (g_fail) {
         std::printf("%d check(s) failed\n", g_fail);
         return 1;

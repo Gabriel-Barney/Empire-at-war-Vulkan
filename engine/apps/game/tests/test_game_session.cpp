@@ -87,6 +87,7 @@
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "shared_game_data.hpp"
 
 using namespace alamo;
 namespace fs = std::filesystem;
@@ -1646,21 +1647,31 @@ void holocron_summary_test() {
     std::printf("holocron summary: cache by exact name, rows / colours / recap ok\n");
 }
 
+const game::GameData* require_shared_foc(const char* label) {
+    std::string err;
+    const game::GameData* data = alamo::test::shared_foc_data(&err);
+    if (!data) {
+        if (err.empty()) {
+            std::printf("%s: ALAMO_FOC_DATA not set: skipped\n", label);
+        } else {
+            std::printf("%s: load failed: %s\n", label, err.c_str());
+            CHECK(false);
+        }
+    }
+    return data;
+}
+
 // GALACTIC_DIALOGS §2.6 on real data (ALAMO_FOC_DATA, else skipped): every shipped Data\Scripts\Story\*.txt parses
 // (some chapter 0..99 present) except DIALOG_TUTORIAL_07, whose "TEXTCOLOR255" typo rejects it as in the original.
 void story_scripts_real_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("story scripts (real data): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
-    std::string err;
-    if (!game::load_game_data(foc, {}, data, &err) || !data.vfs) {
-        std::printf("story scripts (real data): load failed: %s\n", err.c_str());
+    const game::GameData* data_ptr = require_shared_foc("story scripts (real data)");
+    if (!data_ptr) return;
+    if (!data_ptr->vfs) {
+        std::printf("story scripts (real data): load failed: no VFS\n");
         CHECK(false);
         return;
     }
+    const game::GameData& data = *data_ptr;
     size_t ok = 0;
     std::vector<std::string> rejected;
     const std::vector<std::string> files = data.vfs->list("Data\\Scripts\\Story\\*.txt");
@@ -2074,12 +2085,15 @@ void attract_rec_test() {
     late.insert(late.end(), path.begin(), path.end());
     late.push_back(0);
     CHECK(game::attract_rec_map(late).empty());
-    const char* eaw = std::getenv("ALAMO_EAW_DATA");
-    if (!eaw || !*eaw) {
-        std::printf("attract .rec: synthetic ok; ALAMO_EAW_DATA not set: real recording skipped\n");
+}
+
+void attract_rec_real_test() {
+    const std::string eaw = alamo::test::eaw_data_root();
+    if (eaw.empty()) {
+        std::printf("attract .rec: ALAMO_EAW_DATA not set: real recording skipped\n");
         return;
     }
-    std::ifstream f(std::string(eaw) + "\\Recordings\\Front_end_demo_attract.rec", std::ios::binary);
+    std::ifstream f(eaw + "\\Recordings\\Front_end_demo_attract.rec", std::ios::binary);
     if (!f) {
         std::printf("attract .rec: Front_end_demo_attract.rec not found under ALAMO_EAW_DATA: skipped\n");
         return;
@@ -2217,18 +2231,9 @@ void attract_camera_pure_test() {
 // host: the controller gets its script, State_Init reveals the map for the Empire, Rebel and Underworld players and the
 // script reports no error; a 0-worker run matches a 2-worker one.
 void attract_demo_real_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("attract controller (real data): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
-    std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
-        std::printf("attract controller (real data): load failed: %s\n", err.c_str());
-        CHECK(false);
-        return;
-    }
+    const game::GameData* data_ptr = require_shared_foc("attract controller (real data)");
+    if (!data_ptr) return;
+    const game::GameData& data = *data_ptr;
     game::SessionSpec spec;
     spec.kind = game::SessionKind::Skirmish;
     spec.attract = true;
@@ -2290,18 +2295,9 @@ void attract_demo_real_test() {
 // ShipNameTextFiles lists load (12 files, EaW GameData\Data through the fallback), the skirmish battle's capital ships get
 // quoted names, and the attract demo names nothing.
 void ship_names_real_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("ship names (real data): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
-    std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
-        std::printf("ship names (real data): load failed: %s\n", err.c_str());
-        CHECK(false);
-        return;
-    }
+    const game::GameData* data_ptr = require_shared_foc("ship names (real data)");
+    if (!data_ptr) return;
+    const game::GameData& data = *data_ptr;
     game::SessionSpec spec;
     spec.kind = game::SessionKind::Skirmish;
     spec.seed = 1;
@@ -2348,18 +2344,9 @@ void ship_names_real_test() {
 // build-pad squares on an empty base, at the 7 In and 3 Out markers' positions; the 13 Specific pads (turbolaser towers,
 // power generator, base shield) draw nothing (§4.6). The port drew 23.
 void planet_map_pads_real_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("planet map pads (real data): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
-    std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
-        std::printf("planet map pads (real data): load failed: %s\n", err.c_str());
-        CHECK(false);
-        return;
-    }
+    const game::GameData* data_ptr = require_shared_foc("planet map pads (real data)");
+    if (!data_ptr) return;
+    const game::GameData& data = *data_ptr;
     const objects::TypeIndex coruscant = data.types.resolve_name("Coruscant");
     CHECK(coruscant != objects::kNone);
     const game::PlanetMapMarkers mk = game::load_planet_map_markers(data, coruscant);
@@ -2396,18 +2383,9 @@ void planet_map_pads_real_test() {
 // nose-on for long, and reading the session for the camera leaves its per-tick CRC log untouched (presentation never
 // changes the sim).
 void attract_camera_session_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("attract camera (demo session): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
-    std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
-        std::printf("attract camera (demo session): load failed: %s\n", err.c_str());
-        CHECK(false);
-        return;
-    }
+    const game::GameData* data_ptr = require_shared_foc("attract camera (demo session)");
+    if (!data_ptr) return;
+    const game::GameData& data = *data_ptr;
     game::SessionSpec spec;
     spec.kind = game::SessionKind::Skirmish;
     spec.attract = true;
@@ -2556,18 +2534,9 @@ void hero_roster_real_test();
 // not the 0x16 / 0x13 defaults), the space team markers become each slot's star base (§2.2), and a land map pre-builds no
 // pad with the pre-built-base option off (§2.6). Real data (ALAMO_FOC_DATA); skipped when unset.
 void skirmish_map_real_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("skirmish map battle (real data): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
-    std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
-        std::printf("skirmish map battle (real data): load failed: %s\n", err.c_str());
-        CHECK(false);
-        return;
-    }
+    const game::GameData* data_ptr = require_shared_foc("skirmish map battle (real data)");
+    if (!data_ptr) return;
+    const game::GameData& data = *data_ptr;
     static const objects::BehaviorTypeId kStarBase = objects::behavior_type_id("DUMMY_STAR_BASE");
     for (const bool land : {false, true}) {
         game::SessionSpec spec;
@@ -2662,18 +2631,10 @@ uint32_t kill_players(game::GameSession& s, std::initializer_list<int32_t> playe
 }  // namespace
 
 void skirmish_four_slot_real_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("four-slot skirmish (real data): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
+    const game::GameData* data_ptr = require_shared_foc("four-slot skirmish (real data)");
+    if (!data_ptr) return;
+    const game::GameData& data = *data_ptr;
     std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
-        std::printf("four-slot skirmish (real data): load failed: %s\n", err.c_str());
-        CHECK(false);
-        return;
-    }
     const game::SessionSpec spec = four_slot_spec(data);
     // 1. The slots, their forces, records, difficulties and relations; the team end.
     {
@@ -2886,18 +2847,9 @@ void skirmish_four_slot_real_test() {
 }
 
 void hero_roster_real_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("hero roster (real data): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
-    std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
-        std::printf("hero roster (real data): load failed: %s\n", err.c_str());
-        CHECK(false);
-        return;
-    }
+    const game::GameData* data_ptr = require_shared_foc("hero roster (real data)");
+    if (!data_ptr) return;
+    const game::GameData& data = *data_ptr;
     game::SessionSpec spec;
     spec.kind = game::SessionKind::Campaign;
     spec.campaign = "Sandbox_Heart_Of_The_Maw_Empire";
@@ -3051,18 +3003,9 @@ void slot0_consolidation_test(const game::GameData& data, const game::SessionSpe
 // credits, the queues and the pads change while the campaign clock stands still. A recording with a pause replays.
 // Real data (the synthetic types build nothing): Heart of the Maw as the Empire, at Corellia.
 void paused_production_real_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("paused production (real data): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
-    std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
-        std::printf("paused production (real data): load failed: %s\n", err.c_str());
-        CHECK(false);
-        return;
-    }
+    const game::GameData* data_ptr = require_shared_foc("paused production (real data)");
+    if (!data_ptr) return;
+    const game::GameData& data = *data_ptr;
     game::SessionSpec spec;
     spec.kind = game::SessionKind::Campaign;
     spec.campaign = "Sandbox_Heart_Of_The_Maw_Empire";
@@ -4827,18 +4770,10 @@ void save_crc_record_test(const game::GameData& data, game::SessionSpec spec) {
 // #921: the linked battle's banner answered (Begin sent) and saved before the banner goes down: the loaded session does
 // not offer the banner again, and the Begin in flight still starts the linked battle.
 void linked_banner_save_real_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("linked banner save (real data): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
+    const game::GameData* data_ptr = require_shared_foc("linked banner save (real data)");
+    if (!data_ptr) return;
+    const game::GameData& data = *data_ptr;
     std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
-        std::printf("linked banner save (real data): load failed: %s\n", err.c_str());
-        CHECK(false);
-        return;
-    }
     game::SessionSpec spec;
     spec.kind = game::SessionKind::Campaign;
     spec.campaign = "Full_Story_Campaign_Underworld";
@@ -4992,18 +4927,10 @@ void game_options_load_test(const game::GameData& data) {
 // #914: a campaign started with the Advanced Game Options (other credits and tech, auto-resolve never, random events on)
 // is saved and loaded back: no data mismatch, the same options and the same overrun check as the saving session.
 void game_options_load_real_test() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
-        std::printf("game options load (real data): ALAMO_FOC_DATA not set: skipped\n");
-        return;
-    }
-    game::GameData data;
+    const game::GameData* data_ptr = require_shared_foc("game options load (real data)");
+    if (!data_ptr) return;
+    const game::GameData& data = *data_ptr;
     std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
-        std::printf("game options load (real data): load failed: %s\n", err.c_str());
-        CHECK(false);
-        return;
-    }
     game::SessionSpec spec;
     spec.kind = game::SessionKind::Campaign;
     spec.campaign = "Sandbox_Heart_Of_The_Maw_Empire";
@@ -5694,7 +5621,6 @@ static void presentation_tests() {
     story_script_test();
     holocron_summary_test();  // q6 t14
     completed_tab_shown_test();  // mcx4 t14
-    story_scripts_real_test();
 }
 
 // #1915 (06): correlated command & control admission, bounded inbox saturation with reserved reply capacity,
@@ -6053,114 +5979,122 @@ static void battle_recipe_test(const FileProvider& files) {
 ALAMO_TEST_MAIN_ARGS("alamo_game_session_tests") {
     const bool globals_only = argc == 2 && std::string_view(argv[1]) == "--replacement-globals";
     if (argc > 1 && !globals_only) return 2;
-    if (!globals_only) presentation_tests();
-    game::GameData data;
-    std::string err;
-    const std::string dir = make_data();
-    CHECK(game::load_game_data_dir(dir, data, &err));
-    if (!err.empty()) std::printf("data: %s\n", err.c_str());
-    const auto map = space_map();
-    const game::SessionSpec spec = spec_for(map);
-    if (!g_fail && !globals_only) battle_recipe_test(*data.files);
-    if (!g_fail) replacement_globals_test(data, spec);
+    if (globals_only || alamo::test::run_synthetic_part()) {
+        if (!globals_only) presentation_tests();
+        game::GameData data;
+        std::string err;
+        const std::string dir = make_data();
+        CHECK(game::load_game_data_dir(dir, data, &err));
+        if (!err.empty()) std::printf("data: %s\n", err.c_str());
+        const auto map = space_map();
+        const game::SessionSpec spec = spec_for(map);
+        if (!g_fail && !globals_only) battle_recipe_test(*data.files);
+        if (!g_fail) replacement_globals_test(data, spec);
 #if defined(ALAMO_GAME_HAVE_UI)
-    if (!g_fail && !globals_only) story_text_immutable_test(dir);
+        if (!g_fail && !globals_only) story_text_immutable_test(dir);
 #endif
-    if (!g_fail && !globals_only) {
-        presentation_merge_test(data, spec);  // #327 t04
-        commands::CommandRecording rec;
-        RunResult live;
-        if (live_run(data, spec, rec, live)) {
-            for (const int32_t w : {0, 4}) {
-                RunResult rp;
-                replay_run(data, spec, rec, live.ticks, w, rp, nullptr, true);
-                const CrcDivergence d = first_divergence(live.crc, rp.crc);
-                std::printf("replay (%d workers) vs live: %zu vs %zu records: %s\n", w, rp.crc.records.size(), live.crc.records.size(),
-                            d.message.c_str());
-                CHECK(!d.diverged && rp.crc.records.size() == live.crc.records.size());
-            }
+        if (!g_fail && !globals_only) {
+            presentation_merge_test(data, spec);  // #327 t04
+            commands::CommandRecording rec;
+            RunResult live;
+            if (live_run(data, spec, rec, live)) {
+                for (const int32_t w : {0, 4}) {
+                    RunResult rp;
+                    replay_run(data, spec, rec, live.ticks, w, rp, nullptr, true);
+                    const CrcDivergence d = first_divergence(live.crc, rp.crc);
+                    std::printf("replay (%d workers) vs live: %zu vs %zu records: %s\n", w, rp.crc.records.size(), live.crc.records.size(),
+                                d.message.c_str());
+                    CHECK(!d.diverged && rp.crc.records.size() == live.crc.records.size());
+                }
 #ifdef ALAMO_GAME_HAVE_CONTROLS
-            camera_mode_crc_test(data, spec, rec, live);  // #1180
+                camera_mode_crc_test(data, spec, rec, live);  // #1180
+#endif
+            }
+            // P4 host: auto-resolve choice + Withdraw, the battle's Autoresolve, the special systems; each replayed with 0 and
+            // 4 workers.
+            auto replays = [&](const char* name, const commands::CommandRecording& r, const RunResult& live_run_result, RunSetup setup) {
+                for (const int32_t w : {0, 4}) {
+                    RunResult rp;
+                    replay_run(data, spec, r, live_run_result.ticks, w, rp, setup);
+                    const CrcDivergence d = first_divergence(live_run_result.crc, rp.crc);
+                    std::printf("%s replay (%d workers) vs live: %s\n", name, w, d.message.c_str());
+                    CHECK(!d.diverged && rp.crc.records.size() == live_run_result.crc.records.size());
+                }
+            };
+            commands::CommandRecording rec2;
+            RunResult ar;
+            if (auto_resolve_run(data, spec, rec2, ar)) replays("auto-resolve", rec2, ar, nullptr);
+            commands::CommandRecording rec3;
+            RunResult bar;
+            if (battle_auto_resolve_run(data, spec, rec3, bar)) replays("battle auto-resolve", rec3, bar, nullptr);
+            commands::CommandRecording rec4;
+            RunResult sp;
+            if (special_run(data, spec, rec4, sp)) replays("special systems", rec4, sp, &special_setup_run);
+            commands::CommandRecording rec5;
+            RunResult nr;
+            if (neutralize_run(data, spec, rec5, nr)) replays("neutralize hero", rec5, nr, &neutralize_setup_run);
+            fleet_activation_check(data, spec);
+            // [port] skirmish map -> planet type: the name after _MP_SPACE_ / _MP_LAND_ when it is a PLANET type.
+            CHECK(game::skirmish_map_planet_type(data.rules, "_MP_LAND_GS_PLANET") == "GS_Planet");
+            CHECK(game::skirmish_map_planet_type(data.rules, "Data\\Art\\Maps\\_mp_space_gs_planet.ted") == "GS_Planet");
+            CHECK(game::skirmish_map_planet_type(data.rules, "_MP_SPACE_GS_FRIGATE").empty());  // not a planet
+            CHECK(game::skirmish_map_planet_type(data.rules, "_MP_LAND_NOWHERE").empty());
+            CHECK(game::skirmish_map_planet_type(data.rules, "GS_SPACE").empty());
+            // #1055 (0xc7ca0 [H]): the map's own planet name (mini 09) first, case ignored; a name that is not a PLANET type
+            // falls through to the stem rule.
+            CHECK(game::skirmish_map_planet_type(data.rules, "_MP_SPACE_THEMAW", "gs_planet") == "GS_Planet");
+            CHECK(game::skirmish_map_planet_type(data.rules, "_MP_LAND_GS_PLANET", "GS_Frigate") == "GS_Planet");
+            CHECK(game::skirmish_map_planet_type(data.rules, "_MP_SPACE_THEMAW", "Nowhere").empty());
+            CHECK(game::skirmish_galaxy_planet(data.rules, "_MP_SPACE_THEMAW", false, "GS_Planet") ==
+                  game::skirmish_galaxy_planet(data.rules, "_MP_SPACE_GS_PLANET", false));
+            // OI host.
+            rate_lock_test(data, spec);
+            attract_session_test(data, spec);
+            attract_demo_script_test(data, spec);
+            attract_controller_test(data);
+            attract_camera_pure_test();
+            attract_rec_test();
+            // N1 / t09: saved games and GameSession save / load.
+            save_files_test();
+            cheat_test(data, spec, true);
+            cheat_test(data, spec, false);
+            save_load_test(data, spec);
+            save_crc_record_test(data, spec);     // #957
+            cohesion_load_test(data, spec);       // #912
+            different_data_save_test(dir, spec);  // mcx3 t05
+            game_options_load_test(data);         // #950
+            ai_type_difficulty_row_test(dir, spec);  // gai1 t06
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+            controls_test();
+            hud_feeds_test(data, spec);
+            tactical_hud_feed_test(data, spec);    // #802
+            slot0_consolidation_test(data, spec);  // #1022
+            hud_actions_test(data, spec);          // #803
+            command_admission_1915_test(data, spec);         // #1915 (06)
+            runtime_owner_read_guard_1920_test(data, spec);  // #1920 (09f)
 #endif
         }
-        // P4 host: auto-resolve choice + Withdraw, the battle's Autoresolve, the special systems; each replayed with 0 and
-        // 4 workers.
-        auto replays = [&](const char* name, const commands::CommandRecording& r, const RunResult& live_run_result, RunSetup setup) {
-            for (const int32_t w : {0, 4}) {
-                RunResult rp;
-                replay_run(data, spec, r, live_run_result.ticks, w, rp, setup);
-                const CrcDivergence d = first_divergence(live_run_result.crc, rp.crc);
-                std::printf("%s replay (%d workers) vs live: %s\n", name, w, d.message.c_str());
-                CHECK(!d.diverged && rp.crc.records.size() == live_run_result.crc.records.size());
-            }
-        };
-        commands::CommandRecording rec2;
-        RunResult ar;
-        if (auto_resolve_run(data, spec, rec2, ar)) replays("auto-resolve", rec2, ar, nullptr);
-        commands::CommandRecording rec3;
-        RunResult bar;
-        if (battle_auto_resolve_run(data, spec, rec3, bar)) replays("battle auto-resolve", rec3, bar, nullptr);
-        commands::CommandRecording rec4;
-        RunResult sp;
-        if (special_run(data, spec, rec4, sp)) replays("special systems", rec4, sp, &special_setup_run);
-        commands::CommandRecording rec5;
-        RunResult nr;
-        if (neutralize_run(data, spec, rec5, nr)) replays("neutralize hero", rec5, nr, &neutralize_setup_run);
-        fleet_activation_check(data, spec);
-        // [port] skirmish map -> planet type: the name after _MP_SPACE_ / _MP_LAND_ when it is a PLANET type.
-        CHECK(game::skirmish_map_planet_type(data.rules, "_MP_LAND_GS_PLANET") == "GS_Planet");
-        CHECK(game::skirmish_map_planet_type(data.rules, "Data\\Art\\Maps\\_mp_space_gs_planet.ted") == "GS_Planet");
-        CHECK(game::skirmish_map_planet_type(data.rules, "_MP_SPACE_GS_FRIGATE").empty());  // not a planet
-        CHECK(game::skirmish_map_planet_type(data.rules, "_MP_LAND_NOWHERE").empty());
-        CHECK(game::skirmish_map_planet_type(data.rules, "GS_SPACE").empty());
-        // #1055 (0xc7ca0 [H]): the map's own planet name (mini 09) first, case ignored; a name that is not a PLANET type
-        // falls through to the stem rule.
-        CHECK(game::skirmish_map_planet_type(data.rules, "_MP_SPACE_THEMAW", "gs_planet") == "GS_Planet");
-        CHECK(game::skirmish_map_planet_type(data.rules, "_MP_LAND_GS_PLANET", "GS_Frigate") == "GS_Planet");
-        CHECK(game::skirmish_map_planet_type(data.rules, "_MP_SPACE_THEMAW", "Nowhere").empty());
-        CHECK(game::skirmish_galaxy_planet(data.rules, "_MP_SPACE_THEMAW", false, "GS_Planet") ==
-              game::skirmish_galaxy_planet(data.rules, "_MP_SPACE_GS_PLANET", false));
-        // OI host.
-        rate_lock_test(data, spec);
-        attract_session_test(data, spec);
-        attract_demo_script_test(data, spec);
-        attract_controller_test(data);
-        attract_camera_pure_test();
-        attract_rec_test();
+        std::error_code ec;
+        remove_all_long(fs::path(path_from_utf8(dir)), ec);
+    }
+    if (!globals_only && alamo::test::run_retail_part()) {
+        story_scripts_real_test();
+        attract_rec_real_test();
         attract_camera_session_test();
-        ship_names_real_test();  // ref5 t04
-        planet_map_pads_real_test();  // #1024
+        ship_names_real_test();           // ref5 t04
+        planet_map_pads_real_test();      // #1024
         attract_demo_real_test();
-        // N1 / t09: saved games and GameSession save / load.
-        save_files_test();
-        cheat_test(data, spec, true);
-        cheat_test(data, spec, false);
-        save_load_test(data, spec);
-        save_crc_record_test(data, spec);     // #957
-        cohesion_load_test(data, spec);       // #912
-        different_data_save_test(dir, spec);  // mcx3 t05
-        linked_banner_save_real_test();       // #921
-        game_options_load_test(data);         // #950
-        game_options_load_real_test();        // #914
-        ai_type_difficulty_row_test(dir, spec);  // gai1 t06
+        linked_banner_save_real_test();   // #921
+        game_options_load_real_test();    // #914
 #ifdef ALAMO_GAME_HAVE_CONTROLS
-        controls_test();
-        hud_feeds_test(data, spec);
-        tactical_hud_feed_test(data, spec);  // #802
-        slot0_consolidation_test(data, spec);  // #1022
 #ifdef ALAMO_GAME_HAVE_UI
-        paused_production_real_test();  // #1125
+        paused_production_real_test();    // #1125
 #endif
-        hud_actions_test(data, spec);        // #803
-        command_admission_1915_test(data, spec);  // #1915 (06)
-        runtime_owner_read_guard_1920_test(data, spec);  // #1920 (09f)
         hero_roster_real_test();
-        skirmish_map_real_test();  // skm1 t01 / t02
-        skirmish_four_slot_real_test();  // skm2 t01 / t02
+        skirmish_map_real_test();         // skm1 t01 / t02
+        skirmish_four_slot_real_test();   // skm2 t01 / t02
 #endif
     }
-    std::error_code ec;
-    remove_all_long(fs::path(path_from_utf8(dir)), ec);
     if (g_fail) {
         std::printf("alamo_game_session_tests: %d failure(s)\n", g_fail);
         return 1;

@@ -2240,26 +2240,30 @@ void test_walk_transition_clips() {
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash keeps the lines before it
-    test_types();
-    test_death_plan();
-    test_frame_rules();
-    test_play_rules();
-    test_crossfade_bits();
-    test_idle_fidgets();
-    test_poses();
-    test_determinism();
-    test_behaviors();
-    test_walk_transition_clips();
-    test_idle_crouch_class_restart();
-    test_weapon_clip_hold();
-    test_events_and_locomotor();
-    test_save();
-    test_idle_records();
+    if (::alamo::test::run_synthetic_part()) {
+        test_types();
+        test_death_plan();
+        test_frame_rules();
+        test_play_rules();
+        test_crossfade_bits();
+        test_idle_fidgets();
+        test_poses();
+        test_determinism();
+        test_behaviors();
+        test_walk_transition_clips();
+        test_idle_crouch_class_restart();
+        test_weapon_clip_hold();
+        test_events_and_locomotor();
+        test_save();
+        test_idle_records();
+    }
+    if (::alamo::test::run_retail_part()) {
 #ifdef ALAMO_ANIM_HAVE_VFS
-    test_real_data();
+        test_real_data();
 #else
-    std::printf("real data: engine/vfs not configured, skipped\n");
+        std::printf("real data: engine/vfs not configured, skipped\n");
 #endif
+    }
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

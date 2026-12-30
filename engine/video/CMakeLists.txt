@@ -52,7 +52,7 @@ function(alamo_video_copy_ffmpeg_dlls target)
 endfunction()
 
 add_executable(alamo_video_tests tests/test_video.cpp)
-target_link_libraries(alamo_video_tests PRIVATE alamo_video)
+target_link_libraries(alamo_video_tests PRIVATE alamo_video alamo_test_support)
 if(TARGET alamo_data)
   target_link_libraries(alamo_video_tests PRIVATE alamo_data)
 endif()

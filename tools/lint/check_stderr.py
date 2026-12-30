@@ -5,8 +5,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_simulation_paths import strip_comments_and_strings
+import repo_cache
 
-ENGINE = Path(__file__).resolve().parents[2] / "engine"
+ROOT = Path(__file__).resolve().parents[2]
+ENGINE = ROOT / "engine"
+EXTS = {".h", ".hpp", ".c", ".cc", ".cpp", ".inl", ".cxx"}
 # Paths relative to engine/. A new source in a tool directory still needs a decision.
 EXCEPTIONS = {
     "core/src/log.cpp": "the console sink",
@@ -24,10 +27,17 @@ EXCEPTIONS = {
         "crc_out.hpp", "map_run.cpp", "save_run.cpp", "skirmish_run.cpp", "sweep_run.cpp")},
 }
 DIRECT = re.compile(r"\b(?:stderr|w?cerr|w?clog|_?w?perror|STD_ERROR_HANDLE)\b|\b_?write\s*\(\s*2\s*,")
+_WRITE2_FAST = re.compile(r"write\s*\(\s*2\s*,")
 
 
 def violations(path, source):
-    if path in EXCEPTIONS or not DIRECT.search(source):
+    if path in EXCEPTIONS:
+        return
+    if ("stderr" not in source and "cerr" not in source and "clog" not in source
+            and "perror" not in source and "STD_ERROR_HANDLE" not in source
+            and ("write" not in source or not _WRITE2_FAST.search(source))):
+        return
+    if not DIRECT.search(source):
         return
     cli = False
     for number, line in enumerate(strip_comments_and_strings(source).splitlines(), 1):
@@ -64,11 +74,9 @@ def main():
         selftest()
         return 0
     failed = False
-    for file in sorted(ENGINE.rglob("*")):
+    for file in sorted(repo_cache.walk_files(ROOT, "engine", ("tests",), EXTS)):
         path = file.relative_to(ENGINE)
-        if "tests" in path.parts or file.suffix not in {".h", ".hpp", ".c", ".cc", ".cpp", ".inl", ".cxx"}:
-            continue
-        for line in violations(path.as_posix(), file.read_text(encoding="utf-8")):
+        for line in violations(path.as_posix(), repo_cache.read_text(file, encoding="utf-8", errors="strict")):
             print(f"engine/{path.as_posix()}:{line}: use alamo::log for diagnostics")
             failed = True
     return int(failed)

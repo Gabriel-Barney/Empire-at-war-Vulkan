@@ -34,6 +34,10 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import repo_cache  # noqa: E402
+
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 GEN_TAGS = os.path.join(ROOT, "engine", "objects", "tools", "gen_tag_ledger.py")
 GEN_BINDINGS = os.path.join(ROOT, "engine", "lua", "tools", "gen_bindings.py")
@@ -50,8 +54,7 @@ def check_tags(gen):
     if not os.path.isfile(gen.OUT_INC):
         print(f"tag ledger: {os.path.relpath(gen.OUT_INC, ROOT)} is missing; run python engine/objects/tools/gen_tag_ledger.py")
         return 2
-    with open(gen.OUT_INC, encoding="utf-8") as f:
-        committed = gen.parse_inc(f.read())
+    committed = gen.parse_inc(repo_cache.read_text(gen.OUT_INC, encoding="utf-8", errors="strict"))
     ledger, problems = gen.build(with_extras=False)
     errors = [f"annotation: {p}" for p in problems]
     errors += [f"regression: {b}" for b in gen.regressions(committed, ledger, set())]
@@ -200,8 +203,7 @@ def check_bindings(gen):
     if not os.path.isfile(gen.OUT):
         print("binding ledger: engine/lua/src/binding_table.inc is missing")
         return 2
-    with open(gen.OUT, encoding="utf-8") as f:
-        committed = f.read()
+    committed = repo_cache.read_text(gen.OUT, encoding="utf-8", errors="strict")
     text, problems = gen.render()
     for p in problems:
         print("binding ledger: annotation: " + p)
@@ -213,10 +215,9 @@ def check_bindings(gen):
         print("binding ledger: regenerate with: python engine/lua/tools/gen_bindings.py")
         return 1
     if hasattr(gen, "render_hooks"):  # the hook list of the three hook structs
-        with open(gen.HOOKS_OUT, encoding="utf-8") as f:
-            if f.read() != gen.render_hooks():
-                print("binding ledger: engine/lua/src/bridge_hooks.inc is stale: regenerate with: python engine/lua/tools/gen_bindings.py")
-                return 1
+        if repo_cache.read_text(gen.HOOKS_OUT, encoding="utf-8", errors="strict") != gen.render_hooks():
+            print("binding ledger: engine/lua/src/bridge_hooks.inc is stale: regenerate with: python engine/lua/tools/gen_bindings.py")
+            return 1
     if problems:
         return 1
     print("binding ledger: in step with the code")

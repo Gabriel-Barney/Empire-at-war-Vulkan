@@ -14,9 +14,14 @@
 // dependent reads) and exposes discontinuities (cnd/cmp/slt/frc/kill thresholds), which are counted
 // as "unstable" instead of compared.
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <map>
+#include <mutex>
+#include <thread>
 
 #include "alamo/shaderxlat/dxc.hpp"
 #include "alamo/shaderxlat/interpreter.hpp"
@@ -41,6 +46,7 @@ namespace alamo::shaderxlat::test {
 #ifndef ALAMO_SHADERXLAT_HAVE_RHI
 
 int run_gpu_tests(const std::vector<Blob>&, const std::vector<Blob>&) {
+    if (!alamo::test::run_vulkan_part() && !alamo::test::run_retail_vulkan_part()) return 0;
     std::printf("SKIP alamo_shaderxlat gpu: built without alamo_rhi\n");
     return 0;
 }
@@ -454,23 +460,129 @@ void copy_constants(const ConstantState& k, bool ps, Harness& h) {
     for (uint32_t i = 0; i < 16; ++i) std::memcpy(ic + 256 + i * 4, &k.b[i], 4);
 }
 
-// ---------------------------------------------------------------- one VS program
-bool test_vs(Harness& h, const Blob& b, const Program& p, const Translation& t, Stats& st, uint64_t seed) {
+// Persistent worker pool for parallel DXC pre-compilation and per-pixel/per-vertex CPU reference evaluation.
+class WorkerPool {
+public:
+    explicit WorkerPool(uint32_t thread_count) {
+        const uint32_t bg = thread_count > 1 ? thread_count - 1 : 0;
+        workers_.reserve(bg);
+        for (uint32_t i = 0; i < bg; ++i) workers_.emplace_back([this] { worker_loop(); });
+    }
+    ~WorkerPool() {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            stop_ = true;
+            ++gen_;
+        }
+        cv_.notify_all();
+        for (auto& t : workers_) t.join();
+    }
+    WorkerPool(const WorkerPool&) = delete;
+    WorkerPool& operator=(const WorkerPool&) = delete;
+
+    template <class Fn>
+    void parallel_for(uint32_t count, Fn&& fn) {
+        if (count == 0) return;
+        if (workers_.empty() || count == 1) {
+            for (uint32_t i = 0; i < count; ++i) fn(i);
+            return;
+        }
+        auto task = [&](uint32_t idx) { fn(idx); };
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            count_ = count;
+            next_.store(0, std::memory_order_relaxed);
+            active_ = workers_.size();
+            fn_ = &task;
+            dispatch_ = [](const void* p, uint32_t idx) { (*static_cast<const decltype(task)*>(p))(idx); };
+            ++gen_;
+        }
+        cv_.notify_all();
+        struct WaitGuard {
+            WorkerPool& self;
+            ~WaitGuard() {
+                std::unique_lock<std::mutex> lock(self.mu_);
+                self.done_cv_.wait(lock, [this] { return self.active_ == 0; });
+                self.fn_ = nullptr;
+                self.dispatch_ = nullptr;
+            }
+        } wait_guard{*this};
+        run_items();
+    }
+
+private:
+    void run_items() {
+        for (;;) {
+            const uint32_t i = next_.fetch_add(1, std::memory_order_relaxed);
+            if (i >= count_) break;
+            dispatch_(fn_, i);
+        }
+    }
+    void worker_loop() {
+        uint64_t seen = 0;
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> lock(mu_);
+                cv_.wait(lock, [this, seen] { return gen_ != seen; });
+                if (stop_) return;
+                seen = gen_;
+            }
+            struct ActiveGuard {
+                WorkerPool& self;
+                ~ActiveGuard() {
+                    std::lock_guard<std::mutex> lock(self.mu_);
+                    if (--self.active_ == 0) self.done_cv_.notify_one();
+                }
+            } active_guard{*this};
+            try {
+                run_items();
+            } catch (...) {
+            }
+        }
+    }
+
+    std::vector<std::thread> workers_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    std::condition_variable done_cv_;
+    std::atomic<uint32_t> next_{0};
+    uint32_t count_ = 0;
+    size_t active_ = 0;
+    uint64_t gen_ = 0;
+    bool stop_ = false;
+    const void* fn_ = nullptr;
+    void (*dispatch_)(const void*, uint32_t) = nullptr;
+};
+
+struct PreparedBlob {
+    bool active = false;
+    bool volume_skip = false;
+    Program prog;
+    Translation tr;
     Interpreter ref;
-    std::string err;
-    if (!ref.init(p, b.options, &err)) {
-        std::printf("  %s: interpreter: %s\n", b.name.c_str(), err.c_str());
+    bool ref_ok = false;
+    std::string ref_err;
+    std::vector<uint32_t> wrap_spv;
+    bool wrap_ok = false;
+    std::string wrap_diag;
+    std::vector<uint32_t> real_spv;
+    bool real_ok = false;
+    std::string real_diag;
+};
+
+// ---------------------------------------------------------------- one VS program
+bool test_vs(Harness& h, WorkerPool& pool, const Blob& b, const PreparedBlob& pb, Stats& st, uint64_t seed) {
+    if (!pb.ref_ok) {
+        std::printf("  %s: interpreter: %s\n", b.name.c_str(), pb.ref_err.c_str());
         return false;
     }
-    std::vector<uint32_t> spv;
-    std::string diag;
-    const auto args = args_for("cs_6_0", "CSTest");
-    if (!h.dxc.compile(vs_wrapper(t), args, spv, &diag)) {
-        std::printf("  %s: wrapper compile failed:\n%s\n", b.name.c_str(), diag.c_str());
+    if (!pb.wrap_ok) {
+        std::printf("  %s: wrapper compile failed:\n%s\n", b.name.c_str(), pb.wrap_diag.c_str());
         return false;
     }
+    const Translation& t = pb.tr;
     ComputePipelineDesc cd;
-    cd.cs_spirv = spv;
+    cd.cs_spirv = pb.wrap_spv;
     cd.entry = "CSTest";
     cd.layout = h.cs_layout;
     VkPipeline pipe = h.pcache.create_compute(cd);
@@ -516,47 +628,63 @@ bool test_vs(Harness& h, const Blob& b, const Program& p, const Translation& t, 
     const float* ob = static_cast<const float*>(h.out_buf.mapped());
 
     const ConstantState kp = perturb(k, 1.0f + 1e-6f), km = perturb(k, 1.0f - 1e-6f);
-    bool pass = true;
-    double worst = 0.0;
-    int reported = 0;
-    for (uint32_t v = 0; v < kVerts; ++v) {
+    struct VertEval {
         VsResult r, rp, rm;
-        if (!ref.run_vs(in[v], k, push, r)) return false;
+        bool ok = true;
+    };
+    std::array<VertEval, kVerts> evals;
+    pool.parallel_for(kVerts, [&](uint32_t v) {
+        VertEval& ev = evals[v];
+        if (!pb.ref.run_vs(in[v], k, push, ev.r)) {
+            ev.ok = false;
+            return;
+        }
         // Perturbed references only when a direct comparison fails (see the header comment).
         bool direct_ok = true;
         {
             const float* g = ob + v * kOutSlots * 4;
-            const F4 o[12] = {r.pos, r.color0, r.color1, r.texcoord[0], r.texcoord[1], r.texcoord[2], r.texcoord[3],
-                              r.texcoord[4], r.texcoord[5], r.texcoord[6], r.texcoord[7], {r.fog, 0, 0, 0}};
+            const F4 o[12] = {ev.r.pos,         ev.r.color0,      ev.r.color1,      ev.r.texcoord[0],
+                              ev.r.texcoord[1], ev.r.texcoord[2], ev.r.texcoord[3], ev.r.texcoord[4],
+                              ev.r.texcoord[5], ev.r.texcoord[6], ev.r.texcoord[7], {ev.r.fog, 0, 0, 0}};
             for (uint32_t sl = 0; sl < 12 && direct_ok; ++sl)
                 for (uint32_t c = 0; c < 4; ++c) direct_ok = direct_ok && close_enough(g[sl * 4 + c], o[sl][c]);
         }
-        rp = r;
-        rm = r;
+        ev.rp = ev.r;
+        ev.rm = ev.r;
         if (!direct_ok) {
             auto ip = in[v], im = in[v];
             for (auto& x : ip)
                 for (float& y : x) y *= 1.0f + 1e-6f;
             for (auto& x : im)
                 for (float& y : x) y *= 1.0f - 1e-6f;
-            if (!ref.run_vs(ip, kp, push, rp) || !ref.run_vs(im, km, push, rm)) return false;
+            if (!pb.ref.run_vs(ip, kp, push, ev.rp) || !pb.ref.run_vs(im, km, push, ev.rm)) {
+                ev.ok = false;
+                return;
+            }
         }
-        auto slots = [](const VsResult& x) {
-            std::array<F4, kOutSlots> s{};
-            s[0] = x.pos;
-            s[1] = x.color0;
-            s[2] = x.color1;
-            for (size_t i = 0; i < 8; ++i) s[3 + i] = x.texcoord[i];
-            s[11] = {x.fog, 0, 0, 0};
-            s[12] = {0, 0, 0, 0};
-            return s;
-        };
-        const auto a = slots(r), ap = slots(rp), am = slots(rm);
+    });
+
+    bool pass = true;
+    double worst = 0.0;
+    int reported = 0;
+    auto slots = [](const VsResult& x) {
+        std::array<F4, kOutSlots> s{};
+        s[0] = x.pos;
+        s[1] = x.color0;
+        s[2] = x.color1;
+        for (size_t i = 0; i < 8; ++i) s[3 + i] = x.texcoord[i];
+        s[11] = {x.fog, 0, 0, 0};
+        s[12] = {0, 0, 0, 0};
+        return s;
+    };
+    for (uint32_t v = 0; v < kVerts; ++v) {
+        if (!evals[v].ok) return false;
+        const auto a = slots(evals[v].r), ap = slots(evals[v].rp), am = slots(evals[v].rm);
         for (uint32_t sl = 0; sl < kOutSlots; ++sl)
             for (uint32_t c = 0; c < 4; ++c) {
                 if (sl == 12 && !t.iface.writes_point_size) continue;
                 float refv = a[sl][c];
-                if (sl == 12) refv = c == 0 ? r.point_size : 0.0f;
+                if (sl == 12) refv = c == 0 ? evals[v].r.point_size : 0.0f;
                 const float dev = std::max(std::fabs(ap[sl][c] - refv), std::fabs(am[sl][c] - refv));
                 const float g = ob[(v * kOutSlots + sl) * 4 + c];
                 if (!compare(g, refv, sl == 12 ? 0.0f : dev, st, worst)) {
@@ -570,9 +698,8 @@ bool test_vs(Harness& h, const Blob& b, const Program& p, const Translation& t, 
 
     // The real VSMain entry: graphics pipeline with vertex inputs built from the interface
     // description (validation checks locations / types / push range / descriptors), and a draw.
-    std::vector<uint32_t> real;
-    if (!h.dxc.compile(t, real, &diag)) {
-        std::printf("  %s: VSMain compile failed:\n%s\n", b.name.c_str(), diag.c_str());
+    if (!pb.real_ok) {
+        std::printf("  %s: VSMain compile failed:\n%s\n", b.name.c_str(), pb.real_diag.c_str());
         return false;
     }
     std::vector<VertexAttribute> attrs;
@@ -581,7 +708,7 @@ bool test_vs(Harness& h, const Blob& b, const Program& p, const Translation& t, 
     const VertexBinding vb{0, static_cast<uint32_t>(16 * std::max<size_t>(1, attrs.size())), false};
     const VkFormat color = VK_FORMAT_R32_SFLOAT;
     GraphicsPipelineDesc gd;
-    gd.vs_spirv = real;
+    gd.vs_spirv = pb.real_spv;
     gd.fs_spirv = h.null_fs;
     gd.vs_entry = "VSMain";
     gd.fs_entry = "NullPS";
@@ -639,29 +766,25 @@ bool test_vs(Harness& h, const Blob& b, const Program& p, const Translation& t, 
 }
 
 // ---------------------------------------------------------------- one PS program
-bool test_ps(Harness& h, const Blob& b, const Program& p, const Translation& t, Stats& st, uint64_t seed, bool extra_push,
+bool test_ps(Harness& h, WorkerPool& pool, const Blob& b, const PreparedBlob& pb, Stats& st, uint64_t seed, bool extra_push,
              float const_scale = 1.0f) {
-    Interpreter ref;
-    std::string err;
-    if (!ref.init(p, b.options, &err)) {
-        std::printf("  %s: interpreter: %s\n", b.name.c_str(), err.c_str());
+    if (!pb.ref_ok) {
+        std::printf("  %s: interpreter: %s\n", b.name.c_str(), pb.ref_err.c_str());
         return false;
     }
-    for (const SamplerDesc& s : t.iface.samplers)
-        if (s.dim == TextureDim::Volume) {
-            ++st.skipped;
-            return true;
-        }
-    std::vector<uint32_t> spv;
-    std::string diag;
-    if (!h.dxc.compile(ps_wrapper(t), args_for("ps_6_0", "PSTest"), spv, &diag)) {
-        std::printf("  %s: wrapper compile failed:\n%s\n", b.name.c_str(), diag.c_str());
+    if (pb.volume_skip) {
+        ++st.skipped;
+        return true;
+    }
+    if (!pb.wrap_ok) {
+        std::printf("  %s: wrapper compile failed:\n%s\n", b.name.c_str(), pb.wrap_diag.c_str());
         return false;
     }
+    const Translation& t = pb.tr;
     const VkFormat color = VK_FORMAT_R32_SFLOAT;
     GraphicsPipelineDesc gd;
     gd.vs_spirv = h.pt_vs;
-    gd.fs_spirv = spv;
+    gd.fs_spirv = pb.wrap_spv;
     gd.vs_entry = "PtVS";
     gd.fs_entry = "PSTest";
     gd.topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
@@ -671,13 +794,12 @@ bool test_ps(Harness& h, const Blob& b, const Program& p, const Translation& t, 
     VkPipeline pipe = h.pcache.create_graphics(gd);
     if (!pipe) return false;
     // The real PSMain entry, drawn into the last band (its .r output is compared too).
-    std::vector<uint32_t> real;
-    if (!h.dxc.compile(t, real, &diag)) {
-        std::printf("  %s: PSMain compile failed:\n%s\n", b.name.c_str(), diag.c_str());
+    if (!pb.real_ok) {
+        std::printf("  %s: PSMain compile failed:\n%s\n", b.name.c_str(), pb.real_diag.c_str());
         h.ctx.vkd().vkDestroyPipeline(h.ctx.device(), pipe, nullptr);
         return false;
     }
-    gd.fs_spirv = real;
+    gd.fs_spirv = pb.real_spv;
     gd.fs_entry = "PSMain";
     VkPipeline real_pipe = h.pcache.create_graphics(gd);
     if (!real_pipe) {
@@ -691,7 +813,7 @@ bool test_ps(Harness& h, const Blob& b, const Program& p, const Translation& t, 
     if (const_scale != 1.0f) k = perturb(k, const_scale);
     copy_constants(k, true, h);
     std::vector<PsInputs> in(kPixW * kPixH);
-    float* pb = static_cast<float*>(h.pts.mapped());
+    float* pb_pts = static_cast<float*>(h.pts.mapped());
     for (uint32_t i = 0; i < kPixW * kPixH; ++i) {
         PsInputs& q = in[i];
         for (auto& c : q.color)
@@ -703,7 +825,7 @@ bool test_ps(Harness& h, const Blob& b, const Program& p, const Translation& t, 
         q.fog = rng.uni(0.0f, 1.0f);
         const float x = static_cast<float>(i % kPixW), y = static_cast<float>(i / kPixW);
         q.frag_pos = {x + 0.5f, y + static_cast<float>(kPixH * kChannels) + 0.5f, 0.5f, 1.0f};
-        float* d = pb + i * 12 * 4;
+        float* d = pb_pts + i * 12 * 4;
         const float pos[4] = {x, y, 0, 0};
         std::memcpy(d, pos, 16);
         std::memcpy(d + 4, q.color[0].data(), 16);
@@ -739,18 +861,18 @@ bool test_ps(Harness& h, const Blob& b, const Program& p, const Translation& t, 
         }
     }
 
-    CpuTextures tex(h.data), texp(h.data), texm(h.data);
-    CpuTextures texn[2] = {CpuTextures(h.data), CpuTextures(h.data)};
-    texp.quant = 1;
-    texm.quant = 2;
-    texp.noise_seed = 11;
-    texm.noise_seed = 12;
-    texn[0].noise_seed = 13;
-    texn[1].noise_seed = 14;
     const ConstantState kp = perturb(k, 1.0f + 1e-6f), km = perturb(k, 1.0f - 1e-6f);
     bool pass = true;
     double worst = 0.0;
     int reported = 0;
+    struct PixelEval {
+        PsResult r;
+        PsResult var[4];
+        bool ok = true;
+        bool direct_ok = true;
+        bool kill_unstable = false;
+    };
+    std::array<PixelEval, kPixW * kPixH> evals;
     for (const TranslatedPush& push : variants) {
         h.desc.reset();
         VkDescriptorSet s0 = h.desc.allocate(h.ps_set0), s1 = h.desc.allocate(h.tex_set), s2 = h.desc.allocate(h.pt_set2);
@@ -806,38 +928,56 @@ bool test_ps(Harness& h, const Blob& b, const Program& p, const Translation& t, 
         }
         h.alloc.invalidate(h.readback.alloc);
         const float* rb = static_cast<const float*>(h.readback.mapped());
-        for (uint32_t i = 0; i < kPixW * kPixH; ++i) {
-            PsResult r;
-            tex.calls = 0;
-            if (!ref.run_ps(in[i], k, push, &tex, r)) {
-                pass = false;
-                break;
+        pool.parallel_for(kPixW * kPixH, [&](uint32_t i) {
+            PixelEval& ev = evals[i];
+            ev.ok = true;
+            ev.kill_unstable = false;
+            CpuTextures tex(h.data), texp(h.data), texm(h.data);
+            CpuTextures texn[2] = {CpuTextures(h.data), CpuTextures(h.data)};
+            texp.quant = 1;
+            texm.quant = 2;
+            texp.noise_seed = 11;
+            texm.noise_seed = 12;
+            texn[0].noise_seed = 13;
+            texn[1].noise_seed = 14;
+            if (!pb.ref.run_ps(in[i], k, push, &tex, ev.r)) {
+                ev.ok = false;
+                return;
             }
             const uint32_t px = i % kPixW, py = i / kPixW;
             bool direct_ok = true;
             for (uint32_t ch = 0; ch < kRows; ++ch) {
                 const float g = rb[(py + ch * kPixH) * kPixW + px];
-                if (r.killed) direct_ok = direct_ok && g == kSentinel;
-                else direct_ok = direct_ok && close_enough(g, ch < 4 ? r.color[0][ch] : ch == 4 ? (r.depth_written ? r.depth : 0.0f) : r.color[0][0]);
+                if (ev.r.killed) direct_ok = direct_ok && g == kSentinel;
+                else direct_ok = direct_ok && close_enough(g, ch < 4 ? ev.r.color[0][ch] : ch == 4 ? (ev.r.depth_written ? ev.r.depth : 0.0f) : ev.r.color[0][0]);
             }
-            // Variants (only when the direct comparison fails): (floor weights, +1e-6),
-            // (ceil weights, -1e-6), 2x per-fetch noise.
-            PsResult var[4] = {r, r, r, r};
-            bool kill_unstable = false;
-            for (int vi = 0; vi < 4 && pass; ++vi) {
+            ev.direct_ok = direct_ok;
+            // All 4 perturbed variants are always evaluated so dev (and thus st.max_err_alu) is exact.
+            for (int vi = 0; vi < 4; ++vi) {
+                ev.var[vi] = ev.r;
                 PsInputs iv = in[i];
                 const float f = vi == 0 ? 1.0f + 1e-6f : vi == 1 ? 1.0f - 1e-6f : 1.0f;
                 for (auto& c : iv.texcoord)
                     for (float& xx : c) xx *= f;
                 CpuTextures* tx = vi == 0 ? &texp : vi == 1 ? &texm : &texn[vi - 2];
                 tx->calls = 0;
-                if (!ref.run_ps(iv, vi == 0 ? kp : vi == 1 ? km : k, push, tx, var[vi])) pass = false;
-                kill_unstable |= var[vi].killed != r.killed;
+                if (!pb.ref.run_ps(iv, vi == 0 ? kp : vi == 1 ? km : k, push, tx, ev.var[vi])) {
+                    ev.ok = false;
+                    return;
+                }
+                ev.kill_unstable |= ev.var[vi].killed != ev.r.killed;
             }
-            if (!pass) break;
+        });
+        for (uint32_t i = 0; i < kPixW * kPixH; ++i) {
+            const PixelEval& ev = evals[i];
+            if (!ev.ok) {
+                pass = false;
+                break;
+            }
+            const PsResult& r = ev.r;
             const uint32_t x = i % kPixW, y = i / kPixW;
             auto gpu = [&](uint32_t ch) { return rb[(y + ch * kPixH) * kPixW + x]; };
-            if (kill_unstable && !direct_ok) {
+            if (ev.kill_unstable && !ev.direct_ok) {
                 st.unstable += kRows;
                 continue;
             }
@@ -857,7 +997,7 @@ bool test_ps(Harness& h, const Blob& b, const Program& p, const Translation& t, 
                 auto chan = [&](const PsResult& q) { return ch < 4 ? q.color[0][ch] : ch == 4 ? (q.depth_written ? q.depth : 0.0f) : q.color[0][0]; };
                 const float refv = chan(r);
                 float dev = 0.0f;
-                for (const PsResult& q : var) dev = std::max(dev, std::fabs(chan(q) - refv));
+                for (const PsResult& q : ev.var) dev = std::max(dev, std::fabs(chan(q) - refv));
                 const float g = gpu(ch);
                 if (g == kSentinel) {
                     ++st.bad;
@@ -866,7 +1006,7 @@ bool test_ps(Harness& h, const Blob& b, const Program& p, const Translation& t, 
                     break;
                 }
                 // A pixel that matched directly is compared (not counted unstable) even when a variant jumps.
-                if (!compare(g, refv, direct_ok ? std::min(dev, 0.01f) : dev, st, worst)) {
+                if (!compare(g, refv, ev.direct_ok ? std::min(dev, 0.01f) : dev, st, worst)) {
                     pass = false;
                     if (reported++ < 4)
                         std::printf("    %s pixel %u ch %u (alpha %u fog %u): gpu %.9g cpu %.9g dev %.3g\n", b.name.c_str(), i, ch,
@@ -899,6 +1039,9 @@ bool layer_path_has_validation() {
 }  // namespace
 
 int run_gpu_tests(const std::vector<Blob>& synthetic, const std::vector<Blob>& corpus) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return 0;
     const bool strict = layer_path_has_validation();
     {
         Loader probe;
@@ -1016,20 +1159,49 @@ int run_gpu_tests(const std::vector<Blob>& synthetic, const std::vector<Blob>& c
 
     std::map<std::string, Stats> stats;  // per shader model
     std::vector<std::string> failed;
+    WorkerPool pool(std::min<uint32_t>(8u, std::max<uint32_t>(1u, std::thread::hardware_concurrency())));
+    const auto cs_args = args_for("cs_6_0", "CSTest");
+    const auto ps_args = args_for("ps_6_0", "PSTest");
     auto run = [&](const std::vector<Blob>& blobs, bool synthetic_set) {
-        uint64_t seed = synthetic_set ? 1000 : 1;
-        for (const Blob& b : blobs) {
-            ++seed;
-            Program p;
-            Translation t;
+        if (blobs.empty()) return;
+        std::vector<PreparedBlob> prep(blobs.size());
+        pool.parallel_for(static_cast<uint32_t>(blobs.size()), [&](uint32_t idx) {
+            const Blob& b = blobs[idx];
+            PreparedBlob& pb = prep[idx];
             std::string e;
-            if (!parse(b.bytes, p, &e) || !translate(p, b.options, t, &e)) continue;  // counted by the CPU test
-            if (p.is_ps() && t.iface.color_outputs > 1) continue;                        // MRT: compile-only
+            if (!parse(b.bytes, pb.prog, &e) || !translate(pb.prog, b.options, pb.tr, &e)) return;  // counted by the CPU test
+            if (pb.prog.is_ps() && pb.tr.iface.color_outputs > 1) return;                           // MRT: compile-only
+            pb.active = true;
+            pb.ref_ok = pb.ref.init(pb.prog, b.options, &pb.ref_err);
+            if (!pb.ref_ok) return;
+            if (pb.prog.is_ps()) {
+                for (const SamplerDesc& s : pb.tr.iface.samplers)
+                    if (s.dim == TextureDim::Volume) {
+                        pb.volume_skip = true;
+                        pb.tr.hlsl.clear();
+                        return;
+                    }
+                pb.wrap_ok = h.dxc.compile(ps_wrapper(pb.tr), ps_args, pb.wrap_spv, &pb.wrap_diag);
+                if (pb.wrap_ok) pb.real_ok = h.dxc.compile(pb.tr, pb.real_spv, &pb.real_diag);
+            } else {
+                pb.wrap_ok = h.dxc.compile(vs_wrapper(pb.tr), cs_args, pb.wrap_spv, &pb.wrap_diag);
+                if (pb.wrap_ok) pb.real_ok = h.dxc.compile(pb.tr, pb.real_spv, &pb.real_diag);
+            }
+            pb.tr.hlsl.clear();
+            pb.tr.hlsl.shrink_to_fit();
+        });
+        uint64_t seed = synthetic_set ? 1000 : 1;
+        for (size_t idx = 0; idx < blobs.size(); ++idx) {
+            ++seed;
+            const Blob& b = blobs[idx];
+            const PreparedBlob& pb = prep[idx];
+            if (!pb.active) continue;
+            const Program& p = pb.prog;
             Stats& st = stats[p.profile()];
             ++st.programs;
             const uint64_t u0 = st.unstable, c0 = st.compared, b0 = st.bad;
             const double m0 = st.max_err, ma0 = st.max_err_alu;
-            bool ok = p.is_vs() ? test_vs(h, b, p, t, st, seed) : test_ps(h, b, p, t, st, seed, synthetic_set);
+            bool ok = p.is_vs() ? test_vs(h, pool, b, pb, st, seed) : test_ps(h, pool, b, pb, st, seed, synthetic_set);
             const uint64_t du = st.unstable - u0, dc = st.compared - c0;
             bool ok2 = true;
             if (du * 50 > du + dc) {  // more than 2% of the elements not comparable
@@ -1049,7 +1221,7 @@ int run_gpu_tests(const std::vector<Blob>& synthetic, const std::vector<Blob>& c
                     // Re-run with game-like small constants (large random constants put huge gains on
                     // texture-derived coordinates, e.g. TerrainWater's 200x ripple offsets).
                     Stats s2;
-                    ok2 = test_ps(h, b, p, t, s2, seed + 7777, false, 0.01f);
+                    ok2 = test_ps(h, pool, b, pb, s2, seed + 7777, false, 0.01f);
                     st.compared += s2.compared;
                     st.unstable += s2.unstable;
                     st.bad += s2.bad;
@@ -1068,11 +1240,14 @@ int run_gpu_tests(const std::vector<Blob>& synthetic, const std::vector<Blob>& c
         }
     };
     if (h.target && !h.pt_vs.empty()) {
-        run(synthetic, true);
-        if (corpus.empty()) std::printf("  corpus: SKIP (ALAMO_FOC_DATA / ALAMO_EAW_DATA not set)\n");
-        run(corpus, false);
+        if (do_vk) run(synthetic, true);
+        if (do_rvk) {
+            if (corpus.empty()) std::printf("  corpus: SKIP (ALAMO_FOC_DATA / ALAMO_EAW_DATA not set)\n");
+            else run(corpus, false);
+        }
     }
-    std::printf("differential results (synthetic %zu + corpus %zu programs):\n", synthetic.size(), corpus.size());
+    std::printf("differential results (synthetic %zu + corpus %zu programs):\n", do_vk ? synthetic.size() : size_t{0},
+                do_rvk ? corpus.size() : size_t{0});
     for (const auto& kv : stats)
         std::printf("  %-7s programs %3u  failed %u  skipped %u  compared %llu  unstable %llu  out-of-tolerance %llu  "
                     "max error %.3g (texture-independent %.3g)\n",

@@ -54,6 +54,7 @@
 #include "alamo/test/thread_parallel_for.hpp"
 #ifdef ALAMO_AI_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
+#include "shared_ai_data.hpp"
 #endif
 #ifdef ALAMO_AI_HAVE_JOBS
 #include "alamo/jobs/job_system.hpp"
@@ -1115,29 +1116,11 @@ using ::alamo::test::env_or;  // alamo/test/support.hpp
     std::printf("   seed roles (synthetic): by DUMMY_* behaviour only, element tags ignored\n");
 }
 
-static void real_data(const std::string& root, const char* label, bool foc) {
+#ifdef ALAMO_AI_HAVE_VFS
+static void check_real_data(const char* label, bool foc, const vfs::Vfs& v, const EquationSet& set, const LoadReport& rep,
+                            const data::GameDatabase& db, const objects::GameObjectTypes& types) {
     std::error_code ec;
-    if (!fs::is_directory(path_from_utf8(root) / "Data", ec)) {
-        std::printf("%s data not found at %s: real-data tests skipped\n", label, root.c_str());
-        return;
-    }
-#ifndef ALAMO_AI_HAVE_VFS
-    (void)foc;
-    std::printf("%s: this build has no vfs module: real-data tests skipped\n", label);
-#else
-    vfs::VfsConfig cfg;
-    cfg.foc_root = root;
-    if (!foc) cfg.eaw_root = "";
-    std::string err;
-    auto v = vfs::Vfs::create(cfg, &err);
-    if (!v) {
-        std::printf("%s: VFS failed (%s): skipped\n", label, err.c_str());
-        return;
-    }
     // 1. Every shipped perception equation file.
-    const std::vector<std::string> files = v->list(kPerceptionEquationGlob);
-    EquationSet set;
-    const LoadReport rep = load_equation_files(*v, files, set);
     std::printf("== %s perception equations: %u files, %u equations, %u parse errors, %u duplicates, "
                 "%u precedence-sensitive, %u unresolved Function_ refs\n",
                 label, rep.files, rep.equations, rep.parse_errors, rep.duplicates, rep.precedence_sensitive,
@@ -1257,13 +1240,6 @@ static void real_data(const std::string& root, const char* label, bool foc) {
     }
 
     // 2. Every campaign: seeded snapshot -> perception -> all-pairs.
-    data::GameDatabase db;
-    std::vector<std::string> diag;
-    db.load(*v, {}, &diag);
-    objects::ObjectTypeDatabase raw;
-    raw.load(*v, &diag);
-    objects::GameObjectTypes types;
-    types.build(raw, v.get(), &diag);
     // the seed's roles come from the DUMMY_* behaviours (galactic::galactic_dummy), never the element tag.
     {
         uint32_t with_role = 0;
@@ -1273,7 +1249,7 @@ static void real_data(const std::string& root, const char* label, bool foc) {
     }
     const ForceTypeLookup lookup = make_force_type_lookup(types);
 #ifdef ALAMO_AI_HAVE_GALACTIC_SIM
-    const CampaignSeedOptions seed_options = seed_options_from_factions(galactic::load_factions(*v));
+    const CampaignSeedOptions seed_options = seed_options_from_factions(galactic::load_factions(v));
 #else
     const CampaignSeedOptions seed_options = seed_options_from_factions({});
 #endif
@@ -1304,6 +1280,48 @@ static void real_data(const std::string& root, const char* label, bool foc) {
     std::printf("   campaigns seeded %u, with non-zero node costs %u, unknown Starting_Forces types %u\n", campaigns,
                 with_values, unknown_forces);
     CHECK(campaigns > 0 && with_values > 0);
+}
+#endif
+
+static void real_data(const std::string& root, const char* label, bool foc) {
+    std::error_code ec;
+    if (!fs::is_directory(path_from_utf8(root) / "Data", ec)) {
+        std::printf("%s data not found at %s: real-data tests skipped\n", label, root.c_str());
+        return;
+    }
+#ifndef ALAMO_AI_HAVE_VFS
+    (void)foc;
+    std::printf("%s: this build has no vfs module: real-data tests skipped\n", label);
+#else
+    std::string err;
+    if (foc) {
+        const testing::SharedAiFocData* shared = testing::shared_ai_foc_data(root, &err);
+        if (!shared) {
+            std::printf("%s: VFS failed (%s): skipped\n", label, err.c_str());
+            return;
+        }
+        check_real_data(label, true, *shared->vfs, shared->equations, shared->equation_report, shared->db, shared->types);
+        return;
+    }
+    vfs::VfsConfig cfg;
+    cfg.foc_root = root;
+    cfg.eaw_root = "";
+    auto v = vfs::Vfs::create(cfg, &err);
+    if (!v) {
+        std::printf("%s: VFS failed (%s): skipped\n", label, err.c_str());
+        return;
+    }
+    const std::vector<std::string> files = v->list(kPerceptionEquationGlob);
+    EquationSet set;
+    const LoadReport rep = load_equation_files(*v, files, set);
+    data::GameDatabase db;
+    std::vector<std::string> diag;
+    db.load(*v, {}, &diag);
+    objects::ObjectTypeDatabase raw;
+    raw.load(*v, &diag);
+    objects::GameObjectTypes types;
+    types.build(raw, v.get(), &diag);
+    check_real_data(label, false, *v, set, rep, db, types);
 #endif
 }
 
@@ -1351,6 +1369,11 @@ static void tr_seed_roles(const std::string& foc_data) {
 
 ALAMO_TEST_MAIN_ARGS("alamo_ai_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    const log::Level prev_log_level = log::min_level();
+    struct RestoreLogLevel {
+        log::Level level;
+        ~RestoreLogLevel() { log::set_min_level(level); }
+    } restore_log{prev_log_level};
     log::set_min_level(log::Level::Error);
     bool write_golden = false;
     for (int i = 1; i < argc; ++i) {
@@ -1366,26 +1389,30 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tests") {
             return g_fail ? 1 : 0;
         }
     }
-    test_goal_pass_order();
-    test_language();
-    test_enum_literal_files();
-    test_hand_cases();
-    test_visibility_levels();
     if (write_golden && g_golden_out.empty()) {
         std::printf("%s: --regen / --write-golden needs --golden-out DIR (wr1 t07: no stored goldens in the source tree)\n", "alamo_ai_tests");
         return 2;
     }
-    test_determinism(write_golden);
-    test_path_finder_cadence();
-    test_path_finder_costs_and_fog();
-    test_ai_stage_flood();
-    test_path_finder_determinism();
-    test_path_finder_background();
+    if (::alamo::test::run_synthetic_part()) {
+        test_goal_pass_order();
+        test_language();
+        test_enum_literal_files();
+        test_hand_cases();
+        test_visibility_levels();
+        test_determinism(write_golden);
+        test_path_finder_cadence();
+        test_path_finder_costs_and_fog();
+        test_ai_stage_flood();
+        test_path_finder_determinism();
+        test_path_finder_background();
 #ifdef ALAMO_AI_HAVE_GALACTIC_SIM  // without alamo_galactic_sim no type has a role (engine/ai/CMakeLists.txt)
-    test_seed_roles();
+        test_seed_roles();
 #endif
-    real_data(env_or("ALAMO_FOC_DATA", "/home/claude/data/foc"), "FoC", true);
-    real_data(env_or("ALAMO_EAW_DATA", "/home/claude/data/eaw"), "EaW", false);
+    }
+    if (::alamo::test::run_retail_part()) {
+        real_data(env_or("ALAMO_FOC_DATA", "/home/claude/data/foc"), "FoC", true);
+        real_data(env_or("ALAMO_EAW_DATA", "/home/claude/data/eaw"), "EaW", false);
+    }
     std::printf(g_fail ? "alamo_ai_tests: %d failure(s)\n" : "alamo_ai_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

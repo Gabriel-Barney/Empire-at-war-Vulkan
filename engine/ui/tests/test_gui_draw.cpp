@@ -1519,6 +1519,9 @@ void test_real(Gpu&, const std::string&) { std::printf("real gui: alamo_vfs not 
 #endif
 
 void run(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -1548,17 +1551,19 @@ void run(const std::string& src_dir) {
     const bool hinit = g.hud.init(g.ctx, g.alloc, g.up, hd);
     CHECK(hinit);
     if (hinit) {
-        render::Renderer rr;
-        render::RendererDesc rd;
-        rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
-        rd.depth_format = VK_FORMAT_D32_SFLOAT;
-        CHECK(rr.init(g.ctx, g.alloc, g.up, rd));
-        rr.set_frame_ring(&g.ring);
-        test_synthetic(g, rr, src_dir);
-        test_image_page_staging(g, rr);
-        g.ring.wait_idle();
-        rr.shutdown();
-        test_real(g, src_dir);
+        if (do_vk) {
+            render::Renderer rr;
+            render::RendererDesc rd;
+            rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+            rd.depth_format = VK_FORMAT_D32_SFLOAT;
+            CHECK(rr.init(g.ctx, g.alloc, g.up, rd));
+            rr.set_frame_ring(&g.ring);
+            test_synthetic(g, rr, src_dir);
+            test_image_page_staging(g, rr);
+            g.ring.wait_idle();
+            rr.shutdown();
+        }
+        if (do_rvk) test_real(g, src_dir);
     }
     g.ring.wait_idle();
     g.hud.shutdown();

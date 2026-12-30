@@ -11,10 +11,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/hash.hpp"
+#define ALAMO_TEST_NO_CHECK_MACRO
+#include "alamo/test/support.hpp"
 #include "alamo/video/video.hpp"
 #include "alamo/video/bink_header.hpp"
 #if defined(ALAMO_VIDEO_HAVE_VFS)
@@ -700,15 +703,29 @@ void test_bink_header() {
 }
 
 int main() {
-    test_yuv();
-    test_bink_header();
-    test_captions();
-    if (test_runtime()) {
+    bool runtime_checked = false;
+    bool runtime_ok = false;
+    if (alamo::test::run_synthetic_part()) {
+        test_yuv();
+        test_bink_header();
+        test_captions();
+        runtime_checked = true;
+        runtime_ok = test_runtime();
+    }
+    if (alamo::test::run_retail_part()) {
+        if (!runtime_checked) {
+            std::string err;
+            runtime_ok = alamo::video::ffmpeg_available(&err);
+            check(runtime_ok, "FFmpeg runtime loads");
+            if (!runtime_ok) std::printf("FFmpeg: %s\n", err.c_str());
+        }
+        if (runtime_ok) {
 #if defined(ALAMO_VIDEO_HAVE_VFS)
-        test_real_data();
+            test_real_data();
 #else
-        std::printf("real data: vfs module not configured, skipped\n");
+            std::printf("real data: vfs module not configured, skipped\n");
 #endif
+        }
     }
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail == 0 ? 0 : 1;

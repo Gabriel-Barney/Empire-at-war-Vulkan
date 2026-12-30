@@ -1,6 +1,9 @@
 #include <alamo/test/galaxy_setup_builder.hpp>
 #include "test_ai_galactic_common.hpp"
 #include "galactic_ai_records.hpp"  // StatusRec and its field list (#119, #145)
+#ifdef ALAMO_AI_HAVE_VFS
+#include "shared_ai_data.hpp"
+#endif
 
 // #242 (legacy docs/re/BKG1_RE_ANSWERS.md §A.2 [H]): the galactic AI VMs' GetCurrentTime() (0x5428b0) is
 // (double)((float)(int32)mode frame x 0.033333335f), a float multiply: frame 3 -> 0.10000000894069672, frame 150 ->
@@ -1133,17 +1136,15 @@ void test_foc_data() {
         std::printf("FoC data: ALAMO_FOC_DATA not set: skipped\n");
         return;
     }
-    vfs::VfsConfig cfg;
-    cfg.foc_root = root;
     std::string err;
-    auto v = vfs::Vfs::create(cfg, &err);
-    if (!v) {
+    const testing::SharedAiFocData* shared = testing::shared_ai_foc_data(root, &err);
+    if (!shared) {
         std::printf("FoC data: VFS failed (%s): skipped\n", err.c_str());
         return;
     }
-    AiDefinitions defs;
-    const AiDataPaths paths = list_ai_data([&v](std::string_view g) { return v->list(g); });
-    CHECK(load_ai_definitions(*v, paths, defs));
+    const vfs::Vfs* v = shared->vfs.get();
+    const AiDefinitions& defs = shared->defs;
+    CHECK(shared->defs_loaded);
     std::printf("FoC AI data: %zu categories, %zu goal types, %zu function sets, %zu player types, %zu templates, %zu diagnostics\n",
                 defs.categories.size(), defs.goals.size(), defs.sets.size(), defs.players.size(), defs.templates.size(),
                 defs.diagnostics.size());
@@ -1153,18 +1154,15 @@ void test_foc_data() {
     CHECK(cq != kAiNone && defs.goals[cq].time_limit == 240.0f && defs.goals[cq].category == defs.find_category("Offensive"));
 
     // Every shipped plan script runs Base_Definitions on the Lua bridge and yields a definition.
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    gal::GalacticRules rules;
-    std::vector<std::string> diag;
-    if (!db.load(*v, {}, &diag) || !raw.load(*v, &diag) || !types.build(raw, v.get(), &diag) ||
-        !gal::load_galactic_rules(*v, db, types, rules, &diag)) {
+    if (!shared->db_complete || !shared->rules_loaded) {
         std::printf("FoC data: game database incomplete: skipped\n");
         return;
     }
-    EquationSet eqs;
-    load_equation_files(*v, v->list(kPerceptionEquationGlob), eqs);
+    const data::GameDatabase& db = shared->db;
+    const objects::GameObjectTypes& types = shared->types;
+    const gal::GalacticRules& rules = shared->rules;
+    const EquationSet& eqs = shared->equations;
+    std::vector<std::string> diag;
     const gal::GalacticSetup setup = gal::build_campaign_setup(db, rules, "Sandbox_Heart_Of_The_Maw_Underworld", {}, &diag);
     objects::IdCounter ids;
     objects::ObjectStore store(objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids);
@@ -1206,10 +1204,10 @@ void test_foc_data() {
             CHECK(foc_tinfo[sb1].spawn_tech[1].empty() && rules.types[sb1].ai_combat_power == 5000.0f);
         }
     }
-    GalacticAiWorld world(sim, store, &types, v.get(), rng, defs, eqs, foc_tinfo,
+    GalacticAiWorld world(sim, store, &types, v, rng, defs, eqs, foc_tinfo,
                           [&sim](uint8_t p, const commands::EventData& ev) { return sim.execute(p, ev); }, gcfg);
     std::vector<std::string> pd;
-    const std::vector<std::string> plan_files = list_plan_files([&v](std::string_view g) { return v->list(g); });
+    const std::vector<std::string> plan_files = list_plan_files([v](std::string_view g) { return v->list(g); });
     CHECK(world.load_plans(plan_files, &pd));
     std::printf("FoC plans: %zu files, %zu definitions loaded, %zu diagnostics\n", plan_files.size(), world.plans().plans.size(), pd.size());
     for (size_t i = 0; i < pd.size() && i < 15; ++i) std::printf("  %s\n", pd[i].c_str());
@@ -1401,34 +1399,30 @@ void test_save_foc() {
         std::printf("N1 save FoC: ALAMO_FOC_DATA not set: skipped\n");
         return;
     }
-    vfs::VfsConfig vcfg;
-    vcfg.foc_root = root;
     std::string err;
-    auto v = vfs::Vfs::create(vcfg, &err);
-    if (!v) {
+    const testing::SharedAiFocData* shared = testing::shared_ai_foc_data(root, &err);
+    if (!shared) {
         std::printf("N1 save FoC: VFS failed (%s): skipped\n", err.c_str());
         return;
     }
-    AiDefinitions defs;
-    CHECK(load_ai_definitions(*v, list_ai_data([&v](std::string_view g) { return v->list(g); }), defs));
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    gal::GalacticRules rules;
-    std::vector<std::string> diag;
-    if (!db.load(*v, {}, &diag) || !raw.load(*v, &diag) || !types.build(raw, v.get(), &diag) ||
-        !gal::load_galactic_rules(*v, db, types, rules, &diag)) {
+    const vfs::Vfs* v = shared->vfs.get();
+    const AiDefinitions& defs = shared->defs;
+    CHECK(shared->defs_loaded);
+    if (!shared->db_complete || !shared->rules_loaded) {
         std::printf("N1 save FoC: game database incomplete: skipped\n");
         return;
     }
-    EquationSet eqs;
-    load_equation_files(*v, v->list(kPerceptionEquationGlob), eqs);
+    const data::GameDatabase& db = shared->db;
+    const objects::GameObjectTypes& types = shared->types;
+    const gal::GalacticRules& rules = shared->rules;
+    const EquationSet& eqs = shared->equations;
+    std::vector<std::string> diag;
     const gal::GalacticSetup setup = gal::build_campaign_setup(db, rules, "Sandbox_Heart_Of_The_Maw_Underworld", {}, &diag);
     SaveRigInputs in;
     in.rules = &rules;
     in.setup = &setup;
     in.types = &types;
-    in.files = v.get();
+    in.files = v;
     in.defs = &defs;
     in.eqs = &eqs;
     in.tinfo = make_galactic_ai_type_info(types);
@@ -1439,7 +1433,7 @@ void test_save_foc() {
                                       ai_iequal(fac, "Empire") ? "BasicEmpire" : (ai_iequal(fac, "Rebel") ? "BasicRebel" : "AI_Player_Underworld"), 1});
         }
     in.cfg.difficulties = load_ai_difficulties(*v);
-    in.plan_files = list_plan_files([&v](std::string_view g) { return v->list(g); });
+    in.plan_files = list_plan_files([v](std::string_view g) { return v->list(g); });
     in.seed_synced = 99u;
     in.seed_free = 1u;
     // Size guards (N1 save size), about twice the 2026-10-29 sizes: 1.72 MB, 141 KB packed. Before pristine pooled VMs

@@ -91,7 +91,7 @@ if("vfs" IN_LIST ALAMO_ENGINE_MODULES AND "terrain" IN_LIST ALAMO_ENGINE_MODULES
 endif()
 
 alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_tests)
-set_tests_properties(alamo_tactical_movement_tests PROPERTIES TIMEOUT 900)
+set_tests_properties(alamo_tactical_movement_tests PROPERTIES TIMEOUT 900 COST 25)
 
 # REMAINING_GAPS 4.1-4.7: corridor squeeze, threat mode, special locomotors.
 alamo_add_test_case(alamo_tactical_movement_unit_tests alamo_tactical_movement_gaps_tests)

@@ -2390,30 +2390,32 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;
-    test_names_pools();
-    test_timing();
-    test_throttle();
-    test_parallel_update();
-    test_weather_emitter();  // #1061
-    test_weather_fade();     // #1098
-    test_tail_kite();        // #1375
-    test_attach();
-    test_shape_kind5();  // #1215
-    test_spawn_sources();
-    test_track_resample();  // #1328
-    test_still_particles();
-    test_discard_packets_and_trails();  // #2269
-    test_real_data();
-    test_bump();
-    test_gpu(src_dir);
+    if (alamo::test::run_synthetic_part()) {
+        test_names_pools();
+        test_timing();
+        test_throttle();
+        test_parallel_update();
+        test_weather_emitter();  // #1061
+        test_weather_fade();     // #1098
+        test_tail_kite();        // #1375
+        test_attach();
+        test_shape_kind5();  // #1215
+        test_spawn_sources();
+        test_track_resample();  // #1328
+        test_still_particles();
+        test_discard_packets_and_trails();  // #2269
+        test_bump();
 #if defined(ALAMO_PARTICLES_HAVE_SIM)
-    test_sim();
-    test_sim_effects();
-    test_sim_engine_glow();  // #76 t01
-    test_sim_lua_effects();
+        test_sim();
+        test_sim_effects();
+        test_sim_engine_glow();  // #76 t01
+        test_sim_lua_effects();
 #else
-    std::printf("sim: alamo_render_sim not configured, skipped\n");
+        std::printf("sim: alamo_render_sim not configured, skipped\n");
 #endif
+    }
+    if (alamo::test::run_retail_part()) test_real_data();
+    if (alamo::test::run_vulkan_part()) test_gpu(src_dir);
     if (g_fail) std::printf("%d FAILED\n", g_fail);
     else std::printf("all particle tests passed\n");
     return g_fail ? 1 : 0;

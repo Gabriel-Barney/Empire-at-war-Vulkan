@@ -15,6 +15,8 @@
 
 #include "alamo/commands/fleet_group.hpp"
 #include "alamo/data/xml.hpp"
+#define ALAMO_TEST_NO_CHECK_MACRO
+#include "alamo/test/support.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/hotkeys.hpp"
 #include "alamo/ui/galactic_hud.hpp"
@@ -3552,39 +3554,47 @@ void test_tactical_stage2() {
 }  // namespace
 
 int run_stage2_tests() {
+    const bool do_syn = alamo::test::run_synthetic_part();
+    const bool do_retail = alamo::test::run_retail_part();
 #ifdef ALAMO_UI_HAVE_ASSETS
-    test_shell_models();
-    test_garrison_board_opacity();
-    test_shell_pick();
+    if (do_syn) {
+        test_shell_models();
+        test_garrison_board_opacity();
+        test_shell_pick();
+    }
 #ifdef ALAMO_UI_HAVE_VFS
-    test_real_shell();
-    test_real_shell_fleet_tabs();
+    if (do_retail) {
+        test_real_shell();
+        test_real_shell_fleet_tabs();
+    }
 #endif
 #else
-    std::printf("stage 2: alamo_assets not configured, shell tests skipped\n");
+    if (do_syn || do_retail) std::printf("stage 2: alamo_assets not configured, shell tests skipped\n");
 #endif
-    test_hotkeys();
-    test_wrap();
-    test_offset_render_lines();
-    test_command_bar();
-    test_buttons();
-    test_radar();
-    test_markers();
-    test_reinforcement_tray();
-    test_tactical_stage2();
-    test_tactical_fleet_tabs_fallback();  // #598
-    test_order_buttons();
-    test_bombing_run_button();
-    test_bombard_switch();
-    test_tsw_switch();
-    test_garrison_respawn_counter();  // #474
-    test_wing_buttons();
-    test_tactical_sell_button();  // #477
-    test_ability_palette();       // #296
-    test_bribe_display();         // #296
-    test_fly_texts();             // #664
-    test_upgrade_sidebar_draw();  // #478
-    test_build_option_row();  // #1841
-    test_drag_box();
+    if (do_syn) {
+        test_hotkeys();
+        test_wrap();
+        test_offset_render_lines();
+        test_command_bar();
+        test_buttons();
+        test_radar();
+        test_markers();
+        test_reinforcement_tray();
+        test_tactical_stage2();
+        test_tactical_fleet_tabs_fallback();  // #598
+        test_order_buttons();
+        test_bombing_run_button();
+        test_bombard_switch();
+        test_tsw_switch();
+        test_garrison_respawn_counter();  // #474
+        test_wing_buttons();
+        test_tactical_sell_button();  // #477
+        test_ability_palette();       // #296
+        test_bribe_display();         // #296
+        test_fly_texts();             // #664
+        test_upgrade_sidebar_draw();  // #478
+        test_build_option_row();  // #1841
+        test_drag_box();
+    }
     return g_fail2;
 }

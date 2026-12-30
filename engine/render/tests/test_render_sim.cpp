@@ -2354,42 +2354,51 @@ ALAMO_TEST_MAIN("alamo_render_sim_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;
-    test_math();
-    test_buffer_interp();
-    test_attitude();
-    test_effects();
-    test_damage_alt();
-    test_placement_tilt();
+    const bool do_syn = alamo::test::run_synthetic_part();
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_retail = alamo::test::run_retail_part();
+    if (do_syn) {
+        test_math();
+        test_buffer_interp();
+        test_attitude();
+        test_effects();
+        test_damage_alt();
+        test_placement_tilt();
 #ifdef ALAMO_SIM_HAVE_BATTLES
-    test_special_target_states();
-    test_target_poses();
-    test_battle_health();
-    test_battle_turret();
+        test_special_target_states();
+        test_target_poses();
+        test_battle_health();
+        test_battle_turret();
 #endif
-    test_mode_models();
-    test_billboards();
-    test_ordered_transient_effects_04b();
-    test_camera_aligned_billboards_follow_the_camera();
-    std::string err;
-    const fs::path dir = fs::temp_directory_path() / "alamo_render_sim_tests";
-    std::error_code ec;
-    remove_all_long(dir, ec);
-    const auto world = render::make_synthetic_sim_world(path_to_utf8(dir), &err);
-    CHECK(world != nullptr);
-    if (world) {
-        test_synthetic(*world);
-        test_instances(*world);
-#ifdef ALAMO_SIM_HAVE_BATTLES
-        test_snapshot_fill(*world);
-        test_published_snapshot_exchange(*world);          // #1905
-        test_appearance_after_session_teardown(*world);    // #1906
-#endif
-        test_projectiles(*world);
-        test_gpu(*world, src_dir);
-    } else {
-        std::printf("synthetic world: %s\n", err.c_str());
+        test_mode_models();
+        test_billboards();
+        test_ordered_transient_effects_04b();
+        test_camera_aligned_billboards_follow_the_camera();
     }
-    test_real_data();
+    if (do_syn || do_vk) {
+        std::string err;
+        const fs::path dir = fs::temp_directory_path() / "alamo_render_sim_tests";
+        std::error_code ec;
+        remove_all_long(dir, ec);
+        const auto world = render::make_synthetic_sim_world(path_to_utf8(dir), &err);
+        CHECK(world != nullptr);
+        if (world) {
+            if (do_syn) {
+                test_synthetic(*world);
+                test_instances(*world);
+#ifdef ALAMO_SIM_HAVE_BATTLES
+                test_snapshot_fill(*world);
+                test_published_snapshot_exchange(*world);          // #1905
+                test_appearance_after_session_teardown(*world);    // #1906
+#endif
+                test_projectiles(*world);
+            }
+            if (do_vk) test_gpu(*world, src_dir);
+        } else {
+            std::printf("synthetic world: %s\n", err.c_str());
+        }
+    }
+    if (do_retail) test_real_data();
     std::printf(g_fail ? "alamo_render_sim_tests: %d failure(s)\n" : "alamo_render_sim_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

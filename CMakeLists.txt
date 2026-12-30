@@ -109,6 +109,12 @@ set(ALAMO_O2_TEST_TARGETS
   alamo_tactical_tests
   alamo_galactic_unit_tests
   alamo_jobs_unit_tests
+  alamo_shaderxlat_tests
+  alamo_render_anim_tests
+  alamo_ai_tactical_unit_tests
+  alamo_ai_unit_tests
+  alamo_tactical_movement_unit_tests
+  alamo_sim_unit_tests
 )
 
 add_subdirectory(engine)

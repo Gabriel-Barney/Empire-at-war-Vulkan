@@ -367,6 +367,9 @@ void land_map(Gpu& g, [[maybe_unused]] const std::string& src_dir, const char* r
 }
 
 int run_gpu(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return 0;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -390,7 +393,7 @@ int run_gpu(const std::string& src_dir) {
     fd.uniform_bytes = 64ull << 20;
     fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
-    {   // ---- output gamma over a flat frame
+    if (do_vk) {   // ---- output gamma over a flat frame
         render::Renderer r;
         render::RendererDesc rd;
         rd.color_format = render::scene_color_format(g.ctx);  // as the game: the frame stays in it until draw_output
@@ -491,11 +494,13 @@ int run_gpu(const std::string& src_dir) {
         o.destroy(g);
         r.shutdown();
     }
-    const char* root = std::getenv("ALAMO_FOC_DATA");
-    if (root && *root) {
-        land_map(g, src_dir, root);
-    } else {
-        std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+    if (do_rvk) {
+        const char* root = std::getenv("ALAMO_FOC_DATA");
+        if (root && *root) {
+            land_map(g, src_dir, root);
+        } else {
+            std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+        }
     }
     g.ring.wait_idle();
     g.ring.shutdown();

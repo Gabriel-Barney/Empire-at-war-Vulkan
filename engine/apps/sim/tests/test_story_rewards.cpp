@@ -40,6 +40,7 @@
 #include "alamo/test/support.hpp"
 #include "story_galaxy_fixture.hpp"
 #include "story_session_records.hpp"  // engine/apps/sim/src (#151)
+#include "shared_sim_data.hpp"
 
 using namespace alamo;
 using namespace alamo::sim;
@@ -832,26 +833,18 @@ static void grab_tag(const std::string& t, const char* tag, std::set<std::string
 }
 
 static void test_coverage() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    const char* eaw = std::getenv("ALAMO_EAW_DATA");
-    if (!foc && !eaw) {
+    const std::string foc = ::alamo::test::env_or_empty("ALAMO_FOC_DATA");
+    const std::string eaw = ::alamo::test::env_or_empty("ALAMO_EAW_DATA");
+    if (foc.empty() && eaw.empty()) {
         std::printf("  sty1 coverage: ALAMO_FOC_DATA / ALAMO_EAW_DATA unset, skipped\n");
         return;
     }
     std::set<std::string> rewards, generics;
     size_t xml_files = 0;
-    for (const char* base : {foc, eaw}) {
-        if (!base) continue;
-        vfs::VfsConfig cfg;
-        cfg.foc_root = base;
-        cfg.eaw_root = std::string();  // this game's own files only
-        std::string err;
-        auto vfs_files = vfs::Vfs::create(cfg, &err);
-        CHECK(vfs_files != nullptr);
-        if (!vfs_files) continue;
-        for (const std::string& path : vfs_files->list("Data\\XML\\*.XML")) {
+    auto scan_vfs = [&](const vfs::Vfs& vfs_files) {
+        for (const std::string& path : vfs_files.list("Data\\XML\\*.XML")) {
             std::vector<uint8_t> bytes;
-            if (!vfs_files->read(path, bytes)) continue;
+            if (!vfs_files.read(path, bytes)) continue;
             const std::string t(bytes.begin(), bytes.end());
             ++xml_files;
             if (t.find("Reward_Type") == std::string::npos && t.find("STORY_GENERIC") == std::string::npos) continue;
@@ -872,6 +865,18 @@ static void test_coverage() {
                 pos += 13;
             }
         }
+    };
+    if (!foc.empty()) {
+        if (const vfs::Vfs* shared_foc = ::alamo::sim::testing::shared_sim_foc_vfs()) scan_vfs(*shared_foc);
+    }
+    if (!eaw.empty()) {
+        vfs::VfsConfig cfg;
+        cfg.foc_root = eaw;
+        cfg.eaw_root = std::string();  // this game's own files only
+        std::string err;
+        auto vfs_files = vfs::Vfs::create(cfg, &err);
+        CHECK(vfs_files != nullptr);
+        if (vfs_files) scan_vfs(*vfs_files);
     }
     CHECK(xml_files > 100);
     std::printf("  sty1 coverage: %zu Reward_Type names, %zu STORY_GENERIC names in the shipped XML\n", rewards.size(), generics.size());
@@ -1513,22 +1518,31 @@ static void test_sandbox_objective_lines_1239() {
 
 ALAMO_TEST_MAIN("alamo_sim_story_rewards_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    const log::Level prev_log_level = log::min_level();
+    struct RestoreLogLevel {
+        log::Level level;
+        ~RestoreLogLevel() { log::set_min_level(level); }
+    } restore_log{prev_log_level};
     log::set_min_level(log::Level::Error);
-    story_test::test_sty1_gate_refusals();
-    story_test::test_sty1_rewards();
-    story_test::test_lightning_block_table_51();  // #51 t03
-    story_test::test_reward_handlers_registered();  // ref5 t02
-    story_test::test_session_rows_have_handlers();
-    story_test::test_mcx6_rewards();
-    story_test::test_mcx6_tactical_edits();
-    story_test::test_battle_plots_of_every_player();
-    story_test::test_sandbox_spawner_reward();
-    story_test::test_sandbox_leader_objectives_1214();
-    story_test::test_sandbox_objective_2_1239();
-    story_test::test_sandbox_objective_lines_1239();
-    story_test::test_coverage();
-    story_test::test_story_ledger();
-    story_test::test_story_records_151();
+    if (::alamo::test::run_synthetic_part()) {
+        story_test::test_sty1_gate_refusals();
+        story_test::test_sty1_rewards();
+        story_test::test_lightning_block_table_51();  // #51 t03
+        story_test::test_reward_handlers_registered();  // ref5 t02
+        story_test::test_session_rows_have_handlers();
+        story_test::test_mcx6_rewards();
+        story_test::test_mcx6_tactical_edits();
+        story_test::test_battle_plots_of_every_player();
+        story_test::test_sandbox_spawner_reward();
+        story_test::test_sandbox_leader_objectives_1214();
+        story_test::test_sandbox_objective_2_1239();
+        story_test::test_sandbox_objective_lines_1239();
+        story_test::test_story_ledger();
+        story_test::test_story_records_151();
+    }
+    if (::alamo::test::run_retail_part()) {
+        story_test::test_coverage();
+    }
     if (g_fail) std::printf("FAILED\n");
     else std::printf("story rewards tests passed\n");
     return g_fail ? 1 : 0;

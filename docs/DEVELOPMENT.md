@@ -463,7 +463,7 @@ Caches:
   `CCACHE_NOHASHDIR=1`, and `CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros,pch_defines`) with
   `ALAMO_PCH=ON`, avoiding preprocessing on cache hits and avoiding any background server process. Engine libraries
   share `alamo_pch` at `/O2`, while test-only executables (`*_tests`, `*_selftest`) compile at `/Od`
-  (`ALAMO_FAST_TEST_COMPILE`) with `alamo_pch_test` (keeping the 7 compute-heavy test targets at `/O2`). Before
+  (`ALAMO_FAST_TEST_COMPILE`) with `alamo_pch_test` (keeping the 12 compute-heavy test targets at `/O2`). Before
   checkout, Windows runners check the Defender real-time protection registry keys first to skip importing the slow
   Defender PowerShell compatibility module when real-time monitoring is already off.
 - The validation layers and FFmpeg are compiled from source, 18 of a toolchain install's 20 minutes on the hosted runner.
@@ -644,12 +644,15 @@ On the 8-core, 16-thread development machine, use these defaults in the checkout
 `dev.local.cmd`. Reconfigure with `dev.cmd configure` after changing them, including in existing worktrees.
 
 ```bat
-if not defined CTEST_PARALLEL_LEVEL set "CTEST_PARALLEL_LEVEL=8"
+if not defined CTEST_PARALLEL_LEVEL set "CTEST_PARALLEL_LEVEL=12"
 if not defined ALAMO_RETAIL_JOBS set "ALAMO_RETAIL_JOBS=16"
 ```
 
-`CTEST_PARALLEL_LEVEL` controls simultaneous tests. `dev.cmd suite retail` uses `ALAMO_RETAIL_JOBS` instead
-when set. At configure time the same positive integer limits the seed processes in each AI outcome test
+`CTEST_PARALLEL_LEVEL` controls simultaneous tests. `dev.cmd suite synthetic` runs `tools/source_lints.py`
+concurrently beside CTest (`-LE ^source_lint$`), so `12` keeps all 16 hardware threads busy without
+oversubscribing the concurrent lint workers (benchmarked at `23.2s` with 0 flakes vs `26.7s` at `8`; `16`
+can shave another ~1.5 s when the machine is otherwise idle). `dev.cmd suite retail` uses `ALAMO_RETAIL_JOBS`
+instead when set. At configure time the same positive integer limits the seed processes in each AI outcome test
 and its CTest processor reservation. The long Empire vs Underworld sweep can run all ten seeds at once.
 Shorter sweeps use up to four so one can run beside it. Without the override each sweep uses up to four.
 Use a smaller limit if other work competes for memory or CPU. Leave the machine-wide test slot count at one.

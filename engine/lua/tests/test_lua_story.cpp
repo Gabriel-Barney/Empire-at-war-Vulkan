@@ -1835,31 +1835,35 @@ static void test_fired_log_bounded() {
 ALAMO_TEST_MAIN("alamo_lua_story_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
-    test_synthetic();
-    test_fired_log_bounded();  // #2269
-    test_run_coverage();  // #1666
-    test_story_rules();
-    test_battle_composition_rules();  // mcx6 t03
-    test_enter_family_rules();        // mcx6 t03
-    test_plots_file();
-    test_bindings();
-    test_ai_flags();
-    test_mcx8_t12_tactical();
-    test_story_table();      // q6 t03
-    test_dialog_setters();   // q6 t03
-    test_immutable_text_source();  // #1908
-    test_story_callback_timing_and_dedup_1926();  // #1926 (13a)
-    test_holocron();         // q6 t14
-    test_prereqs_elapsed_perpetual();
-    test_exact_params();
-    test_branches();
-    test_unknown_prereq();  // q6 t03
-    test_timeouts_and_pause();
-    test_conquer_count_plots_flags();
-    test_coverage();
-    test_foc_campaigns();
-    test_tr_campaign_plots();  // q6 t03
-    retail_campaign_1938::test_retail_foc_and_tr_transitions_1938();  // #1938 (19b)
+    if (::alamo::test::run_synthetic_part()) {
+        test_synthetic();
+        test_fired_log_bounded();  // #2269
+        test_run_coverage();  // #1666
+        test_story_rules();
+        test_battle_composition_rules();  // mcx6 t03
+        test_enter_family_rules();        // mcx6 t03
+        test_plots_file();
+        test_bindings();
+        test_ai_flags();
+        test_mcx8_t12_tactical();
+        test_story_table();      // q6 t03
+        test_dialog_setters();   // q6 t03
+        test_immutable_text_source();  // #1908
+        test_story_callback_timing_and_dedup_1926();  // #1926 (13a)
+        test_holocron();         // q6 t14
+        test_prereqs_elapsed_perpetual();
+        test_exact_params();
+        test_branches();
+        test_unknown_prereq();  // q6 t03
+        test_timeouts_and_pause();
+        test_conquer_count_plots_flags();
+        test_coverage();
+    }
+    if (::alamo::test::run_retail_part()) {
+        test_foc_campaigns();
+        test_tr_campaign_plots();  // q6 t03
+        retail_campaign_1938::test_retail_foc_and_tr_transitions_1938();  // #1938 (19b)
+    }
     if (g_fail) {
         std::printf("alamo_lua_story_tests: %d FAILED\n", g_fail);
         return 1;

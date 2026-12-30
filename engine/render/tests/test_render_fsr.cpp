@@ -387,6 +387,9 @@ void land_map(Gpu& g, [[maybe_unused]] const std::string& src_dir, const char* r
 }
 
 int run_gpu(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return 0;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -425,108 +428,115 @@ int run_gpu(const std::string& src_dir) {
         rd.translated = false;
         const bool ok = r.init(g.ctx, g.alloc, g.up, rd);
         CHECK(ok);
-        Offscreen o, o2;
-        CHECK(o.create(g, 640, 360) && o2.create(g, 320, 200));
         if (ok) {
-            r.set_frame_ring(&g.ring);
             fsr = r.fsr_supported();
-            render::OrbitCamera cam;
-            const render::ViewMatrices v = render::make_view(cam, 640, 360);
-            const float clear[4] = {0.2f, 0.4f, 0.6f, 1.0f};
-            render::RecordOptions ro;
-            ro.upscaler = render::Upscaler::Fsr;
-            ro.upscale_quality = render::UpscaleQuality::Quality;
-            render::DrawStats st;
-            // Two frames of every way to end one: the second one's first use of the scene waits for the first one's last.
-            for (const char* const end : {"blit", "taa", "smaa", "smaa stretched", "ao", "ao msaa", "taa msaa", "fsr"}) {
-                const std::string_view name = end;
-                const auto has = [&](std::string_view part) { return name.find(part) != std::string_view::npos; };
-                render::RecordOptions eo;
-                eo.taa = has("taa");
-                eo.smaa = has("smaa");
-                eo.ambient_occlusion = has("ao");
-                eo.msaa = has("msaa") ? 4 : 1;
-                eo.render_scale = has("stretched") ? 0.5f : 1.0f;
-                if (has("fsr")) eo.upscaler = render::Upscaler::Fsr;
-                if (has("fsr") && !fsr) continue;
-                CHECK(frame(g, r, o, v, {}, eo, st, clear));  // creates its targets
-                const DiscardCheck check(g.ctx, o.color.handle);
-                CHECK(frame(g, r, o, v, {}, eo, st, clear) && frame(g, r, o, v, {}, eo, st, clear));
-                CHECK(st.taa == has("taa") && st.smaa == has("smaa") && st.ssao == has("ao") && st.fsr == has("fsr"));
-                if (check.discards() < 2 || check.too_early() != 0)
-                    std::printf("%s: %u of %u discards do not wait for the last use\n", end, check.too_early(), check.discards());
-                CHECK(check.discards() >= 2 && check.too_early() == 0);
-            }
-            r.reset_taa_history();
-            if (!fsr) {
+            if (do_vk) {
+                Offscreen o, o2;
+                CHECK(o.create(g, 640, 360) && o2.create(g, 320, 200));
+                r.set_frame_ring(&g.ring);
+                render::OrbitCamera cam;
+                const render::ViewMatrices v = render::make_view(cam, 640, 360);
+                const float clear[4] = {0.2f, 0.4f, 0.6f, 1.0f};
+                render::RecordOptions ro;
+                ro.upscaler = render::Upscaler::Fsr;
+                ro.upscale_quality = render::UpscaleQuality::Quality;
+                render::DrawStats st;
+                // Two frames of every way to end one: the second one's first use of the scene waits for the first one's last.
+                for (const char* const end : {"blit", "taa", "smaa", "smaa stretched", "ao", "ao msaa", "taa msaa", "fsr"}) {
+                    const std::string_view name = end;
+                    const auto has = [&](std::string_view part) { return name.find(part) != std::string_view::npos; };
+                    render::RecordOptions eo;
+                    eo.taa = has("taa");
+                    eo.smaa = has("smaa");
+                    eo.ambient_occlusion = has("ao");
+                    eo.msaa = has("msaa") ? 4 : 1;
+                    eo.render_scale = has("stretched") ? 0.5f : 1.0f;
+                    if (has("fsr")) eo.upscaler = render::Upscaler::Fsr;
+                    if (has("fsr") && !fsr) continue;
+                    CHECK(frame(g, r, o, v, {}, eo, st, clear));  // creates its targets
+                    const DiscardCheck check(g.ctx, o.color.handle);
+                    CHECK(frame(g, r, o, v, {}, eo, st, clear) && frame(g, r, o, v, {}, eo, st, clear));
+                    CHECK(st.taa == has("taa") && st.smaa == has("smaa") && st.ssao == has("ao") && st.fsr == has("fsr"));
+                    if (check.discards() < 2 || check.too_early() != 0)
+                        std::printf("%s: %u of %u discards do not wait for the last use\n", end, check.too_early(), check.discards());
+                    CHECK(check.discards() >= 2 && check.too_early() == 0);
+                }
+                r.reset_taa_history();
+                if (!fsr) {
+                    std::printf("%s FSR: %s\n", require ? "FAIL" : "SKIP", r.upscaler_status().c_str());
+                    CHECK(!require);
+                    // Without the runtime an FSR frame is a full-size TAA frame.
+                    ro.taa = true;
+                    CHECK(frame(g, r, o, v, {}, ro, st, clear) && !st.fsr && st.taa && st.render_width == 640);
+                } else {
+                    CHECK(frame(g, r, o, v, {}, ro, st, clear));
+                    std::printf("FSR: %s\n", r.upscaler_status().c_str());
+                    CHECK(st.fsr && st.taa_reset && !st.taa && st.render_width == 426 && st.render_height == 240);
+                    CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.fsr && !st.taa_reset);
+                    for (int k = 0; k < 6; ++k) CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.fsr && !st.taa_reset);
+                    bool same = true;
+                    for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) same = same && rgb_close_to(o.data() + i * 4, clear, 2);
+                    CHECK(same);  // a flat image upscales to itself
+                    r.reset_taa_history();
+                    CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.fsr && st.taa_reset);
+                    // Another quality mode: another render size, the same context; the history restarts (jitter cycle changed).
+                    render::RecordOptions perf = ro;
+                    perf.upscale_quality = render::UpscaleQuality::Performance;
+                    CHECK(frame(g, r, o, v, {}, perf, st, clear) && st.fsr && st.taa_reset && st.render_width == 320 && st.render_height == 180);
+                    CHECK(frame(g, r, o, v, {}, perf, st, clear) && st.fsr && !st.taa_reset);
+                    render::RecordOptions native = ro;
+                    native.upscale_quality = render::UpscaleQuality::NativeAA;
+                    CHECK(frame(g, r, o, v, {}, native, st, clear) && st.fsr && st.taa_reset && st.render_width == 640);
+                    CHECK(frame(g, r, o, v, {}, native, st, clear) && st.fsr && !st.taa_reset);
+                    // Display resize: a new context.
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.fsr && st.taa_reset &&
+                          st.render_width == 213 && st.render_height == 133);
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.fsr && !st.taa_reset);
+                    same = true;
+                    for (size_t i = 0; i < static_cast<size_t>(o2.w) * o2.h; ++i) same = same && rgb_close_to(o2.data() + i * 4, clear, 2);
+                    CHECK(same);
+                    // An upscaler frame and a TAA frame of one render size share a target that only the second one recreates: the GPU
+                    // is done with it first.
+                    const render::ViewMatrices v2 = render::make_view(cam, 320, 200);
+                    render::RecordOptions taa;
+                    taa.taa = true;
+                    CHECK(frame(g, r, o2, v2, {}, native, st, clear) && st.fsr && st.render_width == 320);
+                    {
+                        const WaitIdleCounter waits(g.ctx);
+                        CHECK(frame(g, r, o2, v2, {}, taa, st, clear) && st.taa && st.taa_reset);
+                        CHECK(waits.count() == 1);
+                        CHECK(frame(g, r, o2, v2, {}, taa, st, clear) && st.taa && !st.taa_reset);
+                        CHECK(waits.count() == 1);
+                    }
+                    CHECK(frame(g, r, o2, v2, {}, ro, st, clear) && st.fsr);
+                    // Mode switches: TAA, nothing, FSR again.
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, taa, st, clear) && !st.fsr && st.taa && st.taa_reset &&
+                          st.render_width == 320);
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, taa, st, clear) && st.taa && !st.taa_reset);
+                    render::RecordOptions off;
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, off, st, clear) && !st.fsr && !st.taa);
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.fsr && st.taa_reset);
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.fsr && !st.taa_reset);
+                }
+                g.ring.wait_idle();
+                o.destroy(g);
+                o2.destroy(g);
+            } else if (!fsr) {
                 std::printf("%s FSR: %s\n", require ? "FAIL" : "SKIP", r.upscaler_status().c_str());
                 CHECK(!require);
-                // Without the runtime an FSR frame is a full-size TAA frame.
-                ro.taa = true;
-                CHECK(frame(g, r, o, v, {}, ro, st, clear) && !st.fsr && st.taa && st.render_width == 640);
-            } else {
-                CHECK(frame(g, r, o, v, {}, ro, st, clear));
-                std::printf("FSR: %s\n", r.upscaler_status().c_str());
-                CHECK(st.fsr && st.taa_reset && !st.taa && st.render_width == 426 && st.render_height == 240);
-                CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.fsr && !st.taa_reset);
-                for (int k = 0; k < 6; ++k) CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.fsr && !st.taa_reset);
-                bool same = true;
-                for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) same = same && rgb_close_to(o.data() + i * 4, clear, 2);
-                CHECK(same);  // a flat image upscales to itself
-                r.reset_taa_history();
-                CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.fsr && st.taa_reset);
-                // Another quality mode: another render size, the same context; the history restarts (jitter cycle changed).
-                render::RecordOptions perf = ro;
-                perf.upscale_quality = render::UpscaleQuality::Performance;
-                CHECK(frame(g, r, o, v, {}, perf, st, clear) && st.fsr && st.taa_reset && st.render_width == 320 && st.render_height == 180);
-                CHECK(frame(g, r, o, v, {}, perf, st, clear) && st.fsr && !st.taa_reset);
-                render::RecordOptions native = ro;
-                native.upscale_quality = render::UpscaleQuality::NativeAA;
-                CHECK(frame(g, r, o, v, {}, native, st, clear) && st.fsr && st.taa_reset && st.render_width == 640);
-                CHECK(frame(g, r, o, v, {}, native, st, clear) && st.fsr && !st.taa_reset);
-                // Display resize: a new context.
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.fsr && st.taa_reset &&
-                      st.render_width == 213 && st.render_height == 133);
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.fsr && !st.taa_reset);
-                same = true;
-                for (size_t i = 0; i < static_cast<size_t>(o2.w) * o2.h; ++i) same = same && rgb_close_to(o2.data() + i * 4, clear, 2);
-                CHECK(same);
-                // An upscaler frame and a TAA frame of one render size share a target that only the second one recreates: the GPU
-                // is done with it first.
-                const render::ViewMatrices v2 = render::make_view(cam, 320, 200);
-                render::RecordOptions taa;
-                taa.taa = true;
-                CHECK(frame(g, r, o2, v2, {}, native, st, clear) && st.fsr && st.render_width == 320);
-                {
-                    const WaitIdleCounter waits(g.ctx);
-                    CHECK(frame(g, r, o2, v2, {}, taa, st, clear) && st.taa && st.taa_reset);
-                    CHECK(waits.count() == 1);
-                    CHECK(frame(g, r, o2, v2, {}, taa, st, clear) && st.taa && !st.taa_reset);
-                    CHECK(waits.count() == 1);
-                }
-                CHECK(frame(g, r, o2, v2, {}, ro, st, clear) && st.fsr);
-                // Mode switches: TAA, nothing, FSR again.
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, taa, st, clear) && !st.fsr && st.taa && st.taa_reset &&
-                      st.render_width == 320);
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, taa, st, clear) && st.taa && !st.taa_reset);
-                render::RecordOptions off;
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, off, st, clear) && !st.fsr && !st.taa);
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.fsr && st.taa_reset);
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.fsr && !st.taa_reset);
             }
-            g.ring.wait_idle();
         }
-        o.destroy(g);
-        o2.destroy(g);
         r.shutdown();
     }
-    const char* root = std::getenv("ALAMO_FOC_DATA");
-    if (!fsr) {
-        std::printf("real data: FSR unavailable, land map skipped\n");
-    } else if (root && *root) {
-        land_map(g, src_dir, root);
-    } else {
-        std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+    if (do_rvk) {
+        const char* root = std::getenv("ALAMO_FOC_DATA");
+        if (!fsr) {
+            std::printf("real data: FSR unavailable, land map skipped\n");
+        } else if (root && *root) {
+            land_map(g, src_dir, root);
+        } else {
+            std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+        }
     }
     g.ring.wait_idle();
     g.timer.shutdown();
@@ -541,8 +551,10 @@ int run_gpu(const std::string& src_dir) {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_render_fsr_tests") {
-    test_cpu();
-    if (run_gpu(ALAMO_RENDER_SOURCE_DIR) != 0) ++g_fail;  // a GPU failure (e.g. no context with validation required)
+    if (alamo::test::run_synthetic_part()) test_cpu();
+    if (alamo::test::run_vulkan_part() || alamo::test::run_retail_vulkan_part()) {
+        if (run_gpu(ALAMO_RENDER_SOURCE_DIR) != 0) ++g_fail;  // a GPU failure (e.g. no context with validation required)
+    }
     std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;
 }

@@ -13,6 +13,11 @@ from pathlib import Path
 import re
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import repo_cache
+
+EXTS = (".cpp", ".hpp", ".h", ".inl")
+
 ACCESSORS = ("combat", "movement", "abilities", "special_weapons", "hyperspace", "engines", "weather", "captures",
              "garrison", "production", "hangars", "contents", "damage_tracking", "service_graph", "tables", "fog_rw")
 CALL = re.compile(r"(?:\.|->)\s*(" + "|".join(ACCESSORS) + r")\s*\(\s*\)")
@@ -51,13 +56,19 @@ def strip(text):
     return COMMENT_OR_STRING.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
 
 
-def findings(name, text):
+def _findings_from_stripped(name, stripped):
     out = []
-    for i, line in enumerate(strip(text).splitlines(), 1):
+    for i, line in enumerate(stripped.splitlines(), 1):
         for m in CALL.finditer(line):
             out.append(f"{name}:{i}: a battle subsystem read ({m.group(1)}()); "
                        "add the query to sim::BattleReadView and read it there (#811)")
     return out
+
+
+def findings(name, text):
+    if not CALL.search(text):
+        return []
+    return _findings_from_stripped(name, strip(text))
 
 
 def normalize_expr(line):
@@ -66,16 +77,10 @@ def normalize_expr(line):
     return s[:120]
 
 
-def presentation_sites(rel, text):
-    """Return list of (line_no, site_key_tuple) for live-session reads in a presentation file.
-    site_key_tuple = (rel, enclosing_fn, category, normalized_expr).
-    """
-    if rel in OWNER_ONLY_FILES or not rel.startswith(PRESENTATION_SCOPE + "/"):
-        return []
+def _presentation_sites_from_stripped(rel, stripped):
     out = []
     enclosing = "<file>"
-    stripped_lines = strip(text).splitlines()
-    for i, line in enumerate(stripped_lines, 1):
+    for i, line in enumerate(stripped.splitlines(), 1):
         fm = FN_DEF_RE.match(line)
         if fm and not line.rstrip().endswith(";"):
             enclosing = fm.group(1)
@@ -88,15 +93,26 @@ def presentation_sites(rel, text):
     return out
 
 
+def _may_have_presentation_site(text):
+    return bool(DIRECT_HOST_RE.search(text) or INDIRECT_HELPER_RE.search(text) or STORED_CALLBACK_RE.search(text))
+
+
+def presentation_sites(rel, text):
+    """Return list of (line_no, site_key_tuple) for live-session reads in a presentation file.
+    site_key_tuple = (rel, enclosing_fn, category, normalized_expr).
+    """
+    if rel in OWNER_ONLY_FILES or not rel.startswith(PRESENTATION_SCOPE + "/"):
+        return []
+    if not _may_have_presentation_site(text):
+        return []
+    return _presentation_sites_from_stripped(rel, strip(text))
+
+
 def collect_presentation_sites(root):
     sites = []
-    scope_dir = root / PRESENTATION_SCOPE
-    if not scope_dir.exists():
-        return sites
-    for path in sorted(scope_dir.rglob("*")):
-        if path.suffix in (".cpp", ".hpp", ".h", ".inl") and path.is_file():
-            rel = path.relative_to(root).as_posix()
-            sites.extend(presentation_sites(rel, path.read_text(encoding="utf-8", errors="replace")))
+    for path in sorted(repo_cache.walk_files(root, PRESENTATION_SCOPE, (), EXTS)):
+        rel = path.relative_to(root).as_posix()
+        sites.extend(presentation_sites(rel, repo_cache.read_text(path, encoding="utf-8", errors="replace")))
     return sites
 
 
@@ -158,18 +174,29 @@ def check_presentation_against_allowlist(sites, allowlist):
 
 def check(root, allowlist_path=ALLOWLIST_PATH):
     bad = []
+    check_pres = allowlist_path is not None and allowlist_path.exists()
+    sites = []
     for scope in SCOPE:
-        scope_dir = root / scope
-        if not scope_dir.exists():
-            continue
-        for path in sorted(scope_dir.rglob("*")):
-            if path.suffix in (".cpp", ".hpp", ".h", ".inl") and path.is_file():
-                rel = path.relative_to(root).as_posix()
-                bad.extend(findings(rel, path.read_text(encoding="utf-8", errors="replace")))
+        is_pres_scope = scope == PRESENTATION_SCOPE
+        for path in sorted(repo_cache.walk_files(root, scope, (), EXTS)):
+            rel = path.relative_to(root).as_posix()
+            text = repo_cache.read_text(path, encoding="utf-8", errors="replace")
+            want_findings = bool(CALL.search(text))
+            want_pres = (
+                check_pres
+                and is_pres_scope
+                and rel not in OWNER_ONLY_FILES
+                and _may_have_presentation_site(text)
+            )
+            if want_findings or want_pres:
+                stripped = strip(text)
+                if want_findings:
+                    bad.extend(_findings_from_stripped(rel, stripped))
+                if want_pres:
+                    sites.extend(_presentation_sites_from_stripped(rel, stripped))
 
-    if allowlist_path is not None and allowlist_path.exists():
+    if check_pres:
         allowlist = load_allowlist(allowlist_path)
-        sites = collect_presentation_sites(root)
         pres_bad, stale = check_presentation_against_allowlist(sites, allowlist)
         bad.extend(pres_bad)
         bad.extend(f"{s} (run --update to shrink tools/lint/host_reads_allowlist.txt)" for s in stale)

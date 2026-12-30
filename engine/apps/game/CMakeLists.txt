@@ -186,8 +186,9 @@ target_link_libraries(alamo_game_unit_tests PRIVATE
   alamo_ai_tactical alamo_game_open alamo_play_launch alamo_test_runner)
 
 # Data-free: synthetic skirmish through GameSession (human orders routed into the battle, battle end, record/replay CRC).
+# Its retail parts run in alamo_game_retail_batch below (sharing one process-scoped FoC load).
 alamo_add_test_case(alamo_game_unit_tests alamo_game_session_tests)
-set_tests_properties(alamo_game_session_tests PROPERTIES TIMEOUT 600)
+set_tests_properties(alamo_game_session_tests PROPERTIES TIMEOUT 300)
 
 # #1909 (10s · lifecycle): Lua VM ownership, failed startup/restore, immutable story text, profiler guard, zero-worker CRC.
 alamo_add_test_case(alamo_game_unit_tests alamo_game_sim_owner_lifecycle_tests)
@@ -221,14 +222,14 @@ set_tests_properties(alamo_game_campaign_lifecycle_tests PROPERTIES TIMEOUT 180)
 add_executable(alamo_game_save_tests tests/test_game_save.cpp)
 target_link_libraries(alamo_game_save_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
 add_test(NAME alamo_game_save_tests COMMAND alamo_game_save_tests)
-set_tests_properties(alamo_game_save_tests PROPERTIES TIMEOUT 1200)
+set_tests_properties(alamo_game_save_tests PROPERTIES TIMEOUT 1200 COST 100 PROCESSORS 2)
 alamo_asan_test_limits(alamo_game_save_tests TIMEOUT 1200 RUN_SERIAL)  # #2127: 317 s alone
 alamo_label_slow(alamo_game_save_tests)
 
 # Launcher support (save_export.hpp): a campaign saved and exported to JSON through the load path on the FoC data
 # (ALAMO_FOC_DATA, skipped without): every planet row, routes, live fleets, players, well-formed and deterministic; junk refused.
 alamo_add_test_case(alamo_game_unit_tests alamo_game_save_export_tests)
-set_tests_properties(alamo_game_save_export_tests PROPERTIES TIMEOUT 600)
+set_tests_properties(alamo_game_save_export_tests PROPERTIES TIMEOUT 600 COST 30 PROCESSORS 2)
 alamo_label_slow(alamo_game_save_export_tests)
 
 # p4ui t06 (legacy docs/re/UI.md section 9): the skirmish map catalog (official / custom / mod-folder maps) on a fake install in its own temp
@@ -242,16 +243,15 @@ alamo_add_test_case(alamo_game_unit_tests alamo_game_session_spec_tests)
 # #137: alamo_game's UTF-8 host strings (host_text.hpp): the wide command line, paths, the environment; data-free.
 alamo_add_test_case(alamo_game_unit_tests alamo_game_host_text_tests)
 
-# Playtest 2 t13: auto-resolve results screen figures (battle time, bounty, efficiency): pure rules data-free, bounty data
-# on the FoC data (ALAMO_FOC_DATA, skipped without).
+# Playtest 2 t13: auto-resolve results screen figures (battle time, bounty, efficiency): pure rules data-free; bounty data
+# on the FoC data runs in alamo_game_retail_batch below.
 alamo_add_test_case(alamo_game_unit_tests alamo_game_battle_summary_tests)
-set_tests_properties(alamo_game_battle_summary_tests PROPERTIES TIMEOUT 600)
+set_tests_properties(alamo_game_battle_summary_tests PROPERTIES TIMEOUT 120)
 
 # BM2a: the benchmark mode's options / flags, presets, fixed-frames clock, frame-time statistics and JSON report
-# (benchmark.hpp), plus benchmark save failures with FoC data. The exe side is checked by alamo_game_bench_* below.
+# (benchmark.hpp); benchmark save failures with FoC data run in alamo_game_retail_batch below. The exe side is checked by alamo_game_bench_* below.
 alamo_add_test_case(alamo_game_unit_tests alamo_game_benchmark_tests)
 set_tests_properties(alamo_game_benchmark_tests PROPERTIES TIMEOUT 60)
-alamo_asan_test_limits(alamo_game_benchmark_tests TIMEOUT 240)  # #2127: 101 s with the game data
 
 # ui2 data-free: StoryPresenter (story_present.hpp) - the story presentation rewards' dispatch (text lines, pointers, locks,
 # camera commands, advisor hints) and the host models of the Lua fade / cinematic camera.
@@ -359,9 +359,9 @@ alamo_add_test_case(alamo_game_unit_tests alamo_game_battle_fx_tests)
 set_tests_properties(alamo_game_battle_fx_tests PROPERTIES TIMEOUT 120)
 
 # Data-free: the battle-cam controller (#462, battle_cam.hpp): the orbit evaluator, the hero clash and Cinematic View
-# shots, and the Movie Mode / Cinematic View / b_camera_t state machine.
+# shots, and the Movie Mode / Cinematic View / b_camera_t state machine. Its retail glory check runs in alamo_game_retail_batch.
 alamo_add_test_case(alamo_game_unit_tests alamo_game_battle_cam_tests)
-set_tests_properties(alamo_game_battle_cam_tests PROPERTIES TIMEOUT 600)  # #572: its retail part loads the game data
+set_tests_properties(alamo_game_battle_cam_tests PROPERTIES TIMEOUT 120)
 
 # the screen rule table (screen_flow.hpp) without a window or a GPU.
 alamo_add_test_case(alamo_game_unit_tests alamo_game_screen_flow_tests)
@@ -382,7 +382,7 @@ endif()
 add_executable(alamo_session_run tools/session_run_main.cpp)
 target_link_libraries(alamo_session_run PRIVATE alamo_core alamo_game_core)
 alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_check_tests)
-set_tests_properties(alamo_game_mod_check_tests PROPERTIES TIMEOUT 300)
+set_tests_properties(alamo_game_mod_check_tests PROPERTIES TIMEOUT 300 COST 20)
 # the mod asset audit (asset_audit.hpp) on a fake install with a mod folder in its own temp folder; data-free.
 alamo_add_test_case(alamo_game_unit_tests alamo_game_asset_audit_tests)
 # the synthetic mod of testdata/mod_fixture (a new faction, unit, planet, campaign and a Lua override) through
@@ -465,11 +465,47 @@ if(WIN32)
   set_tests_properties(alamo_play_tests PROPERTIES TIMEOUT 60)
 endif()
 
+# #2442: grouped read-only retail batch sharing one process-scoped FoC load across the five mixed game unit-test cases.
+add_test(NAME alamo_game_retail_batch
+         COMMAND alamo_game_unit_tests --cases
+                 alamo_game_battle_cam_tests,alamo_game_battle_summary_tests,alamo_game_benchmark_tests,alamo_game_skirmish_maps_tests,alamo_game_session_tests)
+set_tests_properties(alamo_game_retail_batch PROPERTIES TIMEOUT 600 COST 25 PROCESSORS 2)
+alamo_asan_test_limits(alamo_game_retail_batch TIMEOUT 1200)
+
 # AI player types (Basic_AI / AI_Player_Control) and default skirmish forces for mod factions on synthetic data in its
-# own temp folder; with ALAMO_FOC_DATA also the shipped factions (they resolve as the port's hard-coded tables).
+# own temp folder; the retail FoC / EaW / FotR / TR parts are split below (#2438) so they schedule in parallel.
 alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_faction_tests)
-set_tests_properties(alamo_game_mod_faction_tests PROPERTIES TIMEOUT 600)  # 160 s alone with the game data
-alamo_asan_test_limits(alamo_game_mod_faction_tests TIMEOUT 1800)  # #2127: 536 s with the game data
+set_tests_properties(alamo_game_mod_faction_tests PROPERTIES TIMEOUT 120)
+
+alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_faction_foc
+                    CASE alamo_game_mod_faction_tests ARGS --only foc)
+set_tests_properties(alamo_game_mod_faction_foc PROPERTIES TIMEOUT 300 COST 25 PROCESSORS 2)
+alamo_asan_test_limits(alamo_game_mod_faction_foc TIMEOUT 600)
+
+alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_faction_eaw
+                    CASE alamo_game_mod_faction_tests ARGS --only eaw)
+set_tests_properties(alamo_game_mod_faction_eaw PROPERTIES TIMEOUT 300 COST 25 PROCESSORS 2)
+alamo_asan_test_limits(alamo_game_mod_faction_eaw TIMEOUT 600)
+
+alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_faction_fotr
+                    CASE alamo_game_mod_faction_tests ARGS --only fotr)
+set_tests_properties(alamo_game_mod_faction_fotr PROPERTIES TIMEOUT 600 COST 45 PROCESSORS 2)
+alamo_asan_test_limits(alamo_game_mod_faction_fotr TIMEOUT 1200)
+
+alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_faction_tr_ai_planets
+                    CASE alamo_game_mod_faction_tests ARGS --only tr_ai_planets)
+set_tests_properties(alamo_game_mod_faction_tr_ai_planets PROPERTIES TIMEOUT 600 COST 60 PROCESSORS 2)
+alamo_asan_test_limits(alamo_game_mod_faction_tr_ai_planets TIMEOUT 1200)
+
+alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_faction_tr_battles
+                    CASE alamo_game_mod_faction_tests ARGS --only tr_battles)
+set_tests_properties(alamo_game_mod_faction_tr_battles PROPERTIES TIMEOUT 600 COST 60 PROCESSORS 2)
+alamo_asan_test_limits(alamo_game_mod_faction_tr_battles TIMEOUT 1200)
+
+alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_faction_tr_flybys
+                    CASE alamo_game_mod_faction_tests ARGS --only tr_flybys)
+set_tests_properties(alamo_game_mod_faction_tr_flybys PROPERTIES TIMEOUT 600 COST 35 PROCESSORS 2)
+alamo_asan_test_limits(alamo_game_mod_faction_tr_flybys TIMEOUT 1800)
 
 function(alamo_game_add_exe)
   foreach(_dep alamo_render_sim alamo_render_galactic alamo_ui_draw alamo_ui_hud alamo_ui_rhi)
@@ -542,11 +578,11 @@ function(alamo_game_add_exe)
   # a scenario whose save does not load is "scenario changed, not comparable", exit 3 (needs a window and a GPU, data-free).
   alamo_add_test_case(alamo_game_unit_tests alamo_game_bench_stale_scene
                       CASE alamo_game_benchmark_tests ARGS --stale-exe $<TARGET_FILE:alamo_game>)
-  set_tests_properties(alamo_game_bench_stale_scene PROPERTIES TIMEOUT 120)
+  set_tests_properties(alamo_game_bench_stale_scene PROPERTIES TIMEOUT 120 COST 20)
   # #137 t02: alamo_game --export-save on a save in a folder named outside the ANSI code page (FoC data; skipped without).
   alamo_add_test_case(alamo_game_unit_tests alamo_game_export_unicode_paths
                       CASE alamo_game_save_export_tests ARGS --exe $<TARGET_FILE:alamo_game>)
-  set_tests_properties(alamo_game_export_unicode_paths PROPERTIES TIMEOUT 900)
+  set_tests_properties(alamo_game_export_unicode_paths PROPERTIES TIMEOUT 900 COST 45 PROCESSORS 2)
   alamo_label_slow(alamo_game_export_unicode_paths)
 
   # Consolidated unit-test runner for deferred app-layer tests (Item #4: Wave 2 test consolidation).
@@ -643,7 +679,7 @@ function(alamo_game_add_exe)
       set(_seed_args --seed 2)
     endif()
     add_test(NAME alamo_game_smoke_${_k} COMMAND alamo_game --smoke ${_k} --hidden --audio null ${_seed_args} --png-dir ${_smoke_out})
-    set_tests_properties(alamo_game_smoke_${_k} PROPERTIES TIMEOUT 1800 FIXTURES_SETUP alamo_game_smoke_${_k}_run)
+    set_tests_properties(alamo_game_smoke_${_k} PROPERTIES TIMEOUT 1800 COST 120 FIXTURES_SETUP alamo_game_smoke_${_k}_run)
     # #2199: the same run under the slow validation checks (dev.cmd suite validation).
     foreach(_variant sync gpu)
       set(_validation_out ${_smoke_out}/validation_${_variant})
@@ -651,7 +687,7 @@ function(alamo_game_add_exe)
       set(_name alamo_game_validation_${_variant}_${_k})
       add_test(NAME ${_name} COMMAND alamo_game --smoke ${_k} --hidden --audio null ${_seed_args} --png-dir ${_validation_out})
       alamo_set_validation_env(${_name} ${_variant})
-      set_tests_properties(${_name} PROPERTIES TIMEOUT 3600 FAIL_REGULAR_EXPRESSION "validation: off")
+      set_tests_properties(${_name} PROPERTIES TIMEOUT 3600 COST 240 FAIL_REGULAR_EXPRESSION "validation: off")
       alamo_label_slow(${_name})
     endforeach()
   endforeach()
@@ -662,7 +698,7 @@ function(alamo_game_add_exe)
              --developer --console-command "log ai debug" --console-command "overlay on" --console-command "inspect on"
              --console-command "draw_paths on" --console-command "draw_targets on" --console-command "draw_ranges on"
              --console-command "draw_slots on" --console-command "draw_fog on")
-    set_tests_properties(alamo_game_smoke_tools PROPERTIES TIMEOUT 1800 FIXTURES_SETUP alamo_game_smoke_tools_run)
+    set_tests_properties(alamo_game_smoke_tools PROPERTIES TIMEOUT 1800 COST 120 FIXTURES_SETUP alamo_game_smoke_tools_run)
     add_test(NAME alamo_game_smoke_tools_golden
              COMMAND ${CMAKE_COMMAND} -DACTUAL=${_tools_out}/game_smoke_skirmish
                      -DGOLDEN=${_smoke_out}/game_smoke_skirmish ${_smoke_headless}
@@ -676,14 +712,14 @@ function(alamo_game_add_exe)
   set(_empire_out ${_smoke_out}/empire)
   file(MAKE_DIRECTORY ${_empire_out})
   add_test(NAME alamo_game_smoke_skirmish_empire COMMAND alamo_game --smoke skirmish --hidden --audio null --png-dir ${_empire_out})
-  set_tests_properties(alamo_game_smoke_skirmish_empire PROPERTIES TIMEOUT 1800 ENVIRONMENT "ALAMO_SMOKE_SKIRMISH_FACTION=1")
+  set_tests_properties(alamo_game_smoke_skirmish_empire PROPERTIES TIMEOUT 1800 COST 120 ENVIRONMENT "ALAMO_SMOKE_SKIRMISH_FACTION=1")
   # the campaign smoke with the per-screen shots (victory, unit tooltip, video dialog: game_campaign_screen_*.png in
   # smoke_out/screens) and pseudo-localized text. Nothing reads the PNGs: look at them for overflow. Its CRC log and command
   # recording must equal the normal campaign run's (the text and the screens never reach the sim).
   set(_screens_out ${_smoke_out}/screens)
   file(MAKE_DIRECTORY ${_screens_out})
   add_test(NAME alamo_game_smoke_screens COMMAND alamo_game --smoke campaign --hidden --audio null --png-dir ${_screens_out})
-  set_tests_properties(alamo_game_smoke_screens PROPERTIES TIMEOUT 1800 FIXTURES_SETUP alamo_game_smoke_screens_run
+  set_tests_properties(alamo_game_smoke_screens PROPERTIES TIMEOUT 1800 COST 120 FIXTURES_SETUP alamo_game_smoke_screens_run
                        ENVIRONMENT "ALAMO_SMOKE_SCREENS=1;ALAMO_PSEUDO_LOC=1")
   add_test(NAME alamo_game_smoke_screens_golden
            COMMAND ${CMAKE_COMMAND} -DACTUAL=${_screens_out}/game_smoke_campaign
@@ -698,24 +734,24 @@ function(alamo_game_add_exe)
   # save's wall-clock time (the .crc matched across MSVC / clang); the checks are the smoke's own plus presentation on/off.
   add_test(NAME alamo_game_smoke_saveload COMMAND alamo_game --smoke saveload --hidden --audio null --png-dir ${_smoke_out}
                                                  --saves-dir ${_smoke_out}/saveload_saves)
-  set_tests_properties(alamo_game_smoke_saveload PROPERTIES TIMEOUT 1800 FIXTURES_SETUP alamo_game_smoke_saveload_run)
+  set_tests_properties(alamo_game_smoke_saveload PROPERTIES TIMEOUT 1800 COST 150 FIXTURES_SETUP alamo_game_smoke_saveload_run)
   # #2046: a Galactic Conquest on the dedicated sim thread driven through the App (app_script_dedicated.cpp): start, the
   # galaxy ticking on the owner, pause / resume, the holocron, Save and Load on a dedicated host, a Load from the main menu, a fought space skirmish and a shutdown
   # with the session live. PNGs game_smoke_dedicated_*.png; its own saves folder.
   add_test(NAME alamo_game_smoke_dedicated COMMAND alamo_game --smoke dedicated --hidden --audio null --png-dir ${_smoke_out}
                                                   --saves-dir ${_smoke_out}/dedicated_saves)
-  set_tests_properties(alamo_game_smoke_dedicated PROPERTIES TIMEOUT 1800)
+  set_tests_properties(alamo_game_smoke_dedicated PROPERTIES TIMEOUT 1800 COST 120)
   # #2286: the saveload smoke's battle saves (one taken in the battle, [AutoSave]) loaded on the dedicated sim thread.
   add_test(NAME alamo_game_smoke_battle_saves COMMAND alamo_game --smoke dedicated --hidden --audio null --png-dir ${_smoke_out}
                                                      --saves-dir ${_smoke_out}/saveload_saves)
-  set_tests_properties(alamo_game_smoke_battle_saves PROPERTIES TIMEOUT 1800 ENVIRONMENT "ALAMO_SMOKE_BATTLE_SAVES=1"
+  set_tests_properties(alamo_game_smoke_battle_saves PROPERTIES TIMEOUT 1800 COST 90 ENVIRONMENT "ALAMO_SMOKE_BATTLE_SAVES=1"
                        FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
   # #1961 / #1963: the GPU device lost (--inject-device-lost) on the main menu, the galactic map (inline and on the
   # dedicated sim thread) and in a space battle: exit code, report, and a recovery save that loads and ticks on.
   foreach(_case menu galactic battle dedicated)
     alamo_add_test_case(alamo_game_app_unit_tests alamo_game_smoke_device_lost_${_case}
                         CASE alamo_game_device_loss_tests ARGS $<TARGET_FILE:alamo_game> ${_smoke_out}/device_lost ${_case})
-    set_tests_properties(alamo_game_smoke_device_lost_${_case} PROPERTIES TIMEOUT 600)
+    set_tests_properties(alamo_game_smoke_device_lost_${_case} PROPERTIES TIMEOUT 600 COST 40)
   endforeach()
   # BM2a: the benchmark mode on the saveload smoke's saves (bench_check.cmake; skipped without them): fixed frames from the
   # battle save and from the galactic save, each twice (same CRC log, identical PNGs); real time from the galactic save
@@ -727,7 +763,7 @@ function(alamo_game_add_exe)
     add_test(NAME alamo_game_bench_live_space
              COMMAND ${ALAMO_BENCH_PYTHON} -B -I ${PROJECT_SOURCE_DIR}/tools/benchmark/test_space_reference.py
                      --replay $<TARGET_FILE:alamo_game> ${_bench_out}/live_space)
-    set_tests_properties(alamo_game_bench_live_space PROPERTIES TIMEOUT 600)
+    set_tests_properties(alamo_game_bench_live_space PROPERTIES TIMEOUT 600 COST 90)
     alamo_label_slow(alamo_game_bench_live_space)
   endif()
   foreach(_case fixed:smoke_battle:fixed:0 fixed_galactic:smoke_main:fixed:0 realtime:smoke_main:realtime:0
@@ -740,7 +776,7 @@ function(alamo_game_add_exe)
     add_test(NAME alamo_game_bench_${_name}
              COMMAND ${CMAKE_COMMAND} -DGAME=$<TARGET_FILE:alamo_game> -DSAVE=${_smoke_out}/saveload_saves/${_save}.alsv
                      -DOUT=${_bench_out}/${_name} -DMODE=${_m} -DTAA=${_taa} -P ${PROJECT_SOURCE_DIR}/engine/apps/game/bench_check.cmake)
-    set_tests_properties(alamo_game_bench_${_name} PROPERTIES TIMEOUT 1200 FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
+    set_tests_properties(alamo_game_bench_${_name} PROPERTIES TIMEOUT 1200 COST 80 FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
   endforeach()
   alamo_label_slow(alamo_game_smoke_skirmish alamo_game_smoke_skirmish_empire alamo_game_smoke_campaign alamo_game_smoke_land alamo_game_smoke_screens
                    alamo_game_smoke_screens_golden alamo_game_smoke_saveload alamo_game_bench_fixed alamo_game_bench_fixed_galactic
@@ -753,7 +789,7 @@ function(alamo_game_add_exe)
            COMMAND ${CMAKE_COMMAND} -DGAME=$<TARGET_FILE:alamo_game> -DSAVE=${_smoke_out}/saveload_saves/smoke_battle.alsv
                    -DRECIPE=${_dir}/testdata/bench_orbit.abench -DOUT=${_bench_out}/scenario
                    -P ${PROJECT_SOURCE_DIR}/engine/apps/game/bench_scenario_check.cmake)
-  set_tests_properties(alamo_game_bench_scenario PROPERTIES TIMEOUT 1800 FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
+  set_tests_properties(alamo_game_bench_scenario PROPERTIES TIMEOUT 1800 COST 120 FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
   alamo_label_slow(alamo_game_bench_scenario)
   # the same on a TAA recipe (testdata/bench_orbit_taa.abench: bm-high, run at 640x360; run b redraws every 3rd
   # settled frame): a fixed-frames scenario with TAA gives identical PNGs in both runs (bench_scenario_check.cmake -DTAA=1).
@@ -761,7 +797,7 @@ function(alamo_game_add_exe)
            COMMAND ${CMAKE_COMMAND} -DGAME=$<TARGET_FILE:alamo_game> -DSAVE=${_smoke_out}/saveload_saves/smoke_battle.alsv
                    -DRECIPE=${_dir}/testdata/bench_orbit_taa.abench -DOUT=${_bench_out}/scenario_taa -DTAA=1
                    -P ${PROJECT_SOURCE_DIR}/engine/apps/game/bench_scenario_check.cmake)
-  set_tests_properties(alamo_game_bench_scenario_taa PROPERTIES TIMEOUT 1800 FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
+  set_tests_properties(alamo_game_bench_scenario_taa PROPERTIES TIMEOUT 1800 COST 120 FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
   alamo_label_slow(alamo_game_bench_scenario_taa)
   # bm3: the committed rendered scenes (tests/benchmark/*.abench with `host game`): each runs 120 ticks hidden and its fingerprint
   # matches (bench_scene_check.cmake; skipped without ALAMO_FOC_DATA). One entry per scene, each with its own output folder.
@@ -771,7 +807,7 @@ function(alamo_game_add_exe)
       add_test(NAME alamo_game_bench_scene_${_scene}
                COMMAND ${CMAKE_COMMAND} -DGAME=$<TARGET_FILE:alamo_game> -DSCENE=${CMAKE_BINARY_DIR}/bench_scenarios/${_scene}.abench
                        -DOUT=${CMAKE_BINARY_DIR}/smoke_out/bench/scene_${_scene} -P ${PROJECT_SOURCE_DIR}/engine/apps/game/bench_scene_check.cmake)
-      set_tests_properties(alamo_game_bench_scene_${_scene} PROPERTIES TIMEOUT 600 FIXTURES_REQUIRED alamo_bench_scenario_${_scene})
+      set_tests_properties(alamo_game_bench_scene_${_scene} PROPERTIES TIMEOUT 600 COST 60 FIXTURES_REQUIRED alamo_bench_scenario_${_scene})
       alamo_label_slow(alamo_game_bench_scene_${_scene})
     endif()
   endforeach()

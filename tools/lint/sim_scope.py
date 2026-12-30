@@ -26,8 +26,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import landing_gate  # noqa: E402  (the list's matcher)
+import repo_cache  # noqa: E402
 
 LINTS = ('sim_math', 'limits', 'mod_names', 'tag_reads', 'frame_casts')
 EXTS = {'.cpp', '.hpp', '.h', '.inl', '.cc'}
@@ -66,7 +68,7 @@ def patterns(lint: str, root: Path = ROOT) -> list[str]:
         raise ScopeError(f'unknown lint {lint!r}')
     path = list_path(root)
     base = landing_gate.load_simulation_patterns(str(path))
-    own = [p for name, p, _ in lint_lines(path.read_text(encoding='utf-8')) if name == lint]
+    own = [p for name, p, _ in lint_lines(repo_cache.read_text(path, encoding='utf-8', errors='strict')) if name == lint]
     return base + own
 
 
@@ -74,20 +76,14 @@ def files(lint: str, root: Path = ROOT) -> list[Path]:
     """The files `lint` scans, sorted."""
     root = Path(root)
     pats = patterns(lint, root)
-    found = []
-    for dirpath, dirnames, filenames in os.walk(root / 'engine'):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        for name in sorted(filenames):
-            p = Path(dirpath) / name
-            if p.suffix in EXTS:
-                found.append(p.relative_to(root).as_posix())
+    found = [p.relative_to(root).as_posix() for p in repo_cache.walk_files(root, 'engine', SKIP_DIRS, EXTS)]
     return [root / f for f in sorted(landing_gate.simulation_paths(found, pats))]
 
 
 def read_baseline(lint: str, path: Path = BASELINE) -> dict[str, int]:
     out = {}
     if path.is_file():
-        for line in path.read_text(encoding='utf-8').splitlines():
+        for line in repo_cache.read_text(path, encoding='utf-8', errors='strict').splitlines():
             s = line.strip()
             if not s or s.startswith('#'):
                 continue

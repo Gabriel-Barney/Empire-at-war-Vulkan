@@ -276,7 +276,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     set_tests_properties(alamo_sim_map1_tests PROPERTIES TIMEOUT 600)
     alamo_add_test_case(alamo_sim_unit_tests alamo_sim_tests_every_map
         CASE alamo_sim_map1_tests ARGS --every-map)
-    set_tests_properties(alamo_sim_tests_every_map PROPERTIES TIMEOUT 3600 LABELS slow)
+    set_tests_properties(alamo_sim_tests_every_map PROPERTIES TIMEOUT 3600 PROCESSORS 8 COST 25 LABELS slow)
     # save and continue on every battle fixture (save / rebuild / load at every 64-tick checkpoint, checkpoint
     # CRCs and lookup answers against a run that never stopped; #943 each loaded session re-saved before a tick against
     # its file, chunk by chunk, alamo/core/save_compare.hpp), one entry per worker count; and the battle save ledger
@@ -320,6 +320,16 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
   # STY1 lane B: story rewards (galactic / tutorial / Underworld / tactical) and the shipped-XML coverage table.
   alamo_add_test_case(alamo_sim_unit_tests alamo_sim_story_rewards_tests)
   set_tests_properties(alamo_sim_story_rewards_tests PROPERTIES TIMEOUT 600)
+  if(TARGET alamo_sim_battle)
+    add_test(NAME alamo_sim_retail_batch
+             COMMAND alamo_sim_unit_tests --cases
+                     alamo_sim_battle_tests,alamo_sim_l1_tests,alamo_sim_tests,alamo_sim_story_rewards_tests)
+    set_tests_properties(alamo_sim_retail_batch PROPERTIES TIMEOUT 900 COST 20)
+  else()
+    add_test(NAME alamo_sim_retail_batch
+             COMMAND alamo_sim_unit_tests --cases alamo_sim_tests,alamo_sim_story_rewards_tests)
+    set_tests_properties(alamo_sim_retail_batch PROPERTIES TIMEOUT 600 COST 10)
+  endif()
   # Which plots hear each story event type (no game data).
   alamo_add_test_case(alamo_sim_unit_tests alamo_sim_story_audience_tests)
   # ship names (sim/include/alamo/sim/ship_names.hpp), no game data.
@@ -377,7 +387,7 @@ if(_alamo_sim)
   # ALAMO_FOC_DATA. Its AI log and CRC are not compared across commits (game data; no stored reference).
   add_test(NAME alamo_headless_galactic_ai
            COMMAND alamo_headless --economy --galactic-ai --ticks 18000 --workers 4 --quiet)
-  set_tests_properties(alamo_headless_galactic_ai PROPERTIES TIMEOUT 1200)
+  set_tests_properties(alamo_headless_galactic_ai PROPERTIES TIMEOUT 1200 COST 30)
   # A2 galactic: the same campaign with the Rebel player a scripted human (fixed recorded command stream
   # headless/testdata/galactic_human_hotm.txt), so the Human-rooted conquest desires run; CRC compared across worker
   # counts (OPT3 t07 worker-count check, one entry per count) and every count's AI log against the 0-worker entry's
@@ -446,7 +456,8 @@ if(_alamo_sim)
   # FoC _MP_SPACE_KUAT, Empire vs Rebel; skipped (exit 0) without ALAMO_FOC_DATA.
   add_test(NAME alamo_headless_skirmish_ai_foc
            COMMAND alamo_headless --skirmish-ai foc --workers 4 --quiet)
-  set_tests_properties(alamo_headless_skirmish_ai_synthetic alamo_headless_skirmish_ai_foc PROPERTIES TIMEOUT 1200)
+  set_tests_properties(alamo_headless_skirmish_ai_synthetic PROPERTIES TIMEOUT 1200)
+  set_tests_properties(alamo_headless_skirmish_ai_foc PROPERTIES TIMEOUT 1200 COST 25)
   # --ai-amortize (default on in live alamo_game play): the AI still plans, orders and fights. Its clock stagger once
   # stepped planning and execution off the every-tick goal clock on every tick, so the AI never acted.
   add_test(NAME alamo_headless_skirmish_ai_synthetic_amortize
@@ -565,7 +576,7 @@ if(_alamo_sim)
   # The old land invasion (Utapau, _Land_Planet_Utapau_01, a campaign map) under the campaign rules.
   add_test(NAME alamo_headless_skirmish_ai_foc_land_campaign
            COMMAND alamo_headless --skirmish-ai foc-land-campaign --ticks 3600 --workers 4 --quiet)
-  set_tests_properties(alamo_headless_skirmish_ai_foc_land alamo_headless_skirmish_ai_foc_land_campaign PROPERTIES TIMEOUT 1200)
+  set_tests_properties(alamo_headless_skirmish_ai_foc_land alamo_headless_skirmish_ai_foc_land_campaign PROPERTIES TIMEOUT 1200 COST 35)
   # S10 land outcome, t50: the land skirmish played on (0/1/4/16/N workers identical); skipped (exit 0) without ALAMO_FOC_DATA. What it asserts
   # is structure, not a seed's luck (--expect-skirmish-base): both sides start with their pre-built base (the 10 base
   # structures of each slot), the shipped skirmish AI issues orders, shots are fired, 0 Lua errors. The long runs are the outcome sweeps below.
@@ -619,6 +630,8 @@ if(_alamo_sim)
     set_tests_properties(alamo_headless_outcome_foc_land_empire_underworld PROPERTIES COST 540)
     set_tests_properties(alamo_headless_outcome_foc_land_full PROPERTIES COST 160)
     set_tests_properties(alamo_headless_outcome_foc_land_campaign PROPERTIES COST 65)
+    set_tests_properties(alamo_headless_outcome_foc_space PROPERTIES COST 50)
+    set_tests_properties(alamo_headless_outcome_foc_station PROPERTIES COST 45)
   endif()
   # --- end A1 ---
   # --- N1 save / load (owner: n1-host): --save-session / --load / --save-check (headless/save_run.cpp) ---
@@ -752,6 +765,30 @@ if(_alamo_sim)
            COMMAND alamo_headless --save-session skirmish --campaign foc --battles +anim --save-when battle --save-check
                    --save-at 600 ${CMAKE_CURRENT_BINARY_DIR}/n2_save_skirmish_anim.alsv --ticks 600 --workers 4 --quiet)
   set_tests_properties(alamo_headless_save_skirmish_anim PROPERTIES TIMEOUT 1800)
+  # 3 concurrent post-save lanes (A+E, B+D, C) inside --save-check (#2439); seed scheduling costs on fresh runners (#2438).
+  set_tests_properties(alamo_headless_save_synthetic alamo_headless_save_synthetic_nostory alamo_headless_save_skirmish_foc_entry
+                       PROPERTIES PROCESSORS 2)
+  set_tests_properties(alamo_headless_save_hotm alamo_headless_save_hotm_scheduled alamo_headless_save_hotm_anim
+                       alamo_headless_save_skirmish_foc alamo_headless_save_skirmish_foc_land
+                       alamo_headless_save_galactic_battle alamo_headless_save_galactic_before_battle
+                       alamo_headless_save_skirmish_foc_land_scheduled alamo_headless_save_skirmish_foc_ai_lane
+                       alamo_headless_save_skirmish_foc_land_ai_lane alamo_headless_save_skirmish_anim
+                       PROPERTIES PROCESSORS 3)
+  set_tests_properties(alamo_headless_save_skirmish_foc_land alamo_headless_save_skirmish_foc_land_ai_lane PROPERTIES COST 45)
+  set_tests_properties(alamo_headless_save_skirmish_foc alamo_headless_save_skirmish_foc_ai_lane
+                       alamo_headless_save_galactic_before_battle PROPERTIES COST 35)
+  set_tests_properties(alamo_headless_save_galactic_battle alamo_headless_save_skirmish_foc_land_scheduled
+                       alamo_headless_save_hotm alamo_headless_save_hotm_anim PROPERTIES COST 25)
+  set_tests_properties(alamo_headless_save_hotm_scheduled alamo_headless_save_skirmish_anim PROPERTIES COST 20)
+  # Seed retail COST on heavy worker-count runs so fresh worktrees schedule long retail tails early (#2438).
+  foreach(_heavy_w
+          alamo_headless_skirmish_ai_foc_land_outcome_w0 alamo_headless_skirmish_ai_foc_land_outcome_profiled
+          alamo_headless_galactic_ai_human_w0 alamo_headless_skirmish_ai_foc_land_ai_lane_w0
+          alamo_headless_skirmish_ai_foc_ai_lane_w0)
+    if(TEST ${_heavy_w})
+      set_tests_properties(${_heavy_w} PROPERTIES COST 60)
+    endif()
+  endforeach()
   # --- end N1 ---
   # --- BM1 benchmark (owner: lane-bm1): --bench / --bench-make / --bench-regen (headless/bench_run.cpp) ---
   target_sources(alamo_headless PRIVATE headless/bench_run.cpp)
@@ -794,8 +831,14 @@ if(_alamo_sim)
     add_test(NAME alamo_bench_scenario_${scen}
              COMMAND ${ALAMO_BENCH_PYTHON} -I ${CMAKE_SOURCE_DIR}/tools/goldens/bench_scenarios.py materialize ${scen}
                      --build ${CMAKE_BINARY_DIR} --out ${ALAMO_BENCH_SCENARIOS})
+    set(_scen_cost 25)
+    if(scen STREQUAL "galactic_late")
+      set(_scen_cost 135)
+    elseif(scen MATCHES "^(land_battle|land_battle_lane|water_battle)$")
+      set(_scen_cost 70)
+    endif()
     set_tests_properties(alamo_bench_scenario_${scen} PROPERTIES FIXTURES_SETUP alamo_bench_scenario_${scen} SKIP_RETURN_CODE 77 TIMEOUT 1800
-                         LABELS slow RESOURCE_LOCK alamo_bench_scenario_${scen})
+                         COST ${_scen_cost} LABELS slow RESOURCE_LOCK alamo_bench_scenario_${scen})
   endfunction()
   # the scenario's setup test (and through it every per-worker check) needs the made scenario
   function(alamo_bench_needs test scen)
@@ -894,6 +937,9 @@ add_test(NAME alamo_headless_crc_checkpoint
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_crc_checkpoint.cmake)
 set_tests_properties(alamo_headless_crc_checkpoint PROPERTIES TIMEOUT 300)
 if(ALAMO_GOLDEN_PYTHON)
+  add_test(NAME alamo_goldens_bench_scenarios_selftest
+           COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${CMAKE_SOURCE_DIR}/tools/goldens/bench_scenarios.py --selftest)
+  set_tests_properties(alamo_goldens_bench_scenarios_selftest PROPERTIES TIMEOUT 60)
   add_test(NAME alamo_goldens_convert_selftest
            COMMAND ${ALAMO_GOLDEN_PYTHON} ${CMAKE_SOURCE_DIR}/tools/goldens/convert_goldens.py --selftest)
   set_tests_properties(alamo_goldens_convert_selftest PROPERTIES TIMEOUT 60)
@@ -977,6 +1023,25 @@ if(TARGET alamo_headless AND TARGET alamo_mod_check AND ALAMO_LINT_PYTHON)
   add_test(NAME alamo_modaudit_vanilla_as_mod
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modaudit/vanilla_as_mod.py
                    --headless $<TARGET_FILE:alamo_headless> --mod-check $<TARGET_FILE:alamo_mod_check>
-                   --out ${CMAKE_CURRENT_BINARY_DIR}/vanilla_as_mod --skirmish-ticks 3000 --galactic-ticks 9000)
-  set_tests_properties(alamo_modaudit_vanilla_as_mod PROPERTIES TIMEOUT 3600 RESOURCE_LOCK alamo_a1_skirmish_ai)
+                   --out ${CMAKE_CURRENT_BINARY_DIR}/vanilla_as_mod --parts synthetic
+                   --skirmish-ticks 3000 --jobs 4)
+  set_tests_properties(alamo_modaudit_vanilla_as_mod PROPERTIES TIMEOUT 3600 PROCESSORS 2)
+
+  set(_vam_retail_out ${CMAKE_CURRENT_BINARY_DIR}/vanilla_as_mod_retail)
+  add_test(NAME alamo_modaudit_vanilla_as_mod_retail_export
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modaudit/vanilla_as_mod.py
+                   --mod-check $<TARGET_FILE:alamo_mod_check>
+                   --out ${_vam_retail_out}/mods --parts retail --export-only)
+  set_tests_properties(alamo_modaudit_vanilla_as_mod_retail_export PROPERTIES TIMEOUT 900 COST 25
+                       FIXTURES_SETUP alamo_modaudit_vanilla_as_mod_retail_mods)
+
+  foreach(_vam_run space land galactic)
+    add_test(NAME alamo_modaudit_vanilla_as_mod_retail_${_vam_run}
+             COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modaudit/vanilla_as_mod.py
+                     --headless $<TARGET_FILE:alamo_headless>
+                     --out ${_vam_retail_out}/${_vam_run} --parts retail --runs ${_vam_run}
+                     --mods-dir ${_vam_retail_out}/mods --skirmish-ticks 3000 --galactic-ticks 9000 --jobs 4)
+    set_tests_properties(alamo_modaudit_vanilla_as_mod_retail_${_vam_run} PROPERTIES TIMEOUT 3600
+                         PROCESSORS 4 COST 45 FIXTURES_REQUIRED alamo_modaudit_vanilla_as_mod_retail_mods)
+  endforeach()
 endif()

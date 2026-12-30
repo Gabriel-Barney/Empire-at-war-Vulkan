@@ -976,26 +976,54 @@ int main(int argc, char** argv) {
         std::printf("%s: --regen / --write-golden needs --golden-out DIR (wr1 t07: no stored goldens in the source tree)\n", "alamo_shaderxlat_tests");
         return 2;
     }
-    const std::vector<Blob> syn = synthetic_blobs();
+    const bool do_cpu = (mode == "cpu" || mode == "all");
+    const bool do_gpu = (mode == "gpu" || mode == "all");
+    const bool cpu_syn = do_cpu && alamo::test::run_synthetic_part();
+    const bool cpu_retail = do_cpu && alamo::test::run_retail_part();
+    const bool gpu_vk = do_gpu && alamo::test::run_vulkan_part();
+    const bool gpu_rvk = do_gpu && alamo::test::run_retail_vulkan_part();
+
+    const std::vector<Blob> syn = (cpu_syn || gpu_vk) ? synthetic_blobs() : std::vector<Blob>{};
     std::string note;
-    const std::vector<Blob> corpus = corpus_blobs(&note);
-    std::printf("synthetic programs: %zu; corpus: %zu blobs (%s)\n", syn.size(), corpus.size(), note.c_str());
+    const std::vector<Blob> corpus = (cpu_retail || gpu_rvk) ? corpus_blobs(&note) : std::vector<Blob>{};
+    if (cpu_syn || cpu_retail || gpu_vk || gpu_rvk) {
+        std::printf("synthetic programs: %zu; corpus: %zu blobs (%s)\n", syn.size(), corpus.size(),
+                    (cpu_retail || gpu_rvk) ? note.c_str() : "omitted by suite");
+    }
     int rc = 0;
-    if (mode == "cpu" || mode == "all") {
-        test_parser_units();
-        test_parser_malformed();
-        test_review_regressions();
-        test_emitter(syn);
-        std::vector<Blob> seeds = syn;
-        seeds.insert(seeds.end(), corpus.begin(), corpus.end());
-        test_fuzz(seeds);
-        test_determinism(seeds);
-        test_cache(false);
-        test_cache(true);
+    if (do_cpu && (cpu_syn || cpu_retail)) {
         RuntimeDxc dxc;
-        test_dxc(dxc, syn);
-        if (corpus.empty()) std::printf("SKIP corpus: %s\n", note.c_str());
-        else test_corpus(corpus, dxc);
+        if (cpu_syn) {
+            test_parser_units();
+            test_parser_malformed();
+            test_review_regressions();
+            test_emitter(syn);
+            std::vector<Blob> seeds = syn;
+            if (cpu_retail) seeds.insert(seeds.end(), corpus.begin(), corpus.end());
+            test_fuzz(seeds);
+            test_determinism(seeds);
+            test_cache(false);
+            test_cache(true);
+            test_dxc(dxc, syn);
+        }
+        if (cpu_retail) {
+            if (corpus.empty()) {
+                std::printf("SKIP corpus: %s\n", note.c_str());
+            } else {
+                if (!cpu_syn) {
+                    test_fuzz(corpus);
+                    test_determinism(corpus);
+                    std::string err;
+                    if (!dxc.load({}, &err)) {
+                        std::printf("SKIP runtime DXC: %s\n", err.c_str());
+                    } else {
+                        g_dxc_ok = true;
+                        std::printf("runtime DXC: %s (%s)\n", dxc.version().c_str(), dxc.library_path().c_str());
+                    }
+                }
+                test_corpus(corpus, dxc);
+            }
+        }
         if (g_fail) {
             std::printf("alamo_shaderxlat_tests cpu: %d failure(s)\n", g_fail);
             rc = 1;
@@ -1003,7 +1031,7 @@ int main(int argc, char** argv) {
             std::printf("alamo_shaderxlat_tests cpu: OK\n");
         }
     }
-    if (mode == "gpu" || mode == "all") {
+    if (do_gpu && (gpu_vk || gpu_rvk)) {
         const int g = run_gpu_tests(syn, corpus);
         if (g) rc = 1;
     }

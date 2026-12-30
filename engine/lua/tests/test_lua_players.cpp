@@ -1776,46 +1776,50 @@ void test_weak_registry_instances() {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_lua_players_tests") {
-    test_players();
-    test_weak_registry_instances();  // #2269
-    test_mcx8_t12();
-    test_mcx8_t12_can_land();
-    test_spawn_assemble();  // a1g t06
-    test_special_systems();
-    test_company_member_views();  // refix t04
-    test_perception();
-    test_shipped_equations();
-    test_determinism();
-    test_sliceable_unlock();  // OI lua
-    test_setup_players();
-    test_galactic_ops();
-    test_prefer_ground_over_space();  // cu8f t04b
-    test_galactic_particle_count();
-    const BindingCoverage cov = binding_coverage();
-    std::printf("  coverage: globals implemented %u/%u, methods implemented %u/%u, RE call sites %llu/%llu\n",
-                cov.globals_implemented, cov.globals, cov.methods_implemented, cov.methods,
-                static_cast<unsigned long long>(cov.calls_implemented), static_cast<unsigned long long>(cov.calls_total));
-    // This family's share: table rows implemented by impl_players() (no duplicates with other families).
-    uint32_t fam_rows = 0;
-    uint64_t fam_calls = 0;
-    for (const BindingInfo& b : binding_table())
-        for (const detail::ImplEntry& e : detail::impl_players())
-            if (e.kind == b.kind && std::strcmp(e.name, b.name) == 0 &&
-                (b.kind == BindingKind::Global || std::strcmp(e.cls, b.cls) == 0)) {
-                ++fam_rows;
-                fam_calls += b.calls;
+    if (::alamo::test::run_synthetic_part()) {
+        test_players();
+        test_weak_registry_instances();  // #2269
+        test_mcx8_t12();
+        test_mcx8_t12_can_land();
+        test_spawn_assemble();  // a1g t06
+        test_special_systems();
+        test_company_member_views();  // refix t04
+        test_perception();
+        test_determinism();
+        test_sliceable_unlock();  // OI lua
+        test_setup_players();
+        test_galactic_ops();
+        test_prefer_ground_over_space();  // cu8f t04b
+        test_galactic_particle_count();
+        const BindingCoverage cov = binding_coverage();
+        std::printf("  coverage: globals implemented %u/%u, methods implemented %u/%u, RE call sites %llu/%llu\n",
+                    cov.globals_implemented, cov.globals, cov.methods_implemented, cov.methods,
+                    static_cast<unsigned long long>(cov.calls_implemented), static_cast<unsigned long long>(cov.calls_total));
+        // This family's share: table rows implemented by impl_players() (no duplicates with other families).
+        uint32_t fam_rows = 0;
+        uint64_t fam_calls = 0;
+        for (const BindingInfo& b : binding_table())
+            for (const detail::ImplEntry& e : detail::impl_players())
+                if (e.kind == b.kind && std::strcmp(e.name, b.name) == 0 &&
+                    (b.kind == BindingKind::Global || std::strcmp(e.cls, b.cls) == 0)) {
+                    ++fam_rows;
+                    fam_calls += b.calls;
+                }
+        CHECK(fam_rows == detail::impl_players().size());
+        for (const detail::ImplEntry& e : detail::impl_players()) {
+            int same = 0;
+            for (const detail::ImplEntry& o : detail::implementations())
+                if (o.kind == e.kind && std::strcmp(o.name, e.name) == 0 && std::strcmp(o.cls, e.cls) == 0) ++same;
+            if (same != 1) {
+                std::printf("  DUPLICATE binding %s.%s (%d implementations)\n", e.cls, e.name, same);
+                ++g_fail;
             }
-    CHECK(fam_rows == detail::impl_players().size());
-    for (const detail::ImplEntry& e : detail::impl_players()) {
-        int same = 0;
-        for (const detail::ImplEntry& o : detail::implementations())
-            if (o.kind == e.kind && std::strcmp(o.name, e.name) == 0 && std::strcmp(o.cls, e.cls) == 0) ++same;
-        if (same != 1) {
-            std::printf("  DUPLICATE binding %s.%s (%d implementations)\n", e.cls, e.name, same);
-            ++g_fail;
         }
+        std::printf("  players family: %u bindings, %llu RE call sites\n", fam_rows, static_cast<unsigned long long>(fam_calls));
     }
-    std::printf("  players family: %u bindings, %llu RE call sites\n", fam_rows, static_cast<unsigned long long>(fam_calls));
+    if (::alamo::test::run_retail_part()) {
+        test_shipped_equations();
+    }
     if (g_fail) {
         std::printf("alamo_lua_players_tests: %d FAILED\n", g_fail);
         return 1;

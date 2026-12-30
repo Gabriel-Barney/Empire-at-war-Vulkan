@@ -2039,23 +2039,27 @@ static void test_type_tags() {
 ALAMO_TEST_MAIN("alamo_objects_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);  // the loaders warn by design; tests read diagnostics
-    test_schema();
-    test_classify();
-    test_loader_synthetic();
-    test_deep_nesting();  // #99
-    test_converters();
-    test_types_synthetic();
-    test_retail_squadrons();
-    test_enum_converters();
-    test_s1_rules();
-    test_s1_registries();
-    test_store();
-    test_behavior_scheduling();
-    test_store_save();
-    test_carried_type();
-    test_type_tags();  // ref6 t01
-    integration(env_or("ALAMO_FOC_DATA", "/home/claude/data/foc"), "FoC", true);
-    integration(env_or("ALAMO_EAW_DATA", "/home/claude/data/eaw"), "EaW", false);
+    if (::alamo::test::run_synthetic_part()) {
+        test_schema();
+        test_classify();
+        test_loader_synthetic();
+        test_deep_nesting();  // #99
+        test_converters();
+        test_types_synthetic();
+        test_retail_squadrons();
+        test_enum_converters();
+        test_s1_rules();
+        test_s1_registries();
+        test_store();
+        test_behavior_scheduling();
+        test_store_save();
+        test_carried_type();
+        test_type_tags();  // ref6 t01
+    }
+    if (::alamo::test::run_retail_part()) {
+        integration(env_or("ALAMO_FOC_DATA", "/home/claude/data/foc"), "FoC", true);
+        integration(env_or("ALAMO_EAW_DATA", "/home/claude/data/eaw"), "EaW", false);
+    }
     std::printf(g_fail ? "alamo_objects_tests: %d failure(s)\n" : "alamo_objects_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

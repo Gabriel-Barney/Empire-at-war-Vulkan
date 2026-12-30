@@ -26,6 +26,7 @@
 #include "../src/benchmark_save_detail.hpp"
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
+#include "shared_game_data.hpp"
 
 using namespace alamo;
 using namespace alamo::game;
@@ -547,17 +548,19 @@ void test_bm3() {
 
 // The retail companion exercises both modes with a real save already at the destination.
 void test_bench_save_failure() {
-    const std::string foc = test::foc_data_root();
-    if (foc.empty()) {
-        test::print_skip("benchmark save replacement");
+    namespace fs = std::filesystem;
+    std::string err;
+    const GameData* data_ptr = test::shared_foc_data(&err);
+    if (!data_ptr) {
+        if (err.empty()) {
+            test::print_skip("benchmark save replacement");
+            return;
+        }
+        std::printf("FAIL load_game_data: %s\n", err.c_str());
+        CHECK(false);
         return;
     }
-    namespace fs = std::filesystem;
-    GameData data;
-    std::string err;
-    const bool loaded = load_game_data(foc, {}, data, &err);
-    CHECK(loaded);
-    if (!loaded) return;
+    const GameData& data = *data_ptr;
     jobs::JobSystem js(jobs::JobSystemConfig{2});
     const fs::path dir = test::artifact_dir();
     for (bool campaign : {true, false}) {
@@ -941,21 +944,25 @@ ALAMO_TEST_MAIN_ARGS("alamo_game_benchmark_tests") {
         std::printf("alamo_game_benchmark_tests --stale-exe: %s\n", g_fail ? "FAILED" : "OK");
         return g_fail ? 1 : 0;
     }
-    test_flags();
-    test_flag_tables();  // #148
-    test_presets();
-    test_fixed_clock();
-    test_stats();
-    test_report();
-    test_scenario();
-    test_report_bm2();
-    test_bm3();
-    test_bench_save_failure();
-    test_bench_frames();
-    test_demo_interpolation();
-    test_demo_driver();
-    test_scene_requests();
-    test_bench_menu();  // #160
+    if (test::run_synthetic_part()) {
+        test_flags();
+        test_flag_tables();  // #148
+        test_presets();
+        test_fixed_clock();
+        test_stats();
+        test_report();
+        test_scenario();
+        test_report_bm2();
+        test_bm3();
+        test_bench_frames();
+        test_demo_interpolation();
+        test_demo_driver();
+        test_scene_requests();
+        test_bench_menu();  // #160
+    }
+    if (test::run_retail_part()) {
+        test_bench_save_failure();
+    }
     if (g_fail) {
         std::printf("alamo_game_benchmark_tests: %d FAILED\n", g_fail);
         return 1;

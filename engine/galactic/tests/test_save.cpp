@@ -1263,28 +1263,19 @@ void test_kill_fleet_mid_transit_save_load() {
 
 // ---- 3. FoC data ----------------------------------------------------------------------------------------------------------
 
-using ::alamo::test::env_or_empty;
-
 void test_foc() {
-    const std::string root = env_or_empty("ALAMO_FOC_DATA");
-    std::string how;
-    std::unique_ptr<FileProvider> provider = testing::open_foc_data(root, how);
-    if (!provider) {
-        std::printf("ALAMO_FOC_DATA unset or without Data\\XML: FoC save / load run skipped\n");
+    bool missing = false;
+    const testing::FocGalacticData* d = testing::shared_foc_galactic_data(&missing);
+    if (!d) {
+        if (missing) std::printf("ALAMO_FOC_DATA unset or without Data\\XML: FoC save / load run skipped\n");
         return;
     }
-    std::printf("  FoC data: %s\n", how.c_str());
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    GalacticRules rules;
-    ConflictRules crules;
+    std::printf("  FoC data: %s\n", d->how.c_str());
+    const data::GameDatabase& db = d->db;
+    const objects::GameObjectTypes& types = d->types;
+    const GalacticRules& rules = d->rules;
+    const ConflictRules& crules = d->crules;
     std::vector<std::string> diag;
-    CHECK(db.load(*provider, {}, &diag));
-    CHECK(raw.load(*provider, &diag));
-    CHECK(types.build(raw, provider.get(), &diag));
-    CHECK(load_galactic_rules(*provider, db, types, rules, &diag));
-    CHECK(load_conflict_rules(*provider, db, types, rules, crules, &diag));
     Scenario sc;
     sc.name = "FoC Sandbox_Heart_Of_The_Maw_Underworld";
     sc.rules = &rules;
@@ -1395,14 +1386,18 @@ void test_foc() {
 
 ALAMO_TEST_MAIN("alamo_galactic_save_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    test_synthetic();
-    test_queue_phases();
-    test_structure_slots_dead();  // map1 t06
-    test_set_marker_id();  // ui4 t13
-    test_set_gui_index();  // #515
-    test_name_rules();
-    test_kill_fleet_mid_transit_save_load();  // #2269
-    test_foc();
+    if (::alamo::test::run_synthetic_part()) {
+        test_synthetic();
+        test_queue_phases();
+        test_structure_slots_dead();  // map1 t06
+        test_set_marker_id();  // ui4 t13
+        test_set_gui_index();  // #515
+        test_name_rules();
+        test_kill_fleet_mid_transit_save_load();  // #2269
+    }
+    if (::alamo::test::run_retail_part()) {
+        test_foc();
+    }
     if (g_fail) {
         std::printf("%d check(s) failed\n", g_fail);
         return 1;

@@ -294,6 +294,9 @@ void land_map(Gpu& g, [[maybe_unused]] const std::string& src_dir, const char* r
 }
 
 int run_gpu(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return 0;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -332,85 +335,92 @@ int run_gpu(const std::string& src_dir) {
         rd.translated = false;
         const bool ok = r.init(g.ctx, g.alloc, g.up, rd);
         CHECK(ok);
-        Offscreen o, o2;
-        CHECK(o.create(g, 640, 360) && o2.create(g, 320, 200));
         if (ok) {
-            r.set_frame_ring(&g.ring);
             xess = r.xess_supported();
-            render::OrbitCamera cam;
-            const render::ViewMatrices v = render::make_view(cam, 640, 360);
-            const float clear[4] = {0.2f, 0.4f, 0.6f, 1.0f};
-            render::RecordOptions ro;
-            ro.upscaler = Upscaler::Xess;
-            ro.upscale_quality = UpscaleQuality::Quality;
-            render::DrawStats st;
-            if (!xess) {
+            if (do_vk) {
+                Offscreen o, o2;
+                CHECK(o.create(g, 640, 360) && o2.create(g, 320, 200));
+                r.set_frame_ring(&g.ring);
+                render::OrbitCamera cam;
+                const render::ViewMatrices v = render::make_view(cam, 640, 360);
+                const float clear[4] = {0.2f, 0.4f, 0.6f, 1.0f};
+                render::RecordOptions ro;
+                ro.upscaler = Upscaler::Xess;
+                ro.upscale_quality = UpscaleQuality::Quality;
+                render::DrawStats st;
+                if (!xess) {
+                    std::printf("%s XeSS: %s\n", require ? "FAIL" : "SKIP", r.upscaler_status(Upscaler::Xess).c_str());
+                    CHECK(!require);
+                    // Without the runtime an XeSS frame is a full-size TAA frame.
+                    ro.taa = true;
+                    CHECK(frame(g, r, o, v, {}, ro, st, clear) && !st.xess && st.taa && st.render_width == 640);
+                } else {
+                    CHECK(frame(g, r, o, v, {}, ro, st, clear));
+                    std::printf("XeSS: %s, Quality at 640x360 renders %ux%u\n", r.upscaler_status(Upscaler::Xess).c_str(), st.render_width,
+                                st.render_height);
+                    CHECK(st.xess && !st.fsr && st.taa_reset && !st.taa);
+                    CHECK(near_ratio(st.render_width, 640, UpscaleQuality::Quality) && near_ratio(st.render_height, 360, UpscaleQuality::Quality));
+                    CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.xess && !st.taa_reset);
+                    for (int k = 0; k < 6; ++k) CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.xess && !st.taa_reset);
+                    bool same = true;
+                    for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) same = same && rgb_close_to(o.data() + i * 4, clear, 3);
+                    CHECK(same);  // a flat image upscales to itself
+                    r.reset_taa_history();
+                    CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.xess && st.taa_reset);
+                    // Another preset: another render size (xessVKInit again); the history restarts (jitter cycle changed).
+                    render::RecordOptions perf = ro;
+                    perf.upscale_quality = UpscaleQuality::Performance;
+                    CHECK(frame(g, r, o, v, {}, perf, st, clear) && st.xess && st.taa_reset);
+                    CHECK(near_ratio(st.render_width, 640, UpscaleQuality::Performance) &&
+                          near_ratio(st.render_height, 360, UpscaleQuality::Performance));
+                    CHECK(frame(g, r, o, v, {}, perf, st, clear) && st.xess && !st.taa_reset);
+                    render::RecordOptions native = ro;
+                    native.upscale_quality = UpscaleQuality::NativeAA;
+                    CHECK(frame(g, r, o, v, {}, native, st, clear) && st.xess && st.taa_reset && st.render_width == 640);
+                    CHECK(frame(g, r, o, v, {}, native, st, clear) && st.xess && !st.taa_reset);
+                    // Display resize: XeSS initialised again for the new output size.
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.xess && st.taa_reset);
+                    CHECK(near_ratio(st.render_width, 320, UpscaleQuality::Quality) && near_ratio(st.render_height, 200, UpscaleQuality::Quality));
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.xess && !st.taa_reset);
+                    same = true;
+                    for (size_t i = 0; i < static_cast<size_t>(o2.w) * o2.h; ++i) same = same && rgb_close_to(o2.data() + i * 4, clear, 3);
+                    CHECK(same);
+                    // Mode switches: TAA, nothing, FSR (where it runs), XeSS again.
+                    render::RecordOptions taa;
+                    taa.taa = true;
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, taa, st, clear) && !st.xess && st.taa && st.taa_reset &&
+                          st.render_width == 320);
+                    render::RecordOptions off;
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, off, st, clear) && !st.xess && !st.taa);
+                    if (r.fsr_supported()) {
+                        render::RecordOptions fsr = ro;
+                        fsr.upscaler = Upscaler::Fsr;
+                        CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, fsr, st, clear) && st.fsr && !st.xess && st.taa_reset);
+                        CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, fsr, st, clear) && st.fsr && !st.taa_reset);
+                        // FSR Quality is 1.5x, XeSS Quality 1.7x: another jitter cycle, so the history restarts on the switch.
+                    }
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.xess && st.taa_reset);
+                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.xess && !st.taa_reset);
+                }
+                g.ring.wait_idle();
+                o.destroy(g);
+                o2.destroy(g);
+            } else if (!xess) {
                 std::printf("%s XeSS: %s\n", require ? "FAIL" : "SKIP", r.upscaler_status(Upscaler::Xess).c_str());
                 CHECK(!require);
-                // Without the runtime an XeSS frame is a full-size TAA frame.
-                ro.taa = true;
-                CHECK(frame(g, r, o, v, {}, ro, st, clear) && !st.xess && st.taa && st.render_width == 640);
-            } else {
-                CHECK(frame(g, r, o, v, {}, ro, st, clear));
-                std::printf("XeSS: %s, Quality at 640x360 renders %ux%u\n", r.upscaler_status(Upscaler::Xess).c_str(), st.render_width,
-                            st.render_height);
-                CHECK(st.xess && !st.fsr && st.taa_reset && !st.taa);
-                CHECK(near_ratio(st.render_width, 640, UpscaleQuality::Quality) && near_ratio(st.render_height, 360, UpscaleQuality::Quality));
-                CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.xess && !st.taa_reset);
-                for (int k = 0; k < 6; ++k) CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.xess && !st.taa_reset);
-                bool same = true;
-                for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) same = same && rgb_close_to(o.data() + i * 4, clear, 3);
-                CHECK(same);  // a flat image upscales to itself
-                r.reset_taa_history();
-                CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.xess && st.taa_reset);
-                // Another preset: another render size (xessVKInit again); the history restarts (jitter cycle changed).
-                render::RecordOptions perf = ro;
-                perf.upscale_quality = UpscaleQuality::Performance;
-                CHECK(frame(g, r, o, v, {}, perf, st, clear) && st.xess && st.taa_reset);
-                CHECK(near_ratio(st.render_width, 640, UpscaleQuality::Performance) &&
-                      near_ratio(st.render_height, 360, UpscaleQuality::Performance));
-                CHECK(frame(g, r, o, v, {}, perf, st, clear) && st.xess && !st.taa_reset);
-                render::RecordOptions native = ro;
-                native.upscale_quality = UpscaleQuality::NativeAA;
-                CHECK(frame(g, r, o, v, {}, native, st, clear) && st.xess && st.taa_reset && st.render_width == 640);
-                CHECK(frame(g, r, o, v, {}, native, st, clear) && st.xess && !st.taa_reset);
-                // Display resize: XeSS initialised again for the new output size.
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.xess && st.taa_reset);
-                CHECK(near_ratio(st.render_width, 320, UpscaleQuality::Quality) && near_ratio(st.render_height, 200, UpscaleQuality::Quality));
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.xess && !st.taa_reset);
-                same = true;
-                for (size_t i = 0; i < static_cast<size_t>(o2.w) * o2.h; ++i) same = same && rgb_close_to(o2.data() + i * 4, clear, 3);
-                CHECK(same);
-                // Mode switches: TAA, nothing, FSR (where it runs), XeSS again.
-                render::RecordOptions taa;
-                taa.taa = true;
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, taa, st, clear) && !st.xess && st.taa && st.taa_reset &&
-                      st.render_width == 320);
-                render::RecordOptions off;
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, off, st, clear) && !st.xess && !st.taa);
-                if (r.fsr_supported()) {
-                    render::RecordOptions fsr = ro;
-                    fsr.upscaler = Upscaler::Fsr;
-                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, fsr, st, clear) && st.fsr && !st.xess && st.taa_reset);
-                    CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, fsr, st, clear) && st.fsr && !st.taa_reset);
-                    // FSR Quality is 1.5x, XeSS Quality 1.7x: another jitter cycle, so the history restarts on the switch.
-                }
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.xess && st.taa_reset);
-                CHECK(frame(g, r, o2, render::make_view(cam, 320, 200), {}, ro, st, clear) && st.xess && !st.taa_reset);
             }
-            g.ring.wait_idle();
         }
-        o.destroy(g);
-        o2.destroy(g);
         r.shutdown();
     }
-    const char* root = std::getenv("ALAMO_FOC_DATA");
-    if (!xess) {
-        std::printf("real data: XeSS unavailable, land map skipped\n");
-    } else if (root && *root) {
-        land_map(g, src_dir, root);
-    } else {
-        std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+    if (do_rvk) {
+        const char* root = std::getenv("ALAMO_FOC_DATA");
+        if (!xess) {
+            std::printf("real data: XeSS unavailable, land map skipped\n");
+        } else if (root && *root) {
+            land_map(g, src_dir, root);
+        } else {
+            std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+        }
     }
     g.ring.wait_idle();
     g.timer.shutdown();
@@ -425,8 +435,10 @@ int run_gpu(const std::string& src_dir) {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_render_xess_tests") {
-    test_cpu();
-    if (run_gpu(ALAMO_RENDER_SOURCE_DIR) != 0) ++g_fail;  // a GPU failure (e.g. no context with validation required)
+    if (alamo::test::run_synthetic_part()) test_cpu();
+    if (alamo::test::run_vulkan_part() || alamo::test::run_retail_vulkan_part()) {
+        if (run_gpu(ALAMO_RENDER_SOURCE_DIR) != 0) ++g_fail;  // a GPU failure (e.g. no context with validation required)
+    }
     std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;
 }

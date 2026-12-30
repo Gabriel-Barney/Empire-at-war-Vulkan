@@ -3278,13 +3278,7 @@ void test_synthetic_campaign() {
 
 using ::alamo::test::env_or_empty;
 
-struct FocData {
-    std::unique_ptr<FileProvider> provider;
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    GalacticRules rules;
-};
+using FocData = testing::FocGalacticData;
 
 RunResult run_foc(const FocData& d, const ParallelFor& pf, int32_t days, int32_t stride) {
     objects::IdCounter ids;
@@ -3890,20 +3884,15 @@ void test_oi_thrawns_revenge() {
 }
 
 void test_foc_campaign() {
-    const std::string root = env_or_empty("ALAMO_FOC_DATA");
-    FocData d;
-    std::string how;
-    d.provider = testing::open_foc_data(root, how);
-    if (!d.provider) {
-        std::printf("ALAMO_FOC_DATA unset or without Data\\XML (loose, or a FoC install through the VFS): FoC campaign run skipped\n");
+    bool missing = false;
+    const FocData* dp = testing::shared_foc_galactic_data(&missing);
+    if (!dp) {
+        if (missing)
+            std::printf("ALAMO_FOC_DATA unset or without Data\\XML (loose, or a FoC install through the VFS): FoC campaign run skipped\n");
         return;
     }
-    std::printf("  FoC data: %s\n", how.c_str());
-    std::vector<std::string> diag;
-    CHECK(d.db.load(*d.provider, {}, &diag));
-    CHECK(d.raw.load(*d.provider, &diag));
-    CHECK(d.types.build(d.raw, d.provider.get(), &diag));
-    CHECK(load_galactic_rules(*d.provider, d.db, d.types, d.rules, &diag));
+    const FocData& d = *dp;
+    std::printf("  FoC data: %s\n", d.how.c_str());
     CHECK(d.rules.constants.fiscal_cycle_seconds == 45.0f && d.rules.constants.credit_cap_per_planet == 40000.0f);
     CHECK(d.rules.constants.corruption_income_pct[3] == 4.5f && d.rules.constants.corruption_hyperspace_bonus == 1.5f);
     CHECK(d.rules.constants.political_income_curve.eval(0.5f) == 0.5f);
@@ -4021,7 +4010,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_galactic_economy_tests") {
         else if (a == "--only" && i + 1 < argc) only = argv[++i];  // units | synthetic | foc (ctest runs them apart)
     }
     const bool all = only.empty();
-    if (all || only == "units") {
+    if ((all || only == "units") && ::alamo::test::run_synthetic_part()) {
         test_named_heroes();
         test_formulas();
         test_income();
@@ -4071,8 +4060,8 @@ ALAMO_TEST_MAIN_ARGS("alamo_galactic_economy_tests") {
         test_oi_victory();
         test_tsw_planet_destroy();
     }
-    if (!g_quick && (all || only == "synthetic")) test_synthetic_campaign();
-    if (!g_quick && (all || only == "foc")) {
+    if (!g_quick && (all || only == "synthetic") && ::alamo::test::run_synthetic_part()) test_synthetic_campaign();
+    if (!g_quick && (all || only == "foc") && ::alamo::test::run_retail_part()) {
         test_foc_campaign();
         test_oi_thrawns_revenge();  // OI galactic
     }
@@ -4083,3 +4072,22 @@ ALAMO_TEST_MAIN_ARGS("alamo_galactic_economy_tests") {
     std::printf("alamo_galactic_economy_tests: all passed\n");
     return 0;
 }
+
+namespace {
+int run_economy_foc_campaign(int, char**) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (::alamo::test::run_retail_part()) {
+        test_foc_campaign();
+        test_oi_thrawns_revenge();  // OI galactic
+    }
+    if (g_fail) {
+        std::printf("%d check(s) failed\n", g_fail);
+        return 1;
+    }
+    std::printf("alamo_galactic_economy_foc_campaign: all passed\n");
+    return 0;
+}
+
+const ::alamo::test::CaseRegistrar kEconomyFocCampaignReg{
+    "alamo_galactic_economy_foc_campaign", &run_economy_foc_campaign};
+}  // namespace

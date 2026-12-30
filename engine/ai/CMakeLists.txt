@@ -56,7 +56,7 @@ alamo_add_test_case(alamo_ai_unit_tests alamo_ai_tests)
 set_tests_properties(alamo_ai_tests PROPERTIES TIMEOUT 120)
 # q6: galactic seed roles over Thrawn's Revenge (skips without the mod next to the Steam FoC install / ALAMO_TR_DATA).
 alamo_add_test_case(alamo_ai_unit_tests alamo_ai_tests_tr_seed_roles CASE alamo_ai_tests ARGS --tr-seed-roles)
-set_tests_properties(alamo_ai_tests_tr_seed_roles PROPERTIES TIMEOUT 300)
+set_tests_properties(alamo_ai_tests_tr_seed_roles PROPERTIES TIMEOUT 300 COST 20)
 alamo_label_slow(alamo_ai_tests_tr_seed_roles)
 
 # --- A2 (owner: A2 agent) -------------------------------------------------------------------------------
@@ -104,6 +104,11 @@ if(TARGET alamo_lua AND TARGET alamo_lua_vm AND TARGET alamo_galactic_sim)
   target_compile_definitions(alamo_ai_unit_tests PRIVATE ALAMO_AI_HAVE_GALACTIC_AI=1)
   alamo_add_test_case(alamo_ai_unit_tests alamo_ai_galactic_tests)
   set_tests_properties(alamo_ai_galactic_tests PROPERTIES TIMEOUT 900 COST 14)
+  # Grouped retail batch: runs alamo_ai_tests and alamo_ai_galactic_tests in one process, sharing one FoC AI data load
+  # (tests/shared_ai_data.hpp) instead of loading FoC 3x across the two suites. Slow tr_seed_roles stays separate.
+  add_test(NAME alamo_ai_retail_batch
+           COMMAND alamo_ai_unit_tests --cases alamo_ai_tests,alamo_ai_galactic_tests)
+  set_tests_properties(alamo_ai_retail_batch PROPERTIES TIMEOUT 900 COST 25)
   # #145: the world's state records and their one field list each (src/galactic_ai_records.hpp, not installed): round
   # trip, save and CRC byte pins, older save versions, per-field coverage of the save and the CRC.
   alamo_add_test_case(alamo_ai_unit_tests alamo_ai_galactic_records_tests)
@@ -121,15 +126,19 @@ if(TARGET alamo_lua AND TARGET alamo_lua_vm AND TARGET alamo_galactic_sim)
     add_test(NAME alamo_ai_story_save_size
              COMMAND ${CMAKE_COMMAND} -DHEADLESS=$<TARGET_FILE:alamo_headless> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/n1_story_size.alsv
                      -DMAX_FILE=120000 -DMAX_RAW=800000 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/story_save_size.cmake)
-    set_tests_properties(alamo_ai_story_save_size PROPERTIES TIMEOUT 300 SKIP_REGULAR_EXPRESSION "SKIP: ")
+    set_tests_properties(alamo_ai_story_save_size PROPERTIES TIMEOUT 300 COST 20 SKIP_REGULAR_EXPRESSION "SKIP: ")
     # late game, 2 h of game time (2026-10-31: 53775 bytes in the file, 356692 bytes of chunks; 4 h: 57848 / 384324).
     add_test(NAME alamo_ai_story_save_size_late
              COMMAND ${CMAKE_COMMAND} -DHEADLESS=$<TARGET_FILE:alamo_headless> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/n1_story_size_late.alsv
                      -DSAVE_AT=216000 -DMAX_FILE=120000 -DMAX_RAW=800000 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/story_save_size.cmake)
-    set_tests_properties(alamo_ai_story_save_size_late PROPERTIES TIMEOUT 600 SKIP_REGULAR_EXPRESSION "SKIP: ")
+    set_tests_properties(alamo_ai_story_save_size_late PROPERTIES TIMEOUT 600 COST 60 SKIP_REGULAR_EXPRESSION "SKIP: ")
     alamo_asan_test_limits(alamo_ai_story_save_size_late TIMEOUT 4800)  # #2127: 1406 s beside other work
     alamo_label_slow(alamo_ai_story_save_size_late)
   endif()
+else()
+  add_test(NAME alamo_ai_retail_batch
+           COMMAND alamo_ai_unit_tests --cases alamo_ai_tests)
+  set_tests_properties(alamo_ai_retail_batch PROPERTIES TIMEOUT 300 COST 10)
 endif()
 # --- end A2 ----------------------------------------------------------------------------------------------
 

@@ -1366,44 +1366,48 @@ ALAMO_TEST_MAIN("alamo_render_beams_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;
-    test_constants_and_styles();
-    test_geometry();
-    test_animation();
-    test_geometry_build();
-    test_frame_resolution();
-    test_drain_beams();  // vis1 t08
-    test_snapshot_fields();
-    test_cables();  // #1294
-    test_apply_beams();
-    test_waypoint_lines();  // #319
-    const bool strict = render::setup_validation_env(src_dir);
-    {
-        rhi::Loader probe;
-        if (!probe.open()) {
-            std::printf("SKIP gpu: no Vulkan loader\n");
-            std::printf(g_fail ? "alamo_render_beams_tests: %d failure(s)\n" : "alamo_render_beams_tests: OK (cpu)\n", g_fail);
-            return g_fail ? 1 : 0;
+    if (alamo::test::run_synthetic_part()) {
+        test_constants_and_styles();
+        test_geometry();
+        test_animation();
+        test_geometry_build();
+        test_frame_resolution();
+        test_drain_beams();  // vis1 t08
+        test_snapshot_fields();
+        test_cables();  // #1294
+        test_apply_beams();
+        test_waypoint_lines();  // #319
+    }
+    if (alamo::test::run_retail_vulkan_part()) {
+        const bool strict = render::setup_validation_env(src_dir);
+        {
+            rhi::Loader probe;
+            if (!probe.open()) {
+                std::printf("SKIP gpu: no Vulkan loader\n");
+                std::printf(g_fail ? "alamo_render_beams_tests: %d failure(s)\n" : "alamo_render_beams_tests: OK (cpu)\n", g_fail);
+                return g_fail ? 1 : 0;
+            }
         }
+        Gpu g;
+        rhi::ContextDesc cd;
+        cd.app_name = "alamo_render_beams_tests";
+        cd.validation = strict ? rhi::Validation::Required : rhi::Validation::IfAvailable;
+        if (!g.ctx.init(cd)) {
+            std::printf("SKIP gpu: no suitable Vulkan 1.3 device\n");
+            std::printf(g_fail ? "alamo_render_beams_tests: %d failure(s)\n" : "alamo_render_beams_tests: OK (cpu)\n", g_fail);
+            return g_fail || strict ? 1 : 0;
+        }
+        rhi::FrameRingDesc fd;
+        fd.frames_in_flight = 2;
+        fd.uniform_bytes = 16ull << 20;
+        fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;
+        CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
+        test_beams_gpu(g, src_dir);
+        g.ring.shutdown();
+        g.up.shutdown();
+        g.alloc.shutdown();
+        CHECK(rhi::report_shutdown(g.ctx).clean());
     }
-    Gpu g;
-    rhi::ContextDesc cd;
-    cd.app_name = "alamo_render_beams_tests";
-    cd.validation = strict ? rhi::Validation::Required : rhi::Validation::IfAvailable;
-    if (!g.ctx.init(cd)) {
-        std::printf("SKIP gpu: no suitable Vulkan 1.3 device\n");
-        std::printf(g_fail ? "alamo_render_beams_tests: %d failure(s)\n" : "alamo_render_beams_tests: OK (cpu)\n", g_fail);
-        return g_fail || strict ? 1 : 0;
-    }
-    rhi::FrameRingDesc fd;
-    fd.frames_in_flight = 2;
-    fd.uniform_bytes = 16ull << 20;
-    fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;
-    CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
-    test_beams_gpu(g, src_dir);
-    g.ring.shutdown();
-    g.up.shutdown();
-    g.alloc.shutdown();
-    CHECK(rhi::report_shutdown(g.ctx).clean());
     std::printf(g_fail ? "alamo_render_beams_tests: %d failure(s)\n" : "alamo_render_beams_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

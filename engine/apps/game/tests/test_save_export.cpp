@@ -20,6 +20,7 @@
 #include "alamo/game/save_games.hpp"
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
+#include "shared_game_data.hpp"
 
 #include <windows.h>
 
@@ -71,17 +72,19 @@ std::string quoted(const std::string& s) { return "\"" + s + "\""; }
 
 ALAMO_TEST_MAIN_ARGS("alamo_game_save_export_tests") {
     const char* exe_arg = argc == 3 && std::string(argv[1]) == "--exe" ? argv[2] : nullptr;  // #137 t02
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) {
+    if (!alamo::test::run_retail_part()) return 0;
+    const std::string foc = alamo::test::foc_data_root();
+    if (foc.empty()) {
         std::printf("alamo_game_save_export_tests: ALAMO_FOC_DATA not set: skipped\n");
         return 0;
     }
-    game::GameData data;
     std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
+    const game::GameData* shared = alamo::test::shared_foc_data(&err);
+    if (!shared) {
         std::printf("data load failed: %s\n", err.c_str());
         return 1;
     }
+    const game::GameData& data = *shared;
     // the --exe run (its own ctest) has its own folder, so the two can run at once
     const fs::path dir = fs::temp_directory_path() / (exe_arg ? "alamo_game_save_export_tests_exe" : "alamo_game_save_export_tests");
     std::error_code ec;

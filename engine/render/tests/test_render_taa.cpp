@@ -629,6 +629,9 @@ void land_map(Gpu& g, [[maybe_unused]] const std::string& src_dir, const char* r
 }
 
 int run_gpu(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return 0;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -653,7 +656,7 @@ int run_gpu(const std::string& src_dir) {
     fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
     g.timer.init(g.ctx, fd.frames_in_flight);
-    {
+    if (do_vk) {
         // ---- empty scene: the resolve and its history rules.
         render::Renderer r;
         render::RendererDesc rd;
@@ -785,11 +788,13 @@ int run_gpu(const std::string& src_dir) {
         o2.destroy(g);
         r.shutdown();
     }
-    const char* root = std::getenv("ALAMO_FOC_DATA");
-    if (root && *root) {
-        land_map(g, src_dir, root);
-    } else {
-        std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+    if (do_rvk) {
+        const char* root = std::getenv("ALAMO_FOC_DATA");
+        if (root && *root) {
+            land_map(g, src_dir, root);
+        } else {
+            std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+        }
     }
     g.ring.wait_idle();
     g.timer.shutdown();
@@ -803,8 +808,10 @@ int run_gpu(const std::string& src_dir) {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_render_taa_tests") {
-    test_cpu();
-    if (run_gpu(ALAMO_RENDER_SOURCE_DIR) != 0) ++g_fail;  // a GPU failure (e.g. no context with validation required)
+    if (alamo::test::run_synthetic_part()) test_cpu();
+    if (alamo::test::run_vulkan_part() || alamo::test::run_retail_vulkan_part()) {
+        if (run_gpu(ALAMO_RENDER_SOURCE_DIR) != 0) ++g_fail;  // a GPU failure (e.g. no context with validation required)
+    }
     std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;
 }
