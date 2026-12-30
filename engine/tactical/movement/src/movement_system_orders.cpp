@@ -1053,14 +1053,14 @@ std::optional<V2> MovementSystem::space_path_end(ObjectId id) const {
     const Unit* u = unit_ptr(id);
     if (!u || (u->has_goal && u->need_path)) return std::nullopt;
     if (!u->following) return u->m.pos;
-    return u->m.next != 0 || u->wps.empty() ? u->goal : u->wps.back().pos;
+    return u->flight == Flight::Steered || u->wps.empty() ? u->goal : u->wps.back().pos;
 }
 
 V2 MovementSystem::space_position_ahead(ObjectId id, uint32_t frame, uint32_t ahead) const {
     const Unit* u = unit_ptr(id);
     if (!u) return {};
     const bool fighter = u->d.locomotor == LocomotorKind::Fighter;
-    if (u->following && !fighter && u->m.next == 0 && !u->wps.empty())
+    if (u->following && !fighter && u->flight == Flight::Planned && !u->wps.empty())
         return eval_space_path(u->wps, static_cast<float>(frame - u->path_start + ahead) + u->path_lag).pos;
     if (!u->following && !fighter) return u->m.pos;
     float way = u->m.speed * static_cast<float>(ahead);
@@ -1246,12 +1246,7 @@ bool MovementSystem::turn_in_place(ObjectId id, float yaw_deg, uint32_t frame) {
     u->facing = to;
     u->has_goal = true;
     u->arrived = false;
-    u->turning = true;
-    u->turn_from = u->m.yaw;
-    u->turn_to = to;
-    u->turn_start = frame + 1;
-    const float frames = std::fabs(wrap_deg(to - u->turn_from)) / u->lp.turn_rate * bo3split::slowdown_for_layer(cfg_.constants, u->d.space_layer);
-    u->turn_frames = static_cast<uint32_t>(std::ceil(frames));
+    start_space_turn(*u, to, frame);
     return true;
 }
 

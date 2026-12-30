@@ -612,6 +612,8 @@ private:
                ((v.d.squashable_by_supercrusher && c.d.supercrusher) || v.d.squashable);
     }
     void tick_space(uint32_t frame, const ParallelFor& pf);
+    void start_space_turn(Unit& u, float to, uint32_t frame) const;
+    static SpacePose space_turn_pose(const Unit& u, uint32_t frame);
     void idle_drift_pass(uint32_t frame, SimRng& rng);  // #714: after tick_space, serial, ascending index
     void plan_land(uint32_t frame, const ParallelFor& pf);
     // S7 collision layer (TACTICAL_GAPS §6.7)

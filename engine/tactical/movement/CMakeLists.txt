@@ -112,6 +112,11 @@ add_executable(alamo_tactical_movement_cohesion_tests tests/test_movement_cohesi
 target_link_libraries(alamo_tactical_movement_cohesion_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)
 add_test(NAME alamo_tactical_movement_cohesion_tests COMMAND alamo_tactical_movement_cohesion_tests)
 set_tests_properties(alamo_tactical_movement_cohesion_tests PROPERTIES TIMEOUT 120)
+# #2323: arrival, turn, speed cap and saves of a ship's planned and steered flight, through the same orders.
+add_executable(alamo_tactical_movement_space_flight_tests tests/test_space_flight.cpp)
+target_link_libraries(alamo_tactical_movement_space_flight_tests PRIVATE alamo_tactical_movement alamo_test_support)
+add_test(NAME alamo_tactical_movement_space_flight_tests COMMAND alamo_tactical_movement_space_flight_tests)
+set_tests_properties(alamo_tactical_movement_space_flight_tests PROPERTIES TIMEOUT 120)
 # #111: the avoidance meshes' triangle index answers exactly as the plain every-triangle loop (space_avoid.hpp).
 add_executable(alamo_tactical_movement_avoid_index_tests tests/test_space_avoid_index.cpp)
 target_link_libraries(alamo_tactical_movement_avoid_index_tests PRIVATE alamo_tactical_movement alamo_test_support)
