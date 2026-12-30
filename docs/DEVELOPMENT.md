@@ -378,7 +378,8 @@ To verify reuse, check both runs in Actions.
    repository's PR workflow qualifies it for reuse.
 2. Find the push run for the squash commit with
    `gh run list --workflow landing.yml --event push --branch main --commit <merge-sha>`.
-   In `gh run view <run-id>`, expect `seed`, `launcher` and `landing` to pass and the engine job to be skipped.
+   In `gh run view <run-id>`, expect `seed` and `landing` to pass, the engine job to be skipped, and `launcher` to be
+   skipped unless `launcher/` changed (or to pass when it did).
    The `landing` summary names the PR run that tested the tree.
 
 If the engine runs, compare `git rev-parse "<merge-sha>^{tree}"` with the artifact name and check the
@@ -424,12 +425,13 @@ What a change runs:
 | Change | What runs |
 | --- | --- |
 | Prose or skills only | Ubuntu runs the doc-reference lint and self-test. Skill changes also require the generated skill check and skill, hook and gate self-tests during classification |
-| Under `launcher\` | The launcher job instead of the engine build: the pinned MSVC and Rust toolchains, the doc-reference and mod-system lints and `dev.cmd launcher-test`, with the Rust toolchain and the release build's dependencies cached by `main`'s push runs |
+| Under `launcher\` | The launcher job instead of the engine build: the pinned MSVC and Rust toolchains, the doc-reference and mod-system lints, git commit timestamp restoration on `launcher\` (`tools/pr_cache.py restore-mtimes`), and `dev.cmd launcher-test` (using Cargo's `test-fast` profile: release optimization without ThinLTO, keeping `lto = "thin"` for `dev.cmd launcher` and `dev.cmd package`), with the Rust toolchain and `test-fast` dependencies cached by `main`'s push runs |
 | `launcher\src\testdata\game_flags.json`, `launcher\src\testdata\video_options.json`, or launcher changes mixed with engine changes | Both Windows jobs |
 | Anything else | The engine job and parallel Ubuntu `lints` job: Windows restores or installs the slim CI toolchain (`2_setup.cmd --engine-only --slim --accept-msvc-license`, cached under `toolchain-engine-ci-*` by the setup scripts' hash, with bundled `ccache`), then runs `dev.cmd doctor --engine-only --slim` and `dev.cmd check --preset fast --no-source-lints` with compiles going through `ccache` direct mode and tests four at a time (`CTEST_PARALLEL_LEVEL=4`); Ubuntu runs all pure Python source-tree lints and selftests (`tools/source_lints.py`, listed in `tests/source_lints.txt`) in parallel |
-| Push to `main` of a source tree that already passed as a pull request | The launcher job, and the `seed` job instead of the engine and `lints` jobs (`docs\DECISIONS.md` "A tree is checked once") |
-| Push to `main` that adds only prose or skills to a commit whose own `landing` passed | The launcher job, which includes the doc-reference lint, and the skill checks when needed |
-| Any other push to `main`, or a manual run | Engine, `lints`, and launcher jobs |
+| Push to `main` of a source tree that already passed as a pull request | The `seed` job instead of the engine and `lints` jobs (`docs\DECISIONS.md` "A tree is checked once"); `launcher` runs only when `launcher\` changed since `before` or `before`'s `landing` did not pass |
+| Push to `main` that adds only prose or skills to a commit whose own `landing` passed | The `docs` job (doc-reference lint), and the skill checks in `classify` when needed; both engine and `launcher` are skipped |
+| Push to `main` of an untested code change with no `launcher\` change onto a commit whose own `landing` passed | Engine and `lints` jobs (`launcher` skipped) |
+| Any other push to `main` (including `launcher\` changes or a non-passing `before`), or a manual run | Engine, `lints`, and launcher jobs |
 
 Prose includes the root README, AGENTS and CLAUDE Markdown files and Markdown directly under `docs/`,
 `docs/agents/`, `docs/evidence/` and `docs/research/`. Skills include `workflow/skills/`, `.agents/skills/`,
@@ -458,8 +460,10 @@ Caches:
 - A passing engine check on a same-repository PR with a warm cache uploads `tested-tree-<tree>`. It lists the
   objects the build used and includes the new ones. On a push of that tree, `seed` adds them to `main`'s cache
   and drops the least recently used objects over the cap. Cold builds and builds with more than 512 MiB of new
-  objects skip the upload. Artifacts expire after 7 days. The launcher job saves `main`'s toolchain cache when
-  it is missing, since `seed` does not install one.
+  objects skip the upload. Artifacts expire after 7 days. On a seeded `main` push, `seed` runs `lookup-only` checks
+  for `main`'s slim `toolchain-engine-ci-*` cache (and, when `launcher` is skipped, the full `toolchain-engine-*` and
+  `toolchain-compiled-*` caches), installing and saving only on a miss; when `launcher` runs on a push, `launcher`
+  saves the full caches if missing.
 - Hosted CI builds through bundled `ccache` 4.14.4 (`toolchain\15_ccache.cmd`, `CCACHE_DEPEND=1`,
   `CCACHE_COMPILERCHECK=string:<toolchain-hash>`, `CCACHE_NOHASHDIR=1`, and
   `CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros,pch_defines`) with `ALAMO_PCH=ON`, avoiding

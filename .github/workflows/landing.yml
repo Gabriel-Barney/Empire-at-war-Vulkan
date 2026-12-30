@@ -8,9 +8,10 @@
 #                                  pull request has no cache to restore, and the compiled/Windows synthetic suite)
 #                        + lints  (parallel Ubuntu runner executing the pure cross-platform Python source-tree lints
 #                                  and selftests from tests/source_lints.txt)
-# A change can need engine and launcher both; a push to main always runs both, except that a push whose exact source
-# tree already passed as a pull request runs seed (adds that run's compiler objects to main's cache) instead of engine
-# and lints, and a push that adds only prose or skills to a commit that passed runs no engine or lints.
+# A change can need engine and launcher both; on a push to main whose previous commit passed landing, unchanged
+# launcher/ skips the launcher job (and docs/skills-only changes also skip engine and lints, running docs), while a
+# push whose exact source tree already passed as a pull request runs seed (adds that run's compiler objects to main's
+# cache and ensures main's engine toolchain caches exist) instead of engine and lints.
 # Retail, Vulkan and trace evidence is a recorded local run, never hosted CI (docs/DECISIONS.md "Retail and GPU
 # evidence is a recorded local run").
 name: landing
@@ -179,13 +180,14 @@ jobs:
         run: python -I tools/source_lints.py
 
   # Stands in for the engine job on a push whose tree a pull request run already checked: saves the compiler cache that
-  # building it again would have saved. If this fails, the engine and lints jobs run in full and decide landing; the run
-  # itself still shows the failed seed.
+  # building it again would have saved, and ensures main's slim (and, when launcher is skipped, full) engine toolchain
+  # caches exist. If this fails, the engine and lints jobs run in full and decide landing; the run itself still shows
+  # the failed seed.
   seed:
     needs: classify
     if: needs.classify.outputs.tested_run != ''
     runs-on: windows-2025  # a cache saved on Ubuntu cannot be restored on Windows
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
       actions: read  # the other run's artifact
       contents: read
@@ -194,6 +196,7 @@ jobs:
         with:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.github/actions/toolchain/
             /tools/pr_cache.py
             /toolchain/
       # The same directory and key prefix as the engine job.
@@ -217,7 +220,8 @@ jobs:
           path: ${{ runner.temp }}\tested-tree
           run-id: ${{ needs.classify.outputs.tested_run }}
           github-token: ${{ github.token }}
-      - uses: actions/setup-python@v7
+      - id: python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.15"
       - name: Add the tested build's objects
@@ -227,6 +231,42 @@ jobs:
         with:
           path: ${{ runner.temp }}\ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
+      # Ensure main's slim and full engine toolchain caches exist for subsequent pull requests when a seeded push skips
+      # engine (and, under Option 7B, launcher). Lookup-only checks add ~1s on warm pushes; install/save runs only on a
+      # miss. When both are missing, full runs first so slim prunes the same directory without downloading twice.
+      - id: toolchain-full-check
+        if: needs.classify.outputs.launcher != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: toolchain
+          key: toolchain-engine-${{ steps.python.outputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
+          lookup-only: true
+      - id: compiled-check
+        if: needs.classify.outputs.launcher != 'true' && steps.toolchain-full-check.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            toolchain/vvl
+            toolchain/ffmpeg-*
+          key: toolchain-compiled-${{ hashFiles('toolchain/4_validation_layers.cmd', 'toolchain/9_ffmpeg_bink.*') }}
+          lookup-only: true
+      - id: toolchain-slim-check
+        uses: actions/cache/restore@v6
+        with:
+          path: toolchain
+          key: toolchain-engine-ci-${{ steps.python.outputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
+          lookup-only: true
+      - uses: ./.github/actions/toolchain
+        if: needs.classify.outputs.launcher != 'true' && (steps.toolchain-full-check.outputs.cache-hit != 'true' || steps.compiled-check.outputs.cache-hit != 'true')
+        with:
+          python-version: ${{ steps.python.outputs.python-version }}
+          save: true
+      - uses: ./.github/actions/toolchain
+        if: steps.toolchain-slim-check.outputs.cache-hit != 'true'
+        with:
+          python-version: ${{ steps.python.outputs.python-version }}
+          save: true
+          slim: "true"
 
   engine:
     needs: [classify, seed]
@@ -612,7 +652,7 @@ jobs:
 
   # The Command Center launcher (launcher/, Rust): never part of the engine build (docs/DECISIONS.md "Command Center
   # launcher"). The engine's tests that read launcher files run in the engine job: tools/landing_gate.py classes those
-  # files as code too. The engine job's toolchain cache supplies MSVC and the venv dev.cmd runs from.
+  # files as code too. The full engine toolchain cache supplies MSVC and the venv dev.cmd runs from.
   launcher:
     needs: classify
     if: needs.classify.outputs.launcher == 'true'
@@ -620,26 +660,33 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Blobless full history lets restore-mtimes set each launcher file to its last-modifying commit timestamp
+          # without downloading historical file contents, so Cargo skips rebuilding unchanged sources on cache hits.
+          fetch-depth: 0
+          filter: blob:none
       - id: python
         uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-      # Before Rust joins the folder. A push that runs seed has no engine job to save this for the next pull requests.
+      # Before Rust joins the folder. When this job runs on a seeded main push, it also saves the full engine toolchain if missing.
       - uses: ./.github/actions/toolchain
         with:
           python-version: ${{ steps.python.outputs.python-version }}
           save: ${{ github.event_name == 'push' }}
-      # The pinned Rust toolchain (toolchain/12_rust.cmd) and cargo's registry live under toolchain/rust; the release
-      # build's dependencies under launcher/target. One entry per Rust setup script and Cargo.lock, saved by a push to
-      # main only (as the compiler cache), so pull requests restore main's and rebuild only the launcher's own crate.
+      # The pinned Rust toolchain (toolchain/12_rust.cmd) and cargo's registry live under toolchain/rust; the test-fast
+      # build's dependencies (release without ThinLTO) under launcher/target. One entry per Rust setup script, Cargo.toml
+      # and Cargo.lock, saved by a push to main only, so pull requests restore main's and rebuild only changed sources.
       - id: cargo
         uses: actions/cache/restore@v6
         with:
           path: |
             toolchain/rust
             launcher/target
-          key: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-${{ hashFiles('launcher/Cargo.lock') }}
-          restore-keys: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-
+          key: launcher-v2-${{ hashFiles('toolchain/12_rust.cmd') }}-${{ hashFiles('launcher/Cargo.toml', 'launcher/Cargo.lock') }}
+          restore-keys: |
+            launcher-v2-${{ hashFiles('toolchain/12_rust.cmd') }}-
+            launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-
       # Reports "present" when the restored cache already has it.
       - name: Install the pinned Rust toolchain
         shell: cmd
@@ -653,9 +700,15 @@ jobs:
           python -I tools/lint/check_doc_refs.py --selftest
           python -I tools/lint/check_mod_system.py
           python -I tools/lint/check_mod_system.py --selftest
+      - name: Restore git commit timestamps on launcher files
+        run: python -I tools/pr_cache.py restore-mtimes launcher
       - name: dev.cmd launcher-test
         shell: cmd
         run: call .\dev.cmd launcher-test
+      - name: Drop stale release artifacts before saving launcher cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.cargo.outputs.cache-hit != 'true' }}
+        shell: cmd
+        run: if exist launcher\target\release rmdir /s /q launcher\target\release
       - name: Save the launcher cache
         if: ${{ !cancelled() && github.event_name == 'push' && steps.cargo.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6

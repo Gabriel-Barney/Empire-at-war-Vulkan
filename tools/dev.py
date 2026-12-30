@@ -867,8 +867,14 @@ def sync_refusal(branch: str, status: str) -> str | None:
     return None
 
 
+def launcher_cargo_args(verb: str, args: list[str]) -> list[str]:
+    has_profile = any(a in ("--release", "--profile") or a.startswith("--profile=") for a in args)
+    profile_args = [] if has_profile else (["--profile", "test-fast"] if verb == "test" else ["--release"])
+    return [verb, *profile_args, "--locked", *args]
+
+
 def cmd_launcher(r: Runner, args: list[str], verb: str, stage: bool = True) -> None:
-    r.run(f"cargo {verb}", [os.path.join(ROOT, "launcher", "cargo.cmd"), verb, "--release", "--locked", *args])
+    r.run(f"cargo {verb}", [os.path.join(ROOT, "launcher", "cargo.cmd"), *launcher_cargo_args(verb, args)])
     if verb == "build" and stage:
         dest = stage_command_center(build_dir(DEFAULT_PRESET))
         line = f"dev.cmd: staged {os.path.relpath(dest, ROOT)}"
@@ -2006,6 +2012,14 @@ class _Tests(unittest.TestCase):
         self.assertIn("uncommitted", sync_refusal("main", " M tools/dev.py"))
         self.assertIsNone(sync_refusal("main", '?? notes.txt\n?? "more notes.txt"'))
         self.assertIn("uncommitted", sync_refusal("main", "?? notes.txt\n M tools/dev.py"))
+
+    def test_launcher_cargo_args_uses_no_thinlto_profile_for_tests(self):
+        self.assertEqual(launcher_cargo_args("build", []), ["build", "--release", "--locked"])
+        self.assertEqual(launcher_cargo_args("test", []), ["test", "--profile", "test-fast", "--locked"])
+        self.assertEqual(launcher_cargo_args("test", ["--", "--nocapture"]),
+                         ["test", "--profile", "test-fast", "--locked", "--", "--nocapture"])
+        self.assertEqual(launcher_cargo_args("test", ["--release"]), ["test", "--locked", "--release"])
+        self.assertEqual(launcher_cargo_args("test", ["--profile=release"]), ["test", "--locked", "--profile=release"])
 
 
 def selftest() -> int:

@@ -6,7 +6,8 @@
                       simulation=true|false to GITHUB_OUTPUT; a simulation change (tests/simulation_paths.txt) whose
                       pull request description F has no 'Behaviour:' line fails, and so does a changed behaviour check
                       reference (tests/goldens/behaviour/, other than a new one) under 'Behaviour: none'. A push to main
-                      needs every job, but not the engine when it adds only docs or skills to a commit that passed
+                      needs every job unless landing passed on main at base, in which case unchanged launcher/ skips the
+                      launcher job and docs/skills-only changes skip both engine and launcher
   landing_gate.py tested-run --tree SHA --repository-id N
                       for a push to main: writes tested_run=<id of the pull request run that already passed on exactly
                       this source tree>, or nothing, to GITHUB_OUTPUT
@@ -304,13 +305,29 @@ def _landing_passed(run_id: int, api) -> bool:
     return any(j["name"] == "landing" and j["conclusion"] == "success" for j in jobs)
 
 
-def docs_only_files(base: str, head: str, api, changed_files) -> list[str]:
-    """The files a push to main changed, when all are docs or skills and landing passed on main at base; else []."""
-    files = changed_files(base, head)
-    if not files or needs_code(files) or needs_launcher(files):
-        return []
+def _main_landing_passed(base: str, api) -> bool:
+    if not base or set(base) == {"0"}:
+        return False
     runs = api(f"actions/workflows/landing.yml/runs?head_sha={base}&event=push&branch=main")["workflow_runs"]
-    return files if any(_landing_passed(run["id"], api) for run in runs) else []
+    return any(_landing_passed(run["id"], api) for run in runs)
+
+
+def classify_push(base: str, head: str, api, changed_files) -> tuple[bool, bool, list[str]]:
+    """Returns (code, launcher, files) for a push to main. Fails closed to (True, True, []) unless every changed path
+    is classifiable and landing passed on main at base. When landing passed at base:
+    - docs/skills-only changes skip both engine and launcher (the docs job runs);
+    - changes with no launcher/ paths skip launcher (docs/DECISIONS.md "A tree is checked once");
+    - any launcher/ change runs both engine (or seed) and launcher."""
+    files = changed_files(base, head)
+    if not files:
+        return True, True, []
+    code = needs_code(files)  # also validates every path
+    launcher = needs_launcher(files)
+    if launcher:
+        return True, True, files
+    if not _main_landing_passed(base, api):
+        return True, True, []
+    return code, False, files
 
 
 def _gh_api(path: str) -> dict:
@@ -359,19 +376,26 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
         code, launcher = needs_code(files), needs_launcher(files)
         sim = set(simulation_paths(files, load_simulation_patterns()))
     else:
-        # A push to main or a manual run needs the engine and launcher checks both. For a push, the previous commit's run
-        # (docs_only_files) or an earlier run on the same tree (tested_run, verdict) can stand in for the engine job.
+        # A push to main or a manual run fails closed to the full check. For a push whose previous main commit passed
+        # landing, unchanged launcher/ skips the launcher job and docs/skills-only changes also skip the engine job;
+        # an earlier pull request run on the same tree (tested_run, verdict) can still stand in for the engine job.
+        code, launcher = True, True
         if a.event == "push":
             try:
-                files = docs_only_files(a.base, a.head, api, changed_files)
+                code, launcher, files = classify_push(a.base, a.head, api, changed_files)
             except (GateError, *_LOOKUP_ERRORS) as e:
                 print(f"::warning::cannot classify this push, so it gets a full check: {e!r}")
-        code, launcher = not files, True
-        if code:
+        if code and launcher:
             print("not a pull request: full check")
+        elif not code:
+            print(f"only docs or skills changed since {a.base}, where landing passed: no engine or launcher job")
+            _append("GITHUB_STEP_SUMMARY",
+                    f"Engine and launcher checks not repeated: only docs or skills changed since `{a.base}`, "
+                    "where `landing` passed.\n")
         else:
-            print(f"only docs or skills changed since {a.base}, where landing passed: no engine job")
-            _append("GITHUB_STEP_SUMMARY", f"Engine check not repeated: only docs or skills changed since `{a.base}`, "
+            print(f"no launcher/ path changed since {a.base}, where landing passed: no launcher job")
+            _append("GITHUB_STEP_SUMMARY",
+                    f"Launcher check not repeated: no `launcher/` path changed since `{a.base}`, "
                     "where `landing` passed.\n")
     for f in files:
         shared = " (and launcher)" if f in _LAUNCHER_SHARED else ""
@@ -627,30 +651,55 @@ class _Tests(_RunsMain, unittest.TestCase):
         self.assertEqual(self.run_main(["classify", "--event", "push"])[2],
                          "code=true\nlauncher=true\nsimulation=false\n")
 
-    def test_push_of_docs_onto_a_passing_commit_needs_no_engine_job(self):
-        def push(files, landing="success", runs=({"id": 7},)):
-            replies = {"actions/workflows/landing.yml/runs?head_sha=b&event=push&branch=main":
+    def test_push_classification_skips_unchanged_launcher_and_docs_only_engine(self):
+        def push(files, landing="success", runs=({"id": 7},), base="b"):
+            replies = {f"actions/workflows/landing.yml/runs?head_sha={base}&event=push&branch=main":
                            {"workflow_runs": list(runs)},
                        "actions/runs/7/jobs?per_page=100": {"jobs": [{"name": "launcher", "conclusion": "success"},
                                                                      {"name": "landing", "conclusion": landing}]}}
-            code, out, output, _ = self.run_main(["classify", "--event", "push", "--base", "b", "--head", "h"], files,
-                                                 api=replies.__getitem__)
+            code, out, output, summary = self.run_main(
+                ["classify", "--event", "push", "--base", base, "--head", "h"], files, api=replies.__getitem__)
             self.assertEqual(code, 0, out)
-            return output
-        skipped, full = "code=false\nlauncher=true\nsimulation=false\n", "code=true\nlauncher=true\nsimulation=false\n"
-        self.assertEqual(push(["README.md", "docs/DECISIONS.md"]), skipped)
-        self.assertEqual(push(["docs/DECISIONS.md", "tools/skills.py"]), skipped + "skills=true\n")
-        for other in ("launcher/src/mods.rs", "tools/dev.py", "docs/re/xml_tags.md", "tools\\x.py"):
-            self.assertEqual(push(["README.md", other]), full, other)
-        self.assertEqual(push([]), full)
-        self.assertEqual(push(["README.md"], landing="failure"), full)
-        self.assertEqual(push(["README.md"], landing=None), full)  # still running
-        self.assertEqual(push(["README.md"], runs=()), full)
+            return output, summary
+        docs_only = "code=false\nlauncher=false\nsimulation=false\n"
+        code_only = "code=true\nlauncher=false\nsimulation=false\n"
+        full = "code=true\nlauncher=true\nsimulation=false\n"
+
+        out, summary = push(["README.md", "docs/DECISIONS.md"])
+        self.assertEqual(out, docs_only)
+        self.assertIn("Engine and launcher checks not repeated", summary)
+
+        out, _ = push(["docs/DECISIONS.md", "tools/skills.py"])
+        self.assertEqual(out, docs_only + "skills=true\n")
+
+        for code_file in ("tools/dev.py", "docs/re/xml_tags.md", "engine/core/src/log.cpp"):
+            out, summary = push(["README.md", code_file])
+            self.assertEqual(out, code_only, code_file)
+            self.assertIn("Launcher check not repeated", summary)
+
+        # Any launcher/ path keeps both engine (or seed) and launcher active; unclassifiable/empty fails closed.
+        for other in ("launcher/src/mods.rs", "launcher/Cargo.toml", "launcher/src/testdata/game_flags.json",
+                      "tools\\x.py"):
+            self.assertEqual(push(["README.md", other])[0], full, other)
+        self.assertEqual(push(["tools/dev.py", "launcher/src/mods.rs"])[0], full)
+        self.assertEqual(push([])[0], full)
+        self.assertEqual(push(["README.md"], landing="failure")[0], full)
+        self.assertEqual(push(["tools/dev.py"], landing="failure")[0], full)
+        self.assertEqual(push(["README.md"], landing=None)[0], full)  # still running
+        self.assertEqual(push(["tools/dev.py"], landing=None)[0], full)
+        self.assertEqual(push(["README.md"], runs=())[0], full)
+        self.assertEqual(push(["tools/dev.py"], runs=())[0], full)
+        self.assertEqual(push(["tools/dev.py"], base="0" * 40)[0], full)
+        self.assertEqual(push(["tools/dev.py"], base="")[0], full)
 
         def broken(path):
             raise subprocess.CalledProcessError(1, "gh")
-        self.assertEqual(self.run_main(["classify", "--event", "push"], ["README.md"], api=broken)[2], full)
+        self.assertEqual(self.run_main(["classify", "--event", "push", "--base", "b", "--head", "h"],
+                                       ["README.md"], api=broken)[2], full)
+        self.assertEqual(self.run_main(["classify", "--event", "push", "--base", "b", "--head", "h"],
+                                       ["tools/dev.py"], api=broken)[2], full)
         self.assertEqual(self.run_main(["classify", "--event", "workflow_dispatch"], ["README.md"])[2], full)
+        self.assertEqual(self.run_main(["classify", "--event", "workflow_dispatch"], ["tools/dev.py"])[2], full)
 
     def test_classify_fails_closed_without_output(self):
         for files in ([], ["tools\\x.py"]):
@@ -719,6 +768,26 @@ class _Tests(_RunsMain, unittest.TestCase):
                                      ("failure", "7", "success"), ("cancelled", "7", "success")):
             self.assertIn("the engine job is", check(engine, tested, seed))
         self.assertIn("the launcher job is", check("skipped", "7", "success", "failure"))
+
+    def test_push_with_unchanged_launcher_skipped_verdicts(self):
+        # Option 7B push: code=true, launcher=false, engine + lints skipped via tested_run + seed.
+        self.assertIsNone(verdict("success", "true", "skipped", "skipped", "false", "skipped",
+                                  tested_run="7", seed="success", lints="skipped"))
+        # Option 7B push where seed failed and engine + lints ran in full.
+        self.assertIsNone(verdict("success", "true", "skipped", "success", "false", "skipped",
+                                  tested_run="7", seed="failure", lints="success"))
+        # Option 7B push with no tested_run: engine + lints must succeed; launcher skipped is fine.
+        self.assertIsNone(verdict("success", "true", "skipped", "success", "false", "skipped",
+                                  tested_run="", seed="skipped", lints="success"))
+        self.assertIn("the engine job is", verdict("success", "true", "skipped", "skipped", "false", "skipped",
+                                                   tested_run="7", seed="failure", lints="skipped"))
+        self.assertEqual(verdict("success", "true", "skipped", "skipped", "false", "skipped",
+                                 tested_run="7", seed="success", lints="failure"), "lints job failure")
+        # Option 7B docs-only push: code=false, launcher=false -> docs job decides landing.
+        self.assertIsNone(verdict("success", "false", "success", "skipped", "false", "skipped",
+                                  tested_run="", seed="skipped", lints="skipped"))
+        self.assertIn("the docs job is", verdict("success", "false", "failure", "skipped", "false", "skipped",
+                                                 tested_run="", seed="skipped", lints="skipped"))
 
     def test_tested_run_needs_a_passing_pull_request_run_of_this_repository(self):
         def find(expired=False, owner=1, event="pull_request", path=".github/workflows/landing.yml",
