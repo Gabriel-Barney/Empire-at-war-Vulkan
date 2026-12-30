@@ -846,6 +846,9 @@ void test_per_draw_fxo(const vfs::Vfs& files) {
     }
 }
 int run_gpu_and_data() {
+    const bool do_retail = alamo::test::run_retail_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_retail && !do_rvk) return 0;
     const bool strict = render::setup_validation_env(kSrcDir);
     const char* root = std::getenv("ALAMO_FOC_DATA");
     std::unique_ptr<vfs::Vfs> files;
@@ -860,7 +863,7 @@ int run_gpu_and_data() {
     }
     Gpu g;
     bool gpu_ok = false;
-    {
+    if (do_rvk) {
         rhi::Loader probe;
         if (probe.open()) {
             rhi::ContextDesc cd;
@@ -868,8 +871,8 @@ int run_gpu_and_data() {
             cd.validation = strict ? rhi::Validation::Required : rhi::Validation::IfAvailable;
             gpu_ok = g.ctx.init(cd);
         }
+        if (!gpu_ok) std::printf("SKIP gpu: no suitable Vulkan 1.3 device\n");
     }
-    if (!gpu_ok) std::printf("SKIP gpu: no suitable Vulkan 1.3 device\n");
     if (gpu_ok) {
         std::printf("gpu: %s, validation %s%s\n", g.ctx.caps().name.c_str(), g.ctx.validation_enabled() ? "on" : "off",
                     strict ? " (required)" : "");
@@ -906,11 +909,15 @@ int run_gpu_and_data() {
 }  // namespace
 
 int main() {
-    test_reference_model();
-    test_prim_vertex_layout();
-    test_readers();
-    std::printf("cpu: %s\n", g_fail ? "FAILED" : "ok");
-    run_gpu_and_data();
+    if (alamo::test::run_synthetic_part()) {
+        test_reference_model();
+        test_prim_vertex_layout();
+        test_readers();
+        std::printf("cpu: %s\n", g_fail ? "FAILED" : "ok");
+    }
+    if (alamo::test::run_retail_part() || alamo::test::run_retail_vulkan_part()) {
+        run_gpu_and_data();
+    }
     std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;
 }

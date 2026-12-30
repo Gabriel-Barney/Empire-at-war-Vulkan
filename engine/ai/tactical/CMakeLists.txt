@@ -100,10 +100,10 @@ alamo_add_test_case(alamo_ai_tactical_unit_tests alamo_ai_tactical_readings_test
 
 # Not compared across commits: no stored reference (docs/SIMULATION.md "Behaviour check" lists the scenarios that are).
 alamo_add_test_case(alamo_ai_tactical_unit_tests alamo_ai_tactical_tests)
-set_tests_properties(alamo_ai_tactical_tests PROPERTIES TIMEOUT 600)
+set_tests_properties(alamo_ai_tactical_tests PROPERTIES TIMEOUT 600 COST 12)
 
 # Stage 1b perception tests: leaf cache rules, every token, threat-grid projection / re-projection /
 # fog memory, Lua-facing functions, scenario CRC golden (1 / 4 / N threads) and, with ALAMO_FOC_DATA, the shipped
 # tactical perceptual equations.
 alamo_add_test_case(alamo_ai_tactical_unit_tests alamo_ai_tactical_perception_tests)  # no stored reference across commits
-set_tests_properties(alamo_ai_tactical_perception_tests PROPERTIES TIMEOUT 600)
+set_tests_properties(alamo_ai_tactical_perception_tests PROPERTIES TIMEOUT 600 COST 10)

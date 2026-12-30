@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import repo_cache  # noqa: E402
 import sim_scope  # noqa: E402  (the one scope list: tests/simulation_paths.txt)
 
 SKIP_DIRS = {'tests', 'testdata', 'tools', 'bench', 'benches'}
@@ -28,105 +29,168 @@ EXTS = {'.cpp', '.hpp', '.h', '.inl', '.cc'}
 WORKSHOP_ID = re.compile(r'^[1-9]\d{8,10}$')
 MARK = re.compile(r'\[name-ok(-begin)?:\s*([^\]]*)\]')
 MARK_END = re.compile(r'\[name-ok-end\]')
+_TOKEN_RE = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"(?:\\[\s\S]|[^"\\\n])*(?:"|(?=\n|\Z))|\'(?:\\[\s\S]|[^\'\\\n])*(?:\'|(?=\n|\Z))'
+)
+_NAMES_FILTER_CACHE = {}
 
 
 def load_names(path):
     out = []
-    for line in Path(path).read_text(encoding='utf8').splitlines():
+    for line in repo_cache.read_text(path, encoding='utf-8', errors='strict').splitlines():
         line = line.strip()
         if line and not line.startswith('#'):
             out.append(line.upper())
     return out
 
 
-def tokenize(text):
+def _record_gap(gap, line, code_lines, line_has_code):
+    if not gap:
+        return line, line_has_code
+    if '\n' not in gap:
+        if not gap.isspace():
+            code_lines.add(line)
+            return line, True
+        return line, line_has_code
+    parts = gap.split('\n')
+    for idx, part in enumerate(parts):
+        if part and not part.isspace():
+            code_lines.add(line + idx)
+    new_line = line + len(parts) - 1
+    last = parts[-1]
+    return new_line, bool(last and not last.isspace())
+
+
+def _is_raw_string_quote(text, ms):
+    if ms <= 0 or text[ms - 1] != 'R':
+        return False
+    r_idx = ms - 1
+    if r_idx == 0:
+        return True
+    prev = text[r_idx - 1]
+    if not (prev.isalnum() or prev == '_'):
+        return True
+    if prev in 'uUL' and (r_idx == 1 or not (text[r_idx - 2].isalnum() or text[r_idx - 2] == '_')):
+        return True
+    if r_idx >= 2 and text[r_idx - 2:r_idx] == 'u8' and (r_idx == 2 or not (text[r_idx - 3].isalnum() or text[r_idx - 3] == '_')):
+        return True
+    return False
+
+
+def tokenize(text, need_meta=True):
     """Literals as (line, content) and comments as (line, text, starts_line) where starts_line = no code before it on
     that line. Also the set of lines that hold code (anything outside comments and whitespace)."""
     literals, comments, code_lines = [], [], set()
-    i, n, line = 0, len(text), 1
-    line_has_code = False
-    while i < n:
-        c = text[i]
-        if c == '\n':
-            line += 1
-            line_has_code = False
-            i += 1
-            continue
-        if text.startswith('//', i):
-            j = text.find('\n', i)
-            j = n if j < 0 else j
-            comments.append((line, text[i:j], not line_has_code))
-            i = j
-            continue
-        if text.startswith('/*', i):
-            j = text.find('*/', i + 2)
-            j = n if j < 0 else j + 2
-            body = text[i:j]
-            comments.append((line, body, not line_has_code))
-            line += body.count('\n')
-            i = j
-            continue
-        if c.isspace():
-            i += 1
-            continue
-        code_lines.add(line)
-        line_has_code = True
-        # Raw string: R"delim( ... )delim" (with an optional u8 / u / U / L prefix before R).
-        m = re.match(r'(?:u8|u|U|L)?R"([^()\\ \t\n]{0,16})\(', text[i:i + 24])
-        if m and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == '_')):
-            close = ')' + m.group(1) + '"'
-            start = i + m.end()
-            j = text.find(close, start)
-            j = n if j < 0 else j
-            literals.append((line, text[start:j]))
-            line += text[i:j].count('\n')
-            i = j + len(close)
-            continue
-        if c == '"' or c == "'":
-            j = i + 1
-            buf = []
-            while j < n and text[j] != c and text[j] != '\n':
-                if text[j] == '\\' and j + 1 < n:
-                    buf.append(text[j:j + 2])
-                    j += 2
+    pos, line, line_has_code = 0, 1, False
+    n = len(text)
+    while True:
+        m = _TOKEN_RE.search(text, pos)
+        if m is None:
+            if need_meta and pos < n:
+                _record_gap(text[pos:], line, code_lines, line_has_code)
+            return literals, comments, code_lines
+        ms = m.start()
+        if ms > pos:
+            if need_meta:
+                line, line_has_code = _record_gap(text[pos:ms], line, code_lines, line_has_code)
+            else:
+                line += text.count('\n', pos, ms)
+        c = text[ms]
+        if c == '/':
+            s = m.group(0)
+            if need_meta:
+                comments.append((line, s, not line_has_code))
+            if len(s) >= 2 and s[1] == '*':
+                nl = s.count('\n')
+                if nl:
+                    line += nl
+                    line_has_code = False
+            pos = m.end()
+        elif c == '"':
+            if _is_raw_string_quote(text, ms):
+                k = text.find('(', ms + 1)
+                delim = text[ms + 1:k] if k >= 0 else ''
+                if k >= 0 and len(delim) <= 16 and not any(ch in '()\\ \t\n' for ch in delim):
+                    close = ')' + delim + '"'
+                    end = text.find(close, k + 1)
+                    j = n if end < 0 else end
+                    if need_meta:
+                        code_lines.add(line)
+                        line_has_code = True
+                    literals.append((line, text[k + 1:j]))
+                    line += text.count('\n', ms, j)
+                    pos = n if end < 0 else j + len(close)
                     continue
-                buf.append(text[j])
-                j += 1
-            if c == '"':
-                literals.append((line, ''.join(buf)))
-            i = j + 1
-            continue
-        # Identifiers and numbers in one step (a digit separator ' must not open a char literal: 1'000).
-        if c.isalnum() or c == '_':
-            j = i
-            while j < n and (text[j].isalnum() or text[j] == '_' or (text[j] == "'" and j > i and text[j - 1].isdigit())):
-                j += 1
-            i = j
-            continue
-        i += 1
-    return literals, comments, code_lines
+            s = m.group(0)
+            if need_meta:
+                code_lines.add(line)
+                line_has_code = True
+            content = s[1:-1] if len(s) >= 2 and s.endswith('"') else s[1:]
+            literals.append((line, content))
+            nl = s.count('\n')
+            if nl:
+                line += nl
+            pos = m.end()
+        else:  # "'"
+            if ms > 0 and text[ms - 1].isdigit():
+                if need_meta:
+                    code_lines.add(line)
+                    line_has_code = True
+                pos = ms + 1
+                continue
+            s = m.group(0)
+            if need_meta:
+                code_lines.add(line)
+                line_has_code = True
+            nl = s.count('\n')
+            if nl:
+                line += nl
+            pos = m.end()
+
+
+def _names_filter(names):
+    key = tuple(names)
+    cached = _NAMES_FILTER_CACHE.get(key)
+    if cached is not None:
+        return cached
+    whole = frozenset(n[1:] for n in names if n.startswith('='))
+    tokens = [n for n in names if not n.startswith('=')]
+    rx = re.compile('|'.join(re.escape(n) for n in tokens)) if tokens else None
+    cached = (whole, rx)
+    _NAMES_FILTER_CACHE[key] = cached
+    return cached
 
 
 def find_names(content, names):
     up = content.upper()
+    whole, rx = _names_filter(names)
+    stripped = up.strip()
+    has_token = bool(rx and rx.search(up))
+    has_whole = stripped in whole
+    has_ws = bool(WORKSHOP_ID.match(content.strip()))
+    if not has_token and not has_whole and not has_ws:
+        return []
     hits = []
-    for name in names:
-        if name.startswith('='):  # whole literal only
-            if up.strip() == name[1:]:
-                hits.append(name[1:])
-            continue
-        start = 0
-        while True:
-            k = up.find(name, start)
-            if k < 0:
-                break
-            before = up[k - 1] if k > 0 else ''
-            after = up[k + len(name)] if k + len(name) < len(up) else ''
-            if not before.isalnum() and not after.isalnum():
-                hits.append(name)
-                break
-            start = k + 1
-    if WORKSHOP_ID.match(content.strip()):
+    if has_token or has_whole:
+        for name in names:
+            if name.startswith('='):  # whole literal only
+                if stripped == name[1:]:
+                    hits.append(name[1:])
+                continue
+            if not has_token:
+                continue
+            start = 0
+            while True:
+                k = up.find(name, start)
+                if k < 0:
+                    break
+                before = up[k - 1] if k > 0 else ''
+                after = up[k + len(name)] if k + len(name) < len(up) else ''
+                if not before.isalnum() and not after.isalnum():
+                    hits.append(name)
+                    break
+                start = k + 1
+    if has_ws:
         hits.append('workshop id')
     return hits
 
@@ -192,9 +256,13 @@ def allowed_lines(comments, code_lines, last_line, src_lines=(), mark=MARK, mark
 
 
 def check_file(path, rel, names, out):
-    text = path.read_text(encoding='utf8', errors='replace')
-    literals, comments, code_lines = tokenize(text)
-    allowed, errors = allowed_lines(comments, code_lines, text.count('\n') + 1, text.split('\n'))
+    text = repo_cache.read_text(path, encoding='utf-8', errors='replace')
+    has_marker = '[name-ok' in text
+    literals, comments, code_lines = tokenize(text, need_meta=has_marker)
+    if has_marker:
+        allowed, errors = allowed_lines(comments, code_lines, text.count('\n') + 1, text.split('\n'))
+    else:
+        allowed, errors = set(), []
     bad = 0
     ok = 0
     for line, msg in errors:

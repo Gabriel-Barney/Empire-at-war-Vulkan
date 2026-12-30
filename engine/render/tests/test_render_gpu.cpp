@@ -212,6 +212,9 @@ void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
 }
 
 int run_gpu(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return 0;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -246,14 +249,17 @@ int run_gpu(const std::string& src_dir) {
     fd.uniform_bytes = 64ull << 20;
     fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;  // one pool per job-system slot
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
-    std::printf("testing expected layout creation failures for the output pass and frame fade\n");
-    test_pass_init<render::OutputPass>(g);
-    test_pass_init<render::FrameFadePass>(g);
-    render::RendererDesc rd;
-    rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
-    rd.depth_format = VK_FORMAT_D32_SFLOAT;
-    const bool rinit = g.renderer.init(g.ctx, g.alloc, g.up, rd);
-    CHECK(rinit);
+    bool rinit = false;
+    if (do_vk) {
+        std::printf("testing expected layout creation failures for the output pass and frame fade\n");
+        test_pass_init<render::OutputPass>(g);
+        test_pass_init<render::FrameFadePass>(g);
+        render::RendererDesc rd;
+        rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+        rd.depth_format = VK_FORMAT_D32_SFLOAT;
+        rinit = g.renderer.init(g.ctx, g.alloc, g.up, rd);
+        CHECK(rinit);
+    }
 
     if (rinit) {
         // ---- synthetic model, 128x128, camera on -Y at distance 5 seeing x,z in [-1, 1] at y = 0.
@@ -1239,8 +1245,9 @@ int run_gpu(const std::string& src_dir) {
     }
 
     // ---- real data (ALAMO_FOC_DATA): lit + unlit captures
-    const char* root = std::getenv("ALAMO_FOC_DATA");
-    if (rinit && root && *root) {
+    if (do_rvk) {
+        const char* root = std::getenv("ALAMO_FOC_DATA");
+        if (root && *root) {
         vfs::VfsConfig cfg;
         cfg.foc_root = root;
         std::string err;
@@ -4267,12 +4274,13 @@ int run_gpu(const std::string& src_dir) {
             CHECK(render::renderer_core(rr).frame_cb_violations() == 0);
             rr.shutdown();
         }
-    } else if (!root || !*root) {
-        std::printf("real data: ALAMO_FOC_DATA not set, ship renders skipped\n");
+        } else if (!root || !*root) {
+            std::printf("real data: ALAMO_FOC_DATA not set, ship renders skipped\n");
+        }
     }
 
     g.ring.wait_idle();
-    g.renderer.shutdown();
+    if (do_vk) g.renderer.shutdown();
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();

@@ -3990,27 +3990,31 @@ void test_save_eligibility_async() {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_ui_gui_tests") {
-    test_parse();
-    test_placement();
-    test_routing_and_controls();
-    test_static_whole_words();
-    test_static_empty_lines();
-    test_widgets_ui5();
-    test_campaign_menu_is_listed();
-    test_campaign_menu_fields();
-    test_campaign_menu_tutorial_flag();
-    test_campaign_menu_faction_text_id();
-    test_menus();
-    test_save_eligibility_async();
-    test_main_campaign();
-    test_load_screen();
-    test_galactic_hud();
-    test_galactic_dialogs();
-    test_base_layout_caption();
-    test_organiser_structure_row();
-    test_lua_gui();
-    test_image_pages();
-    test_real_data();
+    if (alamo::test::run_synthetic_part()) {
+        test_parse();
+        test_placement();
+        test_routing_and_controls();
+        test_static_whole_words();
+        test_static_empty_lines();
+        test_widgets_ui5();
+        test_campaign_menu_is_listed();
+        test_campaign_menu_fields();
+        test_campaign_menu_tutorial_flag();
+        test_campaign_menu_faction_text_id();
+        test_menus();
+        test_save_eligibility_async();
+        test_main_campaign();
+        test_load_screen();
+        test_galactic_hud();
+        test_galactic_dialogs();
+        test_base_layout_caption();
+        test_organiser_structure_row();
+        test_lua_gui();
+        test_image_pages();
+    }
+    if (alamo::test::run_retail_part()) {
+        test_real_data();
+    }
     if (g_fail) {
         std::printf("alamo_ui_gui_tests: %d failure(s)\n", g_fail);
         return 1;

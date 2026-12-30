@@ -28,6 +28,7 @@
 #include "alamo/game/game_data.hpp"
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
+#include "shared_game_data.hpp"
 
 
 using namespace alamo::game;
@@ -1565,15 +1566,25 @@ void test_glory_controller() {
 
 // #572 on the installed game (ALAMO_FOC_DATA): every shipped death clone's Glory_Cinematics file loads through the VFS
 // (base EaW's cinematics.meg) and parses; CAM_SDestroyer_Glory01's lists as the RE read them.
-void test_glory_shipped(const char* foc) {
+void test_glory_shipped() {
     // ledger: verifies GameObjectType.Glory_Cinematics
-    alamo::game::GameData data;
     std::string err;
-    if (!alamo::game::load_game_data(foc, {}, data, &err) || !data.files) {
+    const alamo::game::GameData* data_ptr = alamo::test::shared_foc_data(&err);
+    if (!data_ptr) {
+        if (err.empty()) {
+            std::printf("alamo_game_battle_cam_tests: ALAMO_FOC_DATA not set: the shipped glory files are skipped\n");
+            return;
+        }
         std::printf("FAIL load_game_data: %s\n", err.c_str());
         ++g_fail;
         return;
     }
+    if (!data_ptr->files) {
+        std::printf("FAIL load_game_data: no FileProvider\n");
+        ++g_fail;
+        return;
+    }
+    const alamo::game::GameData& data = *data_ptr;
     size_t files = 0;
     for (const char* name : {"Star_Destroyer_Death_Clone", "Arc_Hammer_Death_Clone", "Calamari_Cruiser_Death_Clone",
                              "Home_One_Death_Clone", "AT_AT_Walker_Death_Clone_00"}) {
@@ -1999,48 +2010,51 @@ void test_wing_hotkey_matching() {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_game_battle_cam_tests") {
-    test_orbit();
-    test_views();
-    test_movie_mode();
-    test_mouse();
-    test_space_entry();
-    test_cinematic_view();
-    test_polish();
-    test_saliency_rank();
-    test_interesting_pick();
-    test_interesting_templates();
-    test_ground_templates();
-    test_ground_dispatch();
-    test_second_anchor();
-    test_structure_shot();
-    test_attack_run();
-    test_fighter_chase();
-    test_follow_dispatch();
-    test_menu_flyby();
-    test_flyby_turn();
-    test_flyby_subject_loss();
-    test_flyby_vertical();
-    test_interesting_chain();
-    test_toggle_and_smoothing();
-    test_bombing_run();
-    test_look_filter();
-    test_hardpoint_pick();
-    test_hardpoint_frame();
-    test_hardpoint_shot();
-    test_fov_zoom();
-    test_glory_parse();
-    test_glory_shot();
-    test_glory_dispatch();
-    test_glory_controller();
-    test_space_focus_latch();
-    test_space_hull_clearance();
+    if (alamo::test::run_synthetic_part()) {
+        test_orbit();
+        test_views();
+        test_movie_mode();
+        test_mouse();
+        test_space_entry();
+        test_cinematic_view();
+        test_polish();
+        test_saliency_rank();
+        test_interesting_pick();
+        test_interesting_templates();
+        test_ground_templates();
+        test_ground_dispatch();
+        test_second_anchor();
+        test_structure_shot();
+        test_attack_run();
+        test_fighter_chase();
+        test_follow_dispatch();
+        test_menu_flyby();
+        test_flyby_turn();
+        test_flyby_subject_loss();
+        test_flyby_vertical();
+        test_interesting_chain();
+        test_toggle_and_smoothing();
+        test_bombing_run();
+        test_look_filter();
+        test_hardpoint_pick();
+        test_hardpoint_frame();
+        test_hardpoint_shot();
+        test_fov_zoom();
+        test_glory_parse();
+        test_glory_shot();
+        test_glory_dispatch();
+        test_glory_controller();
+        test_space_focus_latch();
+        test_space_hull_clearance();
 #ifdef ALAMO_GAME_HAVE_CONTROLS
-    test_wing_hotkey_matching();
+        test_wing_hotkey_matching();
 #endif
-    CHECK((glory_file_names(std::vector<std::string_view>{"a.tec, b.tec ,c.tec", "", " d.tec"}) ==
-           std::vector<std::string>{"a.tec", "b.tec", "c.tec", "d.tec"}));
-    if (const char* foc = std::getenv("ALAMO_FOC_DATA"); foc && *foc) test_glory_shipped(foc);
-    else std::printf("alamo_game_battle_cam_tests: ALAMO_FOC_DATA not set: the shipped glory files are skipped\n");
+        CHECK((glory_file_names(std::vector<std::string_view>{"a.tec, b.tec ,c.tec", "", " d.tec"}) ==
+               std::vector<std::string>{"a.tec", "b.tec", "c.tec", "d.tec"}));
+    }
+    if (alamo::test::run_retail_part()) {
+        test_glory_shipped();
+    }
     std::printf(g_fail == 0 ? "game battle cam tests passed\n" : "%d game battle cam check(s) FAILED\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

@@ -1240,25 +1240,29 @@ int main(int argc, char** argv) {
 #endif
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
-    test_vm_basics();
-    test_heap_count_sees_a_block();
-    test_vm_leaves_no_heap_behind();
-    test_registry();
-    test_random_and_math();
-    test_gc_determinism();
-    test_threads();
-    test_get_current_time_frame();
-    test_bindings_blocked();
-    test_objects();
-    test_diagnostics_cap_and_clear();
-    test_prune_dead_object_wrappers();
-    test_owner_thread();
-    test_static_scan();
-    test_static_scan_call_sites();
-    test_script_lookup_and_require();
-    test_chunk_cache();
-    test_shipped_scripts("ALAMO_FOC_DATA", "foc");
-    test_shipped_scripts("ALAMO_EAW_DATA", "eaw");
+    if (::alamo::test::run_synthetic_part()) {
+        test_vm_basics();
+        test_heap_count_sees_a_block();
+        test_vm_leaves_no_heap_behind();
+        test_registry();
+        test_random_and_math();
+        test_gc_determinism();
+        test_threads();
+        test_get_current_time_frame();
+        test_bindings_blocked();
+        test_objects();
+        test_diagnostics_cap_and_clear();
+        test_prune_dead_object_wrappers();
+        test_owner_thread();
+        test_static_scan();
+        test_static_scan_call_sites();
+        test_script_lookup_and_require();
+        test_chunk_cache();
+    }
+    if (::alamo::test::run_retail_part()) {
+        test_shipped_scripts("ALAMO_FOC_DATA", "foc");
+        test_shipped_scripts("ALAMO_EAW_DATA", "eaw");
+    }
     if (g_fail) {
         std::printf("alamo_lua_tests: %d FAILED\n", g_fail);
         return 1;

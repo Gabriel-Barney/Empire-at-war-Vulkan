@@ -2,7 +2,8 @@
 """Run one test suite (or all) and report passed / failed / skipped counts by suite, with the reason for every skip.
 
   python -I tools/test_suite.py [--suite synthetic|retail|vulkan|traces|validation|all] [--build <dir>] [--fast]
-                                [--no-retry] [--require <suite>,...] [--archive <dir>] [-- <extra ctest args>]
+                                [--no-retry] [--ctest-source-lints] [--require <suite>,...] [--archive <dir>]
+                                [-- <extra ctest args>]
   python -I tools/test_suite.py --write-required [--build <dir>]   regenerate tests/required_synthetic.txt
   python -I tools/test_suite.py --selftest
 
@@ -148,6 +149,78 @@ def game_resources(args: list[str]) -> list[str]:
     return ["--resource-spec-file", os.path.join(ROOT, "tests", "game-resources.json")]
 
 
+def merge_label_exclude(filters: list[str], extra_pattern: str) -> list[str]:
+    """Merge any -LE / --label-exclude patterns in `filters` with `extra_pattern` into one -LE flag.
+    CTest only honors a single -LE argument."""
+    out: list[str] = []
+    patterns: list[str] = []
+    i = 0
+    while i < len(filters):
+        arg = filters[i]
+        if arg in ("-LE", "--label-exclude") and i + 1 < len(filters):
+            patterns.append(filters[i + 1])
+            i += 2
+        elif arg.startswith("--label-exclude="):
+            patterns.append(arg.split("=", 1)[1])
+            i += 1
+        else:
+            out.append(arg)
+            i += 1
+    if extra_pattern:
+        patterns.append(extra_pattern)
+    if len(patterns) == 1:
+        out += ["-LE", patterns[0]]
+    elif len(patterns) > 1:
+        out += ["-LE", "|".join(f"(?:{p})" for p in patterns)]
+    return out
+
+
+def merge_source_lint_results(
+    results: dict[str, dict],
+    expected: list[str],
+    json_path: str,
+    lint_rc: int,
+    lint_out: str,
+) -> dict[str, dict]:
+    """Merge `source-lints.json` into `results`, failing closed on missing/corrupt JSON, omitted entries, or exit mismatch."""
+    merged = dict(results)
+    try:
+        with open(json_path, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("top-level JSON is not an object")
+    except (OSError, ValueError) as exc:
+        msg = f"source_lints.py did not produce valid results JSON ({exc}; exit {lint_rc})\n{lint_out}"
+        for name in expected:
+            merged[name] = {"status": "failed", "out": msg, "skip": ""}
+        return merged
+
+    for name in expected:
+        entry = data.get(name)
+        if not isinstance(entry, dict):
+            merged[name] = {
+                "status": "failed",
+                "out": f"source_lints.py omitted expected entry '{name}' (exit {lint_rc})\n{lint_out}",
+                "skip": "",
+            }
+            continue
+        raw_status = entry.get("status")
+        exit_code = entry.get("exit_code")
+        out_text = entry.get("out") if isinstance(entry.get("out"), str) else ""
+        if raw_status == "passed" and exit_code == 0:
+            merged[name] = {"status": "passed", "out": out_text, "skip": ""}
+        else:
+            if raw_status == "passed" and exit_code != 0:
+                out_text = f"source_lints.py reported status=passed with exit_code={exit_code}\n{out_text}"
+            merged[name] = {"status": "failed", "out": out_text, "skip": ""}
+
+    if lint_rc != 0 and all(merged[name]["status"] == "passed" for name in expected):
+        msg = f"source_lints.py exited {lint_rc} despite passing JSON entries\n{lint_out}"
+        for name in expected:
+            merged[name] = {"status": "failed", "out": msg, "skip": ""}
+    return merged
+
+
 def run_ctest(args: list[str], env: dict) -> int:
     args = [*args, *game_resources(args)]
     print("+ " + " ".join(args), flush=True)
@@ -182,8 +255,16 @@ def main(argv: list[str]) -> int:
     fast = "--fast" in opts
     # Excluding by label (dev.cmd check --preset asan: -LE ^no_asan$) is not a selection: the required-entry check still
     # runs, without the entries the label excludes.
-    label_excludes = [extra[i + 1] for i, a in enumerate(extra[:-1]) if a in ("-LE", "--label-exclude")]
-    filtered = any(a in FILTER_ARGS and a not in ("-LE", "--label-exclude") for a in extra)
+    label_excludes = []
+    for i, a in enumerate(extra):
+        if a in ("-LE", "--label-exclude") and i + 1 < len(extra):
+            label_excludes.append(extra[i + 1])
+        elif a.startswith("--label-exclude="):
+            label_excludes.append(a.split("=", 1)[1])
+    filtered = any(
+        a.split("=", 1)[0] in FILTER_ARGS and a.split("=", 1)[0] not in ("-LE", "--label-exclude")
+        for a in extra
+    )
 
     filters = ([] if suite == "all" else ["-L", f"^{suite}$"]) + (["-LE", "^slow$"] if fast else []) + extra
     selected = show_tests(build, filters)
@@ -212,9 +293,67 @@ def main(argv: list[str]) -> int:
         env["ALAMO_TEST_REQUIRE"] = ",".join(sorted(set(require)))
     elif "ALAMO_TEST_REQUIRE" in env and suite == "synthetic":
         del env["ALAMO_TEST_REQUIRE"]
-    rc = run_ctest([ctest_exe(), "--test-dir", build, "--output-on-failure", "--no-tests=error",
-                    "--output-junit", junit, *filters], env)
-    results = parse_junit(junit)
+
+    use_source_lints = suite in ("synthetic", "all") and not filtered and "--ctest-source-lints" not in opts
+    selected_lints = sorted(n for n, lbls in selected.items() if "source_lint" in lbls) if use_source_lints else []
+    ctest_has_tests = any("source_lint" not in lbls for lbls in selected.values()) if selected_lints else True
+
+    lint_proc = None
+    lint_log_file = None
+    lint_json = os.path.join(results_dir, "source-lints.json")
+    lint_log = os.path.join(results_dir, "source-lints.log")
+    if selected_lints:
+        if os.path.isfile(lint_json):
+            os.remove(lint_json)
+        lint_jobs = max(2, min(6, (os.cpu_count() or 4) // 2))
+        lint_cmd = [
+            sys.executable, "-B", "-I",
+            os.path.join(ROOT, "tools", "source_lints.py"),
+            "--root", ROOT,
+            "--json", lint_json,
+            "--jobs", str(lint_jobs),
+            "--only", *selected_lints,
+        ]
+        lint_log_file = open(lint_log, "w", encoding="utf-8")
+        try:
+            lint_proc = subprocess.Popen(
+                lint_cmd,
+                env=env,
+                creationflags=CTEST_FLAGS,
+                stdout=lint_log_file,
+                stderr=subprocess.STDOUT,
+            )
+        except BaseException:
+            lint_log_file.close()
+            raise
+
+    rc = 0
+    results: dict[str, dict] = {}
+    try:
+        if ctest_has_tests:
+            ctest_filters = merge_label_exclude(filters, "^source_lint$") if selected_lints else filters
+            rc = run_ctest([ctest_exe(), "--test-dir", build, "--output-on-failure", "--no-tests=error",
+                            "--output-junit", junit, *ctest_filters], env)
+            results = parse_junit(junit)
+    finally:
+        if lint_proc is not None:
+            lint_rc = lint_proc.wait()
+            if lint_log_file is not None:
+                lint_log_file.close()
+            try:
+                with open(lint_log, encoding="utf-8", errors="replace") as f:
+                    lint_out = f.read()
+            except OSError:
+                lint_out = ""
+            print(f"\n+ source_lints.py ({len(selected_lints)} entries)", flush=True)
+            if lint_out.strip():
+                print(lint_out.rstrip(), flush=True)
+            results = merge_source_lint_results(results, selected_lints, lint_json, lint_rc, lint_out)
+
+    selected_lints_set = set(selected_lints)
+    if ctest_has_tests and not any(n not in selected_lints_set for n in results):
+        print(f"test_suite.py: ctest wrote no results (exit {rc})")
+        return 1
     if not results:
         print(f"test_suite.py: ctest wrote no results (exit {rc})")
         return 1
@@ -419,7 +558,7 @@ def excluded_by_labels(tests: dict[str, list[str]], patterns: list[str]) -> set[
 
 def publish_latest(run_dir: str, latest_dir: str, suite: str) -> None:
     """Copies a run's report and JUnit files from its own folder to <build>\test-results, the latest run's place."""
-    for name in (f"report-{suite}.md", f"{suite}.xml", f"{suite}-retry.xml"):
+    for name in (f"report-{suite}.md", f"{suite}.xml", f"{suite}-retry.xml", "source-lints.json"):
         src = os.path.join(run_dir, name)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(latest_dir, name))
@@ -458,9 +597,58 @@ def selftest() -> int:
     tests = {"a": ["synthetic"], "crash": ["synthetic", "no_asan"], "b": ["synthetic", "slow"]}
     ok(excluded_by_labels(tests, ["^no_asan$"]) == {"crash"}, "a -LE label excludes only its entries")
     ok(excluded_by_labels(tests, []) == set(), "no -LE excludes nothing")
+    # Merging -LE flags so CTest sees a single combined label-exclude regex.
+    ok(merge_label_exclude(["-L", "^synthetic$"], "^source_lint$") == ["-L", "^synthetic$", "-LE", "^source_lint$"],
+       "merge_label_exclude adds -LE when absent")
+    merged_one = merge_label_exclude(["-L", "^synthetic$", "-LE", "^no_asan$"], "^source_lint$")
+    ok(merged_one == ["-L", "^synthetic$", "-LE", "(?:^no_asan$)|(?:^source_lint$)"],
+       f"merge_label_exclude combines existing -LE: {merged_one}")
+    merged_multi = merge_label_exclude(
+        ["-L", "^synthetic$", "-LE", "^slow$", "--label-exclude", "^no_asan$", "--label-exclude=^extra$"],
+        "^source_lint$",
+    )
+    ok(merged_multi == ["-L", "^synthetic$", "-LE", "(?:^slow$)|(?:^no_asan$)|(?:^extra$)|(?:^source_lint$)"],
+       f"merge_label_exclude combines multiple forms: {merged_multi}")
+    combined_rx = re.compile(merged_multi[-1])
+    ok(all(combined_rx.search(lbl) for lbl in ("slow", "no_asan", "extra", "source_lint"))
+       and not combined_rx.search("synthetic"), "merged -LE regex matches expected labels only")
     # Quarantine (tests/quarantine.txt): test, issue, owner, expiry.
     import tempfile
     from unittest import mock
+    # Merging source-lints.json into unified results (and failing closed on missing/corrupt/mismatched data).
+    with tempfile.TemporaryDirectory() as d:
+        jpath = os.path.join(d, "source-lints.json")
+        base_res = {"compiled_test": {"status": "passed", "out": "", "skip": ""}}
+        with open(jpath, "w", encoding="utf-8") as f:
+            json.dump({
+                "lint_a": {"status": "passed", "exit_code": 0, "seconds": 0.1, "out": "ok\n"},
+                "lint_b": {"status": "failed", "exit_code": 1, "seconds": 0.2, "out": "bad\n"},
+            }, f)
+        m1 = merge_source_lint_results(base_res, ["lint_a", "lint_b"], jpath, 1, "FAIL lint_b\n")
+        ok(m1["compiled_test"]["status"] == "passed" and m1["lint_a"]["status"] == "passed"
+           and m1["lint_b"]["status"] == "failed" and "bad" in m1["lint_b"]["out"],
+           f"merge_source_lint_results mixed pass/fail: {m1}")
+        # Missing expected entry fails closed.
+        m2 = merge_source_lint_results(base_res, ["lint_a", "lint_missing"], jpath, 0, "")
+        ok(m2["lint_a"]["status"] == "passed" and m2["lint_missing"]["status"] == "failed"
+           and "omitted" in m2["lint_missing"]["out"],
+           f"merge_source_lint_results missing entry: {m2}")
+        # Non-zero exit code with all-passing JSON fails closed.
+        with open(jpath, "w", encoding="utf-8") as f:
+            json.dump({"lint_a": {"status": "passed", "exit_code": 0, "seconds": 0.1, "out": ""}}, f)
+        m3 = merge_source_lint_results(base_res, ["lint_a"], jpath, 2, "crash\n")
+        ok(m3["lint_a"]["status"] == "failed" and "exited 2" in m3["lint_a"]["out"],
+           f"merge_source_lint_results exit mismatch: {m3}")
+        # Status/exit_code disagreement fails closed.
+        with open(jpath, "w", encoding="utf-8") as f:
+            json.dump({"lint_a": {"status": "passed", "exit_code": 1, "seconds": 0.1, "out": ""}}, f)
+        m4 = merge_source_lint_results(base_res, ["lint_a"], jpath, 0, "")
+        ok(m4["lint_a"]["status"] == "failed", f"merge_source_lint_results status/exit_code mismatch: {m4}")
+        # Missing JSON file fails closed for all expected entries.
+        os.remove(jpath)
+        m5 = merge_source_lint_results(base_res, ["lint_a", "lint_b"], jpath, 1, "err\n")
+        ok(m5["lint_a"]["status"] == "failed" and m5["lint_b"]["status"] == "failed",
+           f"merge_source_lint_results missing JSON file: {m5}")
     today = datetime.date(2026, 11, 22)
     entries = parse_quarantine(["# comment", "", "alamo_flaky_tests\t#40\tGabriel\t2026-12-01",
                                 "alamo_old_tests\t#41\tGabriel\t2026-11-21"])

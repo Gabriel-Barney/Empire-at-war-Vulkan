@@ -1551,23 +1551,27 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_perception_tests") {
         if (std::strcmp(argv[i], "--golden") == 0) golden = argv[++i];
         else if (std::strcmp(argv[i], "--write-golden") == 0) write_golden = argv[++i];
     }
-    test_cache_rules();
-    test_grid_geometry();
-    test_grid_projection();
-    test_tokens();
-    test_duplicate_zone_names();
-    test_open_pad_types();
-    test_script_hook();
-    test_zone_threat();
-    test_lua_functions();
-    test_a1g_readings();
-    test_category_mask_from_enums();  // A2k t06
-    test_zone_locator_and_parallel_init();
-    test_scenario(golden, write_golden);
-    test_scenario_save();
+    if (::alamo::test::run_synthetic_part()) {
+        test_cache_rules();
+        test_grid_geometry();
+        test_grid_projection();
+        test_tokens();
+        test_duplicate_zone_names();
+        test_open_pad_types();
+        test_script_hook();
+        test_zone_threat();
+        test_lua_functions();
+        test_a1g_readings();
+        test_category_mask_from_enums();  // A2k t06
+        test_zone_locator_and_parallel_init();
+        test_scenario(golden, write_golden);
+        test_scenario_save();
+    }
+    if (::alamo::test::run_retail_part()) {
 #if defined(ALAMO_AI_TACTICAL_HAVE_VFS)
-    test_real_data();
+        test_real_data();
 #endif
+    }
     if (g_fail) {
         std::printf("alamo_ai_tactical_perception_tests: %d failure(s)\n", g_fail);
         return 1;

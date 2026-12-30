@@ -43,6 +43,7 @@
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "shared_sim_data.hpp"
 
 using namespace alamo;
 using namespace alamo::sim;
@@ -2919,19 +2920,11 @@ void test_foc() {
         std::printf("foc: ALAMO_FOC_DATA not set, skipped\n");
         return;
     }
-    vfs::VfsConfig vc;
-    vc.foc_root = root;
-    std::string err;
-    auto files = vfs::Vfs::create(vc, &err);
-    CHECK(files != nullptr);
-    if (!files) return;
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    galactic::GalacticRules rules;
-    std::vector<std::string> diag;
-    CHECK(db.load(*files, {}, &diag) && raw.load(*files) && types.build(raw, files.get(), &diag));
-    CHECK(galactic::load_galactic_rules(*files, db, types, rules, &diag));
+    const alamo::sim::testing::SharedSimFocData* shared = alamo::sim::testing::shared_sim_foc_data();
+    if (!shared) return;
+    const objects::GameObjectTypes& types = shared->types;
+    const galactic::GalacticRules& rules = shared->rules;
+    const BattleCatalog& catalog = *shared->catalog;
     const std::vector<int32_t> inc = load_retreat_increments(rules);
     int32_t ones = 0;
     for (int32_t v : inc) ones += v == 1 ? 1 : 0;
@@ -2959,7 +2952,6 @@ void test_foc() {
     CHECK(ion != objects::kNone && types.get_float(ion, "Projectile_Fire_Recharge_Seconds") == 30.0f &&
           types.get_int(ion, "Projectile_Fire_Pulse_Count") == 3);
     CHECK(ds != objects::kNone && types.get_float(ds, "TSW_Attack_Distance_From_Target") == 5800.0f);
-    const BattleCatalog catalog(types, files.get(), &db.constants(), &diag);
     test_foc_destroyer_droid(types, catalog);  // s78n t26.1
     test_foc_walk_transition(types);  // s78n t26 closing review
     // TRU1 t03 / t01 (legacy docs/re/TRU1_GRAVITY_FIELD.md §1.7, §2): the shipped generators, an affected type, the Magnepulse's 47
@@ -3016,26 +3008,30 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_l1_tests") {
         std::printf("%s: --regen / --write-golden needs --golden-out DIR (wr1 t07: no stored goldens in the source tree)\n", "alamo_sim_l1_tests");
         return 2;
     }
-    const auto d = make_data();
-    test_battle(*d);
-    test_tsw_follow(*d);
-    test_tsw_lost(*d);
-    test_land(*d);
-    test_environment_pick();  // cu8g t02
-    test_environment(*d);     // cu8g t02 / t03
-    test_pads(*d);  // Int-final
-    test_pads_streams();  // #128 t02
-    test_weapons_streams();  // #128 t03
-    test_persist(*d);  // q6: persisted tactical built objects
-    test_jet(*d);   // S7 t10 / t14
-    test_deploy(*d);  // S7 t26
-    test_deploy_extents(*d);  // s78n t10 review
-    test_script_spawn(*d);  // q6 t12
-    test_script_control(*d);  // STY1 t01
-    test_sw_fire();   // command 25
-    test_gravity_field();  // TRU1 t03
-    test_blast_cap();      // ref5 t01
-    test_foc();
+    if (::alamo::test::run_synthetic_part()) {
+        const auto d = make_data();
+        test_battle(*d);
+        test_tsw_follow(*d);
+        test_tsw_lost(*d);
+        test_land(*d);
+        test_environment_pick();  // cu8g t02
+        test_environment(*d);     // cu8g t02 / t03
+        test_pads(*d);  // Int-final
+        test_pads_streams();  // #128 t02
+        test_weapons_streams();  // #128 t03
+        test_persist(*d);  // q6: persisted tactical built objects
+        test_jet(*d);   // S7 t10 / t14
+        test_deploy(*d);  // S7 t26
+        test_deploy_extents(*d);  // s78n t10 review
+        test_script_spawn(*d);  // q6 t12
+        test_script_control(*d);  // STY1 t01
+        test_sw_fire();   // command 25
+        test_gravity_field();  // TRU1 t03
+        test_blast_cap();      // ref5 t01
+    }
+    if (::alamo::test::run_retail_part()) {
+        test_foc();
+    }
     if (g_fail) {
         std::printf("alamo_sim_l1_tests: %d failure(s)\n", g_fail);
         return 1;

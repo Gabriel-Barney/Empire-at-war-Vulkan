@@ -1689,37 +1689,45 @@ void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 
 int main() {
-    test_world_clip();
-    test_water_lookup_rect();
-    test_formats();
-    test_light_semantics();
-    test_hardpoints();
-    test_engine_glow();
-    test_layouts();
-    test_samplers();
-    test_camera();
-    test_render_scale_extent();
-    test_ssao_math();
-    test_gtao_visibility();
-    test_idle_spin();
-    test_frame_fade();
-    test_bombard_flash();
-    test_lod();
-    test_lighting();
-    test_weather_fx();
-    test_scene_color_format();
-    test_pipeline_keys();
-    test_ted();
-    test_png();
-    test_world();
-    test_type_resolution();
-    test_cloud_slots();
-    test_scene_wind();
-    test_scene_without_environment();
-    test_scene_environment_real();
-    std::printf("cpu: %s\n", g_fail ? "FAILED" : "ok");
-    const int gpu = run_gpu(ALAMO_RENDER_SOURCE_DIR);
-    if (gpu) ++g_fail;
+    if (alamo::test::run_synthetic_part()) {
+        test_world_clip();
+        test_water_lookup_rect();
+        test_formats();
+        test_light_semantics();
+        test_hardpoints();
+        test_engine_glow();
+        test_layouts();
+        test_samplers();
+        test_camera();
+        test_render_scale_extent();
+        test_ssao_math();
+        test_gtao_visibility();
+        test_idle_spin();
+        test_frame_fade();
+        test_bombard_flash();
+        test_lod();
+        test_lighting();
+        test_weather_fx();
+        test_scene_color_format();
+        test_pipeline_keys();
+        test_ted();
+        test_png();
+        test_world();
+        test_type_resolution();
+        test_cloud_slots();
+        test_scene_wind();
+        test_scene_without_environment();
+    }
+    if (alamo::test::run_retail_part()) {
+        test_scene_environment_real();
+    }
+    if (alamo::test::run_synthetic_part() || alamo::test::run_retail_part()) {
+        std::printf("cpu: %s\n", g_fail ? "FAILED" : "ok");
+    }
+    if (alamo::test::run_vulkan_part() || alamo::test::run_retail_vulkan_part()) {
+        const int gpu = run_gpu(ALAMO_RENDER_SOURCE_DIR);
+        if (gpu) ++g_fail;
+    }
     std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;
 }

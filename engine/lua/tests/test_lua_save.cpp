@@ -1133,39 +1133,43 @@ static void test_shipped_scripts() {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_lua_save_tests") {
-    test_type_remap();  // #144
     log::set_min_level(log::Level::Error);
-    World w;
-    CHECK(w.ok);
-    if (!w.ok) return 1;
-    {
-        // C functions saved under another name (shared dispatchers; with MSVC's /OPT:ICF also functions the linker
-        // folded). Printed so the logs of two builds can be compared.
-        const std::vector<std::string> al = detail::cfunction_aliases();
-        uint64_t h = 0xcbf29ce484222325ull;
-        for (const std::string& a : al) h = fnv1a64(a.data(), a.size(), h);
-        std::printf("C function aliases: %zu, digest %016llx\n", al.size(), static_cast<unsigned long long>(h));
-        if (!env("ALAMO_LUA_SAVE_ALIASES").empty())
-            for (const std::string& a : al) std::printf("  alias %s\n", a.c_str());
+    if (::alamo::test::run_synthetic_part()) {
+        test_type_remap();  // #144
+        World w;
+        CHECK(w.ok);
+        if (!w.ok) return 1;
+        {
+            // C functions saved under another name (shared dispatchers; with MSVC's /OPT:ICF also functions the linker
+            // folded). Printed so the logs of two builds can be compared.
+            const std::vector<std::string> al = detail::cfunction_aliases();
+            uint64_t h = 0xcbf29ce484222325ull;
+            for (const std::string& a : al) h = fnv1a64(a.data(), a.size(), h);
+            std::printf("C function aliases: %zu, digest %016llx\n", al.size(), static_cast<unsigned long long>(h));
+            if (!env("ALAMO_LUA_SAVE_ALIASES").empty())
+                for (const std::string& a : al) std::printf("  alias %s\n", a.c_str());
+        }
+        std::printf("lockstep\n");
+        const std::vector<uint8_t> saved = test_lockstep(w);
+        std::printf("twins\n");
+        test_twins(w);
+        const std::vector<uint8_t> tail_calls = test_tail_calls(w);
+        std::printf("corruption\n");
+        test_corruption(w, saved);
+        test_bad_frames(w, tail_calls);
+        std::printf("old index closure\n");
+        test_old_index_closure(w);
+        std::printf("unsaveable\n");
+        test_unsaveable(w);
+        std::printf("attachments\n");
+        test_attachments(w);
+        std::printf("bridges\n");
+        test_bridges();
     }
-    std::printf("lockstep\n");
-    const std::vector<uint8_t> saved = test_lockstep(w);
-    std::printf("twins\n");
-    test_twins(w);
-    const std::vector<uint8_t> tail_calls = test_tail_calls(w);
-    std::printf("corruption\n");
-    test_corruption(w, saved);
-    test_bad_frames(w, tail_calls);
-    std::printf("old index closure\n");
-    test_old_index_closure(w);
-    std::printf("unsaveable\n");
-    test_unsaveable(w);
-    std::printf("attachments\n");
-    test_attachments(w);
-    std::printf("bridges\n");
-    test_bridges();
-    std::printf("shipped scripts\n");
-    test_shipped_scripts();
+    if (::alamo::test::run_retail_part()) {
+        std::printf("shipped scripts\n");
+        test_shipped_scripts();
+    }
     std::printf(g_fail ? "lua save tests: %d FAILED\n" : "lua save tests: all passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

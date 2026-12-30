@@ -2080,33 +2080,37 @@ void test_real_data() {
 #endif
 
 int main() {
-    test_chunks();
-    test_bilinear_height();
-    test_round_trip();
-    test_mesh_blend_rules();
-    test_mesh_geometry();
-    test_texcoords();
-    test_water();
-    test_placements();
-    test_hardening();
-    test_fuzz();
-    test_decoration_records();
-    test_decal_geometry();
-    test_decal_atlas_uv();
-    test_blob_geometry();
-    test_track_geometry();
-    test_track_budget();
-    test_decal_budget();
-    test_track_malformed();
-    test_dynamic_track();
-    test_legacy_environments();  // #577
-    test_fow();
+    if (::alamo::test::run_synthetic_part()) {
+        test_chunks();
+        test_bilinear_height();
+        test_round_trip();
+        test_mesh_blend_rules();
+        test_mesh_geometry();
+        test_texcoords();
+        test_water();
+        test_placements();
+        test_hardening();
+        test_fuzz();
+        test_decoration_records();
+        test_decal_geometry();
+        test_decal_atlas_uv();
+        test_blob_geometry();
+        test_track_geometry();
+        test_track_budget();
+        test_decal_budget();
+        test_track_malformed();
+        test_dynamic_track();
+        test_legacy_environments();  // #577
+        test_fow();
+        test_surface_types();  // trn1
+    }
+    if (::alamo::test::run_retail_part()) {
 #if defined(ALAMO_TERRAIN_HAVE_DATA)
-    test_surface_types();  // trn1
-    test_real_data();
+        test_real_data();
 #else
-    std::printf("real data: built without vfs/data/jobs, skipped\n");
+        std::printf("real data: built without vfs/data/jobs, skipped\n");
 #endif
+    }
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

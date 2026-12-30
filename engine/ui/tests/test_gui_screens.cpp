@@ -583,39 +583,43 @@ void test_skirmish_start_icons();  // #2176
 }
 
 ALAMO_TEST_MAIN("alamo_ui_screens_tests") {
-    test_skirmish_maps();
-    test_skirmish_options();
-    test_skirmish_preview();
-    test_skirmish_colours();
-    test_skirmish_slot_defaults();
-    test_skirmish_default_teams();
-    test_skirmish_control_points();
-    test_custom_tech_range();
-    test_custom_map_picture();
-    test_custom_faction_list();
-    test_skirmish_start_icons();
-    test_screens();
-    test_escape_of_session_dialogs();
-    test_advanced_video();
-    test_video_vsync_mode();
-    test_video_port_text();
-    test_resolution_confirm();
-    test_options_polish();
-    test_advanced_video_port();
-    test_panels();
-    test_encyclopedia_fade_anchor();
-    test_camera_hotkeys();
-    test_info_screens();
-    test_cursor();
-    test_credits_roll();
-    test_anim_hack_drag();
-    test_drag_over_planet_index();
-    test_galactic_sell_button();  // #1840
-    test_galactic_pause_banner();
-    test_controls();
-    test_build_tab_art();
-    test_targeting();
-    test_real_data();
+    if (alamo::test::run_synthetic_part()) {
+        test_skirmish_maps();
+        test_skirmish_options();
+        test_skirmish_preview();
+        test_skirmish_colours();
+        test_skirmish_slot_defaults();
+        test_skirmish_default_teams();
+        test_skirmish_control_points();
+        test_custom_tech_range();
+        test_custom_map_picture();
+        test_custom_faction_list();
+        test_skirmish_start_icons();
+        test_screens();
+        test_escape_of_session_dialogs();
+        test_advanced_video();
+        test_video_vsync_mode();
+        test_video_port_text();
+        test_resolution_confirm();
+        test_options_polish();
+        test_advanced_video_port();
+        test_panels();
+        test_encyclopedia_fade_anchor();
+        test_camera_hotkeys();
+        test_info_screens();
+        test_cursor();
+        test_credits_roll();
+        test_anim_hack_drag();
+        test_drag_over_planet_index();
+        test_galactic_sell_button();  // #1840
+        test_galactic_pause_banner();
+        test_controls();
+        test_build_tab_art();
+        test_targeting();
+    }
+    if (alamo::test::run_retail_part()) {
+        test_real_data();
+    }
     if (g_fail) {
         std::printf("alamo_ui_screens_tests: %d failure(s)\n", g_fail);
         return 1;

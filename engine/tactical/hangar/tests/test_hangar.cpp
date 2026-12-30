@@ -1859,29 +1859,33 @@ void test_land_structures() {
 }
 
 int main() {
-    test_tech_slot();
-    test_land_structures();  // r3g t03
-    test_launch_sequence();
-    test_losses();
-    test_gates_and_bays();
-    test_deploy_squad();
-    test_tech_community_pending();
-    test_carrier_death();
-    test_engine_loops();
-    test_engine_loops_zero_idle_speed();
-    test_holster_weapon();  // cu8g t01
-    test_saber_throw();     // cu8g t01
-    test_determinism();
-    test_station_upgrade_abilities();
-    test_contents_production();
-    test_hangar_save();  // N1 stage 2
-    test_contents_production_loops_save();
-    test_upgrade_real_play();
+    if (::alamo::test::run_synthetic_part()) {
+        test_tech_slot();
+        test_land_structures();  // r3g t03
+        test_launch_sequence();
+        test_losses();
+        test_gates_and_bays();
+        test_deploy_squad();
+        test_tech_community_pending();
+        test_carrier_death();
+        test_engine_loops();
+        test_engine_loops_zero_idle_speed();
+        test_holster_weapon();  // cu8g t01
+        test_saber_throw();     // cu8g t01
+        test_determinism();
+        test_station_upgrade_abilities();
+        test_contents_production();
+        test_hangar_save();  // N1 stage 2
+        test_contents_production_loops_save();
+        test_upgrade_real_play();
+    }
+    if (::alamo::test::run_retail_part()) {
 #ifdef ALAMO_HANGAR_TESTS_HAVE_DATA
-    test_foc_data();
+        test_foc_data();
 #else
-    std::printf("foc data: skipped (no vfs / objects in this build)\n");
+        std::printf("foc data: skipped (no vfs / objects in this build)\n");
 #endif
+    }
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

@@ -86,9 +86,7 @@ if("data" IN_LIST ALAMO_ENGINE_MODULES AND "objects" IN_LIST ALAMO_ENGINE_MODULE
                       ARGS --only units)
   alamo_add_test_case(alamo_galactic_unit_tests alamo_galactic_economy_synthetic_campaign
                       CASE alamo_galactic_economy_tests ARGS --only synthetic)
-  alamo_add_test_case(alamo_galactic_unit_tests alamo_galactic_economy_foc_campaign
-                      CASE alamo_galactic_economy_tests ARGS --only foc)
-  set_tests_properties(alamo_galactic_economy_synthetic_campaign alamo_galactic_economy_foc_campaign PROPERTIES TIMEOUT 300)
+  set_tests_properties(alamo_galactic_economy_synthetic_campaign PROPERTIES TIMEOUT 300)
 
   # S10 - battle transitions, galactic side (legacy docs/re/BATTLE_TRANSITIONS.md): conflict queues + state
   # machine, auto-resolve, force split, battle write-back (conflicts.hpp, auto_resolve.hpp).
@@ -114,6 +112,12 @@ if("data" IN_LIST ALAMO_ENGINE_MODULES AND "objects" IN_LIST ALAMO_ENGINE_MODULE
   # in lockstep with the original (synthetic, and FoC HotM with ALAMO_FOC_DATA); truncated / corrupted data rejected.
   alamo_add_test_case(alamo_galactic_unit_tests alamo_galactic_save_tests)
   set_tests_properties(alamo_galactic_save_tests PROPERTIES TIMEOUT 600)
+
+  # Grouped retail batch: runs all 5 FoC galactic retail suites in one process, loading FoC game data once via foc_data.hpp.
+  add_test(NAME alamo_galactic_retail_batch
+           COMMAND alamo_galactic_unit_tests --cases
+                   alamo_galactic_economy_foc_campaign,alamo_galactic_galab_tests,alamo_galactic_save_tests,alamo_galactic_special_tests,alamo_galactic_visibility_tests)
+  set_tests_properties(alamo_galactic_retail_batch PROPERTIES TIMEOUT 600 COST 15)
 
   # auto-resolve outcomes over many seeds for a battle spec; graded against the retail
   # outcomes in tools/parity/autoresolve_refs.json by tools/parity/autoresolve_check.py (ctest parity_autoresolve,

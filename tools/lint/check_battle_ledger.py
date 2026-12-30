@@ -62,6 +62,10 @@ import tempfile
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import repo_cache  # noqa: E402
+
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 HEADER = os.path.join(ROOT, "engine", "apps", "sim", "include", "alamo", "sim", "tactical_battle.hpp")
 LEDGER = os.path.join(ROOT, "engine", "apps", "sim", "src", "tactical_battle_ledger.hpp")
@@ -74,40 +78,65 @@ SKIP_STARTS = ("using ", "friend ", "static ", "static_assert", "template", "typ
                "constexpr ", "inline ", "operator", "~")
 
 
+_STRIP_COMMENTS_RE = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"(?:\\[\s\S]|[^"\\])*(?:"|\Z)|\'(?:\\[\s\S]|[^\'\\])*(?:\'|\Z)'
+)
+_BRACE_RE = re.compile(r"[{}]")
+_PAREN_RE = re.compile(r"[()]")
+_STMT_TOK_RE = re.compile(r"[{};]")
+
+
+def _strip_comments_repl(m):
+    s = m.group(0)
+    c = s[0]
+    if c == "/":
+        return "\n" * s.count("\n") if len(s) >= 2 and s[1] == "*" else ""
+    return '""' if c == '"' else "''"
+
+
 def strip_comments(text):
     """Comments and string / char literals out (literals become empty), line breaks kept."""
+    if 'R"' not in text and "'" not in text:
+        return _STRIP_COMMENTS_RE.sub(_strip_comments_repl, text)
     out = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            seg = text[i:n if j < 0 else j + 2]
-            out.append("\n" * seg.count("\n"))
-            i = n if j < 0 else j + 2
-        elif c == "'" and i > 0 and text[i - 1].isdigit():
-            out.append(c)  # a digit separator (1'000), not a char literal
-            i += 1
-        elif c == '"' or c == "'":
-            if c == '"' and i > 0 and text[i - 1] == "R":  # raw string R"(...)"
-                k = text.find("(", i)
-                delim = text[i + 1:k]
-                end = text.find(")" + delim + '"', k)
-                i = n if end < 0 else end + len(delim) + 2
-                out.append('""')
-                continue
-            j = i + 1
-            while j < n and text[j] != c:
-                j += 2 if text[j] == "\\" else 1
-            out.append(c + c)
-            i = j + 1
+    pos, n = 0, len(text)
+    while True:
+        m = _STRIP_COMMENTS_RE.search(text, pos)
+        if m is None:
+            out.append(text[pos:])
+            return "".join(out)
+        ms = m.start()
+        c = text[ms]
+        if c == "'" and ms > 0 and text[ms - 1].isdigit():
+            out.append(text[pos:ms + 1])  # a digit separator (1'000), not a char literal
+            pos = ms + 1
+            continue
+        if c == '"' and ms > 0 and text[ms - 1] == "R":  # raw string R"(...)"
+            k = text.find("(", ms + 1)
+            delim = text[ms + 1:k] if k >= 0 else ""
+            end = text.find(")" + delim + '"', k + 1) if k >= 0 else -1
+            out.append(text[pos:ms])
+            out.append('""')
+            pos = n if end < 0 else end + len(delim) + 2
+            continue
+        out.append(text[pos:ms])
+        s = m.group(0)
+        if c == "/":
+            if len(s) >= 2 and s[1] == "*":
+                out.append("\n" * s.count("\n"))
         else:
-            out.append(c)
-            i += 1
-    return "".join(out)
+            out.append('""' if c == '"' else "''")
+        pos = m.end()
+
+
+def _read_stripped(path, stripped_cache=None):
+    p_str = os.fspath(path)
+    if stripped_cache is not None and p_str in stripped_cache:
+        return stripped_cache[p_str]
+    s = strip_comments(repo_cache.read_text(path, encoding="utf-8", errors="strict"))
+    if stripped_cache is not None:
+        stripped_cache[p_str] = s
+    return s
 
 
 def class_body(text, name):
@@ -115,57 +144,57 @@ def class_body(text, name):
     m = re.search(r"\b(?:class|struct)\s+" + re.escape(name) + r"\s*(?:final\s*)?(?::[^;{]*)?\{", text)
     if not m:
         return None
-    depth, i = 1, m.end()
-    while i < len(text) and depth:
-        if text[i] == "{":
-            depth += 1
-        elif text[i] == "}":
-            depth -= 1
-        i += 1
-    return text[m.end():i - 1]
+    depth = 1
+    for bm in _BRACE_RE.finditer(text, m.end()):
+        depth += 1 if bm.group(0) == "{" else -1
+        if depth == 0:
+            return text[m.end():bm.start()]
+    return text[m.end():]
 
 
 def top_statements(body):
     """Statements at depth 0 of a class body: a nested brace block is kept inside its statement, a function body or a
     nested type's body ends the statement (`void f() { ... }` has no `;`)."""
-    stmts, cur, depth, i = [], [], 0, 0
-    while i < len(body):
-        c = body[i]
+    stmts = []
+    start, depth, pos = 0, 0, 0
+    while True:
+        m = _STMT_TOK_RE.search(body, pos)
+        if m is None:
+            break
+        i = m.start()
+        c = m.group(0)
         if c == "{":
             depth += 1
+            pos = i + 1
         elif c == "}":
             depth -= 1
             if depth == 0:
-                cur.append(c)
-                s = "".join(cur).strip()
-                # A brace block that closes a statement-level body (function, nested type) when the statement is not an
-                # initializer: `x_{...}` / `= {...}` keep going to the `;`.
+                s = body[start:i + 1].strip()
                 head = s[:s.find("{")]
                 rest = body[i + 1:].lstrip()
                 is_type = re.match(r"^(struct|class|enum|union)\b", head.strip())
                 if is_type and not rest.startswith(";"):
-                    i += 1  # `struct {...} x_;`: the declarator follows the body, the statement ends at its `;`
+                    pos = i + 1  # `struct {...} x_;`: the declarator follows the body, the statement ends at its `;`
                     continue
                 if ")" in head or is_type:
                     if rest.startswith(";"):
                         i = body.index(";", i)
                     stmts.append(s)
-                    cur = []
-                    i += 1
+                    start = i + 1
+                    pos = i + 1
                     continue
-                i += 1
-                continue
-        elif c == ";" and depth == 0:
-            stmts.append("".join(cur).strip())
-            cur = []
-            i += 1
-            continue
-        cur.append(c)
-        i += 1
+            pos = i + 1
+        else:  # ';'
+            if depth == 0:
+                stmts.append(body[start:i].strip())
+                start = i + 1
+            pos = i + 1
     return [" ".join(s.split()) for s in stmts if s.strip()]
 
 
 def split_top(s, sep=","):
+    if sep not in s:
+        return [s]
     parts, depth, cur = [], 0, []
     for c in s:
         if c in "<([{":
@@ -186,6 +215,8 @@ TYPE_SYNTAX = ("decltype", "alignas", "noexcept", "sizeof", "alignof")
 
 def cut_init(p):
     """A declarator without a bit-field width or initializer: the text before the first top-level `=` (not `==`, `<=`, ...) or `{`."""
+    if "=" not in p and "{" not in p and ":" not in p:
+        return p
     depth = 0
     for k, c in enumerate(p):
         if c in "<([":
@@ -204,6 +235,8 @@ def cut_init(p):
 def is_function(lhs):
     """True for a function declaration: the first top-level `(` (outside template arguments) follows a name that is not
     type syntax (decltype, alignas, ...). `int (*fp_)(int)` (a `(` after no name) is a pointer member."""
+    if "(" not in lhs:
+        return False
     depth, k = 0, 0
     while k < len(lhs):
         c = lhs[k]
@@ -240,14 +273,15 @@ def class_header(path):
     header = Path(path)
 
     def topic(match):
-        return (header.parent / match.group(1)).read_text(encoding="utf-8")
+        return repo_cache.read_text(header.parent / match.group(1), encoding="utf-8", errors="strict")
 
     return re.sub(r'^#include "(?:alamo/[\w/]+/)?(\w+/\w+\.inl)"$', topic,
-                  header.read_text(encoding="utf-8"), flags=re.MULTILINE)
+                  repo_cache.read_text(header, encoding="utf-8", errors="strict"), flags=re.MULTILINE)
 
 
-def data_members(header_text, cls="TacticalBattle", declarations=None):
-    text = re.sub(r"(?m)^[ \t]*#.*$", "", strip_comments(header_text))  # #ifdef blocks: both sides are members
+def data_members(header_text, cls="TacticalBattle", declarations=None, *, stripped=False):
+    text = header_text if stripped else strip_comments(header_text)
+    text = re.sub(r"(?m)^[ \t]*#.*$", "", text)  # #ifdef blocks: both sides are members
     body = class_body(text, cls)
     if body is None:
         return None
@@ -327,13 +361,14 @@ BATTLE_COMPONENTS = {
 MEMBER_PATH = r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
 
 
-def battle_fields(header, components=None):
+def battle_fields(header, components=None, *, header_stripped=None):
     declarations = {}
-    members = data_members(header, declarations=declarations)
+    members = data_members(header if header_stripped is None else header_stripped,
+                           declarations=declarations, stripped=header_stripped is not None)
     if members is None:
         return None
     if components is None:
-        components = {path: (cls, Path(HEADER).with_name(file).read_text(encoding="utf-8"))
+        components = {path: (cls, repo_cache.read_text(Path(HEADER).with_name(file), encoding="utf-8", errors="strict"))
                       for path, (cls, file) in BATTLE_COMPONENTS.items() if path.partition(".")[0] in members}
 
     def expand(prefix, fields, owner):
@@ -373,37 +408,23 @@ def ledger_entries(text):
     return entries
 
 
-def state_io_body(save_text):
-    t = strip_comments(save_text)
+def state_io_body(save_text, *, stripped=False):
+    t = save_text if stripped else strip_comments(save_text)
     m = re.search(r"void\s+TacticalBattle::state_io\s*\(", t)
     if not m:
         return None
-    i = t.index("{", m.end())
-    depth, j = 1, i + 1
-    while depth and j < len(t):
-        depth += {"{": 1, "}": -1}.get(t[j], 0)
-        j += 1
-    return t[i:j]
+    return brace_block(t, t.index("{", m.end()))
 
 
-def write_part_body(save_text):
-    t = strip_comments(save_text)
+def write_part_body(save_text, *, stripped=False):
+    t = save_text if stripped else strip_comments(save_text)
     m = re.search(r"void\s+TacticalBattle::write_part\s*\(", t)
     if not m:
         return None
-    i = t.index("{", m.end())
-    depth, j = 1, i + 1
-    while depth and j < len(t):
-        depth += {"{": 1, "}": -1}.get(t[j], 0)
-        j += 1
-    return t[i:j]
+    return brace_block(t, t.index("{", m.end()))
 
 
-def chunk_writer(header_text, name):
-    """A save chunk of its own: an inline `void write_<x>(ByteWriter& w) const { ... name ... }` of TacticalBattle."""
-    t = strip_comments(header_text)
-    return any(re.search(r"\b" + re.escape(name) + r"\b", m.group(1))
-               for m in re.finditer(r"\bvoid\s+write_\w+\s*\([^)]*\)\s*const\s*\{([^{}]*)\}", t))
+_CHUNK_WRITER_RE = re.compile(r"\bvoid\s+write_\w+\s*\([^)]*\)\s*const\s*\{([^{}]*)\}")
 
 
 def without_line_comments(text):
@@ -436,11 +457,12 @@ def ledger_crc(text):
     return out
 
 
-def battle_hash_use(header_text, battle_texts, campaign_text, members):
+def battle_hash_use(header_text, battle_texts, campaign_text, members, *, header_stripped=None):
     """{member: [hash function names]} for the TacticalBattle members the battle's CRC systems name: the bodies of
     TacticalBattle::hash* / *_hash (out of class in battle_texts, inline in the class) and of the inline accessors a
     CampaignBattles::hash_* body calls on battle_."""
-    body = class_body(re.sub(r"(?m)^[ \t]*#.*$", "", strip_comments(header_text)), "TacticalBattle")
+    hs = strip_comments(header_text) if header_stripped is None else header_stripped
+    body = class_body(re.sub(r"(?m)^[ \t]*#.*$", "", hs), "TacticalBattle")
     bodies = function_bodies(battle_texts, "TacticalBattle", BATTLE_HASH_FNS, body)
     accessors = set()
     for _, b in function_bodies([campaign_text], "CampaignBattles", [r"hash_\w+"]):
@@ -451,20 +473,29 @@ def battle_hash_use(header_text, battle_texts, campaign_text, members):
     return named(bodies, set(members), member_paths)
 
 
-def battle_hash_sources(roots=None):
+def battle_hash_sources(roots=None, stripped_cache=None):
     """Find definitions by owning class, including functions moved to a topic file."""
     battle, campaign = [], []
     if roots is None:
         roots = (Path(SIM_SRC), Path(HEADER).parent)
     for root in roots:
-        for path in sorted(root.rglob("*")):
-            if path.suffix not in (".cpp", ".hpp") or not path.is_file():
+        for path in sorted(repo_cache.walk_files(root, "", (), (".cpp", ".hpp"))):
+            text = repo_cache.read_text(path, encoding="utf-8", errors="strict")
+            has_battle = "TacticalBattle::" in text
+            has_campaign = "CampaignBattles::" in text
+            if not has_battle and not has_campaign:
                 continue
-            text = path.read_text(encoding="utf-8")
-            if "TacticalBattle::" in text:
-                battle.append(strip_comments(text))
-            if "CampaignBattles::" in text:
-                campaign.append(strip_comments(text))
+            p_str = os.fspath(path)
+            if stripped_cache is not None and p_str in stripped_cache:
+                stripped = stripped_cache[p_str]
+            else:
+                stripped = strip_comments(text)
+                if stripped_cache is not None:
+                    stripped_cache[p_str] = stripped
+            if has_battle:
+                battle.append(stripped)
+            if has_campaign:
+                campaign.append(stripped)
     return battle, "\n".join(campaign)
 
 
@@ -493,8 +524,9 @@ def check_crc(entries, crc, use):
 def check(header_text, ledger_text, save_text, hash_sources=None, components=None):
     """hash_sources: (battle texts, campaign_battles text) for the hashed / unhashed claims; None reads the real files."""
     errors = []
+    header_stripped = strip_comments(header_text)
     try:
-        members = battle_fields(header_text, components)
+        members = battle_fields(header_text, components, header_stripped=header_stripped)
     except ValueError as error:
         return [str(error)]
     if members is None:
@@ -518,8 +550,9 @@ def check(header_text, ledger_text, save_text, hash_sources=None, components=Non
     for name in seen:
         if name not in mset:
             errors.append(f"ledger: {name} is not a TacticalBattle data member (renamed or removed?)")
-    sio = state_io_body(save_text)
-    wp = write_part_body(save_text)
+    save_stripped = strip_comments(save_text)
+    sio = state_io_body(save_stripped, stripped=True)
+    wp = write_part_body(save_stripped, stripped=True)
     if sio is None or wp is None:
         errors.append("tactical_battle_save.cpp: state_io or write_part not found")
         return errors
@@ -530,6 +563,7 @@ def check(header_text, ledger_text, save_text, hash_sources=None, components=Non
         kind = seen.get(name)
         if kind != "SAVED":
             errors.append(f"state_io: writes {name}, which the ledger marks {kind or 'nothing'} (mark it SAVED, state)")
+    chunk_bodies = None
     for kind, name, how in entries:
         if kind != "SAVED":
             continue
@@ -537,11 +571,15 @@ def check(header_text, ledger_text, save_text, hash_sources=None, components=Non
             errors.append(f"state_io: SAVED({name}, state) is not written by state_io")
         if how == "part" and not re.search(r"\b" + re.escape(name) + r"\b", wp):
             errors.append(f"write_part: SAVED({name}, part) is not written by write_part")
-        if how == "chunk" and not chunk_writer(header_text, name):
-            errors.append(f"SAVED({name}, chunk): no inline TacticalBattle::write_*() const in tactical_battle.hpp writes it")
+        if how == "chunk":
+            if chunk_bodies is None:
+                chunk_bodies = [m.group(1) for m in _CHUNK_WRITER_RE.finditer(header_stripped)]
+            if not any(re.search(r"\b" + re.escape(name) + r"\b", b) for b in chunk_bodies):
+                errors.append(f"SAVED({name}, chunk): no inline TacticalBattle::write_*() const in tactical_battle.hpp writes it")
     battle_texts, campaign_text = hash_sources if hash_sources is not None else battle_hash_sources()
     errors += check_crc(entries, ledger_crc(ledger_text),
-                        battle_hash_use(header_text, battle_texts + [strip_comments(header_text)], campaign_text, members))
+                        battle_hash_use(header_text, battle_texts + [header_stripped], campaign_text, members,
+                                        header_stripped=header_stripped))
     return errors
 
 
@@ -645,7 +683,7 @@ TABLE = [
 ]
 
 
-def source_texts(entry):
+def source_texts(entry, stripped_cache=None):
     """Comment-stripped text of every .cpp / .hpp under the entry's source folders (or the named files), and the
     header's."""
     paths = []
@@ -656,29 +694,42 @@ def source_texts(entry):
         else:
             paths.append(p)
     paths.append(os.path.join(ROOT, entry.header))
+    owner_prefix = entry.owner + "::"
     out = []
     for p in paths:
-        with open(p, encoding="utf-8") as f:
-            out.append(strip_comments(f.read()))
+        if stripped_cache is not None and p in stripped_cache:
+            s = stripped_cache[p]
+            if owner_prefix in s:
+                out.append(s)
+            continue
+        raw = repo_cache.read_text(p, encoding="utf-8", errors="strict")
+        if owner_prefix not in raw:
+            continue
+        s = strip_comments(raw)
+        if stripped_cache is not None:
+            stripped_cache[p] = s
+        out.append(s)
     return out
 
 
 def matching_paren(t, k):
     """The index after the `)` that closes the `(` before t[k]."""
     depth = 1
-    while k < len(t) and depth:
-        depth += {"(": 1, ")": -1}.get(t[k], 0)
-        k += 1
-    return k
+    for m in _PAREN_RE.finditer(t, k):
+        depth += 1 if m.group(0) == "(" else -1
+        if depth == 0:
+            return m.end()
+    return len(t)
 
 
 def brace_block(t, i):
     """t[i] is `{`: the block up to its matching `}`."""
-    depth, j = 1, i + 1
-    while depth and j < len(t):
-        depth += {"{": 1, "}": -1}.get(t[j], 0)
-        j += 1
-    return t[i:j]
+    depth = 1
+    for m in _BRACE_RE.finditer(t, i + 1):
+        depth += 1 if m.group(0) == "{" else -1
+        if depth == 0:
+            return t[i:m.end()]
+    return t[i:]
 
 
 QUALS = re.compile(r"\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:final\s*)?(?:->\s*[^{;]+)?\{")
@@ -689,10 +740,16 @@ def function_bodies(texts, cls, name_res, class_text=None):
     inline in the class body `class_text`: a list of (name, body)."""
     names = "(?:" + "|".join(name_res) + ")"
     out = []
-    qualified = re.compile(r"\b" + re.escape(cls) + r"::(" + names + r")\s*\(")
+    cls_prefix = cls + "::"
+    qualified = re.compile(re.escape(cls) + r"::(" + names + r")\s*\(")
     inline = re.compile(r"(?<![\w.>:])(" + names + r")\s*\(")
-    for t, pat in [(t, qualified) for t in texts] + ([(class_text, inline)] if class_text else []):
+    targets = [(t, qualified, True) for t in texts if cls_prefix in t]
+    if class_text:
+        targets.append((class_text, inline, False))
+    for t, pat, check_word_start in targets:
         for m in pat.finditer(t):
+            if check_word_start and m.start() > 0 and (t[m.start() - 1].isalnum() or t[m.start() - 1] == "_"):
+                continue
             if not re.fullmatch(names, m.group(1)):
                 continue
             k = matching_paren(t, m.end())
@@ -735,13 +792,12 @@ def named(bodies, mset, accesses=identifiers):
 
 
 def generic_usage(entry, header_text, texts):
-    members = data_members(header_text, entry.cls)
-    if members is None:
+    stripped = re.sub(r"(?m)^[ \t]*#.*$", "", strip_comments(header_text))
+    body_all = class_body(stripped, entry.cls)
+    if body_all is None:
         return None, None, None
-    body = None
-    if entry.owner == entry.cls:
-        stripped = re.sub(r"(?m)^[ \t]*#.*$", "", strip_comments(header_text))
-        body = class_body(stripped, entry.cls)
+    members = body_members(body_all)
+    body = body_all if entry.owner == entry.cls else None
     mset = set(members)
     use, found = {}, {}
     walks = {"save": entry.save, "read": entry.read, "hash": entry.hash}
@@ -871,20 +927,16 @@ def check_record(rec, header_text, texts):
     return errors
 
 
-def record_texts(rec):
-    out = []
-    for s in rec.sources:
-        with open(os.path.join(ROOT, s), encoding="utf-8") as f:
-            out.append(strip_comments(f.read()))
-    return out
+def record_texts(rec, stripped_cache=None):
+    return [_read_stripped(os.path.join(ROOT, s), stripped_cache) for s in rec.sources]
 
 
-def run_record(rec, header_override=None, source_override=None):
+def run_record(rec, header_override=None, source_override=None, stripped_cache=None):
     for p in [rec.header] + rec.sources:
         if not os.path.isfile(os.path.join(ROOT, p)):
             return [f"{p} is missing"], 2
     header = header_override if header_override is not None else read_text(rec.header)
-    texts = [strip_comments(source_override)] if source_override is not None else record_texts(rec)
+    texts = [strip_comments(source_override)] if source_override is not None else record_texts(rec, stripped_cache)
     return check_record(rec, header, texts), 0
 
 
@@ -921,16 +973,17 @@ def plant(header_text, cls):
 
 
 def read_text(rel):
-    with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
-        return f.read()
+    return repo_cache.read_text(os.path.join(ROOT, rel), encoding="utf-8", errors="strict")
 
 
-def run_entry(entry, header_override=None):
+def run_entry(entry, header_override=None, texts=None, stripped_cache=None):
     for p in (entry.header, entry.ledger):
         if not os.path.isfile(os.path.join(ROOT, p)):
             return [f"{p} is missing"], 2
     header = header_override if header_override is not None else class_header(Path(ROOT) / entry.header)
-    return check_generic(entry, header, read_text(entry.ledger), source_texts(entry)), 0
+    if texts is None:
+        texts = source_texts(entry, stripped_cache)
+    return check_generic(entry, header, read_text(entry.ledger), texts), 0
 
 
 def selftest_generic():
@@ -1013,25 +1066,29 @@ void World::relink() { attach(m.store); }
 
 def selftest_planted():
     """A member planted in each TABLE class (the real files) gives exactly one new error: it is missing."""
+    stripped_cache = {}
     for entry in TABLE:
-        base, code = run_entry(entry)
+        texts = source_texts(entry, stripped_cache)
+        base, code = run_entry(entry, texts=texts)
         if code:
             raise AssertionError(base)
         header = class_header(Path(ROOT) / entry.header)
         # Topics declare methods and types. Keep storage and construction order in the class header.
         assert data_members(header, entry.cls) == data_members(read_text(entry.header), entry.cls), entry.cls
-        got, _ = run_entry(entry, plant(header, entry.cls))
+        got, _ = run_entry(entry, plant(header, entry.cls), texts=texts)
         new = [x for x in got if x not in base]
         assert len(new) == 1 and "planted_member_ is missing" in new[0], (entry.cls, new)
     hb = class_header(HEADER)
     # Keep construction order visible in one place. A topic may declare methods and types, never storage.
-    assert data_members(hb) == data_members(Path(HEADER).read_text(encoding="utf-8"))
-    with open(LEDGER, encoding="utf-8") as f:
-        lb = f.read()
-    with open(SAVE, encoding="utf-8") as f:
-        sb = f.read()
-    base = check(hb, lb, sb)
-    new = [x for x in check(plant(hb, "TacticalBattle"), lb, sb) if x not in base]
+    hb_members = data_members(hb)
+    assert hb_members == data_members(repo_cache.read_text(HEADER, encoding="utf-8", errors="strict"))
+    lb = repo_cache.read_text(LEDGER, encoding="utf-8", errors="strict")
+    sb = repo_cache.read_text(SAVE, encoding="utf-8", errors="strict")
+    hs = battle_hash_sources(stripped_cache=stripped_cache)
+    comps = {path: (cls, repo_cache.read_text(Path(HEADER).with_name(file), encoding="utf-8", errors="strict"))
+             for path, (cls, file) in BATTLE_COMPONENTS.items() if path.partition(".")[0] in hb_members}
+    base = check(hb, lb, sb, hash_sources=hs, components=comps)
+    new = [x for x in check(plant(hb, "TacticalBattle"), lb, sb, hash_sources=hs, components=comps) if x not in base]
     assert len(new) == 1 and "planted_member_ is missing" in new[0], ("TacticalBattle", new)
     print(f"check_battle_ledger selftest (planted member in {len(TABLE) + 1} classes): ok")
 
@@ -1215,23 +1272,22 @@ def main(argv):
         only = argv[k + 1] if k + 1 < len(argv) and not argv[k + 1].startswith("--") else only
     status = 0
     total = 0
+    stripped_cache = {}
     if only in (None, "TacticalBattle"):
         for p in (HEADER, LEDGER, SAVE):
             if not os.path.isfile(p):
                 print(f"battle ledger: {os.path.relpath(p, ROOT)} is missing")
                 return 2
         header = class_header(HEADER)
-        with open(LEDGER, encoding="utf-8") as f:
-            ledger = f.read()
-        with open(SAVE, encoding="utf-8") as f:
-            save = f.read()
+        ledger = repo_cache.read_text(LEDGER, encoding="utf-8", errors="strict")
+        save = repo_cache.read_text(SAVE, encoding="utf-8", errors="strict")
         if "--list" in argv:
             kinds = {n: (k, h) for k, n, h in ledger_entries(ledger)}
             for n in battle_fields(header) or []:
                 k, h = kinds.get(n, ("?", ""))
                 print(f"TacticalBattle {k:8} {h:6} {n}")
         else:
-            errors = check(header, ledger, save)
+            errors = check(header, ledger, save, hash_sources=battle_hash_sources(stripped_cache=stripped_cache))
             for e in errors:
                 print(f"battle ledger: {e}")
             total += len(errors)
@@ -1239,14 +1295,14 @@ def main(argv):
         if only not in (None, entry.cls, entry.label, entry.owner):
             continue
         if "--list" in argv:
-            members, use, _ = generic_usage(entry, read_text(entry.header), source_texts(entry))
+            members, use, _ = generic_usage(entry, read_text(entry.header), source_texts(entry, stripped_cache))
             kinds = {n: (k, h) for k, n, h in generic_entries(read_text(entry.ledger))}                 if os.path.isfile(os.path.join(ROOT, entry.ledger)) else {}
             for n in members or []:
                 k, h = kinds.get(n, ("?", ""))
                 flags = "".join(c if use[key].get(n) else "-" for key, c in (("save", "S"), ("read", "R"), ("hash", "H")))
                 print(f"{entry.label} {k:8} {h:9} {flags} {n}")
             continue
-        errors, code = run_entry(entry)
+        errors, code = run_entry(entry, stripped_cache=stripped_cache)
         if code:
             print(f"save ledger: {errors[0]}")
             status = 2
@@ -1257,7 +1313,7 @@ def main(argv):
     for rec in RECORDS:
         if "--list" in argv or only not in (None, rec.name, rec.owner):
             continue
-        errors, code = run_record(rec)
+        errors, code = run_record(rec, stripped_cache=stripped_cache)
         if code:
             print(f"save ledger: {errors[0]}")
             status = 2

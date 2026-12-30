@@ -26,6 +26,7 @@
 #include "alamo/tactical/services/stream_rng.hpp"  // #128
 #include "alamo/tactical/tree_set.hpp"
 #include "alamo/test/runner.hpp"
+#include "shared_sim_data.hpp"
 
 namespace {
 
@@ -902,22 +903,14 @@ void test_foc() {
         std::printf("foc battle: ALAMO_FOC_DATA not set, skipped\n");
         return;
     }
-    vfs::VfsConfig vc;
-    vc.foc_root = root;
-    std::string err;
-    auto files = vfs::Vfs::create(vc, &err);
-    CHECK(files != nullptr);
-    if (!files) return;
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    galactic::GalacticRules rules;
-    galactic::ConflictRules crules;
-    std::vector<std::string> diag;
-    CHECK(db.load(*files, {}, &diag) && raw.load(*files) && types.build(raw, files.get(), &diag));
-    CHECK(galactic::load_galactic_rules(*files, db, types, rules, &diag));
-    CHECK(galactic::load_conflict_rules(*files, db, types, rules, crules, &diag));
-    const BattleCatalog catalog(types, files.get(), &db.constants(), &diag);
+    const alamo::sim::testing::SharedSimFocData* shared = alamo::sim::testing::shared_sim_foc_data();
+    if (!shared) return;
+    const vfs::Vfs* files = shared->files;
+    const data::GameDatabase& db = shared->db;
+    const objects::GameObjectTypes& types = shared->types;
+    const galactic::GalacticRules& rules = shared->rules;
+    const galactic::ConflictRules& crules = shared->crules;
+    const BattleCatalog& catalog = *shared->catalog;
     std::printf("foc battle: contrast rows %zu, hardpoint records %zu, priority sets %zu, damage types %u\n", crules.contrast.size(),
                 catalog.hardpoint_records(), catalog.priority_sets().size(), catalog.damage().damage_count());
     CHECK(crules.contrast.size() == 11 && catalog.hardpoint_records() > 100 && !catalog.priority_sets().empty());
@@ -961,7 +954,7 @@ void test_foc() {
     }
     {  // the hosts' loader on the shipped data - the tags are found (not the defaults' fallback) and read
         TacticalAiSetup ts;
-        const vfs::Vfs* vp = files.get();
+        const vfs::Vfs* vp = files;
         load_tactical_ai_data(ts, *files, &db.constants(), [vp](std::string_view g) { return vp->list(g); });
         const data::GameConstants& gc = db.constants();
         CHECK(gc.get("Production_Speed_Factor") && gc.get("Max_Ground_Forces_On_Planet") && gc.get("Use_Reinforcement_Points") &&
@@ -5242,7 +5235,6 @@ void test_companies_fly_as_transports() {
 ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_tests";
-    test_battle_writeback();
     std::string service_modes;  // --service-modes space|land: only the SP5 services-graph check of that battle
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--service-modes" && i + 1 < argc) service_modes = argv[++i];
@@ -5275,114 +5267,119 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_tests") {
         std::printf("alamo_sim_battle_tests --service-modes %s: all passed\n", service_modes.c_str());
         return 0;
     }
-    auto d = make_data();
-    std::printf("space battle\n");
-    test_space_battle(*d);
-    {
-        std::vector<uint32_t> index;
-        const auto tables = d->catalog->build_battle({type_of(*d, "S10_Frigate")}, index);
-        CHECK(tables.hardpoint_effects.size() == 2);
-        // The second hardpoint inherits the event from the first.
-        for (const auto& hp : tables.hardpoint_effects) CHECK(hp.fire_sfx == "Laser_Fire");
+    if (::alamo::test::run_synthetic_part()) {
+        test_battle_writeback();
+        auto d = make_data();
+        std::printf("space battle\n");
+        test_space_battle(*d);
+        {
+            std::vector<uint32_t> index;
+            const auto tables = d->catalog->build_battle({type_of(*d, "S10_Frigate")}, index);
+            CHECK(tables.hardpoint_effects.size() == 2);
+            // The second hardpoint inherits the event from the first.
+            for (const auto& hp : tables.hardpoint_effects) CHECK(hp.fire_sfx == "Laser_Fire");
+        }
+        std::printf("land battle\n");
+        test_land_battle(*d);
+        // SP5 services graph: its own ctest entries (--service-modes space / land), see test_service_modes.
+        std::printf("retreat\n");
+        test_retreat(*d);
+        std::printf("auto-resolve only\n");
+        test_auto_only(*d);
+        std::printf("galab: planet-bonus upgrade objects at a campaign battle's start\n");
+        test_galactic_upgrade_spawns();
+        std::printf("#754: Attach_To_Flagship_During_Space_Battle fleet contents ride in the fleet lead (flag off / on)\n");
+        test_flagship_contents();
+        std::printf("#2147: ground companies fly in a space battle as transports\n");
+        test_companies_fly_as_transports();
+        std::printf("corruption upgrade spawns (#68)\n");
+        test_corruption_upgrade_spawns();
+        std::printf("human orders + order queue (integration fixes, [port: Gabriel])\n");
+        test_orders_and_queue(*d);
+        std::printf("fog of war battles\n");
+        {
+            auto dfog = make_data({.fog = true});
+            test_fog_battle(*dfog);
+        }
+        std::printf("fog of war: Battlefield_Modifier reveal multiplier (FOW t01)\n");
+        {
+            auto dbm = make_data({.fog = true, .fog_bm = true});
+            test_fog_bm_battle(*dbm);
+        }
+        std::printf("fog of war: land setup phase manager (FOWF t05)\n");
+        {
+            auto dsetup = make_data({.fog_setup = true});
+            test_fog_setup_battle(*dsetup);
+        }
+        std::printf("anim battles (R3: flinch, death clips, corpses)\n");
+        test_anim_battles();
+        std::printf("flinch intensity: projectile and explosion weights (#362)\n");
+        test_flinch_intensity();
+        std::printf("death clone removal, headless and with the anim service (refixf t04)\n");
+        test_death_clone_removal();
+        std::printf("s78k t05: slot 47 tests the clip before the draw (animation world)\n");
+        test_attack_idle_clip_order();
+        test_presence_idle();  // s78l t03
+        // #365: the tree-box query. Range 20 is below the closest trooper spacing (about 22) but within the spacing plus a
+        // trooper's box half-extent (6), so only box overlaps write records.
+        test_presence_idle(20.0f);
+        test_presence_idle(0.0f, 2.0f);  // #365: GameConstants Unit_Presence_Relaxation_Time (2 s = 60 frames, not the 5 s default)
+        std::printf("black market gate (P4 tactical)\n");
+        test_black_market_battle();
+        std::printf("battle host BT pass: land split, HIJACK reserve, ResumeGame, map picker\n");
+        test_bt_pass(*d);
+        std::printf("S10 map owners: faction lookup, Hostile natives, attacker landing point [probe 2026-10-29]\n");
+        {
+            auto dmo = make_data({.s4 = true});
+            test_map_owners(*dmo);
+            test_campaign_hostile(*dmo);
+            std::printf("ccpgt t02: Capture Control Points (0x15 domination timer)\n");
+            test_control_point_domination(*dmo, true);
+            test_control_point_domination(*dmo, false);
+            test_capture_streams(*dmo);  // #128 t02
+        }
+        std::printf("skirmish station production: Production at the star base, upgrade object, station upgrade\n");
+        test_station_production();
+        test_station_production(1.5f);  // Easy AI build time
+        test_campaign_station_production(false);  // #660
+        test_campaign_station_production(true);
+        test_campaign_station_production(false, true);
+        test_production_check_rest();  // #663
+        test_campaign_upgrade_persist(false);  // #661
+        test_campaign_upgrade_persist(true);
+        test_campaign_ai_build_facts();  // #662
+        std::printf("#222: tactical production cancel refunds (AI: progress x cost; human: the charged cost)\n");
+        test_production_cancel_refund(true);  // the battle AI's order entry
+        test_production_cancel_refund(false);
+        std::printf("mcx4 t04: tactical production queues and the skirmish tech upgrade\n");
+        test_tactical_tech_upgrade();
+        test_battle_dropping_presentation();  // #50 t09
+        test_skirmish_redelivery();      // skm1 t07
+        test_skirmish_garrison_upgrade();  // tru3 t05
+        test_standin_slots();            // aitac t08
+        test_land_upgrade_production_done();  // s78n t20 step 5
+        std::printf("cu8g t05: Battlefield_Modifier gates at the battle (skirmish vs campaign, empty list, apply / remove / reverse)\n");
+        test_battlefield_modifier_gates();
+        std::printf("a1g t04 follow-up: land company drop layout, oriented boxes, reinforcement radii\n");
+        test_land_drop_rules();
+        std::printf("S8 t02 / S7 t13: obstacle footprints follow their objects (land stamps, space static entries)\n");
+        test_runtime_obstacles(false);
+        for (const bool teams : {false, true}) test_remote_bomb_marker(teams);  // S8 t10 follow-up, #2118
+        test_turret_bone_tables();
+        test_battle_preload_gaps();
+        test_runtime_obstacles(true);
+        std::printf("t41: the final tick's deaths are in the battle's loss records\n");
+        test_final_tick_losses(*d);
+        std::printf("#733: hit particles attached to their victim (Particle_Attach_To_Collision) and turned to the hit normal\n");
+        test_hit_particles();
+        std::printf("story t06: tactical victory monitor (hold, queued tests, ENABLE_VICTORY, VICTORY reward)\n");
+        test_victory_monitor(*d);
+        std::printf("OI objects: behaviour Initialise draws + scheduling\n");  // OI objects
+        test_oi_objects_scheduling();
     }
-    std::printf("land battle\n");
-    test_land_battle(*d);
-    // SP5 services graph: its own ctest entries (--service-modes space / land), see test_service_modes.
-    std::printf("retreat\n");
-    test_retreat(*d);
-    std::printf("auto-resolve only\n");
-    test_auto_only(*d);
-    std::printf("galab: planet-bonus upgrade objects at a campaign battle's start\n");
-    test_galactic_upgrade_spawns();
-    std::printf("#754: Attach_To_Flagship_During_Space_Battle fleet contents ride in the fleet lead (flag off / on)\n");
-    test_flagship_contents();
-    std::printf("#2147: ground companies fly in a space battle as transports\n");
-    test_companies_fly_as_transports();
-    std::printf("corruption upgrade spawns (#68)\n");
-    test_corruption_upgrade_spawns();
-    std::printf("human orders + order queue (integration fixes, [port: Gabriel])\n");
-    test_orders_and_queue(*d);
-    std::printf("fog of war battles\n");
-    {
-        auto dfog = make_data({.fog = true});
-        test_fog_battle(*dfog);
+    if (::alamo::test::run_retail_part()) {
+        test_foc();
     }
-    std::printf("fog of war: Battlefield_Modifier reveal multiplier (FOW t01)\n");
-    {
-        auto dbm = make_data({.fog = true, .fog_bm = true});
-        test_fog_bm_battle(*dbm);
-    }
-    std::printf("fog of war: land setup phase manager (FOWF t05)\n");
-    {
-        auto dsetup = make_data({.fog_setup = true});
-        test_fog_setup_battle(*dsetup);
-    }
-    std::printf("anim battles (R3: flinch, death clips, corpses)\n");
-    test_anim_battles();
-    std::printf("flinch intensity: projectile and explosion weights (#362)\n");
-    test_flinch_intensity();
-    std::printf("death clone removal, headless and with the anim service (refixf t04)\n");
-    test_death_clone_removal();
-    std::printf("s78k t05: slot 47 tests the clip before the draw (animation world)\n");
-    test_attack_idle_clip_order();
-    test_presence_idle();  // s78l t03
-    // #365: the tree-box query. Range 20 is below the closest trooper spacing (about 22) but within the spacing plus a
-    // trooper's box half-extent (6), so only box overlaps write records.
-    test_presence_idle(20.0f);
-    test_presence_idle(0.0f, 2.0f);  // #365: GameConstants Unit_Presence_Relaxation_Time (2 s = 60 frames, not the 5 s default)
-    std::printf("black market gate (P4 tactical)\n");
-    test_black_market_battle();
-    std::printf("battle host BT pass: land split, HIJACK reserve, ResumeGame, map picker\n");
-    test_bt_pass(*d);
-    std::printf("S10 map owners: faction lookup, Hostile natives, attacker landing point [probe 2026-10-29]\n");
-    {
-        auto dmo = make_data({.s4 = true});
-        test_map_owners(*dmo);
-        test_campaign_hostile(*dmo);
-        std::printf("ccpgt t02: Capture Control Points (0x15 domination timer)\n");
-        test_control_point_domination(*dmo, true);
-        test_control_point_domination(*dmo, false);
-        test_capture_streams(*dmo);  // #128 t02
-    }
-    std::printf("skirmish station production: Production at the star base, upgrade object, station upgrade\n");
-    test_station_production();
-    test_station_production(1.5f);  // Easy AI build time
-    test_campaign_station_production(false);  // #660
-    test_campaign_station_production(true);
-    test_campaign_station_production(false, true);
-    test_production_check_rest();  // #663
-    test_campaign_upgrade_persist(false);  // #661
-    test_campaign_upgrade_persist(true);
-    test_campaign_ai_build_facts();  // #662
-    std::printf("#222: tactical production cancel refunds (AI: progress x cost; human: the charged cost)\n");
-    test_production_cancel_refund(true);  // the battle AI's order entry
-    test_production_cancel_refund(false);
-    std::printf("mcx4 t04: tactical production queues and the skirmish tech upgrade\n");
-    test_tactical_tech_upgrade();
-    test_battle_dropping_presentation();  // #50 t09
-    test_skirmish_redelivery();      // skm1 t07
-    test_skirmish_garrison_upgrade();  // tru3 t05
-    test_standin_slots();            // aitac t08
-    test_land_upgrade_production_done();  // s78n t20 step 5
-    std::printf("cu8g t05: Battlefield_Modifier gates at the battle (skirmish vs campaign, empty list, apply / remove / reverse)\n");
-    test_battlefield_modifier_gates();
-    std::printf("a1g t04 follow-up: land company drop layout, oriented boxes, reinforcement radii\n");
-    test_land_drop_rules();
-    std::printf("S8 t02 / S7 t13: obstacle footprints follow their objects (land stamps, space static entries)\n");
-    test_runtime_obstacles(false);
-    for (const bool teams : {false, true}) test_remote_bomb_marker(teams);  // S8 t10 follow-up, #2118
-    test_turret_bone_tables();
-    test_battle_preload_gaps();
-    test_runtime_obstacles(true);
-    std::printf("t41: the final tick's deaths are in the battle's loss records\n");
-    test_final_tick_losses(*d);
-    std::printf("#733: hit particles attached to their victim (Particle_Attach_To_Collision) and turned to the hit normal\n");
-    test_hit_particles();
-    std::printf("story t06: tactical victory monitor (hold, queued tests, ENABLE_VICTORY, VICTORY reward)\n");
-    test_victory_monitor(*d);
-    std::printf("OI objects: behaviour Initialise draws + scheduling\n");  // OI objects
-    test_oi_objects_scheduling();
-    test_foc();
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

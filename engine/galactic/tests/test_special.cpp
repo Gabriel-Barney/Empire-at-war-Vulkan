@@ -1372,8 +1372,6 @@ void test_determinism() {
 
 // ---- 4. FoC data ------------------------------------------------------------------------------------------------------
 
-using ::alamo::test::env_or_empty;
-
 const SpecialAbilityDef* find_ability(const GalacticRules& r, uint32_t type, SpecialAbilityClass cls) {
     for (uint32_t a : r.special.type(type).abilities)
         if (r.special.abilities[a].cls == cls) return &r.special.abilities[a];
@@ -1381,23 +1379,19 @@ const SpecialAbilityDef* find_ability(const GalacticRules& r, uint32_t type, Spe
 }
 
 void test_foc() {
-    const std::string root = env_or_empty("ALAMO_FOC_DATA");
-    std::string how;
-    std::unique_ptr<FileProvider> provider = testing::open_foc_data(root, how);
-    if (!provider) {
-        std::printf("ALAMO_FOC_DATA unset or without Data\\XML (loose, or a FoC install through the VFS): FoC special-system data checks skipped\n");
+    bool missing = false;
+    const testing::FocGalacticData* d = testing::shared_foc_galactic_data(&missing);
+    if (!d) {
+        if (missing)
+            std::printf("ALAMO_FOC_DATA unset or without Data\\XML (loose, or a FoC install through the VFS): FoC special-system data checks skipped\n");
         return;
     }
-    std::printf("  FoC data: %s\n", how.c_str());
+    std::printf("  FoC data: %s\n", d->how.c_str());
     std::vector<std::string> diag;
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    GalacticRules rules;
-    CHECK(db.load(*provider, {}, &diag));
-    CHECK(raw.load(*provider, &diag));
-    CHECK(types.build(raw, provider.get(), &diag));
-    CHECK(load_galactic_rules(*provider, db, types, rules, &diag));
+    const data::GameDatabase& db = d->db;
+    const objects::GameObjectTypes& types = d->types;
+    const GalacticRules& rules = d->rules;
+    const ConflictRules& cr = d->crules;
     const SpecialRules& s = rules.special;
     // BlackMarketItems.xml: 10 items, 5 Empire + 5 Rebel, tech 1..5, cost 1000..4800, multiplier 5.5.
     uint32_t emp = 0, reb = 0, mn = 1u << 30, mx = 0;
@@ -1441,8 +1435,6 @@ void test_foc() {
             const std::vector<uint32_t>& ups = rules.factions[uw].automatic_corruption_upgrades;
             CHECK(ups.size() == 8 && ups[kCorruptionRacketeering] == up && ups[0] == rules.find_type("Generic_Intimidation_Corruption_Upgrade"));
         }
-        ConflictRules cr;
-        CHECK(load_conflict_rules(*provider, db, types, rules, cr, &diag));
         // By the typed view's name resolution (the index objects and Company_Transport_Unit use).
         const auto bounty = [&](const char* n) { return cr.type(static_cast<uint32_t>(types.resolve_name(n))).bounty; };
         CHECK(bounty("Marauder_Missile_Cruiser") == 50 && bounty("Corellian_Corvette") == 50 && bounty("X-Wing") == 15 &&
@@ -1668,20 +1660,24 @@ void test_ability_slot_labels() {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_galactic_special_tests") {
-    test_ability_slot_labels();
-    test_payloads();
-    test_respawn();
-    test_black_market();
-    test_sabotage();
-    test_hack();
-    test_tech_unlocks();
-    test_slicer();
-    test_launch_and_linked();
-    test_income();
-    test_corruption();
-    test_commands();
-    test_determinism();
-    test_foc();
+    if (::alamo::test::run_synthetic_part()) {
+        test_ability_slot_labels();
+        test_payloads();
+        test_respawn();
+        test_black_market();
+        test_sabotage();
+        test_hack();
+        test_tech_unlocks();
+        test_slicer();
+        test_launch_and_linked();
+        test_income();
+        test_corruption();
+        test_commands();
+        test_determinism();
+    }
+    if (::alamo::test::run_retail_part()) {
+        test_foc();
+    }
     if (g_fail) {
         std::printf("%d of %d check(s) failed\n", g_fail, g_checks);
         return 1;

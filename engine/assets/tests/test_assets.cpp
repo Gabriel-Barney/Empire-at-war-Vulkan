@@ -2131,29 +2131,33 @@ void test_sim_model() {
 }  // namespace
 
 int main() {
-    test_static_model();
-    test_sim_model();
-    test_skinned_model();
-    test_legacy_model();
-    test_vertex_type_override();
-    test_tangents();
-    test_animation_zero_frames();
-    test_animation();
-    test_dds();
-    test_dds_mod_formats();
-    test_png();
-    test_tga();
-    test_bmp();
-    test_mips();
-    test_file_format_mips();
-    test_bmp_named_tga();
-    test_cache();
-    test_lookup_steps();
+    if (::alamo::test::run_synthetic_part()) {
+        test_static_model();
+        test_sim_model();
+        test_skinned_model();
+        test_legacy_model();
+        test_vertex_type_override();
+        test_tangents();
+        test_animation_zero_frames();
+        test_animation();
+        test_dds();
+        test_dds_mod_formats();
+        test_png();
+        test_tga();
+        test_bmp();
+        test_mips();
+        test_file_format_mips();
+        test_bmp_named_tga();
+        test_cache();
+        test_lookup_steps();
+    }
+    if (::alamo::test::run_retail_part()) {
 #if defined(ALAMO_ASSETS_HAVE_VFS)
-    test_real_data();
+        test_real_data();
 #else
-    std::printf("real data: built without alamo_vfs, skipped\n");
+        std::printf("real data: built without alamo_vfs, skipped\n");
 #endif
+    }
     if (g_fail) {
         std::printf("alamo_assets_tests: %d failure(s)\n", g_fail);
         return 1;

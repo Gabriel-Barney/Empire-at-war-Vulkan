@@ -100,6 +100,42 @@ inline std::string artifact_dir() {
 inline std::string foc_data_root() { return env_or_empty("ALAMO_FOC_DATA"); }
 inline std::string eaw_data_root() { return env_or_empty("ALAMO_EAW_DATA"); }
 
+// Suite-part helpers reading ALAMO_TEST_SUITE (set by cmake/AlamoTestSuites.cmake to "synthetic", "retail", "vulkan",
+// "retail+vulkan", etc.). Direct CLI runs leave ALAMO_TEST_SUITE unset/empty, in which case all parts run.
+// Guarding out-of-suite sections lets companion entries (*_retail, *_vulkan, *_retail_vulkan) skip work already covered
+// by another suite entry without emitting false SKIP lines to alamo_test_gate.
+inline bool suite_has_token(std::string_view suite, std::string_view token) {
+    size_t pos = 0;
+    while (pos <= suite.size()) {
+        const size_t plus = suite.find('+', pos);
+        const std::string_view part = (plus == std::string_view::npos) ? suite.substr(pos) : suite.substr(pos, plus - pos);
+        if (part == token) return true;
+        if (plus == std::string_view::npos) break;
+        pos = plus + 1;
+    }
+    return false;
+}
+
+inline bool run_synthetic_part() {
+    const std::string s = env_or_empty("ALAMO_TEST_SUITE");
+    return s.empty() || suite_has_token(s, "synthetic");
+}
+
+inline bool run_retail_part() {
+    const std::string s = env_or_empty("ALAMO_TEST_SUITE");
+    return s.empty() || suite_has_token(s, "retail");
+}
+
+inline bool run_vulkan_part() {
+    const std::string s = env_or_empty("ALAMO_TEST_SUITE");
+    return s.empty() || (suite_has_token(s, "vulkan") && !suite_has_token(s, "retail"));
+}
+
+inline bool run_retail_vulkan_part() {
+    const std::string s = env_or_empty("ALAMO_TEST_SUITE");
+    return s.empty() || (suite_has_token(s, "retail") && suite_has_token(s, "vulkan"));
+}
+
 // "SKIP <what>: <var> not set" for a data-driven part that did not run.
 inline void print_skip(const char* what, const char* var = "ALAMO_FOC_DATA") {
     std::printf("SKIP %s: %s not set\n", what, var);

@@ -557,11 +557,15 @@ void test_token_coverage_location_leaf() {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_game_mod_check_tests") {
-    test_token_coverage_location_leaf();
-    test_fake_install();
-    test_quirk_comments();
-    test_value_census();
-    test_shipped_data();
+    if (alamo::test::run_synthetic_part()) {
+        test_token_coverage_location_leaf();
+        test_fake_install();
+        test_quirk_comments();
+        test_value_census();
+    }
+    if (alamo::test::run_retail_part()) {
+        test_shipped_data();
+    }
     std::printf(g_fail ? "alamo_game_mod_check_tests: %d FAILED\n" : "alamo_game_mod_check_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

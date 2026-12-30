@@ -1878,26 +1878,30 @@ void test_log_limit() {
 }
 
 int main() {
-    test_parse();
-    test_draws();
-    test_gates();
-    test_log_limit();
-    test_state_machine();
-    test_voices();
-    test_music();
-    test_music_end_rules();
-    test_speech();
-    test_speech_file();  // #62 t01
-    test_determinism();
-    test_decode_backend();
-    test_speech_frames();  // #655
-    test_streams();
-    test_aud2_mixer();
-    test_aud2_sfx_lookup();
-    const std::string foc = env_or_empty("ALAMO_FOC_DATA"), eaw = env_or_empty("ALAMO_EAW_DATA");
-    if (foc.empty() && eaw.empty()) std::printf("real data: ALAMO_FOC_DATA / ALAMO_EAW_DATA not set, skipped\n");
-    if (!foc.empty()) test_real("foc", foc, false);
-    if (!eaw.empty()) test_real("eaw", eaw, true);
+    if (::alamo::test::run_synthetic_part()) {
+        test_parse();
+        test_draws();
+        test_gates();
+        test_log_limit();
+        test_state_machine();
+        test_voices();
+        test_music();
+        test_music_end_rules();
+        test_speech();
+        test_speech_file();  // #62 t01
+        test_determinism();
+        test_decode_backend();
+        test_speech_frames();  // #655
+        test_streams();
+        test_aud2_mixer();
+        test_aud2_sfx_lookup();
+    }
+    if (::alamo::test::run_retail_part()) {
+        const std::string foc = env_or_empty("ALAMO_FOC_DATA"), eaw = env_or_empty("ALAMO_EAW_DATA");
+        if (foc.empty() && eaw.empty()) std::printf("real data: ALAMO_FOC_DATA / ALAMO_EAW_DATA not set, skipped\n");
+        if (!foc.empty()) test_real("foc", foc, false);
+        if (!eaw.empty()) test_real("eaw", eaw, true);
+    }
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

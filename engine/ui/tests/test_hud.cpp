@@ -184,27 +184,30 @@ void test_canvas() {
 }
 
 void test_components() {
-    const ComponentTable t = hud_test::load_table();
-    CHECK(t.size() == 16);  // duplicate st_health replaced in place
-    const CommandBarComponent* b = t.get("ST_BRACKET_SMALL");
-    CHECK(b && b->type == ComponentType::TextButton && b->no_shell && b->has_color && b->color == (Rgba8{0, 255, 0, 255}));
-    CHECK(b && b->icon_alternate_texture.size() == 2 && b->icon_alternate_texture[1] == "i_icon_select_small_r.tga");
-    const CommandBarComponent* h = t.get("st_health");
-    CHECK(h && t.find("st_health") == 4 && h->bar_overlay.size() == 2 && h->smooth_bar && h->max_bar_level == 10);
-    const CommandBarComponent* s = t.get("i_main_skirmish");
-    CHECK(s && s->type == ComponentType::Shell && s->model_name == "i_tactical_controls.alo" && s->hidden &&
-          s->model_offset_x && s->model_offset_y);
-    const CommandBarComponent* g = t.get("st_control_group");
-    CHECK(g && g->font_point_size == 9.0f && near(g->text_offset.y, -32) && g->text_outline && g->has_text_color);
-    const CommandBarComponent* r = t.get("radar");
-    CHECK(r && r->has_size && near(r->size.x, 171) && near(r->size.y, 175));
-    const CommandBarComponent* tb = t.get("tooltip_back");  // tag-named form
-    CHECK(tb && tb->base_layer == 10);
-    const CommandBarComponent* ss = t.get("s_select_00");
-    CHECK(ss && ss->tooltip_text.size() == 2 && ss->blank_texture.size() == 2 && ss->raw_value("group") == "Tactical_Selection");
-    CHECK(t.find("missing") == -1);
+    if (alamo::test::run_synthetic_part()) {
+        const ComponentTable t = hud_test::load_table();
+        CHECK(t.size() == 16);  // duplicate st_health replaced in place
+        const CommandBarComponent* b = t.get("ST_BRACKET_SMALL");
+        CHECK(b && b->type == ComponentType::TextButton && b->no_shell && b->has_color && b->color == (Rgba8{0, 255, 0, 255}));
+        CHECK(b && b->icon_alternate_texture.size() == 2 && b->icon_alternate_texture[1] == "i_icon_select_small_r.tga");
+        const CommandBarComponent* h = t.get("st_health");
+        CHECK(h && t.find("st_health") == 4 && h->bar_overlay.size() == 2 && h->smooth_bar && h->max_bar_level == 10);
+        const CommandBarComponent* s = t.get("i_main_skirmish");
+        CHECK(s && s->type == ComponentType::Shell && s->model_name == "i_tactical_controls.alo" && s->hidden &&
+              s->model_offset_x && s->model_offset_y);
+        const CommandBarComponent* g = t.get("st_control_group");
+        CHECK(g && g->font_point_size == 9.0f && near(g->text_offset.y, -32) && g->text_outline && g->has_text_color);
+        const CommandBarComponent* r = t.get("radar");
+        CHECK(r && r->has_size && near(r->size.x, 171) && near(r->size.y, 175));
+        const CommandBarComponent* tb = t.get("tooltip_back");  // tag-named form
+        CHECK(tb && tb->base_layer == 10);
+        const CommandBarComponent* ss = t.get("s_select_00");
+        CHECK(ss && ss->tooltip_text.size() == 2 && ss->blank_texture.size() == 2 && ss->raw_value("group") == "Tactical_Selection");
+        CHECK(t.find("missing") == -1);
+    }
 
     // Real data: ALAMO_FOC_DATA with Data\XML\CommandBarComponent*.xml.
+    if (!alamo::test::run_retail_part()) return;
     if (const char* root = std::getenv("ALAMO_FOC_DATA")) {
         std::string err;
 #ifdef ALAMO_UI_HAVE_VFS
@@ -774,23 +777,26 @@ void render_font_sample(const std::string& path, const std::vector<std::tuple<st
 }
 
 void test_game_fonts() {
-    // Embedded sfnt blobs are found between arbitrary bytes; a bogus 00 01 00 00 header is rejected.
-    const std::vector<uint8_t> font = make_test_sfnt(u"Test Family Bold", u"TestFamily-Bold");
-    std::vector<uint8_t> blob(37, 0xCC);
-    blob.insert(blob.end(), {0, 1, 0, 0, 0, 5, 0, 64, 0, 2, 0, 16});  // header only, no table directory
-    blob.insert(blob.end(), 64, 0x11);
-    const size_t at = blob.size();
-    blob.insert(blob.end(), font.begin(), font.end());
-    blob.insert(blob.end(), 29, 0xEE);
-    const std::vector<TrueTypeFontInfo> found = find_truetype_fonts(blob.data(), blob.size());
-    CHECK(found.size() == 1);
-    if (found.size() == 1) {
-        CHECK(found[0].offset == at && found[0].size == font.size());
-        CHECK(found[0].family == "Test Family Bold" && found[0].full_name == "TestFamily-Bold" && found[0].weight == 400);
+    if (alamo::test::run_synthetic_part()) {
+        // Embedded sfnt blobs are found between arbitrary bytes; a bogus 00 01 00 00 header is rejected.
+        const std::vector<uint8_t> font = make_test_sfnt(u"Test Family Bold", u"TestFamily-Bold");
+        std::vector<uint8_t> blob(37, 0xCC);
+        blob.insert(blob.end(), {0, 1, 0, 0, 0, 5, 0, 64, 0, 2, 0, 16});  // header only, no table directory
+        blob.insert(blob.end(), 64, 0x11);
+        const size_t at = blob.size();
+        blob.insert(blob.end(), font.begin(), font.end());
+        blob.insert(blob.end(), 29, 0xEE);
+        const std::vector<TrueTypeFontInfo> found = find_truetype_fonts(blob.data(), blob.size());
+        CHECK(found.size() == 1);
+        if (found.size() == 1) {
+            CHECK(found[0].offset == at && found[0].size == font.size());
+            CHECK(found[0].family == "Test Family Bold" && found[0].full_name == "TestFamily-Bold" && found[0].weight == 400);
+        }
+        CHECK(find_truetype_fonts(font.data(), font.size() - 8).empty());  // truncated table -> rejected
+        CHECK(!find_game_font("TestFamily-Bold"));
     }
-    CHECK(find_truetype_fonts(font.data(), font.size() - 8).empty());  // truncated table -> rejected
-    CHECK(!find_game_font("TestFamily-Bold"));
 
+    if (!alamo::test::run_retail_part()) return;
     const char* foc = std::getenv("ALAMO_FOC_DATA");
     if (!foc) {
         std::printf("game fonts: skipped (ALAMO_FOC_DATA not set)\n");
@@ -3091,31 +3097,37 @@ void test_world_unit_icon_markers() {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_ui_hud_tests") {
-    test_canvas();
-    test_components();
-    test_atlas_text();
-    test_pseudo_localize();
-    test_layout();
-    test_draw_list();
-    test_text();
-    test_component_font_bold();
-    test_game_fonts();
-    test_world();
-    test_reinforce_regions();
-    test_world_status_icons();  // #475
-    test_missing_atlas_art();  // #2004
-    test_world_unit_icon_markers();  // #1148
-    test_record_bars_1121();
-    test_world_ability_icons();  // #476
-    test_routing();
-    test_tactical_hud();
-    test_tactical_hud_fleet_groups();  // #174
-    test_tactical_hud_fleet_outline();  // #178
-    test_tactical_panels();
-    test_tactical_cohesion_line();  // #597
-    test_tactical_named_portraits();  // #157
-    test_selection_cards();  // #2282
-    g_fail += run_stage2_tests();
+    const bool do_syn = alamo::test::run_synthetic_part();
+    const bool do_retail = alamo::test::run_retail_part();
+    if (do_syn) test_canvas();
+    if (do_syn || do_retail) test_components();
+    if (do_syn) {
+        test_atlas_text();
+        test_pseudo_localize();
+        test_layout();
+        test_draw_list();
+        test_text();
+        test_component_font_bold();
+    }
+    if (do_syn || do_retail) test_game_fonts();
+    if (do_syn) {
+        test_world();
+        test_reinforce_regions();
+        test_world_status_icons();  // #475
+        test_missing_atlas_art();  // #2004
+        test_world_unit_icon_markers();  // #1148
+        test_record_bars_1121();
+        test_world_ability_icons();  // #476
+        test_routing();
+        test_tactical_hud();
+        test_tactical_hud_fleet_groups();  // #174
+        test_tactical_hud_fleet_outline();  // #178
+        test_tactical_panels();
+        test_tactical_cohesion_line();  // #597
+        test_tactical_named_portraits();  // #157
+        test_selection_cards();  // #2282
+    }
+    if (do_syn || do_retail) g_fail += run_stage2_tests();
     if (g_fail) {
         std::printf("alamo_ui_hud_tests: %d failure(s)\n", g_fail);
         return 1;

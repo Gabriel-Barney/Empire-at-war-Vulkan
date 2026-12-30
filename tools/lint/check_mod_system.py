@@ -24,6 +24,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import repo_cache  # noqa: E402
+
 CPP_EXTS = {'.cpp', '.hpp', '.h', '.inl', '.cc'}
 SKIP_DIRS = {'tests', 'testdata', 'third_party'}
 MOD_DIRS_CALL = re.compile(r'(?:\.|->)\s*mod_dirs\s*\(\s*\)')
@@ -33,50 +36,69 @@ RUST_QUOTE_CHAR = re.compile(r"b?'\"'")
 MODINFO_NAME = re.compile(r'^[^\s"]*modinfo\.json$', re.IGNORECASE)
 CATALOG = 'engine/vfs/src/mod_registry.cpp'
 SHIM_NAMES = re.compile(r'\b(list_installed_mods|resolve_stack|scan_installed_mods|ModRegistry|ResolvedStack)\b')
+_MODINFO_CI = re.compile(r'modinfo\.json', re.IGNORECASE)
+_STRIP_RUST_RE = re.compile(
+    r"b?'\"'|\"(?:\\[\s\S]|[^\"\\])*(?:\"|\Z)|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)"
+)
+_STRIP_CPP_RE = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"(?:\\[\s\S]|[^"\\])*(?:"|\Z)|\'(?:\\[\s\S]|[^\'\\\n])*(?:\'|(?=\n|\Z))'
+)
+
+
+def _strip_comment_repl(m):
+    s = m.group(0)
+    if s[0] == '/':
+        return '\n' * s.count('\n') if len(s) >= 2 and s[1] == '*' else ''
+    return s
 
 
 def strip_comments(text, rust):
     """The text with // and /* */ comments blanked (string literals kept, raw strings left alone: none hold either)."""
+    if rust:
+        return _STRIP_RUST_RE.sub(_strip_comment_repl, text)
+    if 'R"' not in text and "'" not in text:
+        return _STRIP_CPP_RE.sub(_strip_comment_repl, text)
     out = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if rust and (text.startswith("'\"'", i) or text.startswith("b'\"'", i)):  # the char '"' (not a string)
-            k = 4 if c == 'b' else 3
-            out.append(text[i:i + k])
-            i += k
-        elif not rust and text.startswith('R"', i) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == '_')):
-            d = text.find('(', i + 2)  # a raw string R"delim( ... )delim": kept whole, as one string literal
-            delim = text[i + 2:d] if d >= 0 else ''
+    pos, n = 0, len(text)
+    while True:
+        m = _STRIP_CPP_RE.search(text, pos)
+        if m is None:
+            out.append(text[pos:])
+            return ''.join(out)
+        ms = m.start()
+        c = text[ms]
+        if c == '"' and ms > 0 and text[ms - 1] == 'R' and (ms == 1 or not (text[ms - 2].isalnum() or text[ms - 2] == '_')):
+            out.append(text[pos:ms - 1])
+            d = text.find('(', ms + 1)
+            delim = text[ms + 1:d] if d >= 0 else ''
             j = text.find(')' + delim + '"', d + 1) if d >= 0 else -1
             j = n if j < 0 else j + len(delim) + 2
-            out.append('"' + text[d + 1:j - len(delim) - 2].replace('"', '') + '"' if d >= 0 else text[i:j])
-            i = j
-        elif c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == '\\' else 1
-            out.append(text[i:j + 1])
-            i = j + 1
-        elif c == "'" and not rust:  # a C++ char literal ('"' would otherwise open a string)
-            j = i + 1
-            while j < n and text[j] != "'" and text[j] != '\n':
-                j += 2 if text[j] == '\\' else 1
-            out.append(text[i:j + 1])
-            i = j + 1
-        elif text.startswith('//', i):
-            j = text.find('\n', i)
-            j = n if j < 0 else j
-            i = j
-        elif text.startswith('/*', i):
-            j = text.find('*/', i + 2)
-            j = n if j < 0 else j + 2
-            out.append('\n' * text.count('\n', i, j))
-            i = j
+            out.append('"' + text[d + 1:j - len(delim) - 2].replace('"', '') + '"' if d >= 0 else text[ms - 1:j])
+            pos = j
+            continue
+        if c == "'" and ms > 0 and text[ms - 1].isdigit():
+            out.append(text[pos:ms + 1])
+            pos = ms + 1
+            continue
+        out.append(text[pos:ms])
+        s = m.group(0)
+        if c == '/':
+            if len(s) >= 2 and s[1] == '*':
+                out.append('\n' * s.count('\n'))
         else:
-            out.append(c)
-            i += 1
-    return ''.join(out)
+            out.append(s)
+        pos = m.end()
+
+
+def _may_have_finding(text):
+    if ('mod_dirs' in text or 'list_installed_mods' in text or 'resolve_stack' in text
+            or 'scan_installed_mods' in text or 'ModRegistry' in text or 'ResolvedStack' in text):
+        return True
+    if '.json' in text or '.JSON' in text:
+        return True
+    if 'json' in text.lower():
+        return _MODINFO_CI.search(text) is not None
+    return False
 
 
 def blank_test_items(code):
@@ -108,6 +130,8 @@ def blank_test_items(code):
 
 def scan_text(rel, text, rust):
     """Findings (rel, line, rule, text) of one file's code."""
+    if not _may_have_finding(text):
+        return []
     code = strip_comments(text, rust)
     if rust:
         code = blank_test_items(code)
@@ -129,14 +153,8 @@ def scan_text(rel, text, rust):
 
 
 def files(root):
-    for base, exts, rust in ((root / 'engine', CPP_EXTS, False), (root / 'launcher' / 'src', {'.rs'}, True)):
-        if not base.is_dir():
-            continue
-        for p in sorted(base.rglob('*')):
-            if p.suffix.lower() not in exts or not p.is_file():
-                continue
-            if any(part in SKIP_DIRS for part in p.relative_to(root).parts[:-1]):
-                continue
+    for sub, exts, rust in (('engine', CPP_EXTS, False), ('launcher/src', {'.rs'}, True)):
+        for p in sorted(repo_cache.walk_files(root, sub, SKIP_DIRS, exts, case_insensitive_ext=True)):
             yield p, rust
 
 
@@ -144,7 +162,7 @@ def scan(root):
     found = []
     for p, rust in files(root):
         rel = p.relative_to(root).as_posix()
-        found += scan_text(rel, p.read_text(encoding='utf-8', errors='replace'), rust)
+        found += scan_text(rel, repo_cache.read_text(p, encoding='utf-8', errors='replace'), rust)
     return found
 
 

@@ -3575,6 +3575,7 @@ void test_debug_utils_missing() {
 }
 
 int run_gpu() {
+    if (!alamo::test::run_vulkan_part()) return 0;
     const bool strict = layer_path_has_validation();
     {
         Loader probe;
@@ -3756,6 +3757,7 @@ int run_gpu() {
 #else
 
 int run_gpu() {
+    if (!alamo::test::run_vulkan_part()) return 0;
     std::printf("SKIP alamo_rhi gpu: built without DXC test shaders\n");
     return 0;
 }
@@ -3767,8 +3769,8 @@ int run_gpu() {
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "all";
     if (mode == "cpu") return run_cpu();
-    if (mode == "gpu") return run_gpu();
-    const int a = run_cpu();
-    const int b = run_gpu();
+    if (mode == "gpu") return alamo::test::run_vulkan_part() ? run_gpu() : 0;
+    const int a = alamo::test::run_synthetic_part() ? run_cpu() : 0;
+    const int b = alamo::test::run_vulkan_part() ? run_gpu() : 0;
     return a | b;
 }

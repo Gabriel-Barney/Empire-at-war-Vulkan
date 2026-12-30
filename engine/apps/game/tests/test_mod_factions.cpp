@@ -20,6 +20,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -47,6 +48,7 @@
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "shared_game_data.hpp"
 
 using namespace alamo;
 namespace fs = std::filesystem;
@@ -1060,105 +1062,21 @@ void test_base_campaign_battle(const game::GameData& d, const char* campaign, co
     CHECK(story.lua_messages().empty());
 }
 
-void test_base_campaign_battles(const game::GameData& foc) {
-    test_base_campaign_battle(foc, "Sandbox_Equal_Footing_Empire", "Empire", "");
-    test_base_campaign_battle(foc, "Full_Story_Campaign_Underworld", "Underworld", "Story_Plots_Underworld_M01_LAND.xml");
-    const char* eaw = std::getenv("ALAMO_EAW_DATA");
-    if (!eaw || !fs::exists(fs::path(eaw) / "Data")) {
-        std::printf("base game story campaigns: skipped (ALAMO_EAW_DATA not set)\n");
-        return;
-    }
-    game::GameData base;
+// All base-FoC checks on a single shared_foc_data() load: shipped skirmish forces, AI_Player_Control resolution,
+// campaign battle plots (#2178), multiplayer extra factions (#699), and skirmish buy lists (SKIRMISH_SETUP §2.7).
+void test_foc() {
     std::string err;
-    CHECK(game::load_game_data(eaw, {}, base, &err));
-    test_base_campaign_battle(base, "Full_Story_Campaign_Rebel", "Rebel", "Story_Plots_Rebel_ActI_M01_SPACE.xml");
-    test_base_campaign_battle(base, "Full_Story_Campaign_Empire", "Empire", "Story_Plots_Empire_ActI_M02_LAND.xml");
-}
-
-// The buy list on the shipped data (SKIRMISH_SETUP §2.7 "What the filter gives on shipped data") and, when the mod is
-// installed next to the Steam FoC (or ALAMO_TR_DATA), on Thrawn's Revenge with and without the [port interim rule]; the mod's
-// flybys, fire sounds, AI planets and orbit heroes on the same load.
-void test_shipped_data_and_tr() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !fs::exists(fs::path(foc) / "Data")) {
-        std::printf("buy list (shipped data): skipped (ALAMO_FOC_DATA not set)\n");
+    const game::GameData* d_ptr = alamo::test::shared_foc_data(&err);
+    if (!d_ptr) {
+        if (err.empty()) {
+            std::printf("shipped FoC data: skipped (ALAMO_FOC_DATA not set)\n");
+            return;
+        }
+        std::printf("FAIL load_game_data (FoC): %s\n", err.c_str());
+        ++g_fail;
         return;
     }
-    game::GameData d;
-    std::string err;
-    CHECK(game::load_game_data(foc, {}, d, &err));
-    test_base_campaign_battles(d);
-    auto count = [&](const game::GameData& g, const char* f, bool land, bool heroes, bool mp) { return buy_names(g, f, land, heroes, mp).size(); };
-    for (const char* f : {"Empire", "Rebel", "Underworld"}) {
-        const Names sp = buy_names(d, f, false), ld = buy_names(d, f, true);
-        std::printf("buy list FoC %s: space %zu (heroes on %zu, MP-listed %zu), land %zu (heroes on %zu, MP-listed %zu); first: %s / %s\n", f,
-                    sp.size(), count(d, f, false, true, false), count(d, f, false, false, true), ld.size(), count(d, f, true, true, false),
-                    count(d, f, true, false, true), sp.empty() ? "-" : sp[0].c_str(), ld.empty() ? "-" : ld[0].c_str());
-    }
-    // #699 (0x2926c0 [H]): FoC tags Pirates, Neutral, Hostile, Sarlacc (Factions.xml) and Hutts (Expansion_Factions.xml), none playable: a skirmish gets
-    // those five players after the slots, in FactionFiles order (#685 row 3).
-    {
-        std::vector<std::string> mp;
-        for (const uint32_t f : d.rules.multiplayer_extra_factions()) mp.push_back(d.rules.factions[f].name);
-        CHECK((mp == std::vector<std::string>{"Pirates", "Neutral", "Hostile", "Sarlacc", "Hutts"}));
-    }
-    // §2.7: Empire space 23 rows, 20 without named heroes.
-    CHECK(count(d, "Empire", false, true, false) == 23 && count(d, "Empire", false, false, false) == 20);
-    const Names e = buy_names(d, "Empire", false);
-    CHECK(std::find(e.begin(), e.end(), "Executor_Super_Star_Destroyer") != e.end());  // a story type with a tab and a cost
-    std::string tr;
-    if (const char* v = std::getenv("ALAMO_TR_DATA")) tr = v;
-    const std::string fs_foc(foc);
-    const size_t at = fs_foc.find("\\steamapps\\common\\");
-    if (tr.empty() && at != std::string::npos) tr = fs_foc.substr(0, at) + "\\steamapps\\workshop\\content\\32470\\1125571106";
-    std::error_code ec;
-    if (tr.empty() || !fs::is_directory(fs::path(tr) / "Data" / "XML", ec)) {
-        std::printf("buy list (Thrawn's Revenge): skipped (mod not found)\n");
-        return;
-    }
-    game::GameData m;
-    err.clear();
-    CHECK(game::load_game_data(foc, {"MODPATH=" + tr}, m, &err));
-    if (!err.empty()) std::printf("TR load: %s\n", err.c_str());
-    test_ai_planets(m);
-    for (const bool in_orbit : {true, false}) test_orbit_hero_brings_company(m, in_orbit);
-    test_space_battle_plots(m);
-    test_ship_names(m);
-    test_setup_ai_waits(m);
-    test_companies_in_space_battle(m);
-    test_menu_flybys(m);
-#ifdef ALAMO_GAME_HAVE_AUDIO
-    test_fire_audio(m);
-#endif
-    for (const char* f : {"Empire", "Rebel"}) {
-        const Names sp = buy_names(m, f, false, false, true), ld = buy_names(m, f, true, false, true);
-        std::printf("buy list TR %s: space %zu -> %zu, land %zu -> %zu (heroes on, rules 1-4 only: %zu / %zu); first: %s / %s\n", f,
-                    count(m, f, false, false, false), sp.size(), count(m, f, true, false, false), ld.size(), count(m, f, false, true, false),
-                    count(m, f, true, true, false), sp.empty() ? "-" : sp[0].c_str(), ld.empty() ? "-" : ld[0].c_str());
-        for (const std::string& n : sp)
-            if (n.rfind("Option_", 0) == 0 || n.rfind("Cheat_", 0) == 0 || n.rfind("ZLayer_", 0) == 0 || n == "Dummy_Treaty_Victory") {
-                std::printf("FAIL TR %s space list keeps marker %s\n", f, n.c_str());
-                ++g_fail;
-            }
-    }
-    // §2.7: rules 1-4 list the TR option / cheat markers (Empire space 407 rows with heroes); the interim rule keeps 106 / 38.
-    const Names all = buy_names(m, "Empire", false, true, false);
-    CHECK(std::find(all.begin(), all.end(), "Cheat_Give_Credits") != all.end());
-    CHECK(count(m, "Empire", false, true, false) == 407 && count(m, "Empire", true, true, false) == 63);
-    CHECK(count(m, "Empire", false, true, true) == 106 && count(m, "Empire", true, true, true) == 38);
-}
-
-// the shipped factions start from their own Space_ / Land_Skirmish_AI_Default_Forces (FoC: two squadrons of
-// fighters and two infantry squads each) and the shipped campaigns' AI_Player_Control pairs are read, as retail.
-void test_shipped_data() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !fs::exists(fs::path(foc) / "Data")) {
-        std::printf("shipped data: skipped (ALAMO_FOC_DATA not set)\n");
-        return;
-    }
-    game::GameData d;
-    std::string err;
-    CHECK(game::load_game_data(foc, {}, d, &err));
+    const game::GameData& d = *d_ptr;
     for (const galactic::FactionRules& f : d.rules.factions) {
         if (!f.is_playable) continue;
         const auto it = d.skirmish_forces.find(ascii_upper(f.name));
@@ -1197,6 +1115,101 @@ void test_shipped_data() {
             }
         }
     }
+    test_base_campaign_battle(d, "Sandbox_Equal_Footing_Empire", "Empire", "");
+    test_base_campaign_battle(d, "Full_Story_Campaign_Underworld", "Underworld", "Story_Plots_Underworld_M01_LAND.xml");
+    auto count = [&](const game::GameData& g, const char* f, bool land, bool heroes, bool mp) { return buy_names(g, f, land, heroes, mp).size(); };
+    for (const char* f : {"Empire", "Rebel", "Underworld"}) {
+        const Names sp = buy_names(d, f, false), ld = buy_names(d, f, true);
+        std::printf("buy list FoC %s: space %zu (heroes on %zu, MP-listed %zu), land %zu (heroes on %zu, MP-listed %zu); first: %s / %s\n", f,
+                    sp.size(), count(d, f, false, true, false), count(d, f, false, false, true), ld.size(), count(d, f, true, true, false),
+                    count(d, f, true, false, true), sp.empty() ? "-" : sp[0].c_str(), ld.empty() ? "-" : ld[0].c_str());
+    }
+    // #699 (0x2926c0 [H]): FoC tags Pirates, Neutral, Hostile, Sarlacc (Factions.xml) and Hutts (Expansion_Factions.xml), none playable: a skirmish gets
+    // those five players after the slots, in FactionFiles order (#685 row 3).
+    {
+        std::vector<std::string> mp;
+        for (const uint32_t f : d.rules.multiplayer_extra_factions()) mp.push_back(d.rules.factions[f].name);
+        CHECK((mp == std::vector<std::string>{"Pirates", "Neutral", "Hostile", "Sarlacc", "Hutts"}));
+    }
+    // §2.7: Empire space 23 rows, 20 without named heroes.
+    CHECK(count(d, "Empire", false, true, false) == 23 && count(d, "Empire", false, false, false) == 20);
+    const Names e = buy_names(d, "Empire", false);
+    CHECK(std::find(e.begin(), e.end(), "Executor_Super_Star_Destroyer") != e.end());  // a story type with a tab and a cost
+}
+
+void test_eaw() {
+    std::string err;
+    const game::GameData* base = alamo::test::shared_eaw_data(&err);
+    if (!base) {
+        if (err.empty()) {
+            std::printf("base game story campaigns: skipped (ALAMO_EAW_DATA not set)\n");
+            return;
+        }
+        std::printf("FAIL load_game_data (EaW): %s\n", err.c_str());
+        ++g_fail;
+        return;
+    }
+    test_base_campaign_battle(*base, "Full_Story_Campaign_Rebel", "Rebel", "Story_Plots_Rebel_ActI_M01_SPACE.xml");
+    test_base_campaign_battle(*base, "Full_Story_Campaign_Empire", "Empire", "Story_Plots_Empire_ActI_M02_LAND.xml");
+}
+
+void test_tr_buy_list(const game::GameData& m) {
+    auto count = [&](const game::GameData& g, const char* f, bool land, bool heroes, bool mp) { return buy_names(g, f, land, heroes, mp).size(); };
+    for (const char* f : {"Empire", "Rebel"}) {
+        const Names sp = buy_names(m, f, false, false, true), ld = buy_names(m, f, true, false, true);
+        std::printf("buy list TR %s: space %zu -> %zu, land %zu -> %zu (heroes on, rules 1-4 only: %zu / %zu); first: %s / %s\n", f,
+                    count(m, f, false, false, false), sp.size(), count(m, f, true, false, false), ld.size(), count(m, f, false, true, false),
+                    count(m, f, true, true, false), sp.empty() ? "-" : sp[0].c_str(), ld.empty() ? "-" : ld[0].c_str());
+        for (const std::string& n : sp)
+            if (n.rfind("Option_", 0) == 0 || n.rfind("Cheat_", 0) == 0 || n.rfind("ZLayer_", 0) == 0 || n == "Dummy_Treaty_Victory") {
+                std::printf("FAIL TR %s space list keeps marker %s\n", f, n.c_str());
+                ++g_fail;
+            }
+    }
+    // §2.7: rules 1-4 list the TR option / cheat markers (Empire space 407 rows with heroes); the interim rule keeps 106 / 38.
+    const Names all = buy_names(m, "Empire", false, true, false);
+    CHECK(std::find(all.begin(), all.end(), "Cheat_Give_Credits") != all.end());
+    CHECK(count(m, "Empire", false, true, false) == 407 && count(m, "Empire", true, true, false) == 63);
+    CHECK(count(m, "Empire", false, true, true) == 106 && count(m, "Empire", true, true, true) == 38);
+}
+
+void test_tr_battles(const game::GameData& m) {
+    for (const bool in_orbit : {true, false}) test_orbit_hero_brings_company(m, in_orbit);
+    test_space_battle_plots(m);
+    test_ship_names(m);
+    test_setup_ai_waits(m);
+    test_companies_in_space_battle(m);
+#ifdef ALAMO_GAME_HAVE_AUDIO
+    test_fire_audio(m);
+#endif
+    test_tr_buy_list(m);
+}
+
+enum class TrPart { All, AiPlanets, Battles, Flybys };
+
+void run_tr(TrPart part) {
+    const std::string foc = alamo::test::foc_data_root();
+    if (foc.empty() || !fs::exists(fs::path(foc) / "Data")) {
+        std::printf("Thrawn's Revenge: skipped (ALAMO_FOC_DATA not set)\n");
+        return;
+    }
+    std::string tr = alamo::test::env_or_empty("ALAMO_TR_DATA");
+    const size_t at = foc.find("\\steamapps\\common\\");
+    if (tr.empty() && at != std::string::npos) tr = foc.substr(0, at) + "\\steamapps\\workshop\\content\\32470\\1125571106";
+    std::error_code ec;
+    if (tr.empty() || !fs::is_directory(fs::path(tr) / "Data" / "XML", ec)) {
+        std::printf("buy list (Thrawn's Revenge): skipped (mod not found)\n");
+        return;
+    }
+    game::GameData m;
+    std::string err;
+    const bool ok = game::load_game_data(foc, {"MODPATH=" + tr}, m, &err);
+    CHECK(ok);
+    if (!err.empty()) std::printf("TR load: %s\n", err.c_str());
+    if (!ok) return;
+    if (part == TrPart::All || part == TrPart::AiPlanets) test_ai_planets(m);
+    if (part == TrPart::All || part == TrPart::Battles) test_tr_battles(m);
+    if (part == TrPart::All || part == TrPart::Flybys) test_menu_flybys(m);
 }
 
 // #1624 / #1626 / #1627: the menu starts a one-planet loader. Its Lua script chooses
@@ -1267,10 +1280,10 @@ void test_fotr_start(const game::GameData& data, const char* loader, size_t pick
 }
 
 void test_fotr() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc) return;
-    const char* mod = std::getenv("ALAMO_FOTR_DATA");
-    const fs::path path = mod ? fs::path(mod) : fs::path(foc).parent_path().parent_path().parent_path() / "workshop/content/32470/1976399102";
+    const std::string foc = alamo::test::foc_data_root();
+    if (foc.empty()) return;
+    const std::string mod = alamo::test::env_or_empty("ALAMO_FOTR_DATA");
+    const fs::path path = !mod.empty() ? fs::path(mod) : fs::path(foc).parent_path().parent_path().parent_path() / "workshop/content/32470/1976399102";
     if (!fs::is_directory(path / "Data/XML")) {
         std::printf("FotR: skipped (mod not found)\n");
         return;
@@ -1288,12 +1301,48 @@ void test_fotr() {
 
 }  // namespace
 
-ALAMO_TEST_MAIN("alamo_game_mod_faction_tests") {
-    test_synthetic();
-    test_shipped_data();
-    test_fotr();
-    test_buy_list_synthetic();  // q6
-    test_shipped_data_and_tr();    // q6
+ALAMO_TEST_MAIN_ARGS("alamo_game_mod_faction_tests") {
+    std::string only;
+    if (argc == 3 && std::string_view(argv[1]) == "--only") {
+        only = argv[2];
+    } else if (argc != 1) {
+        std::printf("usage: alamo_game_mod_faction_tests [--only synthetic|foc|eaw|fotr|tr_ai_planets|tr_battles|tr_flybys]\n");
+        return 2;
+    }
+    if (!only.empty()) {
+        if (only == "synthetic") {
+            test_synthetic();
+            test_buy_list_synthetic();
+        } else if (only == "foc") {
+            test_foc();
+        } else if (only == "eaw") {
+            test_eaw();
+        } else if (only == "fotr") {
+            test_fotr();
+        } else if (only == "tr_ai_planets") {
+            run_tr(TrPart::AiPlanets);
+        } else if (only == "tr_battles") {
+            run_tr(TrPart::Battles);
+        } else if (only == "tr_flybys") {
+            run_tr(TrPart::Flybys);
+        } else {
+            std::printf("unknown --only part '%s'\n", only.c_str());
+            return 2;
+        }
+        std::printf(g_fail ? "alamo_game_mod_faction_tests (%s): %d FAILED\n" : "alamo_game_mod_faction_tests (%s): OK\n",
+                    only.c_str(), g_fail);
+        return g_fail ? 1 : 0;
+    }
+    if (alamo::test::run_synthetic_part()) {
+        test_synthetic();
+        test_buy_list_synthetic();  // q6
+    }
+    if (alamo::test::run_retail_part()) {
+        test_foc();
+        test_eaw();
+        test_fotr();
+        run_tr(TrPart::All);
+    }
     std::printf(g_fail ? "alamo_game_mod_faction_tests: %d FAILED\n" : "alamo_game_mod_faction_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

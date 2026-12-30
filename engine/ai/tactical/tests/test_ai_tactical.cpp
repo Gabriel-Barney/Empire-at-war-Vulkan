@@ -935,20 +935,24 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_tests") {
         if (std::strcmp(argv[i], "--golden") == 0) golden = argv[++i];
         else if (std::strcmp(argv[i], "--write-golden") == 0) write_golden = argv[++i];
     }
-    test_target_list_land();
-    test_target_list_space();
-    test_applies();
-    test_reachability();
-    test_select_target();
-    test_damage_tracking();
-    test_free_store();
-    test_credits();
-    test_component_saves();  // N1 stage 2
-    test_zone_cell_order();  // A1_READINGS §30.1
-    test_scenario(golden, write_golden);
+    if (::alamo::test::run_synthetic_part()) {
+        test_target_list_land();
+        test_target_list_space();
+        test_applies();
+        test_reachability();
+        test_select_target();
+        test_damage_tracking();
+        test_free_store();
+        test_credits();
+        test_component_saves();  // N1 stage 2
+        test_zone_cell_order();  // A1_READINGS §30.1
+        test_scenario(golden, write_golden);
+    }
+    if (::alamo::test::run_retail_part()) {
 #ifdef AI_TACTICAL_REAL_DATA
-    test_real_data();
+        test_real_data();
 #endif
+    }
     if (g_fail) {
         std::printf("alamo_ai_tactical_tests: %d failure(s)\n", g_fail);
         return 1;

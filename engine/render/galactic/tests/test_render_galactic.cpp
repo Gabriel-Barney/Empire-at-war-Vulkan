@@ -1880,32 +1880,42 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;
-    test_primitives();
-    test_r2_records();
-    test_interp();
-    test_planet_scene();
-    std::string err;
-    const fs::path dir = fs::temp_directory_path() / "alamo_render_galactic_tests";
-    std::error_code ec;
-    remove_all_long(dir, ec);
-    const auto world = render::make_synthetic_galactic_world(path_to_utf8(dir), &err);
-    CHECK(world != nullptr);
-    if (world) {
-        test_scene_rules(*world);
-        test_effect_layers(*world);
-        test_simplified_colors(*world);
-        test_corruption_fraction(*world);
-        test_fleets_and_selection(*world);
-        test_ability_pulse_and_attach(*world);
-        test_synthetic(*world);
-        test_panel_snapshot_determinism(*world);
-        test_thread_determinism(*world);
-        test_gpu(*world, src_dir);
-    } else {
-        std::printf("synthetic galaxy: %s\n", err.c_str());
+    const bool do_syn = alamo::test::run_synthetic_part();
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_retail = alamo::test::run_retail_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (do_syn) {
+        test_primitives();
+        test_r2_records();
+        test_interp();
+        test_planet_scene();
     }
-    test_real_data();
-    test_planet_portrait(src_dir);
+    if (do_syn || do_vk) {
+        std::string err;
+        const fs::path dir = fs::temp_directory_path() / "alamo_render_galactic_tests";
+        std::error_code ec;
+        remove_all_long(dir, ec);
+        const auto world = render::make_synthetic_galactic_world(path_to_utf8(dir), &err);
+        CHECK(world != nullptr);
+        if (world) {
+            if (do_syn) {
+                test_scene_rules(*world);
+                test_effect_layers(*world);
+                test_simplified_colors(*world);
+                test_corruption_fraction(*world);
+                test_fleets_and_selection(*world);
+                test_ability_pulse_and_attach(*world);
+                test_synthetic(*world);
+                test_panel_snapshot_determinism(*world);
+                test_thread_determinism(*world);
+            }
+            if (do_vk) test_gpu(*world, src_dir);
+        } else {
+            std::printf("synthetic galaxy: %s\n", err.c_str());
+        }
+    }
+    if (do_retail) test_real_data();
+    if (do_rvk) test_planet_portrait(src_dir);
     std::printf(g_fail == 0 ? "alamo_render_galactic_tests: all passed\n" : "alamo_render_galactic_tests: %d failure(s)\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

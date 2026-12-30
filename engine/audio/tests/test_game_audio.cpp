@@ -1526,21 +1526,25 @@ void test_real(const std::string& game, const std::string& root, bool is_eaw) {
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_audio_game_tests") {
-    test_data();
-    test_ambience();
-    test_conversation();
-    test_music_modes();
-    test_music_modes_gaps();
-    test_space_map_ambience();  // #224
-    test_3d_mods_reset();
-    test_hooks();
-    test_master_volume_restore();  // #223
-    test_engine_loops();
-    test_determinism();
-    const std::string foc = env_or_empty("ALAMO_FOC_DATA"), eaw = env_or_empty("ALAMO_EAW_DATA");
-    if (foc.empty() && eaw.empty()) std::printf("real data: ALAMO_FOC_DATA / ALAMO_EAW_DATA not set, skipped\n");
-    if (!foc.empty()) test_real("foc", foc, false);
-    if (!eaw.empty()) test_real("eaw", eaw, true);
+    if (::alamo::test::run_synthetic_part()) {
+        test_data();
+        test_ambience();
+        test_conversation();
+        test_music_modes();
+        test_music_modes_gaps();
+        test_space_map_ambience();  // #224
+        test_3d_mods_reset();
+        test_hooks();
+        test_master_volume_restore();  // #223
+        test_engine_loops();
+        test_determinism();
+    }
+    if (::alamo::test::run_retail_part()) {
+        const std::string foc = env_or_empty("ALAMO_FOC_DATA"), eaw = env_or_empty("ALAMO_EAW_DATA");
+        if (foc.empty() && eaw.empty()) std::printf("real data: ALAMO_FOC_DATA / ALAMO_EAW_DATA not set, skipped\n");
+        if (!foc.empty()) test_real("foc", foc, false);
+        if (!eaw.empty()) test_real("eaw", eaw, true);
+    }
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;
