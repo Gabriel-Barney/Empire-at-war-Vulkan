@@ -61,7 +61,7 @@ UNLOADED_SCALE = 0.1
 
 class Context:
     """What the families read besides the load report, loaded on first use: retail's reader table and the port's
-    consumer files per (class, tag lower) (the tag ledger's scan of the engine source). Tests pass their own."""
+    consumer sites per (class, tag lower) (the tag ledger's scan of the engine source). Tests pass their own."""
 
     def __init__(self, reader_table: str = READER_TABLE, consumers: dict | None = None,
                  coverage: run_coverage.Coverage | None = None, sweeps: sweep.Sweeps | None = None,
@@ -89,7 +89,7 @@ class Context:
             sys.path.insert(0, OBJECT_TOOLS)
             import gen_tag_ledger  # noqa: E402
             settled = frozenset(gen_tag_ledger.retail_unused_keys()) | frozenset(gen_tag_ledger.out_of_scope_keys())
-            self._consumers = gen_tag_ledger.find_consumers(gen_tag_ledger.schema_rows(), settled)[0]
+            self._consumers = gen_tag_ledger.find_consumers(gen_tag_ledger.schema_rows(), settled, by_site=True)[0]
         return self._consumers
 
 
@@ -196,12 +196,12 @@ def census_family(report: dict, ctx: Context | None = None) -> dict:
             "findings": findings}
 
 
-READS_MORE = 3   # retail reader functions (H: gen_reader_sites.py) from which a gap to the port's consumer files is worth a look
+READS_MORE = 3   # retail reader functions (H: gen_reader_sites.py) from which a gap to the port's consumer sites is worth a look
 GAPS = ("unread", "stored")
 
 
 def reader_family(report: dict, ctx: Context) -> dict:
-    """The tags the mod sets, against retail's reader table (gen_reader_sites.py) and the port's consumer files."""
+    """The tags the mod sets, against retail's reader table (gen_reader_sites.py) and the port's consumer sites."""
     audit = report.get("audit") or {}
     family = {"family": "reader_sites", "title": "Retail reader sites", "measured": False, "findings": []}
     if not audit.get("ran") or "tags_set" not in audit:
@@ -217,20 +217,22 @@ def reader_family(report: dict, ctx: Context) -> dict:
         if not row or row["attribution"] != "attributable":
             continue
         attributable += 1
-        readers, files = row["readers"], len(consumers.get((t["class"], t["tag"].lower()), ()))
+        ports = consumers.get((t["class"], t["tag"].lower()), ())
+        readers, count = row["readers"], len(ports)
         name, sites = f'{t["class"]}.{t["tag"]}', ", ".join(row["reader_rvas"][:4]) or "none"
-        base = {"file": t["first_file"], "line": 0, "tag": name, "retail_readers": readers, "port_files": files}
+        base = {"file": t["first_file"], "line": 0, "tag": name, "retail_readers": readers,
+                "port_files": len({path for path, _ in ports}), "port_sites": count}
         if t["state"] == "retail_unused" and row["h"]:
             findings.append({**base, "weight": 8, "kind": "re_conflict",
                              "text": f"{name} is settled as retail-unused, yet {row['h']} retail functions read it with high "
                                      f"confidence ({sites}): check the docs/re answer"})
-        elif t["state"] in CONSUMED and readers >= READS_MORE and readers >= 2 * max(files, 1):
-            findings.append({**base, "weight": 3 + min(readers / max(files, 1), 20) / 4, "kind": "retail_reads_more",
-                             "text": f"{name}: retail reads it in {readers} functions with high confidence ({sites}), the port in {files} files; "
+        elif t["state"] in CONSUMED and readers >= READS_MORE and readers >= 2 * max(count, 1):
+            findings.append({**base, "weight": 3 + min(readers / max(count, 1), 20) / 4, "kind": "retail_reads_more",
+                             "text": f"{name}: retail reads it in {readers} functions with high confidence ({sites}), the port in {count} sites; "
                                      f"set {t['uses']} times (base and mod files)"})
         elif t["state"] in CONSUMED and readers == 0 and row["m"] == 0 and row["l"] == 0 and row["addr"] == 0 and row["absence"] == "ok":
             findings.append({**base, "weight": 2, "kind": "port_reads_unread",
-                             "text": f"{name}: the port reads it ({files} files) but no retail function reads it or takes its "
+                             "text": f"{name}: the port reads it ({count} sites) but no retail function reads it or takes its "
                                      f"address outside the parser, constructor and copy: an effect retail may not have"})
         elif t["state"] in GAPS and readers == 0 and row["m"] == 0 and row["l"] == 0 and row["addr"] == 0 and row["absence"] == "ok":
             findings.append({**base, "weight": 1, "kind": "gap_retail_unread",
@@ -720,8 +722,8 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         report = run_mod_check(exe, game, ["--resolve", local], out)
         assert report is not None
         fixture_table = os.path.join(HERE, "testdata", "reader_sites_fixture.tsv")
-        # the port's consumer files pinned (the real scan changes with the port): Tactical_Health in one file
-        consumers = {("GameObjectType", "tactical_health"): {"engine/objects/src/game_object_types.cpp"}}
+        # the port's consumer sites pinned (the real scan changes with the port): Tactical_Health at one site
+        consumers = {("GameObjectType", "tactical_health"): {("engine/objects/src/game_object_types.cpp", 1)}}
         canned = run_coverage.Coverage.from_paths([os.path.join(HERE, "testdata", "fixture.coverage.json")])
         write_audit(build_audit(report, default_name(report), Context(reader_table=fixture_table, consumers=consumers,
                                                                        coverage=canned)), out)
@@ -732,7 +734,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         assert [x["kind"] for x in found] == ["workaround", "constraint"], found  # the fixture's two, heaviest first
         census = by_name["value_census"]["findings"]
         assert [(x["tag"], x["kind"]) for x in census] == [("Walker_Acceleration_Magic_Number", "base_unused")], census
-        # the fixture's test table: Tactical_Health read in 3 retail functions and 1 port file, Walker_Acceleration_Magic_Number
+        # the fixture's test table: Tactical_Health read in 3 retail functions and 1 port site, Walker_Acceleration_Magic_Number
         # (stored) in none; Build_Cost_Credits not attributable.
         readers = {x["tag"]: x["kind"] for x in by_name["reader_sites"]["findings"]}
         assert readers == {"GameObjectType.Tactical_Health": "retail_reads_more",
@@ -964,7 +966,12 @@ def selftest_readers() -> None:
                 attribution = "shared" if t == "Shared" else "attributable"
                 m = 2 if t == "MidOnly" else 0  # medium-confidence readers: listed, not counted, yet not "no reader"
                 f.write(f"C\t{t}\t0x1000\t{attribution}\t{readers}\t{readers}\t{m}\t0\t0\t0\tok\t{'0x10H' if readers else ''}\n")
-        ctx = Context(reader_table=path, consumers={("C", t.lower()): {f"f{i}" for i in range(n)} for t, _, _, n in tags})
+        sys.path.insert(0, OBJECT_TOOLS)
+        import gen_tag_ledger
+        sources = [("engine/file.cpp", '\n'.join(f'read("{tag}");' for tag, _, _, n in tags for _ in range(n)))]
+        consumers, _, _ = gen_tag_ledger.find_consumers([("C", t, 0) for t, _, _, _ in tags], sources=sources, by_site=True)
+        assert consumers["C", "close"] == {("engine/file.cpp", 2), ("engine/file.cpp", 3)}
+        ctx = Context(reader_table=path, consumers=consumers)
         family = reader_family(report, ctx)
     kinds = {x["tag"]: x["kind"] for x in family["findings"]}
     assert kinds == {"C.Three": "retail_reads_more", "C.Unused": "re_conflict", "C.Nobody": "port_reads_unread",
