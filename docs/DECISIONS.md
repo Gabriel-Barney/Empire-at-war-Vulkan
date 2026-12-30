@@ -894,6 +894,29 @@ toolchain cache) exists for subsequent pull requests. Any push that touches `lau
 `main` pushes were spinning up a Windows runner and rebuilding the launcher crate on every non-launcher merge despite
 nothing under `launcher/` or `toolchain/` changing.
 
+## A branch is updated only when its files overlap
+
+Gabriel, 2026-12-30.
+
+A finished pull request is pushed at once and lands without taking in `main` first. `dev.cmd land` stops it for an
+update only when `main` changed a code file the pull request also changes after its `landing` run started. Lists such as
+`CMakeLists.txt` and `tests/required_synthetic.txt` count only when they conflict: many pull requests add a line. So does
+prose. Merges still happen one at a time, but the next one does not wait for `main`'s run; it stops only while `main`'s
+last finished run did not pass. Dependent tickets share a pull request instead of stacking. This replaces the instruction of
+2026-12-24 to bring in `main` before every push. "A tree is checked once" still applies when `main` has not moved.
+
+Why: the last 100 pull requests held 53 separate merges of `main`. 24 had no conflict, 14 conflicted only because a
+stacked branch had been squashed below them, 5 only in shared lists or prose (4 in `tools/lint/maintainability.txt`),
+and 10 in code. The cost is that two changes in different files can each pass and break `main` together. None of the 15
+merges since 2026-12-18 that landed after `main` had moved did so. `main`'s full run catches such a break.
+
+Budgets in `tools/lint/maintainability.txt` are lowered in a pull request of their own for the same reason: 22 of the 26
+commits among the last 160 that changed the file only lowered one.
+
+GitHub's merge queue would test each combination before it lands. It needs a repository owned by an organization, which
+can be a free one now that this repository is public. Reconsider it if `main` starts breaking: the move changes the
+roadmap page's address and needs a `merge_group` run, and a queue does not resolve conflicts either.
+
 ## Big-file splits are by position, with named-namespace helpers
 
 Gabriel, 2026-11-13 (roadmap bo3).
