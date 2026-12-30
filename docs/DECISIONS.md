@@ -465,7 +465,7 @@ steered the work (Gabriel: "it doesn't seem like it's doing anything that helps 
 Gabriel, 2026-10-28 (later rows dated). Port features beyond the original. Presentation only, never read by the sim;
 marked `[port: Gabriel]` in code. Most are settings on the Display or
 Graphics page. Three have no setting: refresh-rate interpolation is always on in live play and real-time benchmarks,
-galactic Hor+ always applies above 4:3, and the background scene is always dithered.
+galactic Hor+ always applies above 4:3, and the frame is always drawn in 16 bits per channel and dithered for display.
 
 - **Refresh-rate aware:** views interpolate between the last two sim snapshots (render alpha from tick timing), so
   motion is smooth at any refresh rate instead of stepping at 30 Hz.
@@ -504,11 +504,17 @@ galactic Hor+ always applies above 4:3, and the background scene is always dithe
   frame-time overlay round the four corners and the top and bottom centre, clear of the command bar, the minimap, the
   objectives and the hero portraits. The capture badge and toast go with it. Profile key `overlay_anchor` (default
   `top_right`).
-- **The background scene is dithered** (recommended option of #2005, 2026-12-25, pending Gabriel's review): the main view's
-  skydomes, nebulae, background planets and galaxy backdrop get up to 0.45 of a target step of fixed per-pixel noise
-  (`engine/materials/shaders/dither.hlsli`) per layer before they are rounded to the 8-bit scene, so their long dark ramps no longer
-  show contour lines. Exact levels, the main scene and the HUD are unchanged. A 16-bit scene target (#1955)
-  would replace it. Steps in the source textures themselves stay, as in retail.
+- **The scene is 16 bits per channel** (decided during the unattended run of #1955, 2026-12-29, pending Gabriel's review):
+  the world, its post chain and the HUD are drawn in `R16G16B16A16_UNORM`, and one last pass (`Renderer::draw_output`)
+  writes the frame to the image shown through the Gamma setting, with up to 0.45 of a step of that image's format of fixed
+  per-pixel noise (`engine/materials/shaders/dither.hlsli`). Long dark ramps no longer show contour lines, and an exact
+  8-bit level at gamma 1 is unchanged. This replaces the dithered background scene of #2005 (2026-12-25), which stays for a
+  device that cannot draw into the format: its scene is `RGBA8` as before. Steps in the source textures stay, as in retail.
+- **UNORM, not the `RGBA16F` that #1955 names:** the original's 8-bit target clamps to 0..1 after every blend and every
+  MSAA resolve. Clamping in the shaders does not restore that for a float target: additive stacks add up past 1 inside a
+  pass, and later alpha blends and resolves average the excess in. On the busy space battles that made pixels up to 75 of
+  255 brighter than the 8-bit scene; UNORM stayed within 5, which is the 8-bit scene's own accumulated rounding. To
+  reverse the choice, change `pick_scene_color_format`; tone mapping or HDR output would need float.
 - **Galactic map Hor+** (2026-11-13): the original's galactic horizontal FOV, atan(0.5), is taken as the 4:3 value;
   wider windows keep 4:3's vertical FOV with no aspect cap. The tactical camera keeps the original's Hor+ rule capped at
   16:9.
@@ -549,7 +555,7 @@ engineering or modification. Loaded at run time; any failure turns XeSS off and 
 Upscaler list; its five quality levels show as Native AA (1x), Quality (1.7x), Balanced (2x), Performance (2.3x) and
 Ultra Perf. (3x); the render size is the
 runtime's `xessGetOptimalInputResolution`. `[port]` choices: the same inputs and jitter sequence as FSR, and the
-display-referred 8-bit colour passed as LDR input (exposure 1), since the frame graph has no HDR scene colour.
+display-referred colour passed as LDR input (exposure 1), since the frame graph has no HDR scene colour.
 
 ## Mod support
 

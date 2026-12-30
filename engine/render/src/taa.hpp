@@ -110,8 +110,8 @@ public:
     // The upscaler's (FSR / XeSS) inputs from the finished scene (colour untouched, depth sampled): velocity pass for
     // the movers, then upscale_motion() / upscale_depth() at the scene's size, left in ShaderRead. False when a target /
     // pipeline is missing.
-    bool upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, const graph::Pass& pass,
-                        VkDescriptorSet hot_set0, SceneHook* reactive = nullptr, const ViewMatrices* view = nullptr);
+    bool upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, VkDescriptorSet hot_set0,
+                        SceneHook* reactive = nullptr, const ViewMatrices* view = nullptr);
     rhi::RenderTarget& upscale_motion() { return upscale_motion_; }
     rhi::RenderTarget& upscale_depth() { return upscale_depth_; }
     // #1374 R8 reactive mask at the scene's size (0 = keep the history, 1 = take the current frame), left in ShaderRead

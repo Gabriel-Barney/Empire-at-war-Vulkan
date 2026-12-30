@@ -24,7 +24,6 @@
 #include "render_internal.hpp"
 #include "fx2_reader.hpp"
 #include "frame_graph.hpp"
-#include "gamma.hpp"  // [port] output gamma
 #include "fsr.hpp"  // [port] FSR upscaling
 #include "xess.hpp"  // [port] XeSS upscaling
 #include "smaa.hpp"  // [port] SMAA
@@ -48,7 +47,7 @@ VkExtent2D render_scale_extent(VkExtent2D out, float scale) {
 
 bool RendererCore::ensure_targets(VkExtent2D ext) {
     if (!detail::must_create(*ctx_, graph::resize({detail::size_of(tg_.scene)}, ext))) return true;
-    const rhi::Format color = rhi::from_vk(desc_.color_format);
+    const rhi::Format color = rhi::from_vk(scene_format_);
     auto make = [&](rhi::RenderTarget& t, rhi::Format depth, float scale, const char* name) {
         rhi::RenderTargetDesc d;
         d.color = color;
@@ -65,7 +64,7 @@ bool RendererCore::ensure_targets(VkExtent2D ext) {
     };
     const rhi::Format ds = ds_format_ != VK_FORMAT_UNDEFINED ? rhi::from_vk(ds_format_) : rhi::from_vk(desc_.depth_format);
     // Back-buffer equivalent + depth-stencil, SceneTexture, DistortionTexture (1x), bloom A/B (1/4x),
-    // all A8R8G8B8-equivalent UNORM (legacy docs/re/TERRAIN_WATER_POST.md 4.1).
+    // all A8R8G8B8 in the original (legacy docs/re/TERRAIN_WATER_POST.md 4.1).
     if (!make(tg_.scene, ds, 1.0f, "render.scene") || !make(tg_.scene_tex, rhi::Format::Undefined, 1.0f, "SceneTexture") ||
         !make(tg_.distortion, rhi::Format::Undefined, 1.0f, "DistortionTexture") ||
         !make(tg_.bloom_a, rhi::Format::Undefined, 0.25f, "bloom A") ||
@@ -673,7 +672,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     if (msaa_ > 1 && detail::must_create(*ctx_, graph::resize({detail::size_of(tg_.scene_ms)}, scene_ext))) {
         tg_.scene_ms.shutdown();
         rhi::RenderTargetDesc md;
-        md.color = rhi::from_vk(desc_.color_format);
+        md.color = rhi::from_vk(scene_format_);
         md.depth = rhi::from_vk(ds_format_);
         md.samples = static_cast<VkSampleCountFlagBits>(msaa_);
         md.name = "render.scene_ms";
@@ -730,10 +729,8 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     rhi::RenderTarget& scene = msaa ? tg_.scene_ms : tg_.scene;
     st.msaa = msaa_;
     const uint32_t W = scene.extent().width, H = scene.extent().height;
-    scene.set_color_state(rhi::ImageState::Undefined);  // contents of the last frame are discarded
-    scene.set_depth_state(rhi::ImageState::Undefined);
-    out.set_color_state(rhi::ImageState::Undefined);
-    out.set_depth_state(rhi::ImageState::Undefined);
+    scene.discard();
+    out.discard();
     const bool depth = scene.has_depth();
     // Space too: the "no stencil shadows" rule of space mode applies to the background scene only (legacy docs/re/SPACE_AND_OPEN.md A
     // item 2); the main space scene draws its shadow volumes, the darken and the soft-shadow resolve (legacy docs/re/RENDER.md 7.3:
@@ -755,7 +752,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         scene_pass.frame = &frame;
         scene_pass.cmd = primary;
         scene_pass.view = &view;
-        scene_pass.color_format = desc_.color_format;
+        scene_pass.color_format = scene_format_;
         scene_pass.depth_format = depth ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
         scene_pass.stencil_format = depth && (scene.depth().aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
         scene_pass.samples = static_cast<VkSampleCountFlagBits>(msaa_);
@@ -822,7 +819,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     in.upscaler = fsr_on ? opts.upscaler : Upscaler::None;
     in.smaa = opts.smaa;
     in.native = W == target.extent.width && H == target.extent.height;
-    in.output_view = target.color_view != VK_NULL_HANDLE;
+    in.output_view = target.color_view != VK_NULL_HANDLE && desc_.color_format == scene_format_;
     in.output_after = target.color_after;
     const graph::FramePlan plan = graph::plan(in);
 
@@ -862,7 +859,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         const bool out_copy = c.to == graph::Image::Output;
         rhi::CopyImage dst = out_copy ? output : copy_of(at(c.to), c.to_after);
         dst.after = c.to_after;
-        rhi::cmd_stretch_rect(fn, primary, copy_of(at(c.from), c.from_after), dst, c.filter);
+        const rhi::CopyImage src = copy_of(at(c.from), c.from_after);
+        const bool drawn = out_copy && dst.format != src.format && target.color_view &&
+                           draw_output(frame, primary, src, at(c.from).color().view, dst, target.color_view, 1.0f);
+        if (!drawn) rhi::cmd_stretch_rect(fn, primary, src, dst, c.filter);
         at(c.from).set_color_state(c.from_after);
         if (!out_copy) at(c.to).set_color_state(c.to_after);
     };
@@ -906,9 +906,8 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         } else {
             auto inh = rhi::vk_struct<VkCommandBufferInheritanceRenderingInfo>(
                 VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO);
-            const VkFormat color = desc_.color_format;
             inh.colorAttachmentCount = 1;
-            inh.pColorAttachmentFormats = &color;
+            inh.pColorAttachmentFormats = &scene_format_;
             inh.depthAttachmentFormat = depth ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
             inh.stencilAttachmentFormat = depth && (scene.depth().aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? scene.depth().vk_format()
                                                                                                          : VK_FORMAT_UNDEFINED;
@@ -1046,7 +1045,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                 for (const auto& p : fb->passes)
                     if (!p.restore_only && p.program_status == materials::ProgramStatus::Translated) {
                         const materials::TranslatedProgram* tp = translated_program(fx_post_[2], p);
-                        const uint8_t depthless_rp = render_pass_id(desc_.color_format, VK_FORMAT_UNDEFINED, msaa_);
+                        const uint8_t depthless_rp = render_pass_id(scene_format_, VK_FORMAT_UNDEFINED, msaa_);
                         const bool blur_depthless = depthless_rp != 0 && !p.pso[0].depth_test && !p.pso[0].depth_write &&
                                                     !p.pso[0].stencil_enable && (!tp || !tp->writes_depth);
                         PostSpec ps;
@@ -1072,7 +1071,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     count_items(b, 0, m1_end, st);
     if (!shadows_on) st.not_drawn += static_cast<uint32_t>(s1 - s0);
     // 3a. [port] Screen-space ambient occlusion over the opaque scene (ssao.hpp): not in galactic / space frames,
-    //     mirrored or coverage-alpha renders. Depth is left sampled; the next pass makes it an attachment again.
+    //     mirrored or coverage-alpha renders. Depth is left sampled.
     if (const graph::Pass* const ao = plan.find(Step::Ssao)) {
         if (!ssao_ && builtin_.warm) ssao_ = builtin_.warm->ssao.take();
         if (!ssao_) {
@@ -1080,9 +1079,8 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
             ssao_->init(*ctx_, *alloc_, builtin_.cache);  // a failure is logged once; record() then does nothing
         }
         // [port] MSAA: the AO reads the resolved depth (sample 0) and multiplies into the multisampled colour.
-        st.ssao = ssao_->record(frame, primary, at(ao->color.image), at(ao->sampled_depth), ops_of(*ao), desc_.color_format,
+        st.ssao = ssao_->record(frame, primary, at(ao->color.image), at(ao->sampled_depth), ops_of(*ao), scene_format_,
                                 static_cast<VkSampleCountFlagBits>(msaa_), view, opts.ao_strength, opts.ao_radius, 1.0f, marks);
-        if (ao->depth_after != rhi::ImageState::Undefined) at(ao->sampled_depth).transition_depth(fn, primary, ao->depth_after);
     }
     // 3b. Water patches (bucket 7, the water render task before the bucket's mesh draws).
     if (const graph::Pass* const water = plan.find(Step::Water)) {
@@ -1296,11 +1294,11 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         // #1374 the reactive mask's draws: the scene hook's small additive / weather particles (the mask is cleared either way).
         SceneHook* const reactive = opts.taa_reactive ? hook : nullptr;
         if (xess_on) {  // [port] XeSS: the same inputs as FSR, then the upscale into xess_->output()
-            st.xess = taa_->upscale_inputs(frame, primary, out, *temporal, b.set0[kSceneCamera], reactive, &view) &&
+            st.xess = taa_->upscale_inputs(frame, primary, out, b.set0[kSceneCamera], reactive, &view) &&
                       xess_->dispatch(primary, out, *taa_, taa_->history_reset());
             st.taa_reset = st.xess && taa_->history_reset();
         } else if (fsr_on) {  // [port] FSR: motion vectors + depth of the resolved scene, then the upscale into fsr_->output()
-            st.fsr = taa_->upscale_inputs(frame, primary, out, *temporal, b.set0[kSceneCamera], reactive, &view) &&
+            st.fsr = taa_->upscale_inputs(frame, primary, out, b.set0[kSceneCamera], reactive, &view) &&
                       fsr_->dispatch(primary, out, *taa_, opts.fsr_sharpness, opts.frame_ms, taa_->history_reset());
             st.taa_reset = st.fsr && taa_->history_reset();
         } else {

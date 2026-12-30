@@ -376,7 +376,7 @@ bool WorldRenderer::create_targets() {
     auto make = [&](std::unique_ptr<WaterTarget>& out, uint32_t size, const char* name) {
         out = std::make_unique<WaterTarget>();
         rhi::RenderTargetDesc d;
-        d.color = rhi::from_vk(r.desc_.color_format);
+        d.color = rhi::from_vk(r.scene_format_);
         d.depth = rhi::from_vk(r.ds_format_);
         d.width = d.height = size;
         d.extra_color_usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -388,14 +388,14 @@ bool WorldRenderer::create_targets() {
     if (wt.refraction && !make(refraction_, n, "world.refraction")) return false;
     if (wt.sky_cube) {
         rhi::RenderTargetDesc d;
-        d.color = rhi::from_vk(r.desc_.color_format);
+        d.color = rhi::from_vk(r.scene_format_);
         d.depth = rhi::from_vk(r.ds_format_);
         d.width = d.height = wt.sky_cube_size;
         d.extra_color_usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         d.name = "world.sky_face";
         if (!sky_rt_.init(*r.alloc_, d, {wt.sky_cube_size, wt.sky_cube_size})) return false;
         rhi::ImageDesc cd;
-        cd.format = rhi::from_vk(r.desc_.color_format);
+        cd.format = rhi::from_vk(r.scene_format_);
         cd.width = cd.height = wt.sky_cube_size;
         cd.mips = 1;
         cd.layers = 6;

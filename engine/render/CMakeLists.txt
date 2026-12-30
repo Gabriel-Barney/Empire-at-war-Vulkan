@@ -213,9 +213,9 @@ function(alamo_render_copy_xess target)
   endif()
 endfunction()
 
-# ---------------------------------------------------------------- [port] output gamma (shaders/gamma.hlsl, src/gamma.cpp)
-set(_render_gamma_headers)
-foreach(spec "gamma_vs:VSMain:vs_6_0" "gamma_ps:PSMain:ps_6_0")
+# ---------------------------------------------------------------- [port] the frame's last pass (shaders/output.hlsl, src/output_pass.cpp)
+set(_render_output_headers)
+foreach(spec "output_vs:VSMain:vs_6_0" "output_ps:PSMain:ps_6_0")
   string(REPLACE ":" ";" parts "${spec}")
   list(GET parts 0 _name)
   list(GET parts 1 _entry)
@@ -225,15 +225,15 @@ foreach(spec "gamma_vs:VSMain:vs_6_0" "gamma_ps:PSMain:ps_6_0")
     OUTPUT ${_hdr}
     COMMAND "${_render_dxc}" -nologo -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.3 -WX -O3
             -T ${_profile} -E ${_entry} -I "${_render_common_dir}" -Fh ${_hdr} -Vn g_${_name}
-            "${_render_shader_dir}/gamma.hlsl"
-    DEPENDS ${_render_shader_dir}/gamma.hlsl ${_render_common_dir}/dither.hlsli
-    COMMENT "DXC ${_name} (gamma.hlsl ${_entry} ${_profile})"
+            "${_render_shader_dir}/output.hlsl"
+    DEPENDS ${_render_shader_dir}/output.hlsl ${_render_common_dir}/dither.hlsli
+    COMMENT "DXC ${_name} (output.hlsl ${_entry} ${_profile})"
     VERBATIM)
-  list(APPEND _render_gamma_headers ${_hdr})
+  list(APPEND _render_output_headers ${_hdr})
 endforeach()
-add_custom_target(alamo_render_gamma_shaders DEPENDS ${_render_gamma_headers})
-target_sources(alamo_render PRIVATE src/gamma.cpp ${_render_gamma_headers})
-add_dependencies(alamo_render alamo_render_gamma_shaders)
+add_custom_target(alamo_render_output_shaders DEPENDS ${_render_output_headers})
+target_sources(alamo_render PRIVATE src/output_pass.cpp ${_render_output_headers})
+add_dependencies(alamo_render alamo_render_output_shaders)
 
 # ---------------------------------------------------------------- #66 FrameEffectAlpha (shaders/frame_fade.hlsl, src/frame_fade_pass.cpp)
 set(_render_fade_headers)

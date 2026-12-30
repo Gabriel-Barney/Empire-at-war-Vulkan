@@ -678,14 +678,14 @@ int run_gpu(const std::string& src_dir) {
                     CHECK(frame(g, r, o, v, {}, so, st, clear) && st.smaa && !st.taa);
                     for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) flat = flat && rgb_close_to(o.data() + i * 4, clear, 0);
                 }
-                {  // #1950 native: SMAA writes the caller's image, so one image copy fewer than a frame without it (none for itself)
+                {  // #1950 #1955 the frame is drawn, not copied, into an 8-bit caller's image, with SMAA and without
                     render::test::ImageCopyCounter copies(g.ctx);
                     CHECK(frame(g, r, o, v, {}, so, st, clear) && st.smaa);
                     const uint32_t with = copies.take();
                     CHECK(frame(g, r, o, v, {}, {}, st, clear) && !st.smaa);
                     const uint32_t without = copies.take();
                     std::printf("gpu: image copies per frame: %u with SMAA, %u without\n", with, without);
-                    CHECK(with + 1 == without);
+                    CHECK(with == 1 && without == 1);  // the readback
                 }
                 render::RecordOptions scaled = so;  // render-scaled: anti-aliased at the scene's size, then stretched
                 scaled.render_scale = 0.5f;
@@ -716,10 +716,10 @@ int run_gpu(const std::string& src_dir) {
                 std::printf("gpu: MSAA counts 2 / 4 / 8 -> %u / %u / %u\n", r.msaa_samples(2), r.msaa_samples(4), r.msaa_samples(8));
             }
             CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && st.taa_reset);  // first frame: no history
-            {  // #1952: resolve, depth history and sharpen write every pixel, so none of them loads or clears its target
+            {  // #1952: resolve, depth history, sharpen and output write every pixel, so none of them loads or clears its target
                 render::test::PassLog log(g.ctx);
                 CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && !st.taa_reset);
-                CHECK(log.not_loaded() == 3);
+                CHECK(log.not_loaded() == 4);
             }
             CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && !st.taa_reset);
             bool same = true;

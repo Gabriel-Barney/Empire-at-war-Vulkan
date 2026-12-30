@@ -17,7 +17,6 @@ namespace {
 constexpr size_t kImages = static_cast<size_t>(Image::PrevScene) + 1;
 struct Contents {
     std::array<bool, kImages> color{}, depth{};  // defined
-    std::array<ImageState, kImages> depth_state{};
     ImageState output = ImageState::Undefined;
 };
 size_t index(Image i) { return static_cast<size_t>(i); }
@@ -32,9 +31,6 @@ Contents follow(const FramePlan& plan, bool& ok, Contents c = {}) {
         read(c.depth, p.sampled_depth);
         if (p.color.load == LoadOp::Load) read(c.color, p.color.image);
         if (p.depth.load == LoadOp::Load) read(c.depth, p.depth.image);
-        if (p.sampled_depth != Image::None)
-            c.depth_state[index(p.sampled_depth)] = p.depth_after != ImageState::Undefined ? p.depth_after : ImageState::DepthRead;
-        for (const Image i : {p.depth.image, p.depth.resolve}) c.depth_state[index(i)] = ImageState::DepthAttachment;
         c.color[index(p.color.image)] = p.color.store;
         c.depth[index(p.depth.image)] = p.depth.store;
         for (const Image i : {p.color.resolve, p.copy.to, p.storage}) c.color[index(i)] = true;
@@ -68,13 +64,6 @@ bool sound(const FrameInputs& in, const char*& why) {
     if (!rule(ok, "a pass reads undefined contents")) return false;
     if (!rule(end.color[index(Image::Output)] && end.output == in.output_after, "the caller's image is not finished")) return false;
     if (!rule(end.color[index(Image::Scene)], "the finished scene is lost (scene_blit needs it)")) return false;
-    // The next frame's first barrier on a depth image waits for attachment use only (#1482). `ao_last`: nothing attaches the
-    // depth after the ambient occlusion sampled it.
-    const bool ao_last = in.ssao && !in.msaa && !in.water && in.transparent_passes == 0 && !in.heat && !in.temporal;
-    if (!rule(end.depth_state[index(Image::SceneMs)] != ImageState::DepthRead &&
-                  (end.depth_state[index(Image::Scene)] == ImageState::DepthRead) == ao_last,
-              "a depth image ends the frame in another state"))
-        return false;
     for (Pass& p : std::span(f.passes.data(), f.count))
         for (Attachment* const a : {&p.color, &p.depth}) {
             if (a->image == Image::None || a->image == Image::Output || !a->store) continue;

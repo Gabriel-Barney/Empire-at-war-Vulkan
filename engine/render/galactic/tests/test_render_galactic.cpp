@@ -1660,7 +1660,7 @@ static void test_planet_portrait(const std::string& src_dir) {
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
     auto effects = std::make_unique<render::EffectCache>(w->files.get());
     render::RendererDesc rd;
-    rd.color_format = VK_FORMAT_B8G8R8A8_UNORM;  // a swapchain-like BGRA target: the readback swaps to RGBA
+    rd.color_format = VK_FORMAT_B8G8R8A8_UNORM;  // a BGRA target: portraits still read back as RGBA
     rd.depth_format = VK_FORMAT_D32_SFLOAT;
     rd.effects = effects.get();
     rd.js = &js;

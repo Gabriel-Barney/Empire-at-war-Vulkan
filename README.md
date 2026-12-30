@@ -80,7 +80,7 @@ Still in progress:
 - Making the simulation thread the default, once each mode has passed its remaining checks.
 - Separating the game session from the retail interface, so that another front end can drive it.
 - Command Center: clearer mod and save handling, keyboard focus and screen reader support.
-- A 16-bit float scene with 10-bit output, and a newer ambient occlusion pass.
+- 10-bit output, and a newer ambient occlusion pass.
 - The milestone tier-2 parity check against the retail game. In one skirmish scenario the Rebel AI takes about 1.8
   times retail's hull damage.
 - Removing the optional Fleet Groups feature, and interactive QA leftovers from the 4K and galactic playtests.
