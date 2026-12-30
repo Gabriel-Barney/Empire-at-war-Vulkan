@@ -1,5 +1,6 @@
 // Independent object rules, with overlapping inputs that distinguish their precedence.
 #include "alamo/render/object_appearance.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #include <algorithm>
@@ -228,7 +229,7 @@ void springs() {
 }
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_appearance_tests") {
     colors();
     masks();
     pose();

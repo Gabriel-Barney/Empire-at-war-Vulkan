@@ -38,6 +38,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "foc_data.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_GALACTIC_TESTS_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
@@ -3975,8 +3976,6 @@ void test_foc_campaign() {
     check_golden(base.golden_view, "galactic_foc_crc.txt");
 }
 
-}  // namespace
-
 // #699 (0x48d070 [H]): a production ability's set. The category pass takes a type whose mask meets
 // Applicable_Unit_Categories and misses Excluded_Unit_Categories ("All" too); Applicable_Unit_Types are always in and
 // Excluded_Unit_Types never.
@@ -4009,7 +4008,9 @@ void test_named_heroes() {
     CHECK(r.is_named_hero(tInfantry) && r.is_named_hero(tFrigate) && !r.is_named_hero(tCorvette));
 }
 
-int main(int argc, char** argv) {
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_galactic_economy_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash keeps the output so far
     std::string only;
     for (int i = 1; i < argc; ++i) {

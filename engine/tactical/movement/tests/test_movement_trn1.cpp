@@ -8,6 +8,7 @@
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -120,7 +121,7 @@ void test_water_plane() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_movement_trn1_tests") {
     test_length_pitch_and_lift();
     test_passability_cut();
     test_water_plane();

@@ -29,6 +29,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #if ALAMO_LUA_HAVE_COMMANDS
 #include "alamo/commands/pipeline.hpp"
@@ -44,6 +45,8 @@ using namespace alamo::lua;
 namespace fs = std::filesystem;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 static std::string run(LuaVm& vm, const std::string& code) {
     std::string err;
@@ -1739,7 +1742,9 @@ static void test_mcx8_garrison(const Db& db) {
     CHECK(run(vm, "B.Eject_Garrison()") == "" && s.bridge.orders_issued == before + 3);
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_objects_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
     Db db;

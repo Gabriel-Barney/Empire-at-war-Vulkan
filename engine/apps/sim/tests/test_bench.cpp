@@ -10,6 +10,7 @@
 #include "alamo/sim/bench_json.hpp"
 #include "alamo/sim/bench_scenario.hpp"
 #include "alamo/sim/bench_stats.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace bench = alamo::sim::bench;
@@ -321,7 +322,7 @@ static void test_json() {
     CHECK(!bench::Json::parse("\"abc", p, &err));
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_bench_tests") {
     test_manifest();
     test_format2();
     test_camera();

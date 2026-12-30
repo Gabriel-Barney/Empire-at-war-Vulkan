@@ -31,6 +31,7 @@
 
 #include "alamo/vfs/vfs.hpp"
 #include "tactical_battle_test_access.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -994,8 +995,6 @@ void test_land_spawner_cycle(const Data& d) {
     CHECK(arrived > launched + 40 && hold == 1);
 }
 
-}  // namespace
-
 // #699 (0x3952e0 [H]): in a campaign battle the post-load pass gives a map object with Always_Side_With_Defender to the
 // conflict's defender (player 0) and one with Always_Side_With_Invader to the invader (player 1); with both, the invader
 // check runs second and wins. A plain map object keeps its map owner (the neutral player 2).
@@ -1022,7 +1021,9 @@ void test_land_always_side(const Data& d) {
         });
 }
 
-int main(int argc, char** argv) {
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_sim_map1_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--every-map") return run_every_map();

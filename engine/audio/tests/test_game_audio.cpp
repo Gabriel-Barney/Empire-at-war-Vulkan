@@ -37,6 +37,7 @@
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -1524,7 +1525,7 @@ void test_real(const std::string& game, const std::string& root, bool is_eaw) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_audio_game_tests") {
     test_data();
     test_ambience();
     test_conversation();

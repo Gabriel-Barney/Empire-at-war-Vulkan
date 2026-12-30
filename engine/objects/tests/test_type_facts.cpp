@@ -9,6 +9,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace fs = std::filesystem;
@@ -199,7 +200,7 @@ void test_scale(const World& w) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_objects_type_facts_tests") {
     const fs::path root = fs::temp_directory_path() / "alamo_objects_type_facts";
     std::error_code ec;
     fs::remove_all(root, ec);

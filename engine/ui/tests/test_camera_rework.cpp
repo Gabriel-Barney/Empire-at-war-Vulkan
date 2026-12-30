@@ -10,6 +10,7 @@
 
 #include "alamo/commands/command.hpp"
 #include "alamo/tactical/spatial_tree.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/gui_menus.hpp"
@@ -1959,7 +1960,7 @@ void test_configurable_bindings() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_camera_rework_tests") {
     test_space_pan_response();
     test_space_fov_override();
     test_space_zoom_transition();

@@ -6,6 +6,7 @@
 #include "alamo/game/world_pick.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -41,7 +42,7 @@ static void inspector_clicks() {
     }
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_unit_inspector_tests") {
     inspector_clicks();
     game::BattleDebugFrame frame;
     const size_t empty = frame.retained_bytes();

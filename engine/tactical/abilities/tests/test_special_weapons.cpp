@@ -14,6 +14,7 @@
 #include "alamo/tactical/combat/weather.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/test/fake_world.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -847,7 +848,7 @@ void test_special_weapon_save() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_special_weapons_tests") {
     test_space_fields();
     test_weather();
     test_field_stamps();

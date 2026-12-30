@@ -7,6 +7,7 @@
 #include <map>
 #include <string>
 
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/upgrade_sidebar.hpp"
 
@@ -124,7 +125,7 @@ void test_place() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_upgrade_sidebar_tests") {
     test_lists();
     test_place();
     std::printf(g_fail == 0 ? "ui upgrade sidebar tests passed\n" : "%d ui upgrade sidebar check(s) FAILED\n", g_fail);

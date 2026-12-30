@@ -15,6 +15,7 @@
 #include "alamo/ui/input.hpp"
 #include "alamo/ui/orders.hpp"
 #include "alamo/ui/picking.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -2249,7 +2250,7 @@ void test_camera_margin() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_tests") {
     test_input();
     test_camera();
     test_camera_p1();

@@ -31,6 +31,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #include <lauxlib.h>
@@ -41,6 +42,8 @@ using namespace alamo::lua;
 namespace fs = std::filesystem;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 static std::string run(LuaVm& vm, const std::string& code) {
     std::string err;
@@ -479,7 +482,9 @@ static void test_story_script(const World& w) {
     CHECK(b.errors().empty());
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_script_save_tests") {
     log::set_min_level(log::Level::Error);
     World w;
     CHECK(w.ok);

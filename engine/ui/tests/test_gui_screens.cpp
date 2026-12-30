@@ -1,5 +1,6 @@
 // test_gui_screens: main and the tests that stayed (see test_gui_screens_common.hpp; the others are in test_gui_screens_*.cpp).
 #include "test_gui_screens_common.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace test_gui_screens_t {
 
@@ -224,6 +225,7 @@ void test_real_data() { std::printf("real screens: alamo_vfs not configured, ski
 
 using namespace test_gui_screens_t;
 
+namespace {
 
 // P2 completion: targeting controller (BeginAbilityTargeting / BeginReinforcement), radar jump, the galactic
 // g_special_ability rows, and the S9 ability feed.
@@ -564,6 +566,8 @@ void test_targeting() {
 #endif
 }
 
+}  // namespace
+
 namespace test_gui_screens_t {
 void test_skirmish_maps();  // test_gui_skirmish_maps.cpp
 void test_skirmish_options();  // test_gui_skirmish_maps.cpp
@@ -578,7 +582,7 @@ void test_custom_faction_list();  // #2176
 void test_skirmish_start_icons();  // #2176
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_screens_tests") {
     test_skirmish_maps();
     test_skirmish_options();
     test_skirmish_preview();

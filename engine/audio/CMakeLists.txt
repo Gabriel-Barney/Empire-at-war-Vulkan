@@ -58,17 +58,18 @@ add_test(NAME alamo_audio_tests COMMAND alamo_audio_tests)
 set_tests_properties(alamo_audio_tests PROPERTIES TIMEOUT 300)
 
 # Game-host layer: ambience (weather / map), conversations, GameAudio event hooks.
-add_executable(alamo_audio_game_tests tests/test_game_audio.cpp)
-target_link_libraries(alamo_audio_game_tests PRIVATE alamo_audio alamo_test_support)
-add_test(NAME alamo_audio_game_tests COMMAND alamo_audio_game_tests)
+# alamo_audio_tests above stays standalone (alamo_test_heap_count).
+add_executable(alamo_audio_game_unit_tests tests/test_game_audio.cpp)
+target_link_libraries(alamo_audio_game_unit_tests PRIVATE alamo_audio alamo_test_runner)
+alamo_add_test_case(alamo_audio_game_unit_tests alamo_audio_game_tests)
 set_tests_properties(alamo_audio_game_tests PROPERTIES TIMEOUT 300)
 
 # shader_files_from_vfs and default_sfx_megs on the VFS layers equal the pre-ums0 code on the reference
 # mods (data-driven; skip code 77 without ALAMO_FOC_DATA). Needs the materials module for the shader half.
 if(TARGET alamo_materials)
-  add_executable(alamo_audio_layer_equivalence_tests tests/test_layer_equivalence.cpp)
-  target_link_libraries(alamo_audio_layer_equivalence_tests PRIVATE alamo_audio alamo_materials alamo_test_support)
-  add_test(NAME alamo_audio_layer_equivalence_tests COMMAND alamo_audio_layer_equivalence_tests)
+  target_sources(alamo_audio_game_unit_tests PRIVATE tests/test_layer_equivalence.cpp)
+  target_link_libraries(alamo_audio_game_unit_tests PRIVATE alamo_materials)
+  alamo_add_test_case(alamo_audio_game_unit_tests alamo_audio_layer_equivalence_tests)
   set_tests_properties(alamo_audio_layer_equivalence_tests PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 else()
   message(STATUS "alamo_audio_layer_equivalence_tests not built: needs the materials module")

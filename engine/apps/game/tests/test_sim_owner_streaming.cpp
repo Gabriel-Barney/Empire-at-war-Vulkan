@@ -26,6 +26,7 @@
 #include "alamo/render/snapshot_fill.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/vfs.hpp"
 
@@ -483,7 +484,7 @@ void test_slot_isolation_nested_waits_and_zero_worker() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_sim_owner_streaming_tests") {
     const fs::path root = fs::temp_directory_path() / "alamo_sim_owner_streaming_10s";
     std::error_code ec;
     remove_all_long(root, ec);

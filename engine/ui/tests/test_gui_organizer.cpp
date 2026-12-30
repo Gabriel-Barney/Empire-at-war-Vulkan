@@ -2,6 +2,7 @@
 // (legacy docs/re/UI.md §7). The three panes q1 / q2 / q3 always exist; the HUD fills them by the fleets' orbit slots and the
 // orbit owner, not by provider order; foreign units are drawn but inert. No game data needed.
 #include "test_gui_screens_common.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -952,7 +953,7 @@ void test_rename_prompt() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_organizer_tests") {
     test_one_fleet();
     test_named_drops();
     test_redraw_during_press();

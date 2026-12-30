@@ -22,6 +22,7 @@
 #include "alamo/terrain/placement.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/test/blob_quad.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -319,7 +320,7 @@ static void test_shield_penetration_pose() {
     }
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_jam_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     test_visibility();

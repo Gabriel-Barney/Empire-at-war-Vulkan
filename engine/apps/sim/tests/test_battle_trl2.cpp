@@ -16,6 +16,7 @@
 #include "tactical_battle_test_access.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -1534,7 +1535,7 @@ void test_script_reinforce_new_type() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_trl2_tests") {
     test_retreat_rules();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("trl2 t02: land population shares\n");

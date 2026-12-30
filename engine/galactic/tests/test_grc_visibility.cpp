@@ -19,6 +19,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "foc_data.hpp"
 
@@ -734,7 +735,7 @@ void test_foc() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_galactic_visibility_tests") {
     test_parse();
     test_baseline();
     test_presence();

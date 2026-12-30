@@ -40,6 +40,7 @@
 #include "alamo/objects/type_remap.hpp"
 #include "foc_data.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -1340,7 +1341,7 @@ void test_foc() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_galactic_save_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_synthetic();
     test_queue_phases();

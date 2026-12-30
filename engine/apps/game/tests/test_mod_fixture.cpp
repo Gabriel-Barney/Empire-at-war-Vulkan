@@ -15,6 +15,7 @@
 #include "alamo/core/hash.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/mod_check.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using alamo::game::ModCheckReport;
@@ -426,7 +427,7 @@ void test_diagnostic_file() {
     CHECK(loader_diagnostic_file("Units.xml: bad tag", nullptr).empty());  // a bare name needs a Vfs that has it
 }
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_mod_fixture_tests") {
     test_diagnostic_file();
     if (argc < 2) {
         std::printf("usage: alamo_game_mod_fixture_tests <testdata/mod_fixture>\n");

@@ -103,13 +103,12 @@ endif()
 
 # Compute-heavy test executables kept at /O2 (reusing alamo_pch) so CTest wall-clock stays fast.
 set(ALAMO_O2_TEST_TARGETS
-  alamo_render_frame_graph_tests
+  alamo_render_core_unit_tests
   alamo_commands_tests
   alamo_crash_tests
   alamo_tactical_tests
-  alamo_galactic_tests
-  alamo_jobs_tests
-  alamo_jobs_crc_tests
+  alamo_galactic_unit_tests
+  alamo_jobs_unit_tests
 )
 
 add_subdirectory(engine)

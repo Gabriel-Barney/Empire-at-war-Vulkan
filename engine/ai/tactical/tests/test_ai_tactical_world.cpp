@@ -45,6 +45,7 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/test/battle_units.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 
@@ -4043,7 +4044,6 @@ void test_order_results_bounded(int variant, int32_t frames) {
     std::printf("order results: variant %d, %d frames, %llu orders, %zu executed, at most %zu results left on the bus after a frame\n",
                 variant, frames, static_cast<unsigned long long>(a.world->orders_issued()), a.host.executed.size(), worst);
 }
-}  // namespace
 
 // q6 (AI_GALACTIC_TOKENS 9.3, AI_TACTICAL_PERCEPTION 3.4): the battle budget. Filled at the first AI service from the active
 // template's <Budget> / Tactical_Budget_Allowance entries (normalised over the listed categories only), reweighted at each
@@ -4510,7 +4510,9 @@ end
     CHECK(early_orders == 1 && late_orders == 2);
 }
 
-int main(int argc, char** argv) {
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_world_tests") {
     // --only <name>: run only the scenarios whose name contains <name> (one scenario per run while iterating;
     // --list prints the names). ctest runs them all.
     const char* only = nullptr;

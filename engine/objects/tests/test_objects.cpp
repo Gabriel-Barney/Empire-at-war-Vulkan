@@ -33,6 +33,7 @@
 #include "alamo/objects/type_fields.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/objects/type_remap.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_OBJECTS_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
@@ -1317,6 +1318,8 @@ static std::vector<uint8_t> store_bytes(const ObjectStore& s) {
     return w.bytes();
 }
 
+namespace {
+
 struct SaveRng {  // splitmix64: the test's own decisions (not the sim RNG)
     uint64_t s;
     explicit SaveRng(uint64_t seed) : s(seed) {}
@@ -1329,6 +1332,8 @@ struct SaveRng {  // splitmix64: the test's own decisions (not the sim RNG)
     uint32_t below(size_t n) { return n ? static_cast<uint32_t>(next() % n) : 0u; }
     float coord() { return static_cast<float>(below(20000)) * 0.125f - 1000.0f; }
 };
+
+}  // namespace
 
 // One frame of a deterministic mutation script. Decisions come only from `r` and the store's own state,
 // so two stores in equal states stay equal: creates (containers, attached hardpoints, parent-mode ids,
@@ -2031,7 +2036,7 @@ static void test_type_tags() {
     std::printf("  type tags: %d handles, defaults checked\n", n);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_objects_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);  // the loaders warn by design; tests read diagnostics
     test_schema();

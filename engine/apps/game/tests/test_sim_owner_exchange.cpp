@@ -32,6 +32,7 @@
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -1339,7 +1340,7 @@ void test_seeded_owner_schedules_2077(const Fixture& f, uint64_t only_seed) {
 }
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_sim_owner_exchange_tests") {
     // --seed N: test_seeded_owner_schedules_2077 makes only that seed's choices (its failure prints the seed). The threads
     // still interleave as they please, so a failure may take a few runs to come back.
     const uint64_t only_seed = argc == 3 && std::string_view(argv[1]) == "--seed" ? std::strtoull(argv[2], nullptr, 10) : 0;

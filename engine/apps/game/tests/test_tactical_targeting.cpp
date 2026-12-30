@@ -16,6 +16,7 @@
 #include "alamo/ui/camera.hpp"
 #include "alamo/test/memory_files.hpp"
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using ::alamo::test::g_fail;
@@ -890,7 +891,7 @@ void land_snapshot_targeting_and_setup_drag_1934() {
 }
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_tactical_targeting_tests") {
     battle_clicks();
     displayed_preview_and_commit_validation_1916();  // #1916 (07)
     land_snapshot_targeting_and_setup_drag_1934();   // #1934

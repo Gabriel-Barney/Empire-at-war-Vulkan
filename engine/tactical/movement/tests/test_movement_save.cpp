@@ -36,6 +36,7 @@
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -2145,7 +2146,7 @@ void test_rejections() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_movement_save_tests") {
     test_grid();
     test_space_occupancy();
     test_collision_layer();

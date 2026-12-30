@@ -2,6 +2,7 @@
 
 #include "../app/debug_draw.hpp"
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/hud_font.hpp"
 
@@ -149,7 +150,7 @@ static void test_fog() {
     CHECK(hud.total() == 0);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_debug_draw_tests") {
     test_targets_and_ranges();
     test_movement(false);
     test_movement(true);

@@ -22,6 +22,7 @@
 #include "alamo/core/hash.hpp"
 #include "alamo/meg/meg.h"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace fs = std::filesystem;
@@ -325,7 +326,7 @@ void test_concurrent_realistic_consumers(const fs::path& root_dir) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_vfs_tests") {
     const fs::path T = fs::temp_directory_path() / "alamo_vfs_test";
     fs::remove_all(T);
     const fs::path FOC = T / "corruption";

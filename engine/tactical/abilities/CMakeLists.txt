@@ -128,22 +128,24 @@ add_test(NAME alamo_tactical_abilities_tests
          COMMAND alamo_tactical_abilities_tests)  # no stored reference across commits
 set_tests_properties(alamo_tactical_abilities_tests PROPERTIES TIMEOUT 300)
 
-# The special-ability classes, each on a fake host: no ability system.
-add_executable(alamo_tactical_ability_classes_tests
+# Consolidated unit tests for special-ability classes (on a fake host) and L1 special weapons.
+# alamo_tactical_abilities_tests above stays standalone (custom operator new / delete).
+add_executable(alamo_tactical_abilities_extra_unit_tests
   tests/test_ability_classes.cpp
   tests/test_automatic_classes.cpp
   tests/test_class_parse.cpp
   tests/test_combat_classes.cpp
   tests/test_created_classes.cpp
   tests/test_weapon_classes.cpp
-  tests/test_force_and_melee_classes.cpp)
-target_include_directories(alamo_tactical_ability_classes_tests PRIVATE src)
-target_link_libraries(alamo_tactical_ability_classes_tests PRIVATE alamo_tactical_abilities alamo_test_support)
-add_test(NAME alamo_tactical_ability_classes_tests COMMAND alamo_tactical_ability_classes_tests)
+  tests/test_force_and_melee_classes.cpp
+  tests/test_special_weapons.cpp)
+target_include_directories(alamo_tactical_abilities_extra_unit_tests PRIVATE src)
+target_link_libraries(alamo_tactical_abilities_extra_unit_tests PRIVATE alamo_tactical_abilities alamo_test_runner)
+
+# The special-ability classes, each on a fake host: no ability system.
+alamo_add_test_case(alamo_tactical_abilities_extra_unit_tests alamo_tactical_ability_classes_tests)
 
 # L1 systems: special weapons / lobbing superweapons / tactical superweapon (special_weapons.hpp) and the combat
 # pieces they use (launch_projectile, the WEAPON_SPECIAL force-1 fog gate). Hand-computed frames.
-add_executable(alamo_tactical_special_weapons_tests tests/test_special_weapons.cpp)
-target_link_libraries(alamo_tactical_special_weapons_tests PRIVATE alamo_tactical_abilities alamo_test_support)
-add_test(NAME alamo_tactical_special_weapons_tests COMMAND alamo_tactical_special_weapons_tests)
+alamo_add_test_case(alamo_tactical_abilities_extra_unit_tests alamo_tactical_special_weapons_tests)
 set_tests_properties(alamo_tactical_special_weapons_tests PROPERTIES TIMEOUT 120)

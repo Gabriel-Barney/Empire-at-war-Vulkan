@@ -9,6 +9,7 @@
 
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/script_remaining.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "dap_client.hpp"
 
@@ -278,7 +279,7 @@ check(3)
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_lua_debug_step_tests") {
     std::thread([] {  // a script nobody continues would wait for ever
         std::this_thread::sleep_for(std::chrono::seconds(60));
         std::printf("FAIL: the debugger tests hang\n");

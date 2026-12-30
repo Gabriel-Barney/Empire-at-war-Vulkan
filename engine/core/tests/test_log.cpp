@@ -1,5 +1,6 @@
 #include "alamo/core/log.hpp"
 #include "alamo/core/log_file.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #include <algorithm>
@@ -11,7 +12,7 @@
 namespace fs = std::filesystem;
 namespace logger = alamo::log;
 
-int main() {
+ALAMO_TEST_MAIN("alamo_core_log_tests") {
     const auto dir = fs::temp_directory_path() / ("alamo_log_" + std::to_string(GetCurrentProcessId()) + "_" + std::to_string(GetTickCount64()));
     logger::set_min_level(logger::Level::Warn);
     std::vector<std::string> console;

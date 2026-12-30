@@ -21,6 +21,7 @@
 
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -1733,7 +1734,7 @@ void test_mcx8_t12_can_land() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_lua_players_tests") {
     test_players();
     test_mcx8_t12();
     test_mcx8_t12_can_land();
@@ -1783,7 +1784,7 @@ int main() {
 
 #else  // !ALAMO_LUA_PLAYERS
 
-int main() {
+ALAMO_TEST_MAIN("alamo_lua_players_tests") {
     std::printf("alamo_lua_players_tests: skipped (players family needs galactic_sim + ai modules)\n");
     return g_fail;
 }

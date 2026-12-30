@@ -19,6 +19,7 @@
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/tactical/movement/space_path.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -404,7 +405,7 @@ void test_rotate_formation_facing_moves() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_movement_mcx4_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_unread_movement_constants();  // #77
     test_formation_side_error();

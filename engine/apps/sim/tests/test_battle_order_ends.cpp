@@ -5,6 +5,7 @@
 #include "alamo/ai/tactical/tactical_ai.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "battle_test_fixture.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -502,7 +503,7 @@ void garrison_entry(const Data& d) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_order_ends_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_order_ends_tests";
     {

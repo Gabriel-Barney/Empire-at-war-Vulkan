@@ -44,6 +44,7 @@
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/movement/collision.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -1287,7 +1288,7 @@ void test_fotr() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_mod_faction_tests") {
     test_synthetic();
     test_shipped_data();
     test_fotr();

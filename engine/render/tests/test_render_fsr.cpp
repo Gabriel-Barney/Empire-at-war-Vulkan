@@ -35,6 +35,7 @@
 #include "alamo/render/world.hpp"
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 
@@ -539,7 +540,7 @@ int run_gpu(const std::string& src_dir) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_fsr_tests") {
     test_cpu();
     if (run_gpu(ALAMO_RENDER_SOURCE_DIR) != 0) ++g_fail;  // a GPU failure (e.g. no context with validation required)
     std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "PASSED", g_fail);

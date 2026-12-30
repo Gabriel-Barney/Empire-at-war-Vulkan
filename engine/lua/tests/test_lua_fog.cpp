@@ -21,6 +21,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "vm_internal.hpp"
 
@@ -31,6 +32,8 @@ using namespace alamo::lua;
 namespace fs = std::filesystem;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 #ifdef ALAMO_LUA_HAVE_FOG
 static std::string run(LuaVm& vm, const std::string& code) {
@@ -308,7 +311,9 @@ static void test_ai_positions(const Db& db) {
 }
 #endif
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_fog_tests") {
     test_table();
 #ifdef ALAMO_LUA_HAVE_FOG
     {

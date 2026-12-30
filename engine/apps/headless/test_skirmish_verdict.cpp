@@ -1,10 +1,11 @@
 #include "skirmish_result.hpp"
 
 #include "alamo/core/log.hpp"
+#include "alamo/test/runner.hpp"
 
 #define EXPECT(condition) do { if (!(condition)) { alamo::log::errorf("skirmish", "%d: %s", __LINE__, #condition); return 1; } } while (false)
 
-int main() {
+ALAMO_TEST_MAIN("alamo_headless_skirmish_verdict_tests") {
     using namespace alamo;
     alamo_headless::SkirmishResult run;
     EXPECT(!run.ended_before(100));

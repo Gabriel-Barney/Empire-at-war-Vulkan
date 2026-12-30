@@ -14,6 +14,7 @@
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/ui/hud_font.hpp"
 
 #include <cstdio>
@@ -924,7 +925,7 @@ static int galactic_order_admission_ownership_and_voices_1936() {
     return 0;
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_galactic_hud_feed_tests") {
     CHECK(special_panels() == 0);
     CHECK(presentation_move_ends_the_owner_first() == 0);
     CHECK(fleet_drop() == 0);

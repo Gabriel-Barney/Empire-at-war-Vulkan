@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "play_launch.hpp"
 
@@ -113,7 +114,7 @@ void test_quote() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_play_tests") {
     std::error_code ec;
     const fs::path root = fs::temp_directory_path(ec) / L"alamo_play_tests";
     fs::remove_all(root, ec);

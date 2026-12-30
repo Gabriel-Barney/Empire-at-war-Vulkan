@@ -18,6 +18,7 @@
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace dm = alamo::dmath;
@@ -243,7 +244,7 @@ void special_values() {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_core_dmath_tests") {
     std::string golden_path, write_path;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];

@@ -26,6 +26,16 @@ set_target_properties(alamo_test_heap_count_objects PROPERTIES DISABLE_PRECOMPIL
 add_library(alamo_test_heap_count INTERFACE)
 target_sources(alamo_test_heap_count INTERFACE $<TARGET_OBJECTS:alamo_test_heap_count_objects>)
 
+# Shared main() for consolidated per-module unit-test runners (--case <name> [extra args...], --list).
+# Compiled once as an object library (DISABLE_PRECOMPILE_HEADERS ON) so both /O2 and /Od test runners can link it.
+add_library(alamo_test_runner_objects OBJECT EXCLUDE_FROM_ALL runner_main.cpp)
+target_include_directories(alamo_test_runner_objects PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(alamo_test_runner_objects PRIVATE alamo_engine_flags)
+set_target_properties(alamo_test_runner_objects PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+add_library(alamo_test_runner INTERFACE)
+target_link_libraries(alamo_test_runner INTERFACE alamo_test_support)
+target_sources(alamo_test_runner INTERFACE $<TARGET_OBJECTS:alamo_test_runner_objects>)
+
 # alamo_test_gate: runs a retail / vulkan / traces / validation CTest entry only when its prerequisites are present; exit 77 (the
 # entries' SKIP_RETURN_CODE) with a SKIP-PREREQ reason otherwise, or a failure when ALAMO_TEST_REQUIRE names the suite.
 # cmake/AlamoTestSuites.cmake puts it in front of every optional-suite entry. Win32 + Vulkan headers only.

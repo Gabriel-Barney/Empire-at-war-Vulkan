@@ -59,6 +59,7 @@
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -2406,7 +2407,7 @@ void test_dedicated_autosave_holds_the_current_display_2292(const CampaignFixtur
     std::printf("[ok] test_dedicated_autosave_holds_the_current_display_2292\n");
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_campaign_lifecycle_tests") {
     test_pending_live_controls_2061();
     CampaignFixture f;
     CHECK(f.ok);

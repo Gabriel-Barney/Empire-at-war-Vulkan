@@ -1,8 +1,9 @@
 // test_ai_galactic: main() (tests live in the topic files, shared code in test_ai_galactic_common.hpp).
+#include "alamo/test/runner.hpp"
 #include "test_ai_galactic_common.hpp"
 
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_ai_galactic_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // keep the progress lines when a test crashes
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--write-golden") == 0) g_write_golden = true;

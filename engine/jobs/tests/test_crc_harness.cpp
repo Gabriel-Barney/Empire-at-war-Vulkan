@@ -15,6 +15,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/jobs/jobs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace dm = alamo::dmath;
@@ -145,7 +146,7 @@ alamo::CrcLog run(int32_t workers, uint64_t ticks, bool parallel_capture, int64_
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_jobs_crc_tests") {
     const uint64_t kTicks = 240;
     const auto counts = determinism_worker_counts();
     CHECK(counts.size() >= 3 && counts[0] == 0 && counts[1] == 1 && counts[2] == 4);

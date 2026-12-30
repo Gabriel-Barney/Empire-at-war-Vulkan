@@ -53,6 +53,7 @@
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/galaxy_setup_builder.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/objects/type_remap.hpp"
 #include "save_io.hpp"
@@ -67,6 +68,7 @@ namespace fs = std::filesystem;
 namespace cmd = alamo::commands;
 
 using ::alamo::test::g_fail;
+namespace {
 static bool g_regen = false;
 
 using ::alamo::test::env_or_empty;
@@ -4303,7 +4305,9 @@ static void test_real_data() {
     }
 }
 
-int main(int argc, char** argv) {
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_sim_tests") {
     test_save_io_type_fields();  // #144
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);

@@ -3,12 +3,13 @@
 
 #include "alamo/objects/field_schema.hpp"
 #include "alamo/objects/tag_ledger.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo::objects;
 using ::alamo::test::g_fail;
 
-int main() {
+ALAMO_TEST_MAIN("alamo_objects_tag_ledger_tests") {
     const auto rows = tag_ledger();
     CHECK(rows.size() > 2000);
     // Every ledger row is a descriptor row of its class.

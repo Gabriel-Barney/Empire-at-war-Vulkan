@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <string_view>
 
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "classes/berserker.hpp"
 #include "fake_class_host.hpp"
@@ -78,7 +79,7 @@ void test_berserker() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_ability_classes_tests") {
     test_class_list();
     test_berserker();
     test_class_parse();

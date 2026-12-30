@@ -26,6 +26,7 @@
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/game_controls.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 
@@ -1997,7 +1998,7 @@ void test_wing_hotkey_matching() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_battle_cam_tests") {
     test_orbit();
     test_views();
     test_movie_mode();

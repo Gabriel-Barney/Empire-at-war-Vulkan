@@ -20,6 +20,7 @@
 #include "alamo/sim/battle_income.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/test/memory_files.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/hud_world.hpp"
 
@@ -306,7 +307,7 @@ void test_unit_abilities() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_ability_readers_tests") {
     test_scalar_fields();
     test_names();
     test_styles();

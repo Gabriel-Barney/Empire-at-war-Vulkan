@@ -68,6 +68,7 @@
 #include "alamo/terrain/placement.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #include "test_render_common.hpp"
@@ -275,6 +276,7 @@ static void test_effects() {
 }
 
 // ------------------------------------------------------------------------------------ sim runs
+namespace {
 struct FakeModels final : render::SimModelSource {
     const render::GpuModel* model = nullptr;
     const render::SnapshotTypeTable* table = nullptr;
@@ -283,12 +285,14 @@ struct FakeModels final : render::SimModelSource {
     }
     const render::GpuModel* named_model(const std::string&) override { return nullptr; }
 };
+}  // namespace
 
 static bool near3(const assets::Float3& a, float x, float y, float z, float eps = 1e-3f) {
     return std::fabs(a.x - x) < eps && std::fabs(a.y - y) < eps && std::fabs(a.z - z) < eps;
 }
 
 // Projectiles (CombatSystem flat table -> SimSnapshot::projectiles -> instances) and ALO bone billboards.
+namespace {
 struct FakeProjectileView {
     uint32_t serial = 0, desc = 0;
     int32_t owner = -1;
@@ -299,6 +303,7 @@ struct FakeProjectileView {
     float speed = 0.0f;
     bool alive = true;
 };
+}  // namespace
 
 // #2262 (0x375380 [H]): a type has the model of the mode's own field or none. A planetary gun (land model only) is no
 // snapshot object in space, so nothing draws it and the radar has no unit for it; on land it is drawn. The typed view
@@ -452,6 +457,7 @@ static void test_camera_aligned_billboards_follow_the_camera() {
     CHECK(near3(b.transform_dir({0, -1, 0}), 1, 0, 0));   // and, unmoved, the camera at +X next frame
 }
 
+namespace {
 struct RunSpec {
     uint64_t ticks = 600;
     int32_t workers = -1;
@@ -465,6 +471,7 @@ struct RunSpec {
     bool anim_crc = false;
     bool* anim_seen = nullptr;  // set when the session exposed an AnimWorld after a tick
 };
+}  // namespace
 
 static CrcLog run(const objects::GameObjectTypes& types, const terrain::MapData& map, const sim::TypeCrcIndex& index,
                   const render::SnapshotTypeTable& table, const RunSpec& spec) {
@@ -1004,6 +1011,7 @@ static void test_instances(const render::SyntheticSimWorld& w) {
 }
 
 // ------------------------------------------------------------------------------------------- GPU
+namespace {
 struct Gpu : render::test::GpuCore {
     render::Renderer renderer;
 };
@@ -1063,6 +1071,7 @@ private:
     std::mutex mutex_;
     std::map<VkCommandBuffer, Buffer> buffers_;
 };
+}  // namespace
 
 static bool render_frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, std::span<const render::Instance> inst,
                          render::GpuModel& resident, render::DrawStats& stats, uint32_t threads = 2) {
@@ -2341,7 +2350,7 @@ static void test_ordered_transient_effects_04b() {
         CHECK(cursor.take_particle_steps() == 1);
     }
 }
-int main() {
+ALAMO_TEST_MAIN("alamo_render_sim_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;

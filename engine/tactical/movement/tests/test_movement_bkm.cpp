@@ -11,6 +11,7 @@
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/land_path.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 
@@ -623,8 +624,6 @@ void test_mov3_recruit_rules() {
     std::printf("mov3 t02 recruit rules: K(S) <= E(C), guard K 0, solo skip, scan restart ok\n");
 }
 
-}  // namespace
-
 // #715 (MOVEMENT §3.2.1 item 2, the plan 0x41c1a0 [H gate]): GameConstants ShouldSkipLandFormup. Two vehicles one behind
 // the other at cells (9, 20) / (11, 20) ordered to (40, 20) as one land formation (the formation path 0x417520), whose
 // layout puts them side by side.
@@ -713,7 +712,9 @@ void test_skip_land_formup() {
                 static_cast<unsigned long long>(draws), static_cast<double>(qwalk), static_cast<unsigned long long>(solo));
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_tactical_movement_bkm_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // unbuffered: a crash keeps the log
     test_shield_class();  // bkm1 t03
     test_attack_plan_class_goal();  // cmb2 t05

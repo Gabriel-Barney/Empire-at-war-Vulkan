@@ -26,6 +26,7 @@
 
 #include <cstring>
 #include <functional>
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -1898,7 +1899,7 @@ void test_third_party_idle(const Data& d, bool neutral = false) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_bkt1_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_bkt1_tests";
     auto d = squad_data_patched("_bkt1", bkt1_types);

@@ -14,6 +14,7 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "debug_expr.hpp"
 
@@ -356,7 +357,7 @@ void test_untouched() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_lua_debug_expr_tests") {
     test_values();
     test_refused();
     test_metamethods();

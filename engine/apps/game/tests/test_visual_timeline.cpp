@@ -1,13 +1,14 @@
 #include <utility>
 
 #include "../app/visual_timeline.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/picking.hpp"
 
 using namespace alamo;
 using test::g_fail;
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_visual_timeline_tests") {
     visual_log::Log log{51, 55, {
         {51, 3, "target", "chose 7", true, {5, 6, 7}, {10, 20, 30}},
         {53, 3, "move", "ordered", true, {}, {30, 20, 10}},

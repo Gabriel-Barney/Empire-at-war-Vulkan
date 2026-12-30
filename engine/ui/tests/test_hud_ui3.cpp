@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "alamo/data/xml.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/gui_menus.hpp"
@@ -342,8 +343,6 @@ void test_tactical_controls() {
     CHECK(shown == 1 && hud.stats().objectives == 0);
 }
 
-}  // namespace
-
 // #462: the battle cam's key mapping (0x2127f0) and b_camera_t's pitch / yaw test and snap (0x2ce420 / 0x2cf880).
 void test_battle_cam_hooks() {
     HotkeyTable t;
@@ -375,7 +374,9 @@ void test_battle_cam_hooks() {
     CHECK(cam.target_distance() == zoomed && zoomed != dist);  // the distance is kept
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_ui_hud_ui3_tests") {
     test_edit_box_order();
     test_ability_slots();
     test_selection_keys();

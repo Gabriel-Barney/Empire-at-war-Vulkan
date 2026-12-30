@@ -49,6 +49,7 @@
 #include "alamo/render/surface_fx.hpp"
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #ifdef ALAMO_R5_HAVE_FOG
@@ -516,11 +517,13 @@ static void test_snapshot_plumbing() {
 
 // ------------------------------------------------------------------------------------------- OI render (R1 / R5)
 // Request record shaped like lua::ParticleEffectRequest (snapshot_lua_effects is a template over its fields).
+namespace {
 struct FakeLuaRequest {
     uint32_t frame = 0, seq = 0;
     int32_t object = 0, type = -1;
     std::string type_name, bone;
 };
+}  // namespace
 
 static void test_oi_snapshot() {
     // R1 _ALT rule (TACTICAL_GAPS §6.3): last match of every threshold in list order; the data quirk 1 / 3 kept.
@@ -587,11 +590,13 @@ static void test_oi_snapshot() {
 }
 
 // ------------------------------------------------------------------------------------------- builder
+namespace {
 struct FakeModels final : render::SimModelSource {
     const render::GpuModel* model = nullptr;
     const render::GpuModel* type_model(objects::TypeIndex) override { return model; }
     const render::GpuModel* named_model(const std::string&) override { return nullptr; }
 };
+}  // namespace
 
 // Three bones (root, B1, B2), meshes HULL (B1), FLAG (B2), HULL_ALT1 (B1), one proxy on B2.
 static std::shared_ptr<assets::ModelAsset> three_bone_model() {
@@ -3231,7 +3236,7 @@ static void test_script_emitters() {
     CHECK(!hidden(0, 3) && tint(0, 0) == 1.0f && main[0].proxy_color_seconds == 0.1f);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_r5_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;

@@ -17,6 +17,7 @@
 #include "alamo/render/renderer.hpp"
 #include "alamo/game/campaign_poll.hpp"
 #include "alamo/sim/pacing.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/option_fields.hpp"
 #include "alamo/ui/hud_components.hpp"
@@ -1142,7 +1143,7 @@ void campaign_poll_channel_parity_with_inline_1937() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_display_tests") {
     campaign_poll_timer();
     campaign_pacing_trace();
     campaign_poll_channel_parity_with_inline_1937();

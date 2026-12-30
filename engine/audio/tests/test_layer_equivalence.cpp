@@ -13,6 +13,7 @@
 #include "alamo/core/hash.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/materials/effect_loader.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/vfs.hpp"
 
@@ -176,7 +177,7 @@ struct Setup {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_audio_layer_equivalence_tests") {
     const std::string foc = alamo::test::foc_data_root();
     if (foc.empty()) {
         alamo::test::print_skip("layer equivalence on the reference mods");

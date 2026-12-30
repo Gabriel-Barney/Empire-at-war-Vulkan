@@ -23,6 +23,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "vm_internal.hpp"
 
@@ -33,6 +34,8 @@ using namespace alamo::lua;
 namespace fs = std::filesystem;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 static std::string run(LuaVm& vm, const std::string& code) {
     std::string err;
@@ -483,7 +486,9 @@ static void test_parent_mode_object(const Db& db) {
     CHECK(run(vm, "p3 = t.Get_Parent_Mode_Object()") == "" && gnil(vm, "p3"));
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_script_gaps_tests") {
     log::set_min_level(log::Level::Error);
     const Db db;
     CHECK(db.ok);

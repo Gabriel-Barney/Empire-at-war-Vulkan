@@ -9,6 +9,7 @@
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/picking.hpp"
 #include "alamo/ui/render_bridge.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -41,7 +42,7 @@ void compare(const ui::CameraParams& p, uint32_t w, uint32_t h) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_render_bridge_tests") {
     ui::TacticalCameraController space;
     space.set_look_at({120, -40, 0});
     space.set_yaw_deg(35.0f);

@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "alamo/game/screen_flow.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/game/battle_transition.hpp"
 #ifdef ALAMO_GAME_HAVE_UI
@@ -287,7 +288,7 @@ static void deferred_load() {
 }
 #endif
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_screen_flow_tests") {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     deferred_load();
 #endif

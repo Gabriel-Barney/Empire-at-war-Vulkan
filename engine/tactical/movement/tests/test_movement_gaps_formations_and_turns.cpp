@@ -1,6 +1,8 @@
 #include "test_movement_gaps_common.hpp"
 #include "alamo/test/fake_world.hpp"
 
+namespace test_movement_gaps_t {
+
 void test_forced_path() {
     // A wall across x = 15 (the whole height): a normal move stops at the nearest reachable spot on the near side; a
     // flag-0x20 move walks straight through to the destination.
@@ -2553,3 +2555,5 @@ void test_land_squad_repulsion() {
         }
     }
 }
+
+}  // namespace test_movement_gaps_t

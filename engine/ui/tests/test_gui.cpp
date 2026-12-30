@@ -26,6 +26,7 @@
 #include "alamo/ui/hud_input.hpp"
 #include "alamo/ui/load_screen.hpp"
 #include "alamo/ui/picking.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_UI_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
@@ -3988,7 +3989,7 @@ void test_save_eligibility_async() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_gui_tests") {
     test_parse();
     test_placement();
     test_routing_and_controls();

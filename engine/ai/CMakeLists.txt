@@ -34,28 +34,28 @@ if(TARGET alamo_galactic_sim)
   target_compile_definitions(alamo_ai PUBLIC ALAMO_AI_HAVE_GALACTIC_SIM=1)  # PUBLIC: the tests guard on it too
 endif()
 
-add_executable(alamo_ai_tests tests/test_ai.cpp)
-target_link_libraries(alamo_ai_tests PRIVATE alamo_ai alamo_objects Threads::Threads alamo_test_support)
+add_executable(alamo_ai_unit_tests tests/test_ai.cpp)
+target_link_libraries(alamo_ai_unit_tests PRIVATE alamo_ai alamo_objects Threads::Threads alamo_test_runner)
 # Coverage reports for the shipped equations go to the entry's artifact folder (alamo::test::artifact_dir()).
-target_compile_definitions(alamo_ai_tests PRIVATE "ALAMO_AI_GOLDEN_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/golden\"")
+target_compile_definitions(alamo_ai_unit_tests PRIVATE "ALAMO_AI_GOLDEN_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/golden\"")
 # Real data (ALAMO_FOC_DATA / ALAMO_EAW_DATA) is read through the VFS (loose folders or MEG installs).
 if(TARGET alamo_vfs)
-  target_link_libraries(alamo_ai_tests PRIVATE alamo_vfs)
-  target_compile_definitions(alamo_ai_tests PRIVATE ALAMO_AI_HAVE_VFS=1)
+  target_link_libraries(alamo_ai_unit_tests PRIVATE alamo_vfs)
+  target_compile_definitions(alamo_ai_unit_tests PRIVATE ALAMO_AI_HAVE_VFS=1)
 endif()
 if(TARGET alamo_jobs)
-  target_link_libraries(alamo_ai_tests PRIVATE alamo_jobs)
-  target_compile_definitions(alamo_ai_tests PRIVATE ALAMO_AI_HAVE_JOBS=1)
+  target_link_libraries(alamo_ai_unit_tests PRIVATE alamo_jobs)
+  target_compile_definitions(alamo_ai_unit_tests PRIVATE ALAMO_AI_HAVE_JOBS=1)
 endif()
 # the seed options come from galactic::load_factions (alamo_galactic_sim).
 if(TARGET alamo_galactic_sim)
-  target_link_libraries(alamo_ai_tests PRIVATE alamo_galactic_sim)
-  target_compile_definitions(alamo_ai_tests PRIVATE ALAMO_AI_HAVE_GALACTIC_SIM=1)
+  target_link_libraries(alamo_ai_unit_tests PRIVATE alamo_galactic_sim)
+  target_compile_definitions(alamo_ai_unit_tests PRIVATE ALAMO_AI_HAVE_GALACTIC_SIM=1)
 endif()
-add_test(NAME alamo_ai_tests COMMAND alamo_ai_tests)
+alamo_add_test_case(alamo_ai_unit_tests alamo_ai_tests)
 set_tests_properties(alamo_ai_tests PROPERTIES TIMEOUT 120)
 # q6: galactic seed roles over Thrawn's Revenge (skips without the mod next to the Steam FoC install / ALAMO_TR_DATA).
-add_test(NAME alamo_ai_tests_tr_seed_roles COMMAND alamo_ai_tests --tr-seed-roles)
+alamo_add_test_case(alamo_ai_unit_tests alamo_ai_tests_tr_seed_roles CASE alamo_ai_tests ARGS --tr-seed-roles)
 set_tests_properties(alamo_ai_tests_tr_seed_roles PROPERTIES TIMEOUT 300)
 alamo_label_slow(alamo_ai_tests_tr_seed_roles)
 
@@ -91,29 +91,22 @@ if(TARGET alamo_lua AND TARGET alamo_lua_vm AND TARGET alamo_galactic_sim)
     src/galactic_ai_save.cpp)
   target_link_libraries(alamo_ai_galactic PUBLIC alamo_ai_lua alamo_ai alamo_galactic_sim alamo_lua alamo_objects
                                                  alamo_commands alamo_data alamo_engine_flags PRIVATE alamo_lua_vm)
-  add_executable(alamo_ai_galactic_tests tests/test_ai_galactic.cpp
+  target_sources(alamo_ai_unit_tests PRIVATE
+    tests/test_ai_galactic.cpp
     tests/test_ai_galactic_goals_and_plans.cpp
     tests/test_ai_galactic_production_and_free_store.cpp
-    tests/test_ai_galactic_tokens_and_save.cpp)
-  target_link_libraries(alamo_ai_galactic_tests PRIVATE alamo_ai_galactic Threads::Threads alamo_test_support)
-  target_include_directories(alamo_ai_galactic_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)  # galactic_ai_impl.hpp (#119)
-  target_compile_definitions(alamo_ai_galactic_tests PRIVATE
-                             "ALAMO_AI_GOLDEN_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/golden\"")
-  if(TARGET alamo_vfs)
-    target_link_libraries(alamo_ai_galactic_tests PRIVATE alamo_vfs)
-    target_compile_definitions(alamo_ai_galactic_tests PRIVATE ALAMO_AI_HAVE_VFS=1)
-  endif()
-  add_test(NAME alamo_ai_galactic_tests COMMAND alamo_ai_galactic_tests)
+    tests/test_ai_galactic_tokens_and_save.cpp
+    tests/test_ai_galactic_records.cpp
+  )
+  target_include_directories(alamo_ai_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)  # galactic_ai_impl.hpp (#119), galactic_ai_records.hpp (#145)
+  # alamo_ai_tests' perception coverage also checks the in-game resolver's token registry.
+  target_link_libraries(alamo_ai_unit_tests PRIVATE alamo_ai_galactic alamo_lua_vm alamo_ai_save_io)
+  target_compile_definitions(alamo_ai_unit_tests PRIVATE ALAMO_AI_HAVE_GALACTIC_AI=1)
+  alamo_add_test_case(alamo_ai_unit_tests alamo_ai_galactic_tests)
+  set_tests_properties(alamo_ai_galactic_tests PROPERTIES TIMEOUT 900 COST 14)
   # #145: the world's state records and their one field list each (src/galactic_ai_records.hpp, not installed): round
   # trip, save and CRC byte pins, older save versions, per-field coverage of the save and the CRC.
-  add_executable(alamo_ai_galactic_records_tests tests/test_ai_galactic_records.cpp)
-  target_include_directories(alamo_ai_galactic_records_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_link_libraries(alamo_ai_galactic_records_tests PRIVATE alamo_ai_galactic alamo_lua_vm alamo_ai_save_io alamo_test_support)
-  add_test(NAME alamo_ai_galactic_records_tests COMMAND alamo_ai_galactic_records_tests)
-  # alamo_ai_tests' perception coverage also checks the in-game resolver's token registry.
-  target_link_libraries(alamo_ai_tests PRIVATE alamo_ai_galactic)
-  target_compile_definitions(alamo_ai_tests PRIVATE ALAMO_AI_HAVE_GALACTIC_AI=1)
-  set_tests_properties(alamo_ai_galactic_tests PROPERTIES TIMEOUT 900 COST 14)
+  alamo_add_test_case(alamo_ai_unit_tests alamo_ai_galactic_records_tests)
   # N1 save size guard: the whole FoC story campaign save, about twice the 2026-10-30 sizes (50 KB file, 334 KB of chunks).
   # The same guard holds late in the game (below); mid-battle story saves: alamo_game_save_tests "Story battle".
   # alamo_headless is configured after this folder (engine/apps), so the check is on the module list.

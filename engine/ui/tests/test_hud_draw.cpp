@@ -35,6 +35,7 @@
 #include "alamo/ui/selection_blob.hpp"
 #include "alamo/ui/tactical_hud.hpp"
 #include "alamo/test/blob_quad.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #include "hud_test_data.hpp"
@@ -1095,7 +1096,7 @@ void test_gpu(const std::string& src_dir) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_draw_tests") {
     test_cpu();
     test_gpu(ALAMO_UI_SOURCE_DIR);
     if (g_fail) {

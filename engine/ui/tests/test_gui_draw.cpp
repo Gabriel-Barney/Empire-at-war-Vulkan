@@ -42,6 +42,7 @@
 #include "alamo/ui/load_screen.hpp"
 #include "alamo/ui/picking.hpp"
 #include "alamo/ui/render_bridge.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #ifdef ALAMO_UI_HAVE_VFS
@@ -1569,7 +1570,7 @@ void run(const std::string& src_dir) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_gui_draw_tests") {
     run(ALAMO_UI_SOURCE_DIR);
     if (g_fail) {
         std::printf("alamo_ui_gui_draw_tests: %d failure(s)\n", g_fail);

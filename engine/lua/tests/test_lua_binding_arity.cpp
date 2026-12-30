@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "alamo/lua/bindings.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo::lua;
@@ -34,7 +35,7 @@ std::string range(ArgRange r) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_lua_binding_arity_tests") {
     size_t compared = 0;
     std::vector<std::string_view> used;
     for (const BindingInfo& b : binding_table()) {

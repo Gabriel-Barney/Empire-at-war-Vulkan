@@ -5,6 +5,7 @@
 #include "alamo/core/bytes.hpp"
 #include "alamo/game/story_camera.hpp"
 #include "alamo/game/story_overlay.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo::game;
@@ -374,7 +375,7 @@ void leftovers_test() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_story_camera_tests") {
     overlay_test();
     fade_test();
     letterbox_test();

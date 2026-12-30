@@ -25,6 +25,7 @@
 #include "alamo/core/log.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128
 #include "alamo/tactical/tree_set.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -4661,8 +4662,6 @@ void test_service_modes(const Data& d, bool land) {
     }
 }
 
-}  // namespace
-
 
 // galab t03 (GALAB_ABILITIES_RE §4.3): the planet-bonus upgrade objects at the start of a campaign battle. B (Empire) holds
 // two Galaxy_Wide_Upgrade bonuses (an Empire upgrade, an Underworld one); C (Underworld) holds an Underworld upgrade and its
@@ -5238,7 +5237,9 @@ void test_companies_fly_as_transports() {
     g_temp_prefix = prefix;
 }
 
-int main(int argc, char** argv) {
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_tests";
     test_battle_writeback();

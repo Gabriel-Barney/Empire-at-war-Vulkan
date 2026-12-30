@@ -46,6 +46,7 @@
 #include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/vfs.hpp"
 #ifdef ALAMO_STREAM_TEST_HAVE_PARTICLES
@@ -1369,7 +1370,7 @@ void test_galactic_models_after_retirement([[maybe_unused]] const fs::path& base
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_streamed_assets_tests") {
     const fs::path base = fs::temp_directory_path() / "alamo_render_streamed_assets_tests";
     std::error_code ec;
     fs::remove_all(base, ec);

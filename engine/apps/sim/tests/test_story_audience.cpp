@@ -23,6 +23,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_session.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "story_galaxy_fixture.hpp"
 
@@ -33,6 +34,7 @@ using ::alamo::test::g_fail;
 using ::alamo::test::write_file;
 
 namespace story_test {
+namespace {
 
 using K = GalacticEventKind;
 using Tac = TacticalStoryEvent;
@@ -349,9 +351,10 @@ static void test_who_hears_each_type() {
     remove_all_long(w.root, ec);
 }
 
+}  // namespace
 }  // namespace story_test
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_story_audience_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     story_test::test_who_hears_each_type();

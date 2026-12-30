@@ -33,6 +33,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "foc_data.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -1606,8 +1607,6 @@ void test_foc() {
     CHECK(sim.mining_income(U) == expect);
 }
 
-}  // namespace
-
 // ---- REMAINING_GAPS 6.1 launch reveal, 6.4 linked-battle flag -------------------------------------------------------
 
 void test_launch_and_linked() {
@@ -1666,7 +1665,9 @@ void test_ability_slot_labels() {
     CHECK(slot(0).kind == -1 && std::string(slot(0).label).empty());
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_galactic_special_tests") {
     test_ability_slot_labels();
     test_payloads();
     test_respawn();

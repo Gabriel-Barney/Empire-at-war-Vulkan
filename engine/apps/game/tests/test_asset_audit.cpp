@@ -12,6 +12,7 @@
 
 #include "alamo/game/asset_audit.hpp"
 #include "alamo/game/mod_check.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/vfs.hpp"
 
@@ -197,7 +198,7 @@ void test_mod_folder() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_asset_audit_tests") {
     test_bytes();
     test_mod_folder();
     std::printf("%s\n", g_fail ? "FAIL" : "PASS");

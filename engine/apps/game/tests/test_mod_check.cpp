@@ -13,6 +13,7 @@
 #include "alamo/game/mod_check.hpp"
 #include "../src/mod_check_detail.hpp"  // check_token_coverage (#692)
 #include "alamo/test/meg_fixture.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace fs = std::filesystem;
@@ -555,7 +556,7 @@ void test_token_coverage_location_leaf() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_mod_check_tests") {
     test_token_coverage_location_leaf();
     test_fake_install();
     test_quirk_comments();

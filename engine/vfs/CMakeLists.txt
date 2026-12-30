@@ -20,22 +20,21 @@ if(WIN32)
   target_link_libraries(alamo_vfs PRIVATE advapi32)  # steam_workshop.cpp: RegGetValueW (read only)
 endif()
 
-add_executable(alamo_vfs_tests tests/test_vfs.cpp)
-target_link_libraries(alamo_vfs_tests PRIVATE alamo_vfs alamo_test_support)
-add_test(NAME alamo_vfs_tests COMMAND alamo_vfs_tests)
+add_executable(alamo_vfs_unit_tests
+  tests/test_vfs.cpp
+  tests/test_steam_workshop.cpp
+  tests/test_mod_environment.cpp
+  tests/test_mod_registry.cpp
+)
+target_link_libraries(alamo_vfs_unit_tests PRIVATE alamo_vfs alamo_test_runner)
+
+alamo_add_test_case(alamo_vfs_unit_tests alamo_vfs_tests)
 
 # the STEAMMOD= resolver (steam_workshop.hpp) on a synthetic Steam layout in its own temp folder.
-add_executable(alamo_vfs_steam_tests tests/test_steam_workshop.cpp)
-target_link_libraries(alamo_vfs_steam_tests PRIVATE alamo_vfs alamo_test_support)
-add_test(NAME alamo_vfs_steam_tests COMMAND alamo_vfs_steam_tests)
+alamo_add_test_case(alamo_vfs_unit_tests alamo_vfs_steam_tests)
 
 # ModEnvironment on a synthetic install (own temp folder).
-add_executable(alamo_vfs_env_tests tests/test_mod_environment.cpp)
-target_link_libraries(alamo_vfs_env_tests PRIVATE alamo_vfs alamo_test_support)
-add_test(NAME alamo_vfs_env_tests COMMAND alamo_vfs_env_tests)
+alamo_add_test_case(alamo_vfs_unit_tests alamo_vfs_env_tests)
 
 # modinfo reader, mod descriptors, registry scan and stack resolution on a synthetic install (own temp folder).
-
-add_executable(alamo_vfs_registry_tests tests/test_mod_registry.cpp)
-target_link_libraries(alamo_vfs_registry_tests PRIVATE alamo_vfs alamo_test_support)
-add_test(NAME alamo_vfs_registry_tests COMMAND alamo_vfs_registry_tests)
+alamo_add_test_case(alamo_vfs_unit_tests alamo_vfs_registry_tests)

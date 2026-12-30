@@ -14,6 +14,7 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/sim/fleet_groups.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace mv = alamo::tactical::movement;
 namespace cmd = alamo::commands;
@@ -690,7 +691,7 @@ int fleet_worker_check(int argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_sim_fleet_groups_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_fleet_groups_tests";
     for (int i = 1; i < argc; ++i)

@@ -24,6 +24,7 @@
 #include "alamo/game/media_gate.hpp"
 #include "alamo/game/sim_gate.hpp"
 #include "alamo/game/story_ui.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using ::alamo::test::g_fail;
@@ -1131,7 +1132,7 @@ void dedicated_campaign_runs_2036() {
     }
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_sim_gate_tests") {
     holds();
     dedicated_campaign_runs_2036();                     // #2036
     schedules();

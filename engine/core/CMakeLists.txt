@@ -32,41 +32,47 @@ target_include_directories(alamo_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
 target_link_libraries(alamo_core PUBLIC alamo_engine_flags Threads::Threads)
 target_link_libraries(alamo_core PRIVATE shell32)  # #338: CommandLineToArgvW (host_fs.hpp host_command_line_utf8)
 
-add_executable(alamo_core_tests tests/test_core.cpp)
-target_link_libraries(alamo_core_tests PRIVATE alamo_core alamo_test_support)
-add_test(NAME alamo_core_tests COMMAND alamo_core_tests)
+add_executable(alamo_core_unit_tests
+  tests/test_core.cpp
+  tests/test_sim_crc.cpp
+  tests/test_save_file.cpp
+  tests/test_atomic_file.cpp
+  tests/test_compat_issue.cpp
+  tests/test_dmath.cpp
+  tests/test_profile.cpp
+  tests/test_log.cpp
+)
+target_link_libraries(alamo_core_unit_tests PRIVATE alamo_core alamo_test_runner)
+
+alamo_add_test_case(alamo_core_unit_tests alamo_core_tests)
 set_tests_properties(alamo_core_tests PROPERTIES TIMEOUT 60)  # runs in < 1 s: a hang fails fast
 
 # Q1: StateHasher / CrcRegistry / CrcLog compare / ByteWriter / SimRng.
-add_executable(alamo_core_sim_tests tests/test_sim_crc.cpp)
-target_link_libraries(alamo_core_sim_tests PRIVATE alamo_core alamo_test_support)
-add_test(NAME alamo_core_sim_tests COMMAND alamo_core_sim_tests)
+alamo_add_test_case(alamo_core_unit_tests alamo_core_sim_tests)
 set_tests_properties(alamo_core_sim_tests PROPERTIES TIMEOUT 60)
 
 # N1: SaveFile container + ByteWriter/Reader save helpers.
-add_executable(alamo_core_save_tests tests/test_save_file.cpp)
-target_link_libraries(alamo_core_save_tests PRIVATE alamo_core alamo_test_support)
-add_test(NAME alamo_core_save_tests COMMAND alamo_core_save_tests)
+alamo_add_test_case(alamo_core_unit_tests alamo_core_save_tests)
 set_tests_properties(alamo_core_save_tests PROPERTIES TIMEOUT 60)
 
 # write_file_atomic (temp file + rename) and its retry / failure results. Own temp dir per run.
-add_executable(alamo_core_atomic_file_tests tests/test_atomic_file.cpp)
-target_link_libraries(alamo_core_atomic_file_tests PRIVATE alamo_core alamo_test_support)
-add_test(NAME alamo_core_atomic_file_tests COMMAND alamo_core_atomic_file_tests)
+alamo_add_test_case(alamo_core_unit_tests alamo_core_atomic_file_tests)
 set_tests_properties(alamo_core_atomic_file_tests PROPERTIES TIMEOUT 60)
 
 # IssueSink de-duplication, counts and index-order merge.
-add_executable(alamo_core_compat_issue_tests tests/test_compat_issue.cpp)
-target_link_libraries(alamo_core_compat_issue_tests PRIVATE alamo_core alamo_test_support)
-add_test(NAME alamo_core_compat_issue_tests COMMAND alamo_core_compat_issue_tests)
+alamo_add_test_case(alamo_core_unit_tests alamo_core_compat_issue_tests)
 set_tests_properties(alamo_core_compat_issue_tests PROPERTIES TIMEOUT 60)
 
 # Q1: dmath accuracy vs the CRT. Not compared across commits (no stored digests; --write-golden <file> writes them).
-add_executable(alamo_core_dmath_tests tests/test_dmath.cpp)
-target_link_libraries(alamo_core_dmath_tests PRIVATE alamo_core alamo_test_support)
-add_test(NAME alamo_core_dmath_tests
-         COMMAND alamo_core_dmath_tests)
+alamo_add_test_case(alamo_core_unit_tests alamo_core_dmath_tests)
 set_tests_properties(alamo_core_dmath_tests PROPERTIES TIMEOUT 120)
+
+# profiler zones / laps / ring / report.
+alamo_add_test_case(alamo_core_unit_tests alamo_core_profile_tests)
+set_tests_properties(alamo_core_profile_tests PROPERTIES TIMEOUT 60)
+
+alamo_add_test_case(alamo_core_unit_tests alamo_core_log_tests)
+set_tests_properties(alamo_core_log_tests PROPERTIES TIMEOUT 60)
 
 # no mod / faction name literals in engine/ sim code (tools/lint/check_mod_names.py, legacy docs/status/modc-audit.md). The
 # self-test checks the lint against its fixture (tools/lint/fixture_mod_names). Python: the project venv first, as the
@@ -206,13 +212,3 @@ else()
                   "synthetic will report them missing. Run toolchain\\2_setup.cmd to create toolchain\\venv.")
 endif()
 
-# profiler zones / laps / ring / report.
-add_executable(alamo_core_profile_tests tests/test_profile.cpp)
-target_link_libraries(alamo_core_profile_tests PRIVATE alamo_core alamo_test_support)
-add_test(NAME alamo_core_profile_tests COMMAND alamo_core_profile_tests)
-set_tests_properties(alamo_core_profile_tests PROPERTIES TIMEOUT 60)
-
-add_executable(alamo_core_log_tests tests/test_log.cpp)
-target_link_libraries(alamo_core_log_tests PRIVATE alamo_core alamo_test_support)
-add_test(NAME alamo_core_log_tests COMMAND alamo_core_log_tests)
-set_tests_properties(alamo_core_log_tests PROPERTIES TIMEOUT 60)

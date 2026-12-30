@@ -6,6 +6,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/tactical/movement/hyperspace.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -162,7 +163,7 @@ void test_teleport() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_hyperspace_tests") {
     StateHasher a, b;
     test_departures(&a);
     test_departures(&b);

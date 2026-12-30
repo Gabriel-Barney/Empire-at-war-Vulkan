@@ -49,6 +49,7 @@
 #include "alamo/galactic/planet_graph.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 #ifdef ALAMO_AI_HAVE_VFS
@@ -128,6 +129,8 @@ static void test_goal_pass_order() {
 
 // ---- equation language --------------------------------------------------------------------------
 
+namespace {
+
 // Resolver over a fixed name -> value table ("Variable_Target.A.B" keys); Self must be bound.
 class MapResolver final : public TokenResolver {
 public:
@@ -175,6 +178,8 @@ public:
     bool exists(std::string_view path) const override { return files.count(normalize_path(path)) != 0; }
     std::string origin(std::string_view path) const override { return exists(path) ? "mem" : ""; }
 };
+
+}  // namespace
 
 // A2J t07 (legacy docs/re/A2J_T07_LITERALS.md §1): the literal converters read the data enum files (mods may add values).
 static void test_enum_literal_files() {
@@ -657,11 +662,15 @@ static GalaxyMap synthetic_map(uint32_t n, uint32_t seed) {
     return m;
 }
 
+namespace {
+
 struct RunDigest {
     uint64_t perception = 0;
     uint64_t matrices = 0;
     uint64_t nonzero_costs = 0;
 };
+
+}  // namespace
 
 static RunDigest run_synthetic(uint32_t planets, uint32_t ais, uint32_t frames, const ParallelFor& pf) {
     const GalaxyMap map = synthetic_map(planets, 11);
@@ -1340,7 +1349,7 @@ static void tr_seed_roles(const std::string& foc_data) {
 #endif
 }
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_ai_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     bool write_golden = false;

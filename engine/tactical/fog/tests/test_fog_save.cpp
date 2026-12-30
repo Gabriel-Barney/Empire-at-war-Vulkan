@@ -20,6 +20,7 @@
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -430,7 +431,7 @@ void test_rejections() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_fog_save_tests") {
     test_grid();
     const FogScenario land = land_scenario();
     for (uint32_t at : {1u, 2u, 4u, 20u, 31u, 53u, 75u, 97u, 141u, 151u, 233u, 300u}) check_resume(land, at, at == 75u);

@@ -1,6 +1,7 @@
 // #2307: characterise registration order at each battle unit entry point.
 // These are the port's current rows.
 #include "battle_test_fixture.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -192,7 +193,7 @@ void arrivals(const Data& d) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_unit_arrival_tests") {
     g_temp_prefix = "alamo_sim_unit_arrival_tests";
     const auto d = make_data({}, {.types = arrival_types});
     arrivals(*d);
