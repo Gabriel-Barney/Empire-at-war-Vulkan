@@ -68,6 +68,8 @@ SOURCE_LINTS: dict[str, list[str]] = {
     "alamo_goldens_bench_scenarios_selftest": ["-I", "{root}/tools/goldens/bench_scenarios.py", "--selftest"],
     "alamo_goldens_convert_selftest": ["-I", "{root}/tools/goldens/convert_goldens.py", "--selftest"],
     "alamo_goldens_mod_golden_selftest": ["-I", "{root}/tools/goldens/mod_golden.py", "--selftest"],
+    "alamo_injected_quarantine": ["-I", "{root}/tools/injected_failures.py", "quarantine"],
+    "alamo_injected_wrong_result": ["-I", "{root}/tools/injected_failures.py", "wrong-result"],
     "alamo_landing_gate_selftest": ["-I", "{root}/tools/landing_gate.py", "selftest"],
     "alamo_lua_retail_returns_selftest": ["-I", "{root}/engine/lua/tools/gen_retail_returns.py", "--selftest"],
     "alamo_nightly_record_selftest": ["-I", "{root}/tools/nightly_record.py", "selftest"],
@@ -98,6 +100,8 @@ SOURCE_LINTS: dict[str, list[str]] = {
 # Entries that require a fresh Python interpreter (Windows job objects, sys.executable invocations, or testing this runner).
 SUBPROCESS_ONLY: frozenset[str] = frozenset({
     "alamo_claude_hooks_selftest",
+    "alamo_injected_quarantine",
+    "alamo_injected_wrong_result",
     "alamo_source_lints_selftest",
     "alamo_test_suite_selftest",
     "parity_mod_refs_selftest",
@@ -105,6 +109,8 @@ SUBPROCESS_ONLY: frozenset[str] = frozenset({
 
 # Longest-running entries are scheduled first to avoid a tail straggler across workers.
 _PRIORITY_ORDER: tuple[str, ...] = (
+    "alamo_injected_quarantine",
+    "alamo_injected_wrong_result",
     "alamo_landing_gate_selftest",
     "alamo_core_maintainability_lint",
     "alamo_core_sim_math_lint",

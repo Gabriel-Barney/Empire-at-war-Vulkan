@@ -34,21 +34,58 @@ ROOT = os.path.dirname(HERE)
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "injected_failures")
 sys.path.insert(0, HERE)  # python -I leaves the script's folder off sys.path
 
-import dev  # noqa: E402
+
+def _cmake_env() -> dict[str, str]:
+    """Current environment with toolchain/cmake/bin prepended when present (Windows checkouts);
+    on Linux/Ubuntu without a local toolchain, system cmake and ctest on PATH are used."""
+    env = dict(os.environ)
+    cmake_bin = os.path.join(ROOT, "toolchain", "cmake", "bin")
+    if os.path.isdir(cmake_bin):
+        path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
+        env[path_key] = os.pathsep.join([cmake_bin, env.get(path_key, "")])
+    return env
+
+
+def _find_tool(name: str, env: dict[str, str]) -> str | None:
+    path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
+    return shutil.which(name, path=env.get(path_key, ""))
+
+
+def _configure_none_project(src: str, bdir: str, env: dict[str, str]) -> None:
+    cmake = _find_tool("cmake", env)
+    if not cmake:
+        raise RuntimeError("cmake not found on PATH or in toolchain/cmake/bin")
+    cmd = [cmake]
+    if _find_tool("ninja", env):
+        cmd += ["-G", "Ninja"]
+    cmd += ["-S", src, "-B", bdir]
+    p = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise AssertionError(f"cmake configure failed ({p.returncode}):\n{p.stdout}\n{p.stderr}")
 
 
 class _InjectedCase(unittest.TestCase):
     def setUp(self):
+        self.work = tempfile.mkdtemp(prefix="alamo_injected_")
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.env = _cmake_env()
+        self.bdir = os.path.join(self.work, "build")
+
+
+class CompileFailure(unittest.TestCase):
+    def setUp(self):
+        # dev.Runner.finish computes a path relative to ROOT, so keep CompileFailure on the same drive under build/tmp.
         tmp = os.path.join(ROOT, "build", "tmp")  # where tests write (dev.test_env)
         os.makedirs(tmp, exist_ok=True)
         self.work = tempfile.mkdtemp(prefix="alamo_injected_", dir=tmp)
         self.addCleanup(shutil.rmtree, self.work, True)
+        import dev
+        self.dev = dev
         self.env = dev.msvc_env()
         self.bdir = os.path.join(self.work, "build")
 
-
-class CompileFailure(_InjectedCase):
     def test_compile_error_fails_at_the_build_step_with_the_compiler_diagnostic(self):
+        dev = self.dev
         logs = os.path.join(self.work, "logs")
         out = io.StringIO()
         # The injected run's dev.cmd logs and dev-last.json go to the work folder, not build\logs.
@@ -78,8 +115,7 @@ class CompileFailure(_InjectedCase):
 
 class WrongResult(_InjectedCase):
     def test_wrong_result_fails_the_suite_and_names_the_test(self):
-        subprocess.run(dev.resolve(["cmake", "-G", "Ninja", "-S", os.path.join(FIXTURES, "wrong_result"), "-B",
-                                    self.bdir], self.env), env=self.env, check=True, capture_output=True)
+        _configure_none_project(os.path.join(FIXTURES, "wrong_result"), self.bdir, self.env)
         p = subprocess.run([sys.executable, "-I", os.path.join(HERE, "test_suite.py"), "--build", self.bdir,
                             "--suite", "synthetic", "--", "-R", "^alamo_injected_"],
                            env=self.env, capture_output=True, text=True)
@@ -107,8 +143,7 @@ class Quarantine(_InjectedCase):
         return p.returncode, p.stdout + p.stderr
 
     def test_current_entry_reports_and_expired_entry_fails(self):
-        subprocess.run(dev.resolve(["cmake", "-G", "Ninja", "-S", os.path.join(FIXTURES, "wrong_result"), "-B",
-                                    self.bdir], self.env), env=self.env, check=True, capture_output=True)
+        _configure_none_project(os.path.join(FIXTURES, "wrong_result"), self.bdir, self.env)
         code, out = self.run_suite("2999-12-31")
         self.assertEqual(code, 0, out)
         self.assertIn("## Quarantined", out)

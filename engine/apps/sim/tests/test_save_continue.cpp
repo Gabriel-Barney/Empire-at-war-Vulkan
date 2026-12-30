@@ -1533,7 +1533,18 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_save_continue_tests") {
     std::printf("19a.3 / 19b: campaign transition save-and-continue fixtures (%u workers)\n", workers);
     const std::string ct_crc = campaign_save_fixtures::run_all_campaign_transition_fixtures(*d, *dg, *g_story_files, workers);
     if (workers > 0) {
-        const std::string ct_crc_w0 = campaign_save_fixtures::run_all_campaign_transition_fixtures(*d, *dg, *g_story_files, 0);
+        std::string ct_crc_w0;
+        if (!golden.empty()) {
+            std::ifstream ct_in(golden + ".ct", std::ios::binary);
+            if (ct_in) {
+                std::stringstream ss;
+                ss << ct_in.rdbuf();
+                ct_crc_w0 = ss.str();
+            }
+        }
+        if (ct_crc_w0.empty()) {
+            ct_crc_w0 = campaign_save_fixtures::run_all_campaign_transition_fixtures(*d, *dg, *g_story_files, 0);
+        }
         if (ct_crc != ct_crc_w0) {
             std::printf("  19a.3 / 19b: campaign transition CRCs differ between 0 and %u workers\n", workers);
             CHECK(false);
@@ -1550,6 +1561,9 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_save_continue_tests") {
         std::ofstream o(out_path, std::ios::binary | std::ios::trunc);
         o << text;
         CHECK(static_cast<bool>(o));
+        std::ofstream o_ct(out_path + ".ct", std::ios::binary | std::ios::trunc);
+        o_ct << ct_crc;
+        CHECK(!ct_crc.empty() && static_cast<bool>(o_ct));
     }
     if (!golden.empty()) {
         std::ifstream in(golden, std::ios::binary);

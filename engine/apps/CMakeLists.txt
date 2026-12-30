@@ -463,19 +463,19 @@ if(_alamo_sim)
   # stepped planning and execution off the every-tick goal clock on every tick, so the AI never acted.
   add_test(NAME alamo_headless_skirmish_ai_synthetic_amortize
            COMMAND alamo_headless --skirmish-ai synthetic --ai-amortize --expect-combat --quiet)
-  set_tests_properties(alamo_headless_skirmish_ai_synthetic_amortize PROPERTIES TIMEOUT 600 RESOURCE_LOCK alamo_a1_skirmish_ai)
+  set_tests_properties(alamo_headless_skirmish_ai_synthetic_amortize PROPERTIES TIMEOUT 600)
   # #636: the synthetic battles with the AI lane on: think() on the job system's AI priority at 1 / 4 / 16 / max workers,
   # inline at 0, per-tick CRCs compared. Synthetic, so the ASan nightly runs the threaded lane.
   alamo_add_worker_count_check(alamo_headless_skirmish_ai_synthetic_ai_lane REFERENCE
       COMMAND alamo_headless --skirmish-ai synthetic --quiet --ai-lane
-      TIMEOUT 600 PROPERTIES RESOURCE_LOCK alamo_a1_skirmish_ai)  # the synthetic data folder, as the other synthetic runs
+      TIMEOUT 600)
   # #1666 --audit-out: the same runs with the run coverage document at 0 and 4 workers match the 0-worker CRC log above
   # and give the same document, which holds a known script line, binding, type, weapon and projectile
   # (headless/check_audit_out.cmake).
   add_test(NAME alamo_headless_audit_out
            COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:alamo_headless> -DGOLDEN=${alamo_headless_skirmish_ai_synthetic_ai_lane_CRC}
                    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/audit_out -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_audit_out.cmake)
-  set_tests_properties(alamo_headless_audit_out PROPERTIES TIMEOUT 600 RESOURCE_LOCK alamo_a1_skirmish_ai
+  set_tests_properties(alamo_headless_audit_out PROPERTIES TIMEOUT 600
                        FIXTURES_REQUIRED alamo_headless_skirmish_ai_synthetic_ai_lane_w0)
   # skai: the skirmish host on _MP_SPACE_GEONOSIS with an idle human Empire (the retail Geonosis trace's setup): stations
   # from the team markers, both slots' default squadrons, MP_Default_Credits, the per-frame station income; skipped without ALAMO_FOC_DATA.
@@ -544,20 +544,18 @@ if(_alamo_sim)
                    -DTRACE=${CMAKE_CURRENT_BINARY_DIR}/q4hf_tactical_trace/synthetic.q2t -DPY=${ALAMO_PYTHON}
                    -DQ2TRACE=${CMAKE_SOURCE_DIR}/tools/probe_mod/q2_traces/q2trace.py
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_tactical_trace.cmake)
-  # Both synthetic runs write their data to the one %TEMP%\alamo_a1_skirmish_ai folder: never at the same time (ctest -j).
   set_tests_properties(alamo_headless_skirmish_trace PROPERTIES TIMEOUT 1200)
-  set_tests_properties(alamo_headless_skirmish_trace alamo_headless_skirmish_ai_synthetic PROPERTIES RESOURCE_LOCK alamo_a1_skirmish_ai)
   add_test(NAME alamo_headless_skirmish_outcome_crc
            COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:alamo_headless>
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_outcome_crc.cmake)
-  set_tests_properties(alamo_headless_skirmish_outcome_crc PROPERTIES TIMEOUT 120 RESOURCE_LOCK alamo_a1_skirmish_ai)
+  set_tests_properties(alamo_headless_skirmish_outcome_crc PROPERTIES TIMEOUT 120)
   # the running-plan re-test (TacticalAiConfig::plan_retest, on by default since skai t18) ends a running plan in the synthetic skirmish
-  # (headless/check_plan_retest.cmake). Same %TEMP% data folder as the two runs above.
+  # (headless/check_plan_retest.cmake).
   add_test(NAME alamo_headless_skirmish_plan_retest
            COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:alamo_headless>
                    -DLOG=${CMAKE_CURRENT_BINARY_DIR}/skai_t15_plan_retest/ai.log
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_plan_retest.cmake)
-  set_tests_properties(alamo_headless_skirmish_plan_retest PROPERTIES TIMEOUT 1200 RESOURCE_LOCK alamo_a1_skirmish_ai)
+  set_tests_properties(alamo_headless_skirmish_plan_retest PROPERTIES TIMEOUT 1200)
   # the skirmish host's slots from the data (--ai FACTION[,FACTION]): Underworld (AI_Player_Underworld, its Space_ /
   # Land_Skirmish_AI_Default_Forces) in slot 0 of a space skirmish, and as the AI beside an idle human Empire on land; no Lua errors.
   # Skipped (exit 0) without ALAMO_FOC_DATA.

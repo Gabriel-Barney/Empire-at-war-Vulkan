@@ -46,6 +46,16 @@ def slot_count() -> int:
         return 1
 
 
+def poll_interval(default: float = 1.0) -> float:
+    raw = os.environ.get("ALAMO_TEST_SLOT_POLL")
+    if raw is None:
+        return default
+    try:
+        return max(0.01, float(raw))
+    except ValueError:
+        return default
+
+
 def _info_path(d: str, i: int) -> str:
     return os.path.join(d, f"slot-{i}.json")
 
@@ -126,11 +136,12 @@ def try_acquire(command: str, d: str, count: int) -> Slot | None:
     return None
 
 
-def acquire(command: str, d: str | None = None, count: int | None = None, poll: float = 1.0, say=print) -> Slot:
+def acquire(command: str, d: str | None = None, count: int | None = None, poll: float | None = None, say=print) -> Slot:
     """Waits for a slot. It says which jobs hold the slots, once their records are written, and repeats that every
     REPORT_EVERY_S seconds while it waits."""
     d = d or slot_dir()
     count = count if count is not None else slot_count()
+    poll = poll_interval() if poll is None else poll
     start = time.monotonic()
     said_at = None
     while True:
@@ -164,7 +175,7 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[0] == "_suite":
         return _dev_suite(argv[1], argv[2])
     if len(argv) == 2 and argv[0] == "hold":
-        slot = acquire(f"test_slots.py hold {argv[1]}", poll=0.2)
+        slot = acquire(f"test_slots.py hold {argv[1]}", poll=poll_interval(0.2))
         print(f"holding slot {slot.index}", flush=True)
         time.sleep(float(argv[1]))
         slot.release()
@@ -184,7 +195,7 @@ def _dev_suite(bdir: str, logs: str) -> int:
     dev.LOG_DIR = logs
     args = ["synthetic", "--", "-R", f"^{FIXTURE_TEST}$"]
     r = dev.Runner("suite", args)
-    r.env = dev.msvc_env()
+    r.env = dict(os.environ)
     failure = None
     try:
         dev.test_suite(r, bdir, args)
@@ -200,7 +211,7 @@ def _dev_suite(bdir: str, logs: str) -> int:
 class _Tests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="alamo_slots_")
-        self.env = dict(os.environ, ALAMO_TEST_SLOT_DIR=self.dir, ALAMO_TEST_SLOTS="1")
+        self.env = dict(os.environ, ALAMO_TEST_SLOT_DIR=self.dir, ALAMO_TEST_SLOTS="1", ALAMO_TEST_SLOT_POLL="0.15")
 
     def tearDown(self):
         import shutil
@@ -216,11 +227,11 @@ class _Tests(unittest.TestCase):
     def wait_for_holder(self, timeout: float = 20.0) -> None:
         end = time.monotonic() + timeout
         while not holder(self.dir, 0) and time.monotonic() < end:
-            time.sleep(0.05)
+            time.sleep(0.01)
         self.assertTrue(holder(self.dir, 0), "the first job never took the slot")
 
     def test_second_job_waits_names_the_holder_and_then_runs(self):
-        first = self.hold(2)
+        first = self.hold(0.5)
         self.wait_for_holder()
         start = time.monotonic()
         second = self.hold(0)
@@ -228,9 +239,9 @@ class _Tests(unittest.TestCase):
         out1, _ = first.communicate(timeout=60)
         self.assertEqual((first.returncode, second.returncode), (0, 0), out1 + out2)
         self.assertIn("waiting for a test slot", out2)
-        self.assertIn(f"pid {first.pid}: test_slots.py hold 2", out2)
+        self.assertIn(f"pid {first.pid}: test_slots.py hold 0.5", out2)
         self.assertIn("got a test slot", out2)
-        self.assertGreater(time.monotonic() - start, 1.0)  # it waited for the first job rather than running beside it
+        self.assertGreater(time.monotonic() - start, 0.25)  # it waited for the first job rather than running beside it
 
     def test_slot_of_a_killed_job_is_free_at_once(self):
         crashed = self.hold(60)
@@ -260,6 +271,17 @@ class _Tests(unittest.TestCase):
         finally:
             os.environ.pop("ALAMO_TEST_SLOTS", None) if old is None else os.environ.__setitem__("ALAMO_TEST_SLOTS", old)
 
+    def test_poll_interval_from_the_environment(self):
+        old = os.environ.get("ALAMO_TEST_SLOT_POLL")
+        try:
+            os.environ.pop("ALAMO_TEST_SLOT_POLL", None)
+            self.assertEqual(poll_interval(), 1.0)
+            for value, want in (("0.15", 0.15), ("0", 0.01), ("-1", 0.01), ("x", 1.0)):
+                os.environ["ALAMO_TEST_SLOT_POLL"] = value
+                self.assertEqual(poll_interval(), want)
+        finally:
+            os.environ.pop("ALAMO_TEST_SLOT_POLL", None) if old is None else os.environ.__setitem__("ALAMO_TEST_SLOT_POLL", old)
+
 
 class _Concurrent(unittest.TestCase):
     """Two real dev.cmd suite runs started at the same moment on one build tree, one slot (docs/DEVELOPMENT.md "Test slots")."""
@@ -271,7 +293,8 @@ class _Concurrent(unittest.TestCase):
         os.makedirs(os.path.join(root, "build", "tmp"), exist_ok=True)
         work = tempfile.mkdtemp(prefix="alamo_slots_", dir=os.path.join(root, "build", "tmp"))
         self.addCleanup(shutil.rmtree, work, True)
-        env = dict(dev.msvc_env(), ALAMO_TEST_SLOT_DIR=os.path.join(work, "slots"), ALAMO_TEST_SLOTS="1")
+        env = dict(dev.msvc_env(), ALAMO_TEST_SLOT_DIR=os.path.join(work, "slots"), ALAMO_TEST_SLOTS="1",
+                   ALAMO_TEST_SLOT_POLL="0.15")
         bdir = os.path.join(work, "build")
         subprocess.run(dev.resolve(["cmake", "-G", "Ninja", "-S", os.path.join(root, "tests", "fixtures", "test_slots"),
                                     "-B", bdir], env), env=env, check=True, capture_output=True)
