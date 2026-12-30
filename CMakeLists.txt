@@ -89,6 +89,29 @@ add_subdirectory(tools/meg)
 add_subdirectory(tools/formats)
 add_subdirectory(tools/shaders/cpp)
 
+option(ALAMO_FAST_TEST_COMPILE "Compile test executables at /Od in Release builds (via alamo_pch_test when ALAMO_PCH=ON) to cut CI compile time" ON)
+
+set(ALAMO_FAST_TEST_OD_ACTIVE OFF)
+if(ALAMO_FAST_TEST_COMPILE
+   AND "${CMAKE_BUILD_TYPE}" STREQUAL "Release"
+   AND NOT ALAMO_ASAN
+   AND NOT ALAMO_THINLTO
+   AND NOT ALAMO_STACK_USAGE
+   AND (NOT DEFINED ALAMO_PROFILE OR "${ALAMO_PROFILE}" STREQUAL "none"))
+  set(ALAMO_FAST_TEST_OD_ACTIVE ON)
+endif()
+
+# Compute-heavy test executables kept at /O2 (reusing alamo_pch) so CTest wall-clock stays fast.
+set(ALAMO_O2_TEST_TARGETS
+  alamo_render_frame_graph_tests
+  alamo_commands_tests
+  alamo_crash_tests
+  alamo_tactical_tests
+  alamo_galactic_tests
+  alamo_jobs_tests
+  alamo_jobs_crc_tests
+)
+
 add_subdirectory(engine)
 add_subdirectory(tools/parity)
 add_subdirectory(tools/fuzz)
@@ -97,12 +120,8 @@ if(ALAMO_ASAN)
   add_subdirectory(tools/asan)
 endif()
 
-option(ALAMO_FAST_TEST_COMPILE "Compile test executables at /Od in non-PCH Release builds to cut CI compile time" ON)
-
 function(alamo_apply_fast_test_compile)
-  if(NOT ALAMO_FAST_TEST_COMPILE OR NOT "${CMAKE_BUILD_TYPE}" STREQUAL "Release"
-     OR ALAMO_PCH OR ALAMO_ASAN OR ALAMO_THINLTO OR ALAMO_STACK_USAGE
-     OR (DEFINED ALAMO_PROFILE AND NOT "${ALAMO_PROFILE}" STREQUAL "none"))
+  if(NOT ALAMO_FAST_TEST_OD_ACTIVE)
     return()
   endif()
   _alamo_collect_targets("${PROJECT_SOURCE_DIR}" _all_targets)
@@ -111,16 +130,28 @@ function(alamo_apply_fast_test_compile)
       continue()
     endif()
     get_target_property(_type "${_t}" TYPE)
-    if(_type STREQUAL "EXECUTABLE" AND _t MATCHES "(_tests|_selftest)$")
-      target_compile_options("${_t}" PRIVATE /Od)
+    if(NOT _type STREQUAL "EXECUTABLE" OR NOT _t MATCHES "(_tests|_selftest)$")
+      continue()
     endif()
+    if(_t IN_LIST ALAMO_O2_TEST_TARGETS)
+      continue()
+    endif()
+    get_target_property(_pch_reuse "${_t}" PRECOMPILE_HEADERS_REUSE_FROM)
+    get_target_property(_pch_own "${_t}" PRECOMPILE_HEADERS)
+    # Never apply /Od to a target reusing the /O2 alamo_pch (or its own PCH), and skip targets already
+    # configured with /Od + alamo_pch_test by _alamo_apply_shared_pch().
+    if(_pch_reuse OR _pch_own)
+      continue()
+    endif()
+    target_compile_options("${_t}" PRIVATE /Od)
   endforeach()
 endfunction()
 
 # Apply the shared engine PCH to engine targets created in deferred calls of this directory.
 cmake_language(DEFER CALL alamo_apply_deferred_pch_targets)
 
-# Compile test-only executables at /Od in non-PCH Release builds (excluding ASan, fuzzers, benchmarks, and packaged binaries).
+# Compile non-PCH / non-engine test-only executables at /Od in Release builds (skipping ALAMO_O2_TEST_TARGETS, ASan,
+# ThinLTO, stack-usage, PGO, fuzzers, benchmarks, and packaged binaries).
 cmake_language(DEFER CALL alamo_apply_fast_test_compile)
 
 # A tests/test_suites.txt rule that matches no configured test is stale (renamed test, or module not configured).

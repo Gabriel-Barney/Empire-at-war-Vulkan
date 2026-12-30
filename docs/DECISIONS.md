@@ -754,11 +754,14 @@ restore, which builds with the PCH and without sccache: a cold sccache build too
 (2026-11-21). Rejected as no gain: lld-link, removing `-U ALAMO_ENGINE_MODULES`.
 
 Amended 2026-12-30 (Gabriel): Hosted CI switches from `sccache` to pinned `ccache` 4.14.4 direct+depend mode (with
-`-Xclang -ffp-contract=off` for identical LLVM IR), avoiding per-hit preprocessing and server-lifecycle fragility;
-non-PCH Release CI builds compile test-only executables (`*_tests`, `*_selftest`) at `/Od` (`ALAMO_FAST_TEST_COMPILE`)
-while keeping engine libraries and package/profile/analyze builds unchanged; pure Python source-tree lints
+`-Xclang -ffp-contract=off` for identical LLVM IR) with `ALAMO_PCH=ON`, avoiding per-hit preprocessing and
+server-lifecycle fragility while sharing `alamo_pch` at `/O2` for engine libraries and `alamo_pch_test` at `/Od`
+(`ALAMO_FAST_TEST_COMPILE`) for test-only executables (`*_tests`, `*_selftest`), keeping the 7 compute-heavy test
+targets at `/O2` and package/profile/analyze builds unchanged; pure Python source-tree lints
 (`tests/source_lints.txt`) run on a parallel Ubuntu `lints` job; split-runner sharding uses static reverse `#include`
-closure across 2–6 runners with automatic `build.ninja` binary-dep exclusion.
+closure across 2–8 runners (1 primary + 1–7 helpers; 6 shards on global rebuilds) with automatic `build.ninja`
+binary-dep exclusion, helper restore of `main`'s compact `ccache` cache (~4 s) to share identical `.pch` hashes, a
+180 s bounded wait, `--skip-configure` reuse in `dev.cmd check`, and a fast Defender registry check.
 
 Amended 2026-12-12 for free hosted CI improvements. Allow targeted include changes beyond the bo3 split
 when Ninja dependency counts show fewer objects depend on a frequently edited header. Keep the interface,

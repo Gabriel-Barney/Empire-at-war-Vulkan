@@ -75,26 +75,41 @@ target_compile_features(alamo_engine_flags INTERFACE cxx_std_20)
 
 find_package(Threads REQUIRED)
 
-# Shared precompiled header. alamo_pch is a tiny static library that owns the PCH; every engine target
-# created below reuses it (CMAKE_PRECOMPILE_HEADERS_REUSE_FROM), so the standard headers are parsed once per tree instead of
-# once per target (the loop at the end of this file points every target at it). -DALAMO_PCH=OFF builds without it. A target whose flags differ (vendored Lua) opts out in its own file.
-# Default: ON only when no compiler cache (ccache or sccache) is active. With a launcher set, PCH (/Fp) hurts
-# cross-tree cache hits (sccache cannot cache /Fp; ccache needs uniform compile flags), costing more than it saves.
-if(CMAKE_CXX_COMPILER_LAUNCHER)
+# Shared precompiled headers. alamo_pch owns the /O2 PCH for engine libraries, apps, and compute-heavy tests
+# (ALAMO_O2_TEST_TARGETS); when ALAMO_FAST_TEST_COMPILE is active in a plain Release build, alamo_pch_test owns a
+# matching /Od PCH for the remaining test executables so every consumer matches its PCH optimization level under /WX.
+# -DALAMO_PCH=OFF builds without PCH. Targets whose flags differ (vendored Lua, miniaudio, checked shaderxlat) opt out.
+# Default: ON with ccache (4.x + /showIncludes caches both PCH producers and consumers in Direct Mode) or no launcher;
+# OFF only with sccache (cannot cache /Fp), ALAMO_STACK_USAGE (analyze preset), or PGO (ALAMO_PROFILE != none).
+set(_alamo_cxx_launcher "${CMAKE_CXX_COMPILER_LAUNCHER};$ENV{CMAKE_CXX_COMPILER_LAUNCHER}")
+string(TOLOWER "${_alamo_cxx_launcher}" _alamo_cxx_launcher_lower)
+string(REPLACE "\\" "/" _alamo_cxx_launcher_lower "${_alamo_cxx_launcher_lower}")
+if(_alamo_cxx_launcher_lower MATCHES "(^|[/;])sccache(\\.exe)?($|;)"
+   OR ALAMO_STACK_USAGE
+   OR (DEFINED ALAMO_PROFILE AND NOT "${ALAMO_PROFILE}" STREQUAL "none"))
   set(_alamo_pch_default OFF)
 else()
   set(_alamo_pch_default ON)
 endif()
 option(ALAMO_PCH "Use the shared precompiled header (engine/pch)" ${_alamo_pch_default})
+
 if(ALAMO_PCH)
   add_library(alamo_pch STATIC pch/pch_host.cpp)
   target_include_directories(alamo_pch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/include)
   target_link_libraries(alamo_pch PRIVATE alamo_engine_flags Threads::Threads)
   target_precompile_headers(alamo_pch PRIVATE pch/pch.hpp)
+  # Omit file timestamps from .pch ASTs so independently built PCHs on split CI shards match byte-for-byte.
+  target_compile_options(alamo_pch PRIVATE "SHELL:-Xclang -fno-pch-timestamp")
+  if(ALAMO_FAST_TEST_OD_ACTIVE)
+    add_library(alamo_pch_test STATIC pch/pch_host.cpp)
+    target_include_directories(alamo_pch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/include)
+    target_link_libraries(alamo_pch_test PRIVATE alamo_engine_flags Threads::Threads)
+    target_precompile_headers(alamo_pch_test PRIVATE pch/pch.hpp)
+    target_compile_options(alamo_pch_test PRIVATE /Od "SHELL:-Xclang -fno-pch-timestamp")
+  endif()
   # clang warns when a target defines a macro the header was built without. This header holds only standard headers, which
   # read none of the project's macros.
   target_compile_options(alamo_engine_flags INTERFACE -Wno-clang-cl-pch)
-  set(CMAKE_PRECOMPILE_HEADERS_REUSE_FROM alamo_pch)
 endif()
 
 # Test tiers: tests that take more than a few seconds carry the ctest label "slow". The inner loop runs the fast tier
@@ -317,8 +332,19 @@ function(_alamo_apply_shared_pch)
     get_target_property(_type ${_t} TYPE)
     get_target_property(_off ${_t} DISABLE_PRECOMPILE_HEADERS)
     get_target_property(_own ${_t} PRECOMPILE_HEADERS)
-    if(NOT _t STREQUAL alamo_pch AND NOT _off AND NOT _own AND _type MATCHES "^(STATIC_LIBRARY|EXECUTABLE|OBJECT_LIBRARY)$")
-      set_property(TARGET ${_t} PROPERTY PRECOMPILE_HEADERS_REUSE_FROM alamo_pch)
+    get_target_property(_reuse ${_t} PRECOMPILE_HEADERS_REUSE_FROM)
+    if(NOT _t STREQUAL alamo_pch AND NOT _t STREQUAL alamo_pch_test
+       AND NOT _off AND NOT _own AND NOT _reuse
+       AND _type MATCHES "^(STATIC_LIBRARY|EXECUTABLE|OBJECT_LIBRARY)$")
+      if(TARGET alamo_pch_test
+         AND _type STREQUAL "EXECUTABLE"
+         AND _t MATCHES "(_tests|_selftest)$"
+         AND NOT _t IN_LIST ALAMO_O2_TEST_TARGETS)
+        target_compile_options("${_t}" PRIVATE /Od)
+        target_precompile_headers("${_t}" REUSE_FROM alamo_pch_test)
+      else()
+        target_precompile_headers("${_t}" REUSE_FROM alamo_pch)
+      endif()
     endif()
   endforeach()
 endfunction()

@@ -7,7 +7,7 @@
   dev.cmd build [TARGET] [--preset P]     configure, check TARGET exists, build it (default: everything)
   dev.cmd build-objects primary|helper [--shard N] [--shards K] [--scope all|affected] [--base REF]
                                           compile one shard of the fast build's objects for CI
-  dev.cmd check [--preset P] [--target T] [--quick] [--no-source-lints]
+  dev.cmd check [--preset P] [--target T] [--quick] [--no-source-lints] [--skip-configure]
                                           build, then run the preset's tests:
                                             fast  build\\       suite synthetic (--quick: without slow tests;
                                                                --target T: only T and the tests named T*)
@@ -568,7 +568,7 @@ def object_group(inputs: list[str], role: str = "primary", *, shard: int | None 
     When `excluded` is given, excludes those normalized .obj paths; otherwise falls back to excluding
     alamo_render_anim_tests. In legacy 2-shard mode (shard=None, shards=2), keeps the 60/40 primary/helper
     interleave. In sharded mode (shard is not None or shards > 2), uses weighted round-robin giving primary
-    (shard 0) 0.6x weight (3 slots) and each helper (shard >= 1) full weight (5 slots)."""
+    (shard 0) 0.9x weight (9 slots) and each helper (shard >= 1) full weight (10 slots)."""
     if shards < 1:
         raise ValueError(f"shards must be >= 1, got {shards}")
     if shard is not None and not (0 <= shard < shards):
@@ -585,12 +585,12 @@ def object_group(inputs: list[str], role: str = "primary", *, shard: int | None 
     if shard is None and shards == 2:
         return [path for i, path in enumerate(objects) if (i % 5 >= 3) == (role == "helper")]
     idx = (0 if role == "primary" else 1) if shard is None else shard
-    # 5 rounds: helpers 1..shards-1 take every round (weight 5); primary 0 takes rounds 0, 2, 4 (weight 3 = 0.6x)
+    # 10 rounds: helpers 1..shards-1 take every round (weight 10); primary 0 takes 9 rounds (weight 9 = 0.9x)
     # after helpers, guaranteeing len(primary) <= len(helper) for every object count.
     cycle: list[int] = []
-    for round_idx in range(5):
+    for round_idx in range(10):
         cycle.extend(range(1, shards))
-        if round_idx in (0, 2, 4):
+        if round_idx != 4:
             cycle.append(0)
     period = len(cycle)
     return [path for i, path in enumerate(objects) if cycle[i % period] == idx]
@@ -686,8 +686,8 @@ def cmd_build_objects(r: Runner, args: list[str]) -> None:
     r.run(f"compile {len(group)} objects ({label})", [*ninja, "-f", "objects.ninja", "ci_objects"], r.env)
 
 
-def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool]:
-    preset, target, quick, no_source_lints = DEFAULT_PRESET, None, False, False
+def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool]:
+    preset, target, quick, no_source_lints, skip_configure = DEFAULT_PRESET, None, False, False, False
     it = iter(args)
     for a in it:
         if a == "--preset":
@@ -698,16 +698,22 @@ def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool]:
             quick = True
         elif a == "--no-source-lints":
             no_source_lints = True
+        elif a == "--skip-configure":
+            skip_configure = True
         else:
             raise SystemExit(f"dev.cmd check: unknown argument '{a}'")
-    return preset, target, quick, no_source_lints
+    return preset, target, quick, no_source_lints, skip_configure
 
 
 def cmd_check(r: Runner, args: list[str]) -> None:
-    preset, target, quick, no_source_lints = parse_check_args(args)
+    preset, target, quick, no_source_lints, skip_configure = parse_check_args(args)
     plan = check_plan(preset, target, quick, no_source_lints=no_source_lints)
     r.env = msvc_env()
-    bdir = configure(r, preset, fresh=plan["fresh"])
+    bdir = build_dir(preset)
+    if not (skip_configure and not plan["fresh"]
+            and os.path.isfile(os.path.join(bdir, "build.ninja"))
+            and not other_compiler(bdir)):
+        bdir = configure(r, preset, fresh=plan["fresh"])
     build(r, bdir, target, clean=plan["clean"])
     if plan["analyze"]:
         py = os.path.join(TOOLCHAIN, "venv", "Scripts", "python.exe")
@@ -1495,7 +1501,7 @@ class _Tests(unittest.TestCase):
 
     def test_object_groups_multi_shard_partition_and_primary_weight(self):
         objects = [f"engine/{i:03d}/CMakeFiles/t.dir/u.cpp.obj" for i in range(100)]
-        for shards in (3, 4, 6):
+        for shards in (2, 3, 4, 6, 8):
             parts = [object_group(objects, "primary" if s == 0 else "helper", shard=s, shards=shards)
                      for s in range(shards)]
             combined = [p for part in parts for p in part]
@@ -1503,6 +1509,12 @@ class _Tests(unittest.TestCase):
             self.assertEqual(len(combined), len(set(combined)), shards)
             for h in range(1, shards):
                 self.assertLessEqual(len(parts[0]), len(parts[h]), (shards, h, [len(p) for p in parts]))
+            # Full 10-round cycle gives primary 9 slots and each helper 10 slots (0.9x weight).
+            period = 10 * (shards - 1) + 9
+            cycle_objs = [f"engine/{i:03d}/CMakeFiles/t.dir/c.cpp.obj" for i in range(period)]
+            cycle_parts = [object_group(cycle_objs, "primary" if s == 0 else "helper", shard=s, shards=shards)
+                           for s in range(shards)]
+            self.assertEqual([len(p) for p in cycle_parts], [9, *([10] * (shards - 1))], shards)
         self.assertEqual(parse_build_objects_args(["primary"]),
                          {"role": "primary", "shard": None, "shards": 2, "scope": "all", "base": "HEAD^1"})
         self.assertEqual(parse_build_objects_args(["helper", "--shard", "2", "--shards", "4",
@@ -1558,8 +1570,12 @@ class _Tests(unittest.TestCase):
         self.assertEqual(check_plan("asan", None, False, no_source_lints=True)["suite"],
                          ["synthetic", "--", "-LE", "^(no_asan|source_lint)$"])
         self.assertEqual(check_plan("full", None, False, no_source_lints=True)["suite"], ["all"])
-        self.assertEqual(parse_check_args(["--preset", "fast", "--no-source-lints"]), ("fast", None, False, True))
-        self.assertEqual(parse_check_args(["--target", "alamo_x_tests", "--quick"]), ("fast", "alamo_x_tests", True, False))
+        self.assertEqual(parse_check_args(["--preset", "fast", "--no-source-lints"]),
+                         ("fast", None, False, True, False))
+        self.assertEqual(parse_check_args(["--preset", "fast", "--no-source-lints", "--skip-configure"]),
+                         ("fast", None, False, True, True))
+        self.assertEqual(parse_check_args(["--target", "alamo_x_tests", "--quick"]),
+                         ("fast", "alamo_x_tests", True, False, False))
         with self.assertRaises(SystemExit):
             parse_check_args(["--bogus"])
         for bad in (("nope", None, False), ("analyze", "alamo_x_tests", False), ("analyze", None, True)):
@@ -1567,6 +1583,53 @@ class _Tests(unittest.TestCase):
                 check_plan(*bad)
         with self.assertRaises(SystemExit):
             check_plan("analyze", None, False, no_source_lints=True)
+
+    def test_check_skip_configure(self):
+        import tempfile
+        from unittest import mock
+
+        class _FakeRunner:
+            env = None
+
+        with tempfile.TemporaryDirectory() as d:
+            ninja_path = os.path.join(d, "build.ninja")
+
+            def run_case(args: list[str], *, has_ninja: bool, wrong_compiler: bool = False) -> list[tuple[str, bool]]:
+                if has_ninja:
+                    with open(ninja_path, "w", encoding="utf-8") as f:
+                        f.write("# generated\n")
+                elif os.path.exists(ninja_path):
+                    os.remove(ninja_path)
+                configured: list[tuple[str, bool]] = []
+                built: list[tuple[str, str | None, bool]] = []
+                tested: list[tuple[str, list[str]]] = []
+                with mock.patch.object(sys.modules[__name__], "msvc_env", return_value={}), \
+                     mock.patch.object(sys.modules[__name__], "build_dir", return_value=d), \
+                     mock.patch.object(sys.modules[__name__], "other_compiler", return_value=wrong_compiler), \
+                     mock.patch.object(sys.modules[__name__], "configure",
+                                       side_effect=lambda r, preset, fresh=False: (configured.append((preset, fresh)), d)[1]), \
+                     mock.patch.object(sys.modules[__name__], "build",
+                                       side_effect=lambda r, bdir, target, clean=False: built.append((bdir, target, clean))), \
+                     mock.patch.object(sys.modules[__name__], "test_suite",
+                                       side_effect=lambda r, bdir, suite: tested.append((bdir, suite))):
+                    cmd_check(_FakeRunner(), args)
+                self.assertEqual(len(built), 1)
+                self.assertEqual(built[0][0], d)
+                self.assertEqual(len(tested), 1)
+                self.assertEqual(tested[0][0], d)
+                return configured
+
+            # Skips configure when --skip-configure is set, build.ninja exists, not fresh, same compiler.
+            self.assertEqual(run_case(["--preset", "fast", "--skip-configure"], has_ninja=True), [])
+            # Falls back to configure when build.ninja is missing.
+            self.assertEqual(run_case(["--preset", "fast", "--skip-configure"], has_ninja=False), [("fast", False)])
+            # Falls back to configure when preset requires fresh configure (full).
+            self.assertEqual(run_case(["--preset", "full", "--skip-configure"], has_ninja=True), [("full", True)])
+            # Falls back to configure when another compiler built the tree.
+            self.assertEqual(run_case(["--preset", "fast", "--skip-configure"], has_ninja=True, wrong_compiler=True),
+                             [("fast", False)])
+            # Without --skip-configure, always configures.
+            self.assertEqual(run_case(["--preset", "fast"], has_ninja=True), [("fast", False)])
 
     def test_analyze_preset_has_its_own_build_folder(self):
         presets = load_presets()

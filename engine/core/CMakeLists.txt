@@ -175,6 +175,7 @@ if(ALAMO_LINT_PYTHON)
   add_test(NAME alamo_test_slots_concurrent
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/test_slots.py concurrent)
   set_tests_properties(alamo_test_slots_selftest alamo_test_slots_concurrent PROPERTIES TIMEOUT 300)
+  set_tests_properties(alamo_test_slots_concurrent PROPERTIES COST 11)
   # The suite runner's own checks (suite labels, retry policy, skip reasons, the report table).
   add_test(NAME alamo_test_suite_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/test_suite.py --selftest)
   # Cross-platform source-lint runner parity and unit checks (tools/source_lints.py; tests/source_lints.txt).
