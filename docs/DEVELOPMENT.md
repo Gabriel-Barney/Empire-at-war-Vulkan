@@ -460,13 +460,16 @@ Caches:
   and drops the least recently used objects over the cap. Cold builds and builds with more than 512 MiB of new
   objects skip the upload. Artifacts expire after 7 days. The launcher job saves `main`'s toolchain cache when
   it is missing, since `seed` does not install one.
-- Hosted CI builds through bundled `ccache` 4.14.4 (`toolchain\15_ccache.cmd`, `CCACHE_DEPEND=1`, `CCACHE_COMPILERCHECK=content`,
-  `CCACHE_NOHASHDIR=1`, and `CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros,pch_defines`) with
-  `ALAMO_PCH=ON`, avoiding preprocessing on cache hits and avoiding any background server process. Engine libraries
-  share `alamo_pch` at `/O2`, while test-only executables (`*_tests`, `*_selftest`) compile at `/Od`
-  (`ALAMO_FAST_TEST_COMPILE`) with `alamo_pch_test` (keeping the 12 compute-heavy test targets at `/O2`). Before
-  checkout, Windows runners check the Defender real-time protection registry keys first to skip importing the slow
-  Defender PowerShell compatibility module when real-time monitoring is already off.
+- Hosted CI builds through bundled `ccache` 4.14.4 (`toolchain\15_ccache.cmd`, `CCACHE_DEPEND=1`,
+  `CCACHE_COMPILERCHECK=string:<toolchain-hash>`, `CCACHE_NOHASHDIR=1`, and
+  `CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros,pch_defines`) with `ALAMO_PCH=ON`, avoiding
+  preprocessing and `clang-cl.exe` content hashing on cache hits and avoiding any background server process. Engine
+  libraries share `alamo_pch` at `/O2`, while test-only executables (`*_tests`, `*_selftest`) compile at `/Od`
+  (`ALAMO_FAST_TEST_COMPILE`) with `alamo_pch_test` (keeping the 12 compute-heavy test targets at `/O2`) and link
+  directly through `lld-link.exe` with `/MANIFEST:NO` (skipping CMake's `vs_link_exe` manifest wrapper while shipped
+  binaries keep their manifest settings unchanged). Before checkout, Windows runners check the Defender real-time
+  protection registry keys first to skip importing the slow Defender PowerShell compatibility module when real-time
+  monitoring is already off.
 - The `landing` engine runners use a slim toolchain cache (`toolchain-engine-ci-*`, `2_setup.cmd --engine-only --slim`)
   that omits the validation layers, upscaler DLLs, MSVC `VC\bin`, debug CRT libraries and extra LLVM analysis tools,
   while `launcher`, `nightly` and `release` use the full engine toolchain cache (`toolchain-engine-*`).

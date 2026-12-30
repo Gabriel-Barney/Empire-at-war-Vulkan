@@ -251,7 +251,6 @@ jobs:
     env:
       CTEST_PARALLEL_LEVEL: 4
       CCACHE_DEPEND: "1"
-      CCACHE_COMPILERCHECK: content
       CCACHE_NOHASHDIR: "1"
       CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros,pch_defines
       # Allow room for PR objects locally without increasing the size of main's uploaded caches.
@@ -289,13 +288,17 @@ jobs:
         with:
           # Pull requests fetch 2 commits so HEAD^1..HEAD is available for affected-TU filtering on split shards.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-      # The runner context is not available in a job's env, so CCACHE_DIR and CCACHE_BASEDIR are set here.
+      # The runner context and checked-out files are not available in a job's env, so CCACHE_DIR, CCACHE_BASEDIR and
+      # CCACHE_COMPILERCHECK are set here. string:<toolchain-hash> avoids hashing clang-cl.exe on every ccache hit while
+      # still invalidating whenever any pinned toolchain script changes.
       - name: Point ccache at the runner's temp directory
         shell: bash
         run: |
+          toolchain_hash="${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}"
           echo "CCACHE_DIR=$RUNNER_TEMP\\ccache" >> "$GITHUB_ENV"
           echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
-          echo "CACHE_PREFIX=ccache-engine-pch-${{ env.ALAMO_CCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=string:${toolchain_hash}" >> "$GITHUB_ENV"
+          echo "CACHE_PREFIX=ccache-engine-pch-${{ env.ALAMO_CCACHE_VERSION }}-${toolchain_hash}-" >> "$GITHUB_ENV"
           echo "CACHE_BASE=${{ github.event.pull_request.base.sha || github.event.before || github.sha }}" >> "$GITHUB_ENV"
       # Prefer the tested base (previous tip for pushes), then the newest compatible entry. Only main publishes under
       # this prefix. All shards (primary and helpers) restore main's compact cache (~4s) so helpers get a direct hit on
