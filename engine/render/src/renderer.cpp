@@ -1097,6 +1097,7 @@ void RendererCore::release_buffer(rhi::Buffer& b) {
 }
 
 void RendererCore::destroy_model(GpuModel& m) {
+    if (bc_) bc_->forget_model(&m);  // #2400: drop cached ModelMemo / XTemplate buffers for the destroyed model
     for (GpuSubmesh& g : m.submeshes) {
         release_buffer(g.owned_vertices);
         release_buffer(g.owned_indices);
@@ -1105,6 +1106,8 @@ void RendererCore::destroy_model(GpuModel& m) {
     for (GpuTexture& t : m.textures) release_texture(t.resident ? t.slot : 0u, &t.image);
     m = GpuModel{};
 }
+
+size_t RendererCore::build_cache_memo_count() const { return bc_ ? bc_->memo_count() : 0; }
 
 materials::PsoKey RendererCore::draw_key_variant(const GpuSubmesh& g, const GpuPass& p, int variant) const {
     materials::PsoKey k = p.pass->pso[variant ? 1 : 0];

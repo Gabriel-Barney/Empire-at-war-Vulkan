@@ -864,6 +864,113 @@ static void test_camera_ai_target() {
     attach_presentation(gvm, nullptr);
 }
 
+// #2401: PresentationLog::prune bounds events_, expires aged galactic particle_effects_ while protecting requests at or
+// after protect_particles_from_seq and non-expired requests, removes unreferenced finished blocks_ while preserving
+// active blocks, movie_block, and blocks referenced by retained events (with block_finished still true for pruned
+// finished blocks); erase_particles_from_seq removes tactical requests from an ended battle without dropping earlier
+// galactic requests — including a galactic particle emitted on the exact same frame as battle start (lower seq).
+static void test_prune_and_erase_particles() {
+    {  // 1. Events cap (<= kMaxEvents) with monotonic seq / next_seq().
+        PresentationLog log;
+        for (uint32_t i = 0; i < 2500u; ++i) log.record(i, PresentationOp::GameMessage);
+        CHECK(log.events().size() == 2500u && log.next_seq() == 2500u);
+        log.prune(3000u, UINT32_MAX, {});
+        CHECK(log.events().size() <= PresentationLog::kMaxEvents && !log.events().empty() && log.next_seq() == 2500u);
+        const uint32_t first_seq = log.events().front().seq;
+        CHECK(first_seq == 2500u - static_cast<uint32_t>(log.events().size()));
+        for (size_t i = 0; i < log.events().size(); ++i)
+            CHECK(log.events()[i].seq == first_seq + static_cast<uint32_t>(i));
+        CHECK(log.events().back().seq == 2499u);
+        const PresentationEvent& next = log.record(3001u, PresentationOp::GameMessage);
+        CHECK(next.seq == 2500u && log.next_seq() == 2501u);
+    }
+
+    {  // 2. Particle expiry, seq-based battle protection window, same-frame galactic survival, and erase_particles_from_seq().
+        PresentationLog log;
+        auto push_fx = [&log](uint32_t frame, uint32_t seq, int32_t obj, const char* name) {
+            ParticleEffectRequest r;
+            r.frame = frame;
+            r.seq = seq;
+            r.object = obj;
+            r.type_name = name;
+            log.record_particle_effect(std::move(r));
+        };
+        push_fx(10u, 1u, 1, "Short_FX");   // 10 + 20 + 60 = 90 < 200 -> expired
+        push_fx(10u, 2u, 2, "Long_FX");    // 10 + 500 + 60 = 570 >= 200 -> non-expired galactic
+        push_fx(150u, 3u, 3, "Short_FX");  // 150 + 20 + 60 = 230 >= 200 -> recent galactic
+        push_fx(500u, 4u, 4, "Long_FX");   // same frame as battle start, lower seq (< 5) -> galactic, must survive end_battle
+        constexpr uint32_t kBattleStartSeq = 5u;
+        push_fx(500u, 5u, 5, "Short_FX");  // seq >= kBattleStartSeq -> protected tactical
+        push_fx(520u, 6u, 6, "Short_FX");  // seq >= kBattleStartSeq -> protected tactical
+
+        const auto lifetime = [](std::string_view name) -> int32_t { return name == "Long_FX" ? 500 : 20; };
+        log.prune(/*current_frame=*/900u, /*protect_particles_from_seq=*/kBattleStartSeq, lifetime, /*particle_frame=*/200u);
+        const auto has_seq = [&log](uint32_t seq) {
+            for (const ParticleEffectRequest& r : log.particle_effects())
+                if (r.seq == seq) return true;
+            return false;
+        };
+        CHECK(log.particle_effects().size() == 5u);
+        CHECK(!has_seq(1u) && has_seq(2u) && has_seq(3u) && has_seq(4u) && has_seq(5u) && has_seq(6u));
+
+        // Even when particle_frame advances past the tactical requests' lifetime, protect_particles_from_seq preserves them,
+        // while the unprotected same-frame galactic particle (seq 4, frame 500, life 500 -> 1060 >= 900) stays live.
+        log.prune(/*current_frame=*/900u, /*protect_particles_from_seq=*/kBattleStartSeq, lifetime, /*particle_frame=*/900u);
+        CHECK(!has_seq(2u) && !has_seq(3u) && has_seq(4u) && has_seq(5u) && has_seq(6u));
+
+        // Ending the battle erases tactical requests (seq >= kBattleStartSeq) while preserving the same-frame galactic one (seq 4).
+        log.erase_particles_from_seq(kBattleStartSeq);
+        CHECK(log.particle_effects().size() == 1u && has_seq(4u) && !has_seq(5u) && !has_seq(6u));
+    }
+
+    {  // 3. O(1) early-skip when all retained particles are protected tactical particles above kMaxParticleEffects.
+        PresentationLog log;
+        constexpr uint32_t kBattleStartSeq = 10u;
+        const size_t n = PresentationLog::kMaxParticleEffects + 64u;
+        for (size_t i = 0; i < n; ++i) {
+            ParticleEffectRequest r;
+            r.frame = 100u;
+            r.seq = kBattleStartSeq + static_cast<uint32_t>(i);
+            r.object = 1;
+            r.type_name = "Short_FX";
+            log.record_particle_effect(std::move(r));
+        }
+        uint32_t calls = 0;
+        log.prune(/*current_frame=*/5000u, /*protect_particles_from_seq=*/kBattleStartSeq,
+                  [&calls](std::string_view) -> int32_t {
+                      ++calls;
+                      return 10;
+                  });
+        CHECK(calls == 0u && log.particle_effects().size() == n);
+        log.erase_particles_from_seq(kBattleStartSeq);
+        CHECK(log.particle_effects().empty());
+    }
+
+    {  // 4. Finished block pruning vs active blocks, movie_block, and blocks referenced by retained events.
+        PresentationLog log;
+        const uint32_t b_unreferenced = log.open_block(100u);
+        const uint32_t b_referenced = log.open_block(100u);
+        const uint32_t b_movie = log.open_block(100u);
+        const uint32_t b_active = log.open_block(300u);
+        const uint32_t b_forever = log.open_block(kLightningNeverEnds);
+        log.mutable_state().movie_block = b_movie;
+
+        // First event references b_unreferenced; push > 2048 subsequent events so that event is pruned out.
+        log.record(10u, PresentationOp::PlayLightningEffect).block = b_unreferenced;
+        for (uint32_t i = 0; i < 2100u; ++i) log.record(20u + i, PresentationOp::GameMessage);
+        // Retained tail event references b_referenced.
+        log.record(2200u, PresentationOp::PlayLightningEffect).block = b_referenced;
+
+        log.prune(/*current_frame=*/200u, UINT32_MAX, {});
+        CHECK(log.block_end(b_unreferenced) == 0u && log.block_finished(b_unreferenced, 200u) &&
+              log.block_finished(b_unreferenced, 0u));
+        CHECK(log.block_end(b_referenced) == 100u && log.block_finished(b_referenced, 200u));
+        CHECK(log.block_end(b_movie) == 100u && log.block_finished(b_movie, 200u));
+        CHECK(log.block_end(b_active) == 300u && !log.block_finished(b_active, 200u));
+        CHECK(log.block_end(b_forever) == kLightningNeverEnds && !log.block_finished(b_forever, 200u));
+    }
+}
+
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_lua_presentation_tests") {
@@ -880,6 +987,7 @@ ALAMO_TEST_MAIN("alamo_lua_presentation_tests") {
     test_blocking();
     test_sim_crc_unchanged();
     test_save_load();
+    test_prune_and_erase_particles();  // #2401
     if (g_fail) {
         std::printf("%d check(s) failed\n", g_fail);
         return 1;

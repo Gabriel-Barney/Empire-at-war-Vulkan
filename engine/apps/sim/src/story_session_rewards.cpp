@@ -57,7 +57,7 @@ void StorySession::invade_planet_reward(int32_t plot_player, PlanetIndex planet,
             std::string name = sim_->rules().types[store.type(u)].name;
             ascii_upper_in_place(name);
             if (!company.empty() && name != company) {
-                lua_messages_.push_back(std::to_string(frame_) + " story: INVADE PLANET - " + name + " does not match " + company);
+                push_lua_message(std::to_string(frame_) + " story: INVADE PLANET - " + name + " does not match " + company);
                 continue;
             }
             const int32_t issuer = sim_->local_player();
@@ -262,7 +262,7 @@ void StorySession::reward_enable_victory(Set& s, const std::string& type, const 
         else sim_->victory_hold_release();
     } else if (!tactical && type == "VICTORY") {  // campaign end (0x462b70 on the galactic monitor)
         const int32_t player = sim_->player_of_faction(p1);
-        if (player < 0) lua_messages_.push_back(std::to_string(frame_) + " story: Unable to find faction " + p1 + " to force victory");
+        if (player < 0) push_lua_message(std::to_string(frame_) + " story: Unable to find faction " + p1 + " to force victory");
         else sim_->story_victory(player, std::atoi(p2.c_str()) != 0);
     }
 }
@@ -278,8 +278,8 @@ void StorySession::reward_set_tactical_map(Set& /*s*/, const std::string& /*type
     const std::string map = std::string(ascii_trim(at(0)));
     if (loc.empty() || loc == "0" || ascii_iequals(loc, "GROUND") || ascii_iequals(loc, "LAND")) tactical_map_[0] = map;
     else if (ascii_iequals(loc, "SPACE") || loc == "1") tactical_map_[1] = map;
-    else lua_messages_.push_back(std::to_string(frame_) + " story: SET_TACTICAL_MAP failed due to invalid location (GROUND/SPACE): '" +
-                                 std::string(loc) + "' (" + std::to_string(params.size()) + " params)");
+    else push_lua_message(std::to_string(frame_) + " story: SET_TACTICAL_MAP failed due to invalid location (GROUND/SPACE): '" +
+                          std::string(loc) + "' (" + std::to_string(params.size()) + " params)");
 }
 
 // --- P4 lua (P4_SIM_SYSTEMS 1.4 / 2.4) ---
@@ -299,17 +299,17 @@ void StorySession::reward_sabotage_structure(Set& /*s*/, const std::string& /*ty
     // Param2 the structure type, ground special structures only (GalacticSim::sabotage_structure_reward).
     const std::string p1 = std::string(ascii_trim(at(0))), p2 = std::string(ascii_trim(at(1)));
     if (p1.empty() || p2.empty()) {
-        lua_messages_.push_back(std::to_string(frame_) +
-                                " story: SABOTAGE_STRUCTURE takes two parameters, a planet name and building type");
+        push_lua_message(std::to_string(frame_) +
+                         " story: SABOTAGE_STRUCTURE takes two parameters, a planet name and building type");
     } else {
         PlanetIndex row = kInvalidPlanet;
         for (PlanetIndex i = 0; i < sim_->planets().size() && row == kInvalidPlanet; ++i)
             if (ascii_iequals(planet_type_name(i), p1)) row = i;
         const uint32_t type_index = sim_->rules().find_type(p2);
         if (row == kInvalidPlanet)
-            lua_messages_.push_back(std::to_string(frame_) + " story: SABOTAGE_STRUCTURE failed due to invalid planet " + p1);
+            push_lua_message(std::to_string(frame_) + " story: SABOTAGE_STRUCTURE failed due to invalid planet " + p1);
         else if (type_index == galactic::kNoIndex || !sim_->sabotage_structure_reward(row, type_index))
-            lua_messages_.push_back(std::to_string(frame_) + " story: SABOTAGE_STRUCTURE failed due to non-existent structure " + p2);
+            push_lua_message(std::to_string(frame_) + " story: SABOTAGE_STRUCTURE failed due to non-existent structure " + p2);
     }
 }
 
@@ -323,7 +323,7 @@ void StorySession::reward_invade_planet(Set& /*s*/, const std::string& /*type*/,
     for (PlanetIndex i = 0; !p1.empty() && i < sim_->planets().size() && row == kInvalidPlanet; ++i)
         if (ascii_iequals(planet_type_name(i), p1)) row = i;
     if (!p1.empty() && row == kInvalidPlanet)  // [port] the original logs and then crashes on the null planet
-        lua_messages_.push_back(std::to_string(frame_) + " story: INVADE_PLANET unable to find planet " + p1);
+        push_lua_message(std::to_string(frame_) + " story: INVADE_PLANET unable to find planet " + p1);
     else if (row != kInvalidPlanet)
         invade_planet_reward(reward_.player, row, p2);
 }
@@ -338,7 +338,7 @@ void StorySession::reward_lock_unit(Set& /*s*/, const std::string& /*type*/, con
     const uint32_t type_index = sim_->rules().find_type(ascii_trim(p1));
     if (reward_.player >= 0 && type_index != galactic::kNoIndex) sim_->lock_type(reward_.player, type_index, true);
     else if (type_index == galactic::kNoIndex)
-        lua_messages_.push_back(std::to_string(frame_) + " story: LOCK_UNIT failed due to unknown unit type '" + p1 + "'");
+        push_lua_message(std::to_string(frame_) + " story: LOCK_UNIT failed due to unknown unit type '" + p1 + "'");
 }
 
 // BUILDABLE_UNIT
@@ -352,7 +352,7 @@ void StorySession::reward_buildable_unit(Set& /*s*/, const std::string& type, co
     const uint32_t obsolete = ascii_trim(p2).empty() ? galactic::kNoIndex : sim_->rules().find_type(ascii_trim(p2));
     if (reward_.player >= 0 && type_index != galactic::kNoIndex) sim_->buildable_unit_reward(reward_.player, type_index, obsolete);
     else if (type_index == galactic::kNoIndex)
-        lua_messages_.push_back(std::to_string(frame_) + " story: " + type + " failed due to unknown unit type '" + p1 + "'");
+        push_lua_message(std::to_string(frame_) + " story: " + type + " failed due to unknown unit type '" + p1 + "'");
 }
 
 // ENABLE_BUILDABLE
@@ -364,7 +364,7 @@ void StorySession::reward_enable_buildable(Set& /*s*/, const std::string& type, 
     const uint32_t type_index = sim_->rules().find_type(ascii_trim(p1));
     if (reward_.player >= 0 && type_index != galactic::kNoIndex) sim_->set_production_disabled(reward_.player, type_index, false);
     else if (type_index == galactic::kNoIndex)
-        lua_messages_.push_back(std::to_string(frame_) + " story: " + type + " failed due to unknown unit type '" + p1 + "'");
+        push_lua_message(std::to_string(frame_) + " story: " + type + " failed due to unknown unit type '" + p1 + "'");
 }
 
 // REMOVE_CORRUPTION
@@ -380,7 +380,7 @@ void StorySession::reward_remove_corruption(Set& /*s*/, const std::string& /*typ
     for (PlanetIndex i = 0; i < sim_->planets().size() && row == kInvalidPlanet; ++i)
         if ((i < names.size() && ascii_iequals(names[i], pn)) || ascii_iequals(planet_type_name(i), pn)) row = i;
     if (row == kInvalidPlanet)
-        lua_messages_.push_back(std::to_string(frame_) + " story: REMOVE_CORRUPTION failed due to unknown planet '" + p1 + "'");
+        push_lua_message(std::to_string(frame_) + " story: REMOVE_CORRUPTION failed due to unknown planet '" + p1 + "'");
     else {
         const std::string p2 = std::string(ascii_trim(at(1)));
         const float seconds = p2.empty() ? 10.0f : std::strtof(p2.c_str(), nullptr);
@@ -398,7 +398,7 @@ void StorySession::reward_reveal_planet(Set& /*s*/, const std::string& /*type*/,
     if (!p1.empty() && !p2.empty()) {
         const uint32_t type_index = sim_->rules().find_type(p1);
         if (type_index != galactic::kNoIndex) sim_->reveal_planets_of_type(type_index, to_int(p2, 0) != 0);
-        else lua_messages_.push_back(std::to_string(frame_) + " story: REVEAL_PLANET failed due to unknown planet type '" + p1 + "'");
+        else push_lua_message(std::to_string(frame_) + " story: REVEAL_PLANET failed due to unknown planet type '" + p1 + "'");
     }
 }
 
@@ -411,7 +411,7 @@ void StorySession::reward_reveal_all_planets(Set& /*s*/, const std::string& /*ty
 void StorySession::reward_enable_galactic_reveal(Set& /*s*/, const std::string& /*type*/, const std::vector<std::string>& params) {
     const auto at = [&params](size_t i) { return i < params.size() ? params[i] : std::string(); };
     const std::string p1 = std::string(ascii_trim(at(0)));
-    if (p1.empty()) lua_messages_.push_back(std::to_string(frame_) + " story: ENABLE_GALACTIC_REVEAL failed due to missing Param1");
+    if (p1.empty()) push_lua_message(std::to_string(frame_) + " story: ENABLE_GALACTIC_REVEAL failed due to missing Param1");
     else sim_->set_planet_auto_reveal(to_int(p1, 0) != 0);
 }
 
@@ -430,7 +430,7 @@ void StorySession::reward_set_planet_visibility_level(Set& /*s*/, const std::str
                       p5 = std::string(ascii_trim(at(4)));
     const float seconds = p5.empty() ? -1.0f : static_cast<float>(std::atof(p5.c_str()));
     if (row == kInvalidPlanet)
-        lua_messages_.push_back(std::to_string(frame_) + " story: " + type + " failed due to unknown planet '" + p1 + "'");
+        push_lua_message(std::to_string(frame_) + " story: " + type + " failed due to unknown planet '" + p1 + "'");
     else
         sim_->story_set_planet_visibility(row, p2, p3, p4, seconds);
 }
@@ -447,7 +447,7 @@ void StorySession::reward_disable_buildable(Set& /*s*/, const std::string& /*typ
     const uint32_t type_index = sim_->rules().find_type(ascii_trim(p1));
     if (reward_.player >= 0 && type_index != galactic::kNoIndex) sim_->set_production_disabled(reward_.player, type_index, true);
     else if (type_index == galactic::kNoIndex)
-        lua_messages_.push_back(std::to_string(frame_) + " story: DISABLE_BUILDABLE failed due to unknown unit type '" + p1 + "'");
+        push_lua_message(std::to_string(frame_) + " story: DISABLE_BUILDABLE failed due to unknown unit type '" + p1 + "'");
 }
 
 // UNIQUE_UNIT / SPAWN_HERO
@@ -499,7 +499,7 @@ void StorySession::reward_unique_unit(Set& /*s*/, const std::string& type, const
         // legacy docs/re/A2K_T07_STORY_LOAD_RE.md §4): at load and at T9 alike.
         for (int32_t k = 0; k < copies; ++k) sim_->spawn_unit(pl, row, type_index);
     } else if (!ascii_trim(p1).empty()) {
-        lua_messages_.push_back(std::to_string(frame_) + " story: " + type + " failed for '" + p1 + "' at '" + p2 + "'");
+        push_lua_message(std::to_string(frame_) + " story: " + type + " failed for '" + p1 + "' at '" + p2 + "'");
     }
 }
 
@@ -535,7 +535,7 @@ void StorySession::reward_restrict_autoresolve(Set& /*s*/, const std::string& /*
             autoresolve_planets_.erase(it);
         }
     } else {
-        lua_messages_.push_back(std::to_string(frame_) + " story: RESTRICT_AUTORESOLVE failed due to unknown planet '" + p1 + "'");
+        push_lua_message(std::to_string(frame_) + " story: RESTRICT_AUTORESOLVE failed due to unknown planet '" + p1 + "'");
     }
 }
 
@@ -845,15 +845,15 @@ void StorySession::load_tactical_map(PlanetIndex planet, bool space, uint64_t fr
     frame_ = frame;
     StoryTrigger t;
     t.frame = frame;
-    t.index = static_cast<uint32_t>(triggers_.size());
+    t.index = trigger_total();
     t.kind = "LoadTacticalMap";
     t.event.kind = galactic::GalacticEventKind::Count;
     t.event.planet = planet;
     t.event.value = space ? 1 : 0;
     const auto& names = sim_->map().planets.name;
     if (planet < names.size()) t.planet = names[planet];
-    lines_.push_back(t.text());
-    triggers_.push_back(t);
+    push_line(t.text());
+    push_trigger(t);
     // The index-th object of that type in the galactic store (newest first [port]): its first container ancestor that is a
     // planet must be the battle planet.
     const auto hero_at_planet = [this, planet](std::string_view type, size_t index) {

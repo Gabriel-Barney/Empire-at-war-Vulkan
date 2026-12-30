@@ -170,6 +170,7 @@ private:
     std::shared_ptr<ReadCache> read_cache_;
     std::vector<Entry> entries_;  // by plan index
     size_t created_ = 0;
+    size_t total_staged_ = 0;
 };
 
 // #109 (opt3f t01): a plan load started before the runtime that will own its VMs exists, so the Lua parse of the plan

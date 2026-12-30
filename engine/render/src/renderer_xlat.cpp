@@ -121,6 +121,7 @@ void RendererCore::wait_translations() {
 }
 
 uint64_t RendererCore::retire_scene_generation() {
+    if (bc_) bc_->clear_memos();  // #2400: release BuildCache memos / XTemplate allocations across battles
     return psos_.retire_scene_generation();
 }
 

@@ -29,6 +29,8 @@ constexpr uint32_t kNone = 0xFFFFFFFFu;
 constexpr uint32_t kMaxFireDepth = 256;  // cascade / TRIGGER_EVENT recursion guard [port]
 // limit: retail STORY §4.5 (0x140b3073c, RESET_BRANCH depth 3)
 constexpr uint32_t kMaxResetDepth = 3;   // RESET_BRANCH (0x140b3073c, Â§4.5)
+// limit: dynamic story fired-event log window
+constexpr size_t kMaxStoryFired = 4096;
 constexpr double kSpeechDoneTimeout = 60.0;
 
 // "Event_Param12" -> 12 for prefix "EVENT_PARAM"; 0 if not that form.
@@ -409,7 +411,7 @@ bool StoryModel::fire(uint32_t p, uint32_t e, bool forced) {
     ++fire_depth_;
     const std::string name = plots_[p].events[e].name;
     StoryFired f;
-    f.sequence = static_cast<uint32_t>(fired_.size());
+    f.sequence = static_cast<uint32_t>(fired_total());
     f.frame = frame_;
     f.plot = p;
     f.event = e;
@@ -418,6 +420,11 @@ bool StoryModel::fire(uint32_t p, uint32_t e, bool forced) {
     f.event_type = plots_[p].events[e].type;
     f.reward_type = plots_[p].events[e].reward_type;
     f.reward_params = plots_[p].events[e].reward_params;
+    if (fired_.size() >= kMaxStoryFired) {
+        const size_t drop = kMaxStoryFired / 2;
+        fired_.erase(fired_.begin(), fired_.begin() + static_cast<std::ptrdiff_t>(drop));
+        fired_dropped_ += static_cast<uint32_t>(drop);
+    }
     fired_.push_back(std::move(f));
     if (coverage::Recorder* rec = coverage::recorder())  // #1666 run coverage (observational)
         rec->count(coverage::Table::StoryEvents, plots_[p].name, name, plots_[p].events[e].type);
@@ -787,16 +794,16 @@ bool StoryModel::remove_last_plot() {
 }
 
 uint32_t StoryModel::dispatch(const StoryEvent& e) {
-    const size_t before = fired_.size();
+    const size_t before = fired_total();
     for_each_plot([&](uint32_t p) { dispatch_in(p, e); });
-    return static_cast<uint32_t>(fired_.size() - before);
+    return static_cast<uint32_t>(fired_total() - before);
 }
 
 uint32_t StoryModel::story_event(std::string_view name, std::string_view object_type, bool has_object) {
     const StoryEvent e = ai_notification(name, object_type, has_object);
-    const size_t before = fired_.size();
+    const size_t before = fired_total();
     for_each_plot([&](uint32_t p) { notify_in(p, ascii_trim(name), e); });
-    return static_cast<uint32_t>(fired_.size() - before);
+    return static_cast<uint32_t>(fired_total() - before);
 }
 
 bool StoryModel::trigger_event(uint32_t plot, uint32_t event) {
@@ -805,12 +812,12 @@ bool StoryModel::trigger_event(uint32_t plot, uint32_t event) {
 }
 
 uint32_t StoryModel::trigger_event_by_name(std::string_view name) {
-    const size_t before = fired_.size();
+    const size_t before = fired_total();
     for_each_plot([&](uint32_t p) {
         const uint32_t e = find_event(p, name);
         if (e != kNone) fire(p, e);  // active or suspended, no armed / fired / prereq check (Â§6.2)
     });
-    return static_cast<uint32_t>(fired_.size() - before);
+    return static_cast<uint32_t>(fired_total() - before);
 }
 
 // ------------------------------------------------------------------------------------------ StoryTable
@@ -877,16 +884,19 @@ StoryTable::PlotRef StoryTable::find_plot(std::string_view name) const {
 size_t StoryTable::fired_total() const {
     size_t n = 0;
     for (const StoryModel* m : models_)
-        if (m) n += m->fired().size();
+        if (m) n += m->fired_total();
     return n;
 }
 
 void StoryTable::dispatch(const StoryEvent& e, const Served& served) {
     for_each_plot([&](const PlotRef& r) {
         StoryModel& m = *models_[r.set];
-        const size_t before = m.fired().size();
+        const size_t before = m.fired_total();
         m.dispatch_in(r.plot, e);
-        served(r, std::span<const StoryFired>(m.fired()).subspan(before));
+        const size_t dropped = m.fired_dropped();
+        const size_t start = before > dropped ? before - dropped : 0;
+        const auto fired = std::span<const StoryFired>(m.fired());
+        served(r, fired.subspan(std::min(start, fired.size())));
     });
 }
 

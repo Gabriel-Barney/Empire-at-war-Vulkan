@@ -363,6 +363,7 @@ struct LuaVm::Impl {
     QueryCache query_cache;
 
     void message(std::string line);
+    void error(std::string line);
     void kill_thread(int32_t id);  // marks; removal happens in reap()
     void reap();
     // Starts a thread running the function at absolute stack index fn_index of `from` with `nargs`
@@ -536,6 +537,10 @@ void push_engine_userdata(lua_State* L, const Ud& ud);   // new userdata with th
 void install_globals(lua_State* L, LuaVm::Impl& vm, bool with_script = true);
 // bind_engine.cpp: drops the GetEvent queue and the last event's parameters (LuaVm::pool_kill_threads).
 void reset_event_queue(lua_State* L);
+// bindings.cpp: sets registry[key] = nil without allocating or interning `key` when absent.
+void clear_registry_entry_noalloc(lua_State* L, std::string_view key);
+// bind_objects_proximity.cpp / lua_vm.cpp: per-VM Event_Object_In_Range registry table key.
+inline constexpr char kProxKey[] = "alamo.objects.prox";
 void install_math_library(lua_State* L, LuaVm::Impl& vm);  // math_lib.cpp
 
 // ---- N1 save / load (vm_persist.cpp) ----

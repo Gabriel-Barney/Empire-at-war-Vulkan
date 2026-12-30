@@ -1,5 +1,6 @@
 #include "battle_overlays.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "alamo/core/ascii.hpp"
@@ -26,6 +27,12 @@ render::JamBlob jam_blob(const game::TargetBlob& t) {
 std::optional<render::JamBlob> jam_blob(const std::optional<game::TargetBlob>& t) {
     if (!t) return std::nullopt;
     return jam_blob(*t);
+}
+
+void prune_tint_surface(std::map<uint32_t, uint32_t>& tint_surface, std::vector<uint32_t>& live) {
+    if (tint_surface.size() <= live.size()) return;
+    std::sort(live.begin(), live.end());
+    std::erase_if(tint_surface, [&live](const auto& kv) { return !std::binary_search(live.begin(), live.end(), kv.first); });
 }
 
 }  // namespace
@@ -142,14 +149,25 @@ void BattleOverlays::setup_tint(uint32_t unit, bool valid, const ui::HudConstant
 
 void BattleOverlays::ground_tints(const sim::BattleReadView& rv, std::span<const render::SnapshotObject> objs,
                                   const ui::HudConstants& hud, double now) {
+    std::vector<uint32_t> live;
+    live.reserve(objs.size());
     for (const auto& o : objs) {
         if (o.type >= surface_fx_types_.size() || !surface_fx_types_[o.type] || (o.flags & render::kSnapDying)) continue;
-        ground_tint(static_cast<uint32_t>(o.id), rv.unit_hud_status(o.id), hud, now);
+        const uint32_t id = static_cast<uint32_t>(o.id);
+        live.push_back(id);
+        ground_tint(id, rv.unit_hud_status(o.id), hud, now);
     }
+    prune_tint_surface(tint_surface_, live);
 }
 
 void BattleOverlays::ground_tints(std::span<const PublishedGroundTintStatus> statuses, const ui::HudConstants& hud, double now) {
-    for (const PublishedGroundTintStatus& s : statuses) ground_tint(s.id, s.status, hud, now);
+    std::vector<uint32_t> live;
+    live.reserve(statuses.size());
+    for (const PublishedGroundTintStatus& s : statuses) {
+        live.push_back(s.id);
+        ground_tint(s.id, s.status, hud, now);
+    }
+    prune_tint_surface(tint_surface_, live);
 }
 
 void BattleOverlays::ground_tint(uint32_t id, const sim::BattleReadView::UnitHudStatus& s, const ui::HudConstants& hud, double now) {

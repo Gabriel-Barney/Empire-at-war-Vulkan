@@ -825,11 +825,16 @@ struct StorySweepSession {
     }
 };
 
-// The new story messages since `from`, without their frame.
-std::vector<std::string> story_messages(const sim::StorySession* story, size_t from) {
+// The new story messages since `from` (monotonic total: dropped + size), without their frame.
+std::vector<std::string> story_messages(const sim::StorySession* story, uint64_t from) {
     std::vector<std::string> out;
-    for (size_t i = from; story && i < story->lua_messages().size(); ++i) {
-        std::string_view m = story->lua_messages()[i];
+    if (!story) return out;
+    const auto& msgs = story->lua_messages();
+    const uint64_t base = story->lua_messages_dropped();
+    const uint64_t total = base + static_cast<uint64_t>(msgs.size());
+    if (from < base) from = base;
+    for (uint64_t pos = from; pos < total; ++pos) {
+        std::string_view m = msgs[static_cast<size_t>(pos - base)];
         const size_t space = m.find(' ');
         if (space != std::string_view::npos && m.substr(0, space).find_first_not_of("0123456789") == std::string_view::npos) m.remove_prefix(space + 1);
         out.emplace_back(m);
@@ -937,7 +942,7 @@ int story_sweep(Data& d, const Args& a) {
             entry.effect = reward_effect(def.reward_type);
             const lua::StoryEventState& st = plot.state[ev.event];
             const bool disabled = !st.enabled;
-            const size_t before = story.lua_messages().size();
+            const uint64_t before = story.lua_messages_dropped() + static_cast<uint64_t>(story.lua_messages().size());
             progress.note("begin\t" + key);
             if (ascii_iequals(def.name, a.exit_at)) std::_Exit(70);  // --sweep-exit-at: as a crash while the event fires
             try {

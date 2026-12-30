@@ -1,5 +1,7 @@
 #include "alamo/game/story_capture.hpp"
 
+#include <algorithm>
+
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/game/game_info.hpp"
@@ -21,7 +23,16 @@ void append_unread(const std::vector<T>& log, size_t& cursor, std::vector<T>& ou
 }  // namespace
 
 void StoryCapture::append_messages(const GameSession& session, LiveStoryBatch& batch) {
-    if (const auto* story = session.host().story()) append_unread(story->lua_messages(), lua_message_cursor, batch.lua_messages);
+    const auto* story = session.host().story();
+    if (!story) return;
+    const auto& msgs = story->lua_messages();
+    const uint64_t base = story->lua_messages_dropped();
+    const uint64_t total = base + static_cast<uint64_t>(msgs.size());
+    if (lua_message_cursor > total) lua_message_cursor = base;
+    const uint64_t start = std::max(lua_message_cursor, base);
+    const size_t offset = static_cast<size_t>(start - base);
+    batch.lua_messages.insert(batch.lua_messages.end(), msgs.begin() + static_cast<ptrdiff_t>(offset), msgs.end());
+    lua_message_cursor = total;
 }
 
 LiveStoryBatch StoryCapture::capture(const GameSession& session, const StoryTextLookup& text_lookup, LiveStoryState& out_state,
@@ -100,18 +111,30 @@ LiveStoryBatch StoryCapture::capture(const GameSession& session, const StoryText
         out_state.cinematic_mode = ps.cinematic_mode;
         out_state.cinematic_camera = ps.camera == lua::CameraMode::Cinematic;
 
-        append_unread(log->events(), lua_event_cursor, out_batch.lua_events);
-        append_unread(log->particle_effects(), particle_cursor, out_batch.particle_effects);
+        const uint32_t log_next = log->next_seq();
+        if (log_next < next_event_seq) next_event_seq = 0;
+        for (const lua::PresentationEvent& e : log->events()) {
+            if (e.seq < next_event_seq) continue;
+            out_batch.lua_events.push_back(e);
+            next_event_seq = e.seq + 1;
+        }
+        if (log_next < next_particle_seq) next_particle_seq = 0;
+        for (const lua::ParticleEffectRequest& r : log->particle_effects()) {
+            if (r.seq < next_particle_seq) continue;
+            out_batch.particle_effects.push_back(r);
+            next_particle_seq = r.seq + 1;
+        }
     }
 
     // 2. Fired StoryRewards delta (using StoryPlayback for exact inline parity on fresh vs loaded saves).
     std::vector<StoryPlayback::Plot> plots;
     plots.reserve(story->plot_set_count());
     for (size_t set = 0; set < story->plot_set_count(); ++set) {
-        plots.push_back({story->model(set).fired(), story_plot_presented(story->plot_set_player(set))});
+        plots.push_back({story->model(set).fired(), story_plot_presented(story->plot_set_player(set)),
+                         story->model(set).fired_dropped()});
     }
     StoryPlayback::Plot tactical{};
-    if (tac) tactical = {tac->fired(), story_plot_presented(story->tactical_player())};
+    if (tac) tactical = {tac->fired(), story_plot_presented(story->tactical_player()), tac->fired_dropped()};
     const auto start = StoryPlayback::start(session.loaded(), restored_presentation, session.battle_at_start());
     const auto pending = playback.consume(plots, tactical, tac, battle_seq, start);
     out_batch.stop_advisor = pending.stop_advisor;

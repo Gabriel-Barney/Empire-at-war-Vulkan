@@ -1135,6 +1135,41 @@ static void test_surface_data(render::SurfaceFxLibrary& lib) {
     CHECK(render::terrain_surface_type(wet, 100, 100) == 4);  // 0.6 below: water
 }
 
+// #2269: SurfaceFxLibrary::load() called twice replaces its tables instead of appending duplicate rows.
+static void test_surface_fx_reload() {
+    struct MemoryFiles final : FileProvider {
+        bool read(std::string_view path, std::vector<uint8_t>& out) const override {
+            const std::string key = normalize_path(path);
+            const char* xml = nullptr;
+            if (key == "DATA\\XML\\SURFACEFX.XML") xml = kSurfaceXml;
+            else if (key == "DATA\\XML\\TERRAINDECALFX.XML") xml = kDecalXml;
+            else if (key == "DATA\\XML\\DYNAMICTRACKFX.XML") xml = kTrackXml;
+            if (!xml) {
+                out.clear();
+                return false;
+            }
+            const auto bytes = bytes_of(xml);
+            out.assign(bytes.begin(), bytes.end());
+            return true;
+        }
+        bool exists(std::string_view path) const override {
+            const std::string key = normalize_path(path);
+            return key == "DATA\\XML\\SURFACEFX.XML" || key == "DATA\\XML\\TERRAINDECALFX.XML" ||
+                   key == "DATA\\XML\\DYNAMICTRACKFX.XML";
+        }
+        std::string origin(std::string_view) const override { return "memory"; }
+    };
+    MemoryFiles files;
+    render::SurfaceFxLibrary lib;
+    CHECK(lib.load(files));
+    const size_t sfx0 = lib.surface_fx().size();
+    const size_t dec0 = lib.decals().size();
+    const size_t trk0 = lib.tracks().size();
+    CHECK(sfx0 == 2 && dec0 == 2 && trk0 == 1);
+    CHECK(lib.load(files));
+    CHECK(lib.surface_fx().size() == sfx0 && lib.decals().size() == dec0 && lib.tracks().size() == trk0);
+}
+
 static void test_runtime_decals(const render::SurfaceFxLibrary& lib) {
     const terrain::Terrain t = flat_terrain();
     const render::DecalFxDef& d = *lib.find_decal("SCORCH");
@@ -3269,6 +3304,7 @@ ALAMO_TEST_MAIN("alamo_render_r5_tests") {
 #endif
     render::SurfaceFxLibrary lib;
     test_surface_data(lib);
+    test_surface_fx_reload();
     test_runtime_decals(lib);
     test_sim_decorations(lib);
     test_sim_decorations_stage2(lib);

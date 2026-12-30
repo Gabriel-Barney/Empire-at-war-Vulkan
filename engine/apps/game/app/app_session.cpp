@@ -937,6 +937,7 @@ void App::end_session() {
     if (const std::string lost = std::exchange(menu_.saves.pending_name, {}); !lost.empty())
         std::printf("saves: %s was not written, its session ended first\n", lost.c_str());
     session_.reset();
+    if (opt_.smoke.empty() && !opt_.bench.active()) recording_ = {};
     ft_.loading = true;  // also a save loaded within this one frame
     ui_.galactic_hud.cancel_drag();  // a held press belongs to the outgoing fleet roster
     session_ui_.media_gate().request_cancel();

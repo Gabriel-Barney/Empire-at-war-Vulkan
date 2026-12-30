@@ -462,6 +462,50 @@ static void test_markup(const Db& db) {
     CHECK(markup_host(vm) == nullptr && run(vm, "h4 = Apply_Markup(p1, s, 9)") == "" && !gnil(vm, "h4"));
 }
 
+// #2269: Apply_Markup stores handle records in weak-key registry table alamo.markup so dropped handles collect on GC.
+static void test_markup_weak_registry(const Db& db) {
+    Env e(db, objects::ModeKind::Space);
+    LuaVm& vm = *e.vm;
+    const objects::ObjectHandle ship = make(e.store, db.t("Ship"), 2, {0, 0, 0});
+    make(e.store, db.t("Prop"), 1, {0, 0, 0});
+    FakeMarkup m;
+    m.store = &e.store;
+    attach_markup_host(vm, &m);
+    const int32_t sid = 1000 + e.store.id(ship);
+
+    auto markup_table_entries = [&vm]() -> size_t {
+        lua_State* L = vm.state();
+        lua_pushstring(L, "alamo.markup");
+        lua_rawget(L, LUA_REGISTRYINDEX);
+        if (lua_type(L, -1) != LUA_TTABLE) {
+            lua_pop(L, 1);
+            return 0;
+        }
+        size_t n = 0;
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0) {
+            ++n;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        return n;
+    };
+
+    CHECK(run(vm, "p1 = Find_First_Object('Prop').Get_Owner() s = Find_First_Object('Ship')\n"
+                  "kept_h = Apply_Markup(p1, s, 5)\n"
+                  "for i = 1, 200 do local h = Apply_Markup(p1, s, 0) end") == "");
+    vm.collect_garbage();
+    // Only the monotonic counter key "next" plus kept_h remain.
+    CHECK(markup_table_entries() == 2u);
+    CHECK(m.value[sid] == 5.0);
+    // Reusing kept_h still clears its previous markup cleanly.
+    CHECK(run(vm, "Apply_Markup(p1, s, 0, kept_h) kept_h = nil") == "");
+    CHECK(m.value[sid] == 0.0);
+    vm.collect_garbage();
+    CHECK(markup_table_entries() == 1u);
+    attach_markup_host(vm, nullptr);
+}
+
 static void test_parent_mode_object(const Db& db) {
     objects::IdCounter gids;
     objects::ObjectStore galaxy(objects::ModeKind::Galactic, objects::StoreKind::Primary, db.types, &gids);
@@ -503,6 +547,7 @@ ALAMO_TEST_MAIN("alamo_lua_script_gaps_tests") {
     test_cinematic_transport(db);
     test_space_retreat(db);
     test_markup(db);
+    test_markup_weak_registry(db);  // #2269
     test_parent_mode_object(db);
     if (g_fail) {
         std::printf("alamo_lua_script_gaps_tests: %d FAILED\n", g_fail);

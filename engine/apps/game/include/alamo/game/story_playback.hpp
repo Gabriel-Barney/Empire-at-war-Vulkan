@@ -35,6 +35,7 @@ public:
     struct Plot {
         std::span<const lua::StoryFired> fired;
         bool presented = true;
+        size_t dropped = 0;
     };
     struct Rewards {
         std::vector<const lua::StoryFired*> lasting;

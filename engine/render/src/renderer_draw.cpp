@@ -329,10 +329,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                     (opts.coverage_alpha ? 16 : 0) | (!external_ && render_pass_ != rp_scene_ ? 32 : 0);  // [port] MSAA class
     BuildCache::MemoSet& ms = bc.sets[cfg];
     if (ms.render_pass != render_pass_) {  // colour format changed: every key differs
-        ms.index.clear();
-        ms.memos.clear();
-        ms.last_models.clear();
-        ms.ranks_valid = false;
+        ms.clear();
         ms.render_pass = render_pass_;
     }
     ms.models.clear();
@@ -342,8 +339,12 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         const GpuModel* m = instances[i].model;
         if (!m || !m->buffers_ready || !m->asset) continue;
         bool inserted = false;
-        const uint32_t slot = ms.index.find_or_insert(m, static_cast<uint32_t>(ms.memos.size()), inserted);
-        if (inserted) ms.memos.emplace_back();
+        const uint32_t fresh = ms.free_slots.empty() ? static_cast<uint32_t>(ms.memos.size()) : ms.free_slots.back();
+        const uint32_t slot = ms.index.find_or_insert(m, fresh, inserted);
+        if (inserted) {
+            if (!ms.free_slots.empty()) ms.free_slots.pop_back();
+            else ms.memos.emplace_back();
+        }
         bc.inst_model[i] = slot;
         ModelMemo& mm = ms.memos[slot];
         if (mm.stamp == stamp) continue;

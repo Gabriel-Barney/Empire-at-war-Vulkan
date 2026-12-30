@@ -1209,6 +1209,58 @@ void test_name_rules() {
     CHECK(!commands::read_rename_event(commands::ev::stop(), id, name));
 }
 
+// #2269: GalacticSim::kill_fleet() clears contents, carried, and path and resets path_index = 0 for a fleet killed
+// mid-transit, keeping the dead fleet valid for GalacticSim::read() (path_index <= path.size()).
+void test_kill_fleet_mid_transit_save_load() {
+    std::printf("  kill_fleet mid-transit save/load\n");
+    const GalacticRules rules = make_rules();
+    GalacticSetup setup = make_setup();
+    setup.forces.push_back({pEmpire, rA, tFighters});
+    objects::GameObjectTypes types;
+    objects::IdCounter ids;
+    objects::ObjectStore store(objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids);
+    SimRng rng(99u);
+    GalacticSim sim(rules, store, rng);
+    CHECK(sim.start(setup));
+
+    const uint32_t fl = idle_fleet(sim, rA, pEmpire);
+    CHECK(fl != kNoFleet);
+    if (fl == kNoFleet) return;
+    const PlanetIndex hops[] = {rA, rB, rD};
+    CHECK(sim.move_fleet_path(pEmpire, fl, hops) == RejectReason::None);
+    for (int i = 0; i < 60 && !(sim.fleets()[fl].moving && sim.fleets()[fl].path_index >= 1u); ++i) sim.update();
+
+    const FleetState& mid = sim.fleets()[fl];
+    CHECK(mid.alive && mid.moving);
+    CHECK(!mid.contents.empty() && !mid.carried.empty());
+    CHECK(mid.path.size() >= 2u && mid.path_index >= 1u);
+
+    // Killing the fleet object mid-transit invokes kill_fleet(fl).
+    CHECK(sim.destroy_object(mid.object));
+    const FleetState& dead = sim.fleets()[fl];
+    CHECK(!dead.alive && !dead.moving);
+    CHECK(dead.contents.empty() && dead.carried.empty() && dead.path.empty() && dead.path_index == 0u);
+
+    const std::vector<uint8_t> bytes = sim_bytes(sim);
+    const uint64_t expected_hash = sim_hash(sim);
+
+    objects::IdCounter ids2;
+    objects::ObjectStore store2(objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids2);
+    SimRng rng2(99u);
+    GalacticSim loaded(rules, store2, rng2);
+    CHECK(loaded.start(setup));
+    store2 = store;
+    ids2.set_next(ids.next());
+    ByteReader r(bytes);
+    CHECK(loaded.read(r) && r.done());
+    CHECK(fl < loaded.fleets().size());
+    if (fl < loaded.fleets().size()) {
+        const FleetState& lf = loaded.fleets()[fl];
+        CHECK(!lf.alive && !lf.moving && lf.contents.empty() && lf.carried.empty() && lf.path.empty() && lf.path_index == 0u);
+    }
+    CHECK(sim_hash(loaded) == expected_hash && sim_bytes(loaded) == bytes);
+}
+
 // ---- 3. FoC data ----------------------------------------------------------------------------------------------------------
 
 using ::alamo::test::env_or_empty;
@@ -1349,6 +1401,7 @@ ALAMO_TEST_MAIN("alamo_galactic_save_tests") {
     test_set_marker_id();  // ui4 t13
     test_set_gui_index();  // #515
     test_name_rules();
+    test_kill_fleet_mid_transit_save_load();  // #2269
     test_foc();
     if (g_fail) {
         std::printf("%d check(s) failed\n", g_fail);

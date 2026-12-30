@@ -140,6 +140,19 @@ BattleAudioTickBatch BattleAudioCapture::tick(const sim::BattleReadView& rv, con
     for (const tactical::combat::DeathEvent& d : rv.deaths())
         if (store.exists(store.find(d.id)) && (tick.owner_of(d.id) == input.local_player || tick.owner_of(d.killer) == input.local_player))
             out.combat_involved = true;
+    // #2269: periodically prune flushed/gone object IDs from per-battle tracking maps.
+    if ((rv.frame() & 63u) == 0u) {
+        const auto gone_kv = [&store](const auto& kv) { return !store.exists(store.find(kv.first)); };
+        const auto gone_id = [&store](objects::ObjectId id) { return !store.exists(store.find(id)); };
+        std::erase_if(seen_.shield_up, gone_kv);
+        std::erase_if(seen_.turrets, gone_kv);
+        std::erase_if(seen_.tsw_approach, gone_kv);
+        std::erase_if(seen_.pad_loops, gone_kv);
+        std::erase_if(seen_.base_shield_on, gone_kv);
+        std::erase_if(seen_.point_progress, gone_kv);
+        std::erase_if(seen_.sighted, gone_id);
+        std::erase_if(seen_.land_damage_stage, gone_kv);
+    }
     return out;
 }
 

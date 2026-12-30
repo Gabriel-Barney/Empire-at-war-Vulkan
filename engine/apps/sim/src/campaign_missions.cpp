@@ -348,11 +348,14 @@ void CampaignMissions::take_links(const std::vector<StoryLinkedTactical>& links)
 
 // the last-invade vector from the landings the story routed (STORY_LAND_ON / DEPLOY sources): a human player's
 // UnitsLanded = the last `value` surface units of that player at the planet [port: StorySession's own mapping].
-void CampaignMissions::take_landings(const std::vector<StoryTrigger>& triggers) {
+void CampaignMissions::take_landings(const std::vector<StoryTrigger>& triggers, uint32_t dropped) {
     const galactic::GalacticSim& gs = *sim_;
-    if (triggers_seen_ > triggers.size()) triggers_seen_ = triggers.size();  // another session
-    for (; triggers_seen_ < triggers.size(); ++triggers_seen_) {
-        const galactic::GalacticEvent& e = triggers[static_cast<size_t>(triggers_seen_)].event;
+    const uint64_t base = dropped;
+    const uint64_t total = base + static_cast<uint64_t>(triggers.size());
+    if (triggers_seen_ > total) triggers_seen_ = total;  // another session
+    if (triggers_seen_ < base) triggers_seen_ = base;    // lagged past dropped trigger window
+    for (; triggers_seen_ < total; ++triggers_seen_) {
+        const galactic::GalacticEvent& e = triggers[static_cast<size_t>(triggers_seen_ - base)].event;
         if (e.kind != galactic::GalacticEventKind::UnitsLanded || e.value <= 0 || e.planet >= gs.planets().size() || !human(e.player))
             continue;
         std::vector<objects::ObjectHandle> mine;
@@ -367,8 +370,8 @@ void CampaignMissions::take_landings(const std::vector<StoryTrigger>& triggers) 
 
 void CampaignMissions::service(const std::optional<StoryFeed>& story) {
     if (story) {
-        take_landings(story->triggers);  // the last-invade vector from this T9's human landings (before the rewards)
-        take_links(story->links);        // L1/S4 wave 2b: story-forced battles (LINK_TACTICAL records)
+        take_landings(story->triggers, story->triggers_dropped);  // the last-invade vector from this T9's human landings (before the rewards)
+        take_links(story->links);                                 // L1/S4 wave 2b: story-forced battles (LINK_TACTICAL records)
     }
     start_linked_record();  // a waiting record (0x28f590 again)
     if (battle_busy_()) return;

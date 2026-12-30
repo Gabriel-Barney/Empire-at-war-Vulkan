@@ -74,6 +74,8 @@ uint32_t StorySession::handle_esc() {
                 ++calls;
                 const auto& errors = sc.vm->errors();
                 for (; sc.errors_seen < errors.size(); ++sc.errors_seen) lua_note(sc, errors[sc.errors_seen]);
+                sc.vm->clear_diagnostics();
+                sc.errors_seen = 0;
                 collect_set(s, s.number, "esc");
             }
         });
@@ -154,7 +156,7 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
     // Trigger line + STORY_SPACE/LAND_TACTICAL to every player's galactic plot set, at once (legacy docs/re/STORY.md 4.1).
     StoryTrigger t;
     t.frame = frame;
-    t.index = static_cast<uint32_t>(triggers_.size());
+    t.index = trigger_total();
     t.kind = "BattleStarted";
     t.event.kind = galactic::GalacticEventKind::Count;
     t.event.player = b->attacker;
@@ -165,8 +167,8 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
     t.other_faction = faction_name(b->defender);
     const auto& names = sim_->map().planets.name;
     if (b->planet < names.size()) t.planet = names[b->planet];
-    lines_.push_back(t.text());
-    triggers_.push_back(t);
+    push_line(t.text());
+    push_trigger(t);
     const std::string via = "trigger:BattleStarted#" + std::to_string(t.index);
     const auto& type = space ? lua::story_type::kSpaceTactical : lua::story_type::kLandTactical;
     const std::string planet = planet_type_name(b->planet);
@@ -272,6 +274,7 @@ void StorySession::attach_tactical(const StoryBattleStart& s, uint64_t frame) {
     tactical_ = std::make_unique<Tactical>();
     tactical_->store = s.store;
     tactical_->start_frame = frame;
+    tactical_->start_particle_seq = lua_->presentation.next_seq();
     tactical_->spf = s.seconds_per_frame > 0.0 ? s.seconds_per_frame : 1.0 / 30.0;
     tactical_->side_destroyed = s.side_destroyed;
     tactical_->fog_point_visible = s.fog_point_visible;
@@ -379,13 +382,13 @@ void StorySession::end_battle(int32_t winner, uint64_t frame) {
     frame_ = frame;
     StoryTrigger t;
     t.frame = frame;
-    t.index = static_cast<uint32_t>(triggers_.size());
+    t.index = trigger_total();
     t.kind = "BattleEnded";
     t.event.kind = galactic::GalacticEventKind::Count;
     t.event.player = winner;
     t.faction = faction_name(winner);
-    lines_.push_back(t.text());
-    triggers_.push_back(t);
+    push_line(t.text());
+    push_trigger(t);
     if (tactical_->set) {
         Set& s = *tactical_->set;
         // Pending notifications of the last tick first, then VICTORY (Param1 = winner faction names).
@@ -402,6 +405,10 @@ void StorySession::end_battle(int32_t winner, uint64_t frame) {
     route_corruption_mission(winner, frame);  // wave 2b
     // The tactical plots go: holocron records of their events keep a copy of their dialog lines [port].
     if (tactical_->set) tactical_->set->model.holocron().detach(&tactical_->set->model);
+    lua_->presentation.erase_particles_from_seq(tactical_->start_particle_seq);
+    for (const auto& s : sets_)
+        for (Script& sc : s->scripts)
+            if (sc.vm) sc.vm->prune_dead_object_wrappers();
     drop_tactical_edits();  // the battle's PICK_PLANET / RANDOM_STORY edits go with its plot set
     tutorial_.skirmish_rules = false;  // retail clears it with the mode (0x28f320 [H])
     tactical_.reset();
@@ -426,7 +433,7 @@ void StorySession::route_corruption_mission(int32_t winner, uint64_t frame) {
         sim_->begin_corruption_gain(planet, static_cast<int8_t>(type), player, 5.0f);
     StoryTrigger t;
     t.frame = frame;
-    t.index = static_cast<uint32_t>(triggers_.size());
+    t.index = trigger_total();
     t.kind = won ? "CorruptionMissionComplete" : "CorruptionMissionFailed";
     t.event.kind = galactic::GalacticEventKind::Count;
     t.event.player = player;
@@ -435,8 +442,8 @@ void StorySession::route_corruption_mission(int32_t winner, uint64_t frame) {
     t.faction = faction_name(player);
     const auto& names = sim_->map().planets.name;
     if (planet < names.size()) t.planet = names[planet];
-    lines_.push_back(t.text());
-    triggers_.push_back(t);
+    push_line(t.text());
+    push_trigger(t);
     const auto& event = won ? lua::story_type::kCorruptionMissionWon : lua::story_type::kCorruptionMissionLost;
     raise({{event, {planet_type_name(planet), type}}}, "trigger:" + t.kind + "#" + std::to_string(t.index));
 }
@@ -495,15 +502,15 @@ void StorySession::planet_destroyed_in_battle(PlanetIndex planet, int32_t destro
     StoryTrigger t;  // 0x3f76c0 -> 0x32a7a0 on the tactical manager: dispatched at once (0x32e5f0)
     t.kind = "TacPlanetDestroyed";
     t.frame = frame;
-    t.index = static_cast<uint32_t>(triggers_.size());
+    t.index = trigger_total();
     t.event.kind = galactic::GalacticEventKind::Count;
     t.event.planet = planet;
     t.event.player = destroyer;
     const auto& names = sim_->map().planets.name;
     if (planet < names.size()) t.planet = names[planet];
     t.faction = faction_name(destroyer);
-    lines_.push_back(t.text());
-    triggers_.push_back(t);
+    push_line(t.text());
+    push_trigger(t);
     // no fleet comes with it [M]
     s.model.dispatch({lua::story_type::kPlanetDestroyed,
                       {.planet = planet_type_name(planet), .orbit_units = orbit_names(planet), .no_fleet = true}});
@@ -559,9 +566,9 @@ void StorySession::route_tactical(uint64_t frame) {
     batch.swap(tac.pending);
     for (Tactical::Pending& p : batch) {
         p.trigger.frame = frame;
-        p.trigger.index = static_cast<uint32_t>(triggers_.size());
-        lines_.push_back(p.trigger.text());
-        triggers_.push_back(p.trigger);
+        p.trigger.index = trigger_total();
+        push_line(p.trigger.text());
+        push_trigger(p.trigger);
         const std::string via = "trigger:" + p.trigger.kind + "#" + std::to_string(p.trigger.index);
         for (const lua::StoryEvent& e : tac.events(p, *this)) {
             s.model.dispatch(e);

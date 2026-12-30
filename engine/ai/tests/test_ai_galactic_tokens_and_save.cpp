@@ -1564,3 +1564,81 @@ void test_find_all_objects_empty_types() {
     CHECK(num("tst2_find_name_nil") == 1.0 && num("tst2_find_both_nil") == 1.0);
     pw.world->set_global_values(nullptr);
 }
+
+// #2269: Each EquationSet starts its own param_uid sequence at 1 (no cross-session param_uid growth), and
+// GalacticSimTokenResolver evaluates cleanly across multiple fresh EquationSet instances without param_uid collisions.
+void test_token_resolver_multiple_equation_sets() {
+    const gal::GalacticRules rules = syn_rules();
+    objects::GameObjectTypes types;
+    objects::IdCounter ids;
+    objects::ObjectStore store(objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids);
+    SimRng rng(42u);
+    gal::GalacticSim sim(rules, store, rng);
+    std::vector<std::string> diag;
+    CHECK(sim.start(syn_setup(), &diag));
+    sim.update();
+    std::vector<GalacticAiTypeInfo> tinfo(tTypes);
+    tinfo[tFrigate].categories = {"FRIGATE"};
+    tinfo[tCorvette].categories = {"CORVETTE"};
+    tinfo[tInfantry].categories = {"INFANTRY"};
+    tinfo[tSB1].categories = tinfo[tSB2].categories = {"STRUCTURE"};
+    fill_category_masks(tinfo);
+    GalacticSimTokenResolver resolver(sim, tinfo, {});
+    resolver.refresh(1);
+
+    auto first_param_uid = [](const EquationSet& set, uint32_t eq_idx) -> uint32_t {
+        for (const ExprNode& n : set.equation(eq_idx).expr.nodes)
+            if (n.param_count > 0) return n.param_uid;
+        return 0u;
+    };
+
+    std::set<uint64_t> seen_set_ids;
+    EvalContext ctx;
+    ctx.self = 0;
+    ctx.enemy = 1;
+    ctx.human = 1;
+
+    for (uint32_t i = 0; i < 64u; ++i) {
+        EquationSet set;
+        const bool even = (i % 2u) == 0u;
+        const uint32_t q_struct = set.add(
+            "Q_Struct",
+            even ? "Variable_Target.HasStructure {Parameter_Type = \"Barracks\"}"
+                 : "Variable_Target.HasStructure {Parameter_Type = \"SB2\"}");
+        const uint32_t q_force = set.add(
+            "Q_Force",
+            even ? "Variable_Target.FriendlyForce.SpaceTotalUnnormalized {Parameter_Category = GameObjectCategoryType[Frigate]}"
+                 : "Variable_Target.FriendlyForce.SpaceTotalUnnormalized {Parameter_Category = GameObjectCategoryType[Corvette]}");
+        set.link();
+        CHECK(q_struct != kUnresolved && q_force != kUnresolved);
+        // Per-EquationSet param_uid: always starts at 1, never grows across fresh EquationSet instances.
+        CHECK(first_param_uid(set, q_struct) == 1u);
+        CHECK(first_param_uid(set, q_force) == 2u);
+        const uint64_t sid = set.equation(q_struct).expr.param_set_id;
+        CHECK(sid != 0u && seen_set_ids.insert(sid).second);
+
+        ctx.target = 0;  // P0: Empire owns Barracks + SB1 + Frigate (power 1000)
+        const EvalResult rs0 = evaluate(set, q_struct, ctx, resolver);
+        const EvalResult rf0 = evaluate(set, q_force, ctx, resolver);
+        CHECK(rs0.ok && rs0.value == (even ? 1.0 : 0.0));
+        CHECK(rf0.ok && rf0.value == (even ? 1000.0 : 0.0));
+
+        ctx.target = 1;  // P1: no structures
+        const EvalResult rs1 = evaluate(set, q_struct, ctx, resolver);
+        CHECK(rs1.ok && rs1.value == 0.0);
+    }
+
+    // Clearing the resolver cache re-binds cleanly to a new EquationSet.
+    resolver.clear_cache();
+    EquationSet after;
+    const uint32_t q_s = after.add("Q_Struct", "Variable_Target.HasStructure {Parameter_Type = \"Barracks\"}");
+    const uint32_t q_f = after.add(
+        "Q_Force",
+        "Variable_Target.FriendlyForce.SpaceTotalUnnormalized {Parameter_Category = GameObjectCategoryType[Frigate]}");
+    after.link();
+    CHECK(first_param_uid(after, q_s) == 1u && first_param_uid(after, q_f) == 2u);
+    ctx.target = 0;
+    const EvalResult r_s = evaluate(after, q_s, ctx, resolver);
+    const EvalResult r_f = evaluate(after, q_f, ctx, resolver);
+    CHECK(r_s.ok && r_s.value == 1.0 && r_f.ok && r_f.value == 1000.0);
+}

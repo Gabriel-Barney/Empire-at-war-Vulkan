@@ -611,6 +611,94 @@ int run_gpu(const std::string& src_dir) {
             o.destroy(g);
             r.shutdown();
         }
+        {   // #2400: RendererCore::BuildCache drops memos on destroy_model(), clears them on
+            // retire_scene_generation(), and stays bounded across repeated create/draw/destroy cycles.
+            jobs::JobSystemConfig jc;
+            jc.workers = 2;
+            jobs::JobSystem js(jc);
+            render::EffectCache effects(nullptr);
+            effects.add("TestBump.fx", make_effect("TESTBUMP", "MeshBumpColorize", materials::CompareOp::Always, 0));
+            effects.add("TestTree.fx", make_effect("TESTTREE", "Tree", materials::CompareOp::Greater, 128));
+            render::Renderer r;
+            render::RendererDesc brd;
+            brd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+            brd.effects = &effects;
+            brd.js = &js;
+            CHECK(r.init(g.ctx, g.alloc, g.up, brd));
+            r.set_frame_ring(&g.ring);
+            const render::RendererCore& core = render::renderer_core(r);
+            CHECK(core.build_cache_memo_count() == 0);
+            Offscreen o;
+            CHECK(o.create(g, 64, 64));
+            render::OrbitCamera cam;
+            cam.distance = 5.0f;
+            cam.radius = 2.0f;
+            const render::ViewMatrices vm = render::make_view(cam, 64, 64);
+            auto upload_sync = [&](render::GpuModel& m) {
+                if (!r.upload_model(lit_model(), lit_textures, m, &js)) return false;
+                for (const auto& t : m.buffer_tickets)
+                    if (!g.up.wait(t)) return false;
+                for (const auto& t : m.textures)
+                    if (!g.up.wait(t.ticket)) return false;
+                r.wait_pipelines();
+                return true;
+            };
+            auto draw_models = [&](std::span<render::GpuModel* const> models) {
+                std::vector<render::Instance> insts(models.size());
+                for (size_t i = 0; i < models.size(); ++i) insts[i].model = models[i];
+                rhi::Frame* f = g.ring.begin_frame();
+                if (!f) return false;
+                VkCommandBuffer cmd = f->cmd();
+                const rhi::AcquireResult acq = g.up.record_acquires(cmd);
+                for (render::GpuModel* m : models) r.make_resident(*m);
+                render::PassTarget pt;
+                pt.color = o.color.handle;
+                pt.color_view = o.color.view;
+                pt.depth = o.depth.handle;
+                pt.depth_view = o.depth.view;
+                pt.extent = {o.w, o.h};
+                std::memcpy(pt.clear, kClear, sizeof kClear);
+                pt.color_after = rhi::ImageState::TransferSrc;
+                const bool drawn = r.render(*f, cmd, pt, vm, insts, render::DrawMode::Lit, {});
+                VkSemaphoreSubmitInfo wait = rhi::semaphore_info(g.up.timeline(), acq.wait_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+                rhi::FrameSubmit fs;
+                if (acq.wait_value) fs.waits = {&wait, 1};
+                return g.ring.end_frame(*f, fs) && drawn;
+            };
+            render::GpuModel gm1, gm2;
+            CHECK(upload_sync(gm1) && upload_sync(gm2));
+            render::GpuModel* one_list[1] = {&gm1};
+            CHECK(draw_models(one_list));
+            const size_t one_memos = core.build_cache_memo_count();
+            CHECK(one_memos >= 1);
+            render::GpuModel* two_list[2] = {&gm1, &gm2};
+            CHECK(draw_models(two_list));
+            CHECK(core.build_cache_memo_count() == one_memos * 2);
+            r.destroy_model(gm1);
+            CHECK(core.build_cache_memo_count() == one_memos);
+            (void)r.retire_scene_generation();
+            CHECK(core.build_cache_memo_count() == 0);
+            r.destroy_model(gm2);
+            CHECK(core.build_cache_memo_count() == 0);
+
+            // Repeated create/draw/destroy with distinct GpuModel addresses must reuse slots instead of growing.
+            std::array<render::GpuModel, 8> cycle_models{};
+            for (render::GpuModel& cm : cycle_models) {
+                CHECK(upload_sync(cm));
+                render::GpuModel* single[1] = {&cm};
+                CHECK(draw_models(single));
+                CHECK(core.build_cache_memo_count() == one_memos);
+                r.destroy_model(cm);
+                CHECK(core.build_cache_memo_count() == 0);
+            }
+            // destroy_model() stamps buffers with retire_value() (current + 1); one empty frame advances the timeline past it.
+            CHECK(draw_models({}));
+            g.ring.wait_idle();
+            r.collect_released();
+            CHECK(render::renderer_core(r).buffers_pending() == 0);
+            o.destroy(g);
+            r.shutdown();
+        }
         // Invalidation: a different programs fingerprint in the .keys header discards both files.
         for (const std::filesystem::path& kp : alamo::list_directory(cache_dir, ec)) {
             if (kp.extension() != ".keys") continue;

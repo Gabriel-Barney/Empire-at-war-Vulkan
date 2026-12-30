@@ -27,6 +27,7 @@
     SAVED(highlights_, hashed) \
     SAVED(ai_flags_, hashed) \
     SAVED(fired_, hashed) \
+    SAVED(fired_dropped_, hashed) \
     DERIVED(dialog_log_, "dialog records for the presentation") \
     REBUILT(holocron_, "shared by the session's models (share_holocron); StorySession::write saves its list") \
     DERIVED(dialog_loads_, "dialog files asked for, for the presentation") \

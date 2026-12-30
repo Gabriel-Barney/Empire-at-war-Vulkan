@@ -397,8 +397,15 @@ void battle_observers() {
 
     state.flash(11, 2, 1.5);
     CHECK(state.flash_start(11, 2) == 1.5 && state.flash_start(11, 3) < 0.0);
+    // #2269: flash() expires entries older than 2.0 s while retaining younger ones.
+    state.flash(12, 0, 3.0);  // 1.5 s elapsed: (11, 2) stays
+    CHECK(state.flash_start(11, 2) == 1.5 && state.flash_start(12, 0) == 3.0);
+    state.flash(13, 1, 3.5);  // 2.0 s elapsed: (11, 2) expires, (12, 0) stays
+    CHECK(state.flash_start(11, 2) < 0.0 && state.flash_start(12, 0) == 3.0 && state.flash_start(13, 1) == 3.5);
+    state.flash(14, 0, 6.0);  // > 2.0 s elapsed: (12, 0) and (13, 1) expire
+    CHECK(state.flash_start(12, 0) < 0.0 && state.flash_start(13, 1) < 0.0 && state.flash_start(14, 0) == 6.0);
     state = {};
-    CHECK(state.flash_start(11, 2) < 0.0);
+    CHECK(state.flash_start(14, 0) < 0.0);
     radar.capture_owners.front().owner = kEnemy;
     draw(0.0f);
     CHECK(state.radar_events.items().empty());

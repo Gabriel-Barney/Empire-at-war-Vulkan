@@ -458,6 +458,8 @@ public:
 
     // ---- log / checksum ----
     const std::vector<StoryFired>& fired() const { return fired_; }
+    uint32_t fired_dropped() const { return fired_dropped_; }
+    size_t fired_total() const { return static_cast<size_t>(fired_dropped_) + fired_.size(); }
     // Dialog / chapter records in firing order (UI side; not hashed, like the presentation log).
     const std::vector<StoryDialogEntry>& dialog_log() const { return dialog_log_; }
     uint32_t frame() const { return frame_; }
@@ -535,6 +537,7 @@ private:
     std::vector<StoryHighlight> highlights_;
     std::map<std::string, uint32_t> ai_flags_;  // "player|NAME|location" -> raised count
     std::vector<StoryFired> fired_;
+    uint32_t fired_dropped_ = 0;
     std::vector<StoryDialogEntry> dialog_log_;
     std::shared_ptr<StoryHolocron> holocron_ = std::make_shared<StoryHolocron>();
     std::vector<std::string> dialog_loads_;

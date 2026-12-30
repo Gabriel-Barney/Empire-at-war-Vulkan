@@ -2203,6 +2203,108 @@ static void test_story_handle_esc(const World& w) {
     remove_all_long(root, ec);
 }
 
+// #2269: StorySession bounds triggers_ (<= 4096), log_ (<= 8192), lines_ (<= 8192), and lua_messages_ (<= 4096)
+// while trigger_total() and hash() remain consistent across save/load.
+static void test_story_bounded_logs(const World& w) {
+    const fs::path root = fs::temp_directory_path() / "alamo_sim_story_bounded_logs";
+    std::error_code ec;
+    remove_all_long(root, ec);
+    write_file(root / "Data/XML/Story_Plots_Bounded.xml",
+               "<Story_Mode_Plots><Active_Plot>Story_Bounded.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(root / "Data/XML/Story_Bounded.xml",
+               "<Story>\n"
+               " <Event Name=\"Ping_A\"><Event_Type>STORY_GENERIC</Event_Type><Event_Param1>PING</Event_Param1>"
+               "<Perpetual>True</Perpetual><Reward_Type>LOCK_UNIT</Reward_Type>"
+               "<Reward_Param1>No_Such_Unit</Reward_Param1></Event>\n"
+               " <Event Name=\"Ping_B\"><Event_Type>STORY_GENERIC</Event_Type><Event_Param1>PING</Event_Param1>"
+               "<Perpetual>True</Perpetual></Event>\n"
+               "</Story>\n");
+    DirectoryProvider files(path_to_utf8(root));
+    const GalacticRules r = rules();
+    const GalacticSetup s = setup();
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 7;
+    cfg.story_crc = true;
+    SimHost host(w.types, js, cfg);
+    CHECK(host.start_galactic(r, s) != nullptr);
+    StoryStart st;
+    st.files = &files;
+    st.plot_sets = {{pEmpire, "Story_Plots_Bounded.xml"}};
+    std::vector<std::string> diag;
+    CHECK(host.start_story(st, &diag) && host.story());
+    if (!host.story()) return;
+    StorySession& story = *host.story();
+
+    const uint32_t base_triggers = story.trigger_total();
+    const uint64_t base_lua = story.lua_messages_dropped() + story.lua_messages().size();
+    constexpr uint32_t kPings = 4500u;
+    for (uint32_t i = 0; i < kPings; ++i) story.notify_ui({StoryUiEvent::Generic, pEmpire, 0, "PING"});
+    host.tick_once();
+
+    auto count_log_lines = [](const std::string& text) -> size_t {
+        size_t lines = 0;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            const size_t nl = text.find('\n', pos);
+            const size_t end = nl == std::string::npos ? text.size() : nl;
+            if (end > pos && text[pos] != '#') ++lines;
+            pos = nl == std::string::npos ? text.size() : nl + 1;
+        }
+        return lines;
+    };
+    auto story_hash = [](const StorySession& ss) -> uint64_t {
+        StateHasher h;
+        ss.hash(h);
+        return h.digest();
+    };
+
+    CHECK(story.triggers().size() <= 4096u && !story.triggers().empty());
+    CHECK(story.triggers_dropped() > 0u);
+    CHECK(story.trigger_total() == base_triggers + kPings);
+    CHECK(story.log().size() <= 8192u && !story.log().empty());
+    const size_t line_count = count_log_lines(story.log_text());
+    CHECK(line_count <= 8192u && line_count > 0u);
+    CHECK(story.lua_messages().size() <= 4096u && !story.lua_messages().empty());
+    CHECK(story.lua_messages_dropped() > 0u);
+    CHECK(story.lua_messages_dropped() + story.lua_messages().size() == base_lua + kPings);
+    CHECK(story.model(0).fired().size() <= 4096u && story.model(0).fired_dropped() > 0u);
+
+    const uint64_t digest_before = story_hash(story);
+    ByteWriter ws;
+    story.write(ws);
+
+    // Load into a fresh StorySession on an identically positioned SimHost and verify state + continuation.
+    SimHost host2(w.types, js, cfg);
+    CHECK(host2.start_galactic(r, s) != nullptr);
+    CHECK(host2.start_story(st, &diag) && host2.story());
+    if (!host2.story()) return;
+    host2.tick_once();  // align galactic/host frame before restoring the saved StorySession
+    StorySession& loaded = *host2.story();
+    ByteReader rs(ws.bytes());
+    CHECK(loaded.read(rs) && rs.done());
+    CHECK(loaded.trigger_total() == story.trigger_total());
+    CHECK(loaded.triggers_dropped() == story.triggers_dropped());
+    CHECK(loaded.triggers().size() == story.triggers().size());
+    CHECK(loaded.log().size() == story.log().size());
+    CHECK(loaded.lua_messages().size() == story.lua_messages().size());
+    CHECK(loaded.lua_messages_dropped() == story.lua_messages_dropped());
+    CHECK(loaded.log_text() == story.log_text());
+    CHECK(story_hash(loaded) == digest_before);
+    ByteWriter ws2;
+    loaded.write(ws2);
+    CHECK(ws2.bytes() == ws.bytes());
+
+    // Continue both sessions with one more trigger and verify identical progression.
+    story.notify_ui({StoryUiEvent::Generic, pEmpire, 0, "PING"});
+    loaded.notify_ui({StoryUiEvent::Generic, pEmpire, 0, "PING"});
+    host.tick_once();
+    host2.tick_once();
+    CHECK(loaded.trigger_total() == story.trigger_total() && loaded.trigger_total() == base_triggers + kPings + 1u);
+    CHECK(story_hash(loaded) == story_hash(story));
+    remove_all_long(root, ec);
+}
+
 // a Lua Bink movie takes the Esc only while it plays. Play_Bink_Movie leaves the movie's name in the presentation
 // state after its block has run out (no Stop_Bink_Movie), as the Kessel UM01 intro does (BlockOnCommand on its Binks, then
 // the cinematic camera): from then on the cinematic camera hands the key to the story again.
@@ -3768,8 +3870,8 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
         log::set_sink([&warnings](log::Level lv, std::string_view channel, std::string_view message) {
             if (lv == log::Level::Warn && channel == "save") warnings.emplace_back(message);
         });
-        bool refused = ws.bytes().size() > 4 && ws.bytes()[0] == 12 && wl.bytes().size() > 4 && wl.bytes()[0] == 4;
-        for (uint8_t v = 1; v < 12; ++v) {
+        bool refused = ws.bytes().size() > 4 && ws.bytes()[0] == 13 && wl.bytes().size() > 4 && wl.bytes()[0] == 4;
+        for (uint8_t v = 1; v < 13; ++v) {
             std::vector<uint8_t> older = ws.bytes();
             older[0] = v;
             ByteReader ro(older);
@@ -3788,9 +3890,9 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
                    warnings[i].find(saved) != std::string::npos && warnings[i].find(reads) != std::string::npos;
         };
         ByteReader rs(ws.bytes()), rl(wl.bytes());  // the current bytes still read
-        out.old_versions_refused = refused && warnings.size() == 14 &&
-                                   names(10, "story (StorySession)", "save version 11", "reads only version 12") &&
-                                   names(13, "story.lua (StorySession scripts)", "save version 3", "reads only version 4") &&
+        out.old_versions_refused = refused && warnings.size() == 15 &&
+                                   names(11, "story (StorySession)", "save version 12", "reads only version 13") &&
+                                   names(14, "story.lua (StorySession scripts)", "save version 3", "reads only version 4") &&
                                    story.read(rs) && story.read_scripts(rl);
     }
     return out;
@@ -4341,6 +4443,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_tests") {
     story_test::test_story_esc_after_movie(*world);  // tst2 t02
     story_test::test_story_dialog_text_lookup(*world);  // TR missions: Add_Dialog_Text through the host's text table
     story_test::test_q6_story_chain(*world);   // q6: load-time resume, Perpetual ELAPSED, SWITCH_CONTROL hook
+    story_test::test_story_bounded_logs(*world);  // #2269
     object_script_test::test_object_scripts();  // q6: game-object Lua scripts
     if (g_story_only) {
         std::printf(g_fail ? "alamo_sim_tests: %d failure(s)\n" : "alamo_sim_tests: OK (story only)\n", g_fail);

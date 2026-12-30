@@ -13,8 +13,8 @@
 // to 1 s. update(0) does nothing (particles freeze while paused). Visibility never stops updating (B.3).
 // Everything here is render-side and uses its own free RNG: no sim state is read or written (B.6).
 #pragma once
+#include <algorithm>
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <span>
 #include <utility>
@@ -140,7 +140,60 @@ struct EmitterState {
         float time;
         Float3 pos;
     };
-    std::deque<Sample> trail;
+    // Flat ring buffer with an inline single-sample fast path: stationary emitters take 0 heap blocks (#2269).
+    struct Trail {
+        bool has_inline = false;
+        Sample single{};
+        std::vector<Sample> ring;
+        size_t head = 0, count = 0;
+
+        bool empty() const { return !has_inline && count == 0; }
+        size_t size() const { return has_inline ? 1u : count; }
+        Sample& back() { return has_inline ? single : ring[(head + count - 1) % ring.size()]; }
+        const Sample& front() const { return has_inline ? single : ring[head]; }
+        void push(const Sample& s) {
+            if (empty()) {
+                has_inline = true;
+                single = s;
+                return;
+            }
+            if (has_inline) {
+                ring.assign(8, Sample{});
+                ring[0] = single;
+                ring[1] = s;
+                head = 0;
+                count = 2;
+                has_inline = false;
+                return;
+            }
+            if (count == ring.size()) {
+                const size_t new_cap = std::max<size_t>(8, ring.size() * 2);
+                std::vector<Sample> next(new_cap);
+                for (size_t i = 0; i < count; ++i) next[i] = ring[(head + i) % ring.size()];
+                ring = std::move(next);
+                head = 0;
+            }
+            ring[(head + count) % ring.size()] = s;
+            ++count;
+        }
+        void pop_front() {
+            if (count > 0) {
+                head = (head + 1) % ring.size();
+                --count;
+            } else {
+                has_inline = false;
+            }
+        }
+        template <class F>
+        void for_each(F&& f) const {
+            if (has_inline) {
+                f(single);
+                return;
+            }
+            for (size_t i = 0; i < count; ++i) f(ring[(head + i) % ring.size()]);
+        }
+    };
+    Trail trail;
     uint64_t spawned = 0, dropped = 0, died = 0;  // statistics
 };
 
@@ -249,6 +302,8 @@ public:
     // Steps the systems of an update across workers (unset: one thread). The result does not depend on it.
     void set_parallel(ParallelFor pf) { parallel_ = std::move(pf); }
     std::vector<UpdatePacket> take_packets();
+    // Drop queued update packets when the GPU renderer is paused/hidden, preserving any pending GPU range clears.
+    void discard_packets();
 
     const SystemState* system(Handle h) const;
     // Live systems in creation order (index order of the slot table).

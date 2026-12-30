@@ -84,9 +84,12 @@ void StorySpeechClock::step(alamo::sim::StorySession& story, int32_t player) {
     Impl& m = *impl_;
     auto scan = [&](const alamo::lua::StoryModel& model, size_t& cursor) {
         const std::vector<alamo::lua::StoryFired>& fired = model.fired();
-        if (cursor > fired.size()) cursor = fired.size();
-        for (; cursor < fired.size(); ++cursor) {
-            const std::string_view line = speech_of(fired[cursor]);
+        const size_t base = static_cast<size_t>(model.fired_dropped());
+        const size_t total = static_cast<size_t>(model.fired_total());
+        if (cursor < base) cursor = base;
+        if (cursor > total) cursor = total;
+        for (; cursor < total; ++cursor) {
+            const std::string_view line = speech_of(fired[cursor - base]);
             if (line.empty()) continue;
             m.system->stop_all_speech();  // alamo_game (STORY_PRESENTATION_REWARDS 1.4): the previous line is cut off
             if (m.system->play_speech(line)) ++speeches_;
@@ -95,7 +98,7 @@ void StorySpeechClock::step(alamo::sim::StorySession& story, int32_t player) {
     m.cursor.resize(story.plot_set_count(), 0);
     for (size_t set = 0; set < story.plot_set_count(); ++set) {
         if (story.plot_set_player(set) >= 0) scan(story.model(set), m.cursor[set]);  // #1044: every loaded plot set (game::story_plot_presented)
-        else m.cursor[set] = story.model(set).fired().size();
+        else m.cursor[set] = static_cast<size_t>(story.model(set).fired_total());
     }
     const alamo::lua::StoryModel* tac = story.tactical_model();
     if (tac != m.tac_model) {  // a new battle's tactical plot set starts from its first fired entry

@@ -59,6 +59,7 @@ namespace {
 const char* kTypes = R"(<GS>
  <Planet Name="GS_Planet"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain><Planet_Credit_Value>10</Planet_Credit_Value></Planet>
  <SpaceUnit Name="GS_Frigate"><Victory_Relevant>Yes</Victory_Relevant>
+  <Space_Model_Name>gs_ship.alo</Space_Model_Name>
   <Tactical_Health>900</Tactical_Health><Max_Speed>3.0</Max_Speed><Max_Rate_Of_Turn>2.0</Max_Rate_Of_Turn>
   <Hyperspace>Yes</Hyperspace><Hyperspace_Speed>1.5</Hyperspace_Speed><AI_Combat_Power>1000</AI_Combat_Power>
   <CategoryMask>Frigate</CategoryMask><Population_Value>2</Population_Value><Armor_Type>Armor_Ship</Armor_Type>
@@ -93,6 +94,13 @@ const char* kTypes = R"(<GS>
   <Land_FOW_Reveal_Range>500</Land_FOW_Reveal_Range>
   <Custom_Hard_XExtent>15</Custom_Hard_XExtent><Custom_Hard_YExtent>15</Custom_Hard_YExtent>
  </GroundVehicle>
+ <SpaceUnit Name="GS_Autofire_Cruiser"><Variant_Of_Existing_Type>GS_Frigate</Variant_Of_Existing_Type>
+  <SpaceBehavior>STARSHIP_LOCOMOTOR, REVEAL, ABILITY_COUNTDOWN</SpaceBehavior>
+  <Unit_Abilities_Data SubObjectList="Yes">
+   <Unit_Ability><Type>POWER_TO_WEAPONS</Type><Expiration_Seconds>10</Expiration_Seconds>
+    <Recharge_Seconds>30</Recharge_Seconds><Supports_Autofire>True</Supports_Autofire></Unit_Ability>
+  </Unit_Abilities_Data>
+ </SpaceUnit>
 </GS>
 )";
 
@@ -1231,6 +1239,160 @@ void test_dedicated_publications(const Fixture& f, const game::SessionSpec& spec
     }
     host.stop_and_join();
 }
+
+// #2409: BattleCapture populates autofire candidates in battle 1, prunes dead units mid-battle,
+// and reset() clears autofire_seen_ so battle 2's TacticalHudCopy never inherits battle 1's IDs or abilities.
+void test_battle_capture_autofire_pruning_and_reset_2409(const Fixture& f) {
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    auto table = std::make_shared<render::SnapshotTypeTable>();
+    table->build(f.data.types, objects::ModeKind::Space);
+    game::BattleCaptureResources resources;
+    resources.table = table;
+
+    game::SessionSpec spec1 = f.make_skirmish_spec(120);
+    spec1.skirmish.units_human = {"GS_Autofire_Cruiser", "GS_Corvette"};
+    spec1.skirmish.units_ai = {"GS_Frigate"};
+    game::GameSession s1(f.data, js, spec1);
+    std::vector<std::string> diag;
+    CHECK(s1.start(&diag));
+    for (int i = 0; i < 200 && !s1.in_battle(); ++i) CHECK(s1.tick());
+    CHECK(s1.in_battle());
+    if (!s1.in_battle()) return;
+
+    game::BattleStartInfo start1;
+    CHECK(game::capture_battle_start(s1, start1));
+    game::BattleCapture capture(start1, resources, f.data.types, {});
+    game::BattleCaptureInput input;
+    input.capture_full_hud = true;
+    input.discontinuity = true;
+
+    // 1) Battle 1: both local units appear; the cruiser exposes its Supports_Autofire ability.
+    const game::BattleCaptureOutput out1 = capture.capture_detached(s1, js, input);
+    CHECK(out1.published && out1.snapshot);
+    const auto hud1 = out1.snapshot ? game::published_hud_copy(*out1.snapshot) : nullptr;
+    CHECK(hud1 && hud1->autofire().size() == 2);
+    if (!hud1 || hud1->autofire().size() != 2) return;
+    uint32_t cruiser_id = 0, corvette_id = 0;
+    for (const game::AutofireCandidate& c : hud1->autofire()) {
+        if (!c.abilities.empty()) cruiser_id = c.id;
+        else corvette_id = c.id;
+    }
+    CHECK(cruiser_id != 0 && corvette_id != 0);
+
+    // 2) Mid-battle death: destroying the corvette prunes it from autofire_seen_ on the next capture.
+    sim::TacticalMode* tm1 = s1.host().modes().top_tactical();
+    CHECK(tm1 != nullptr);
+    if (tm1) {
+        objects::ObjectStore& store1 = tm1->primary();
+        CHECK(store1.destroy(store1.find(static_cast<objects::ObjectId>(corvette_id))));
+    }
+    CHECK(s1.tick());
+    input.discontinuity = false;
+    const game::BattleCaptureOutput out1_after = capture.capture_detached(s1, js, input);
+    CHECK(out1_after.published && out1_after.snapshot);
+    const auto hud1_after = out1_after.snapshot ? game::published_hud_copy(*out1_after.snapshot) : nullptr;
+    CHECK(hud1_after && hud1_after->autofire().size() == 1 &&
+          hud1_after->autofire()[0].id == cruiser_id && !hud1_after->autofire()[0].abilities.empty());
+
+    // 3) Battle 2 after reset(): reused BattleCapture must not carry battle 1's IDs or cached abilities.
+    capture.reset(2, 2);
+    game::SessionSpec spec2 = f.make_skirmish_spec(120);
+    spec2.skirmish.units_human = {"GS_Frigate"};
+    spec2.skirmish.units_ai = {"GS_Frigate"};
+    game::GameSession s2(f.data, js, spec2);
+    diag.clear();
+    CHECK(s2.start(&diag));
+    for (int i = 0; i < 200 && !s2.in_battle(); ++i) CHECK(s2.tick());
+    CHECK(s2.in_battle());
+    if (!s2.in_battle()) return;
+    const std::vector<uint32_t> local2 = collect_local_units(s2);
+    CHECK(local2.size() == 1);
+
+    input.discontinuity = true;
+    const game::BattleCaptureOutput out2 = capture.capture_detached(s2, js, input);
+    CHECK(out2.published && out2.snapshot);
+    const auto hud2 = out2.snapshot ? game::published_hud_copy(*out2.snapshot) : nullptr;
+    CHECK(hud2 && hud2->autofire().size() == 1 && !local2.empty() &&
+          hud2->autofire()[0].id == local2[0] && hud2->autofire()[0].abilities.empty());
+    std::printf("[ok] test_battle_capture_autofire_pruning_and_reset_2409\n");
+#else
+    (void)f;
+#endif
+}
+
+// #2269 / #2409: active battle ticks + BattleCapture / BattleAudioCapture / BattleObservers steady state.
+void test_active_battle_capture_steady_state(const Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    auto table = std::make_shared<render::SnapshotTypeTable>();
+    table->build(f.data.types, objects::ModeKind::Space);
+    game::BattleCaptureResources resources;
+    resources.table = table;
+
+    game::SessionSpec spec = f.make_skirmish_spec(120);
+    spec.skirmish.units_human = {"GS_Autofire_Cruiser", "GS_Corvette"};
+    spec.skirmish.units_ai = {"GS_Frigate", "GS_Corvette"};
+
+    game::BattleStartInfo seed_start;
+    {
+        game::GameSession probe(f.data, js, spec);
+        std::vector<std::string> diag;
+        CHECK(probe.start(&diag));
+        for (int i = 0; i < 200 && !probe.in_battle(); ++i) CHECK(probe.tick());
+        CHECK(probe.in_battle() && game::capture_battle_start(probe, seed_start));
+        if (!probe.in_battle()) return;
+    }
+    game::BattleCapture capture(seed_start, resources, f.data.types, {});
+
+    uint64_t cycle = 0;
+    const auto run_cycle = [&] {
+        ++cycle;
+        capture.reset(cycle, cycle);
+        game::GameSession session(f.data, js, spec);
+        std::vector<std::string> diag;
+        CHECK(session.start(&diag));
+        session.set_presentation_events(true);
+        for (int i = 0; i < 200 && !session.in_battle(); ++i) CHECK(session.tick());
+        CHECK(session.in_battle());
+        if (!session.in_battle()) return;
+
+        const std::vector<uint32_t> units = collect_local_units(session);
+        CHECK(units.size() == 2);
+        if (!units.empty()) {
+            CHECK(session.submit(commands::ev::select(units)).ok());
+            CHECK(session.submit(commands::ev::move_to_position(300.0f, 150.0f, 0.0f, 0x05u)).ok());
+        }
+
+        render::SnapshotExchange exchange;
+        game::BattleAudioCapture audio;
+        game::BattleObservers observers;
+        game::BattleCaptureInput input;
+        input.capture_full_hud = true;
+
+        constexpr int kActiveTicks = 15;
+        for (int t = 0; t < kActiveTicks; ++t) {
+            if (t == 7 && units.size() >= 2) {
+                if (sim::TacticalMode* tm = session.host().modes().top_tactical()) {
+                    objects::ObjectStore& store = tm->primary();
+                    (void)store.destroy(store.find(static_cast<objects::ObjectId>(units.back())));
+                }
+            }
+            CHECK(session.tick());
+            input.discontinuity = (t == 0);
+            const game::BattleCaptureOutput out = capture.capture(session, js, exchange, input);
+            CHECK(out.published && out.snapshot);
+            (void)game::capture_battle_streams_for_session(
+                session, f.data.types, session.local_player(), audio, observers,
+                [](objects::TypeIndex) { return 0.0f; });
+            observers.flash(units.empty() ? 1u : units.front(), 0u, static_cast<double>(t) * 0.5);
+        }
+        capture.reset(cycle + 1000u, cycle + 1000u);
+        CHECK(lua::live_lua_vm_count() == base_vms);
+    };
+    test::check_steady_state("active battle ticks and BattleCapture", run_cycle, 2, 4);
+    std::printf("[ok] test_active_battle_capture_steady_state\n");
+}
 #endif
 
 // #2245: a battle whose load screen waits for Begin: held before the run is released, it runs no tick until the reveal.
@@ -1270,10 +1432,14 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string_view(argv[1]) == "--dedicated") {
         test_dedicated_publications(f, f.make_skirmish_spec());
         test_dedicated_publications(f, f.make_land_skirmish_spec());
+        test_battle_capture_autofire_pruning_and_reset_2409(f);
     } else
 #endif
     if (argc > 1 && std::string_view(argv[1]) == "--leak-gate") {
         test_repeated_restarts_and_same_save_reloads(f);
+#ifdef ALAMO_TEST_DEDICATED
+        test_active_battle_capture_steady_state(f);
+#endif
     } else {
         test_skirmish_startup_and_autosave(f);
         running_game_contract(f, false);

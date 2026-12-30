@@ -231,6 +231,11 @@ void GalacticView::attach_from_info(const StartInfo& info) {
     buffer_.clear();
     pulses_.clear();
     route_owners_.clear();
+    corruption_lines_ = {};
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    if (pworld_) timed_fx_.expire(INT32_MAX, [this](uint64_t system) { pworld_->release(system); });
+    timed_fx_.clear();
+#endif
 }
 
 void GalacticView::accept_published(std::shared_ptr<const render::GalacticSnapshot> snap, bool discontinuity) {
@@ -272,6 +277,11 @@ void GalacticView::attach(const galactic::GalacticSim& sim, int32_t local_player
     buffer_.clear();
     pulses_.clear();  // #331 another galaxy: no light effect carries over
     route_owners_.clear();  // #1067 nothing remembered in another galaxy (0x3fd930 resets +0x9c to -1)
+    corruption_lines_ = {};
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    if (pworld_) timed_fx_.expire(INT32_MAX, [this](uint64_t system) { pworld_->release(system); });
+    timed_fx_.clear();
+#endif
 }
 
 void GalacticView::capture(const sim::SimHost& host) {
@@ -450,6 +460,7 @@ void GalacticView::use_scene(GpuCore& gpu) {
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     // #1475: hide galactic map particle markers (influence/allies/padlock) during close-up planet view, matching overlay_fade.
     const bool show_particles = prender_.initialized() && camera_.zoom_blend() < 0.25f;
+    if (!show_particles && pworld_) pworld_->discard_packets();  // #2269: don't accumulate packets while hook is detached
     gpu.renderer.set_scene_hook(show_particles ? &prender_ : nullptr);
 #else
     gpu.renderer.set_scene_hook(nullptr);
@@ -903,6 +914,7 @@ void BattleView::stop(GpuCore& gpu) {
     reinforce_overlay_.sync.reset();
     reinforce_overlay_.mask.reset();
     composer_ = {};
+    surface_fx_ = {};
     main.clear();
     sky.clear();
     bg_.clear();

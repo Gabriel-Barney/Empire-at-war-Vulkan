@@ -71,25 +71,43 @@ void capture_tsw(const sim::BattleReadView& rv, std::span<const render::Snapshot
     out.tsw_ready = rv.tsw_planet_ok() && rv.tsw_state(tsw) == tactical::abilities::kTswReady;
 }
 
-// #2069: each local unit's autofire abilities, found once at its first sight (App::queue_default_autofire's rule).
+// #2069 / #2409: each live local unit's autofire abilities, found once at its first sight and pruned when gone.
 void capture_autofire(const sim::BattleReadView& rv, std::span<const render::SnapshotObject> objs,
                       int32_t local_player, std::vector<AutofireCandidate>& seen) {
-    std::vector<AutofireCandidate> fresh;
-    for (const render::SnapshotObject& o : objs) {
-        if (!live_local(o, local_player)) continue;
-        const uint32_t id = static_cast<uint32_t>(o.id);
-        const auto at = std::lower_bound(seen.begin(), seen.end(), id,
-                                         [](const AutofireCandidate& c, uint32_t k) { return c.id < k; });
-        if (at != seen.end() && at->id == id) continue;
-        AutofireCandidate c{id, {}};
-        for (uint32_t t = 1; t <= 75; ++t)
-            if (rv.can_enable_autofire(static_cast<tactical::abilities::ObjectId>(id), static_cast<uint8_t>(t)))
-                c.abilities.push_back(static_cast<uint8_t>(t));
-        fresh.push_back(std::move(c));
+    std::vector<uint32_t> live_ids;
+    live_ids.reserve(objs.size());
+    for (const render::SnapshotObject& o : objs)
+        if (live_local(o, local_player)) live_ids.push_back(static_cast<uint32_t>(o.id));
+    std::sort(live_ids.begin(), live_ids.end());
+    live_ids.erase(std::unique(live_ids.begin(), live_ids.end()), live_ids.end());
+    if (live_ids.size() == seen.size()) {
+        bool same = true;
+        for (size_t i = 0; i < live_ids.size(); ++i)
+            if (live_ids[i] != seen[i].id) {
+                same = false;
+                break;
+            }
+        if (same) return;
     }
-    if (fresh.empty()) return;
-    seen.insert(seen.end(), std::make_move_iterator(fresh.begin()), std::make_move_iterator(fresh.end()));
-    std::sort(seen.begin(), seen.end(), [](const AutofireCandidate& a, const AutofireCandidate& b) { return a.id < b.id; });
+    std::vector<AutofireCandidate> next;
+    next.reserve(live_ids.size());
+    size_t i = 0, j = 0;
+    while (j < live_ids.size()) {
+        while (i < seen.size() && seen[i].id < live_ids[j]) ++i;  // dead / no longer local: drop
+        if (i < seen.size() && seen[i].id == live_ids[j]) {
+            next.push_back(std::move(seen[i]));
+            ++i;
+        } else {
+            const uint32_t id = live_ids[j];
+            AutofireCandidate c{id, {}};
+            for (uint32_t t = 1; t <= 75; ++t)
+                if (rv.can_enable_autofire(static_cast<tactical::abilities::ObjectId>(id), static_cast<uint8_t>(t)))
+                    c.abilities.push_back(static_cast<uint8_t>(t));
+            next.push_back(std::move(c));
+        }
+        ++j;
+    }
+    seen = std::move(next);
 }
 #endif
 
@@ -201,6 +219,7 @@ void BattleCapture::reset(uint64_t generation, uint64_t mode_instance) {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     last_hud_.reset();
     inline_focus_.reset();
+    autofire_seen_.clear();  // #2409: do not carry battle 1's IDs into battle 2
 #endif
 }
 

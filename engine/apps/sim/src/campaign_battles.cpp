@@ -728,7 +728,7 @@ void CampaignBattles::hook(SimHost& host) {
     }
     if (!battle_) {
         std::optional<CampaignMissions::StoryFeed> story;
-        if (const StorySession* s = host.story()) story.emplace(s->linked_tactical(), s->triggers());
+        if (const StorySession* s = host.story()) story.emplace(s->linked_tactical(), s->triggers(), s->triggers_dropped());
         missions_->service(story);
         // BT §2.9.3: a linked battle is pushed in the hook that started it (the hook after its reward)
         if (pending_) push_battle(host);
