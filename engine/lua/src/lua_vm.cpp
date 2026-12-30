@@ -18,10 +18,9 @@
 #include "alamo/lua/script_loader.hpp"
 #include "alamo/objects/type_remap.hpp"
 #include "vm_internal.hpp"
+extern int (*alamo_lua_coresume)(lua_State* co, int narg);  // lbaselib.c (CMakeLists.txt)
 #ifdef ALAMO_DEV_TOOLS
 #include "debugger.hpp"
-// CMakeLists.txt patches on lbaselib.c and ldebug.c
-extern int (*alamo_lua_coresume)(lua_State* co, int narg);
 extern void (*alamo_lua_raised)(lua_State* L);
 #endif
 
@@ -267,28 +266,31 @@ void script_hook(lua_State* L, lua_Debug* ar) {
     luaL_error(L, "%s: the script ran its instruction budget without yielding and was stopped", kRunawayTag.data());
 }
 
-#ifdef ALAMO_DEV_TOOLS
-// coroutine.resume with a debugger attached: the script's own coroutine reports its lines too. It still has no budget
-// and no coverage.
+// A coroutine made by the script shares its VM's coverage target. It still has no instruction budget.
 int resume_coroutine(lua_State* co, int nargs) {
-    if (!debug::attached() || lua_gethook(co) || !debug::enter(co)) return lua_resume(co, nargs);  // hooked: runs already
+    if (lua_gethook(co)) return lua_resume(co, nargs);  // already running
+#ifdef ALAMO_DEV_TOOLS
+    const bool debugged = debug::attached() && debug::enter(co);
+#else
+    constexpr bool debugged = false;
+#endif
+    if (!t_coverage && !debugged) return lua_resume(co, nargs);
     lua_sethook(co, script_hook, LUA_MASKLINE, 0);
     luaG_inithooks(co);
-    ScriptCoverage* const coverage = std::exchange(t_coverage, nullptr);
     const int status = lua_resume(co, nargs);
-    t_coverage = coverage;
-    debug::leave();
+#ifdef ALAMO_DEV_TOOLS
+    if (debugged) debug::leave();
+#endif
     lua_sethook(co, nullptr, 0, 0);
     return status;
 }
-#endif
 }  // namespace
 
 void install_lua_hooks() {
     static const bool installed = [] {
         alamo_lua_gc_hook = gc_hook;
-#ifdef ALAMO_DEV_TOOLS
         alamo_lua_coresume = resume_coroutine;
+#ifdef ALAMO_DEV_TOOLS
         alamo_lua_raised = [](lua_State* L) {
             if (debug::attached()) debug::raised(L);
         };
@@ -393,7 +395,7 @@ BudgetSave arm_script_budget(lua_State* L, LuaVm::Impl& vm) {
     if (saved.hook == script_hook && (saved.mask & LUA_MASKCOUNT)) return saved;
     // #1666: with coverage or a debugger the hook also takes line events. The count part keeps the budget: Lua
     // decrements the count on every instruction either way. A coroutine the script makes itself starts without a hook
-    // (Lua 5.0 luaE_newthread) and gets no budget; the debugger hooks it in resume_coroutine.
+    // (Lua 5.0 luaE_newthread) and gets no budget; resume_coroutine can still hook its lines.
     if (coverage || saved.debugged) {
         lua_sethook(L, script_hook, LUA_MASKLINE | (budget > 0 ? LUA_MASKCOUNT : 0), budget > 0 ? budget : 0);
         luaG_inithooks(L);  // else the first instruction's line event is spent initialising the hook (lvm.c traceexec)

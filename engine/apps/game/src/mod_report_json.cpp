@@ -7,6 +7,7 @@
 // A key is never removed or changed in meaning without raising that document's version (docs/MODS.md "Load report (alamo.mod_report)").
 #include "alamo/game/mod_check.hpp"
 #include "alamo/game/mod_conflicts.hpp"
+#include "alamo/game/open_game_data.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -464,6 +465,8 @@ std::string format_mod_report_json(const ModCheckReport& r) {
     j.key("schema");
     j.str("alamo.mod_report");
     count(j, "version", 5);  // files.vfs_warnings gone (the VFS findings are `issues` records)
+    j.key("build_id");
+    j.str(audit_build_id());
     j.key("result");
     j.str(r.error_count() ? "errors" : "ok");
     count(j, "errors", r.error_count());

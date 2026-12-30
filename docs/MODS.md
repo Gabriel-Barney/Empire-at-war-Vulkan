@@ -973,7 +973,8 @@ count (`use`: `dropped`, `used` or `indexed`) and `range_differs`.
 lines a line hook reports), the engine bindings its scripts call (call sites, first file and line), its unit types
 (with their abilities and hardpoints), projectile types and hardpoints that fire a projectile (each with `refs`, the
 values of the mod's types naming it), and its story events. The family merges the setup's coverage documents (`--setup`:
-the newest `<corpus root>/<date>/<setup>/` folder; `--coverage FILE|DIR`: those) and gives a reached / total figure per
+the newest corpus runs and newest directed sweeps, even on different dates under `<corpus root>/<date>/<setup>/`,
+skipping check-only folders; `--coverage FILE|DIR`: those) and gives a reached / total figure per
 kind (`figures`, and the summary). Unreached items are listed heaviest first, then by how much of the mod depends on
 them (code lines, call sites, references, the unit types that have the ability or hardpoint): a script never loaded and
 a unit type never fielded weigh 5, a function 4, an ability 4, a binding or a projectile or hardpoint 3, a run of code
@@ -992,9 +993,15 @@ invocation: with `--check-workers` the counts are the sums of the worker counts'
 worker count per run). The sources the audit merges are the corpus runs (`run_corpus.py`, `<run>.coverage.json` beside
 each run's log) and the directed sweeps (#1865): `sweep.py` gives every run of a sweep `--audit-out`, so
 `<kind>[.scripts].sweep.coverage.json` lies beside the sweep document (a run resumed after an early end writes
-`.resume<N>.coverage.json`; a run that ended early writes none, so what it ran before the end is not counted). A sweep
+`.resume<N>.coverage.json`). Each completed group or story event checkpoints that process's coverage by atomic replace.
+If the process ends early, its checkpoint and the resumed runs' documents together cover the completed groups. A sweep
 fields every unit type and uses every ability, so "reached" then counts what the sweep exercised (`run` is
 `"sweep <kind> [scripts ]<map>"`).
+
+Sweep and coverage documents carry the load report's `build_id` (committed Git tree, empty when unavailable) and
+`mods` (mounted `key` and `content_hash` in search order). Uncommitted edits do not change the tree ID. When either
+differs from the report the audit lists the run and the mismatched fields in `stale_inputs` and the Markdown
+**Stale inputs** section. It still includes the measurements. Older inputs without these fields remain usable.
 
 | Key | Contents |
 |---|---|
@@ -1014,10 +1021,9 @@ Every list is sorted by its key fields, so equal runs give equal files. The coun
 count, with or without the AI lane. Line coverage shares the one Lua hook of the runaway budget
 ("Fault containment and the no-abort rule"): with coverage on, the hook takes line events as well as the budget's
 count, which still stops a script that never yields at the same instruction. A coroutine a script makes with
-`coroutine.create` runs without the hook (Lua 5.0 gives a new thread none), so its lines are not listed. In a package
-build each line event reserves Lua stack, so a Lua stack can grow sooner with the switch than without;
-`alamo_headless_audit_out` checks that the synthetic skirmish's CRCs do not move, but a run of a mod with the switch is
-not proof of its CRCs without it.
+`coroutine.create` or `coroutine.wrap` takes line events during each resume and keeps its existing lack of a budget.
+The line hook reserves no Lua stack, preserving allocation and collection timing. `alamo_headless_audit_out` checks
+the synthetic skirmish's CRCs with and without recording.
 
 ### Directed sweep
 

@@ -18,6 +18,8 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace alamo::coverage {
 
@@ -79,7 +81,13 @@ private:
     std::shared_ptr<Recorder> recorder_;
 };
 
+struct Provenance {
+    std::string build_id;
+    std::vector<std::pair<std::string, uint64_t>> mods;  // mounted key and content hash, in search order
+    std::string json_fields() const;
+};
+
 // The alamo.run_coverage document (version 1) for `t`; `run` names the run ("skirmish-ai synthetic", ...).
-std::string to_json(const Tables& t, std::string_view run);
+std::string to_json(const Tables& t, std::string_view run, const Provenance& provenance = {});
 
 }  // namespace alamo::coverage

@@ -178,6 +178,9 @@ void test_coverage() {
         std::string err;
         CHECK(!vm->run("local n = 0\nwhile true do\n  n = n + 1\nend\n", "cov_chunk_loop", &err) && contains(err, "script_runaway"));
         CHECK(vm->run("a = GetCurrentTime()\nb = 2\n\nc = 3\n", "cov_lines"));
+        CHECK(vm->run("local co = coroutine.create(function()\n"
+                      "  coroutine.yield()\n  return 42\nend)\n"
+                      "assert(coroutine.resume(co))\nassert(coroutine.resume(co))\n", "cov_resume"));
         lua_State* L = vm->state();
         CHECK(lua_gethook(L) == nullptr);
         alamo::ByteWriter w;
@@ -189,6 +192,7 @@ void test_coverage() {
     CHECK((t.lines["cov_runaway"] == std::set<uint32_t>{1, 2, 3, 4, 6}));
     CHECK((t.lines["cov_chunk_loop"] == std::set<uint32_t>{1, 2, 3}));
     CHECK((t.lines["cov_lines"] == std::set<uint32_t>{1, 2, 4}));
+    CHECK(t.lines["cov_resume"].contains(2) && t.lines["cov_resume"].contains(3));
     const auto& calls = t.counts[static_cast<size_t>(cov::Table::Bindings)];
     const auto now = calls.find({"GetCurrentTime", "", ""});
     CHECK(now != calls.end() && now->second == 1);

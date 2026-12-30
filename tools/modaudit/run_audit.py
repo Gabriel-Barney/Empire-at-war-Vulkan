@@ -5,8 +5,8 @@
       run alamo_mod_check on the mod (MODPATH= / STEAMMOD= arguments, as the game takes them) and audit its report
   python -I tools/modaudit/run_audit.py --setup KEY [--game DIR] [--out DIR] [--corpus-root DIR]
       the same for one corpus setup (a key of `run_corpus.py --list`, e.g. 1125571106 or 2083545253:subA): its stack is
-      resolved as the corpus runner resolves it (alamo_mod_check --resolve), and the run coverage documents of the
-      setup's newest corpus sweep (<corpus-root>/<date>/<setup>/, default logs/modcorpus) give the run coverage family
+      resolved as the corpus runner resolves it (alamo_mod_check --resolve). Coverage combines the newest corpus runs
+      and directed sweeps (<corpus-root>/<date>/<setup>/, default logs/modcorpus), even on different dates
   python -I tools/modaudit/run_audit.py --report REPORT.json [--out DIR] [--name NAME]
       audit an alamo.mod_report document that already exists
   --coverage FILE|DIR (repeatable) gives the run coverage documents (alamo_headless --audit-out; a folder is searched for
@@ -434,6 +434,29 @@ def family_of(audit: dict, name: str) -> dict:
     return next(f for f in audit["families"] if f["family"] == name)
 
 
+def stale_inputs(report: dict, ctx: Context) -> list[dict]:
+    """Warn on known mismatches only. Older documents without provenance remain usable."""
+    warnings = []
+    for family, docs in (("run_coverage", ctx.coverage.docs), ("sweep", ctx.sweeps.docs)):
+        for doc in docs:
+            mismatch = []
+            for field, expected in (("build_id", report.get("build_id")),
+                                    ("stack_fingerprint", (report.get("stack") or {}).get("fingerprint"))):
+                if expected and doc.get(field) and expected != doc[field]:
+                    mismatch.append(field)
+            if "mods" in report and "mods" in doc:
+                if [m["key"] for m in report["mods"]] != [m["key"] for m in doc["mods"]]:
+                    mismatch.append("mod order or keys")
+                else:
+                    for current, saved in zip(report["mods"], doc["mods"]):
+                        if (current.get("content_hash") and saved.get("content_hash")
+                                and current["content_hash"] != saved["content_hash"]):
+                            mismatch.append(f'{current["key"]} content_hash')
+            if mismatch:
+                warnings.append({"family": family, "run": doc.get("run", ""), "mismatches": mismatch})
+    return warnings
+
+
 def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str | None = None) -> dict:
     """`setup`: the corpus key audited, for the ledger's stale entries (None: none is reported stale)."""
     ctx = ctx or Context()
@@ -446,6 +469,7 @@ def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str 
             "subject_count": sum(f["subject_count"] for f in families),
             "settled_count": sum(len(f["settled"]) for f in families),
             "stale_verdicts": stale,
+            "stale_inputs": stale_inputs(report, ctx),
             "check_errors": (report.get("audit") or {}).get("check_errors", []),
             "families": families}
 
@@ -460,6 +484,10 @@ def markdown(audit: dict) -> str:
         lines.append(f'| {f["title"]} | {shown} | {f["summary"]} |')
     if audit["check_errors"]:
         lines += ["", "**Audit checks that failed:** " + "; ".join(audit["check_errors"])]
+    if audit["stale_inputs"]:
+        lines += ["", "## Stale inputs", "", "These runs were included but differ from the load report.", ""]
+        for warning in audit["stale_inputs"]:
+            lines.append(f'- {warning["family"]} `{warning["run"]}` differs in {", ".join(warning["mismatches"])}')
     for f in audit["families"]:
         if not f["findings"]:
             continue
@@ -946,6 +974,21 @@ def selftest_coverage() -> None:
             f.write("{}")
         checked_only = run_coverage.coverage_family(report, run_coverage.Coverage.from_corpus(d, "KEY"))
         never_swept = run_coverage.coverage_family(report, run_coverage.Coverage.from_corpus(d, "OTHER"))
+        for day, run in ((2, "check"), (1, "sweep space"), (1, "old"), (0, "sweep old")):
+            folder = os.path.join(d, f"1999-12-{28 + day}", "KEY")
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, run + ".coverage.json"), "w", encoding="utf-8") as f:
+                json.dump({"schema": run_coverage.COVERAGE_SCHEMA, "run": run}, f)
+        merged = run_coverage.Coverage.from_corpus(d, "KEY")
+        assert [r["run"] for r in merged.docs] == ["check", "sweep space"], merged.docs
+        before = {"mods": [{"key": "KEY", "content_hash": "abcd"}], "build_id": "a1"}
+        after = {"mods": [{"key": "KEY", "content_hash": "dcba"}], "build_id": "a2"}
+        ctx = Context(coverage=run_coverage.Coverage([doc, dict(before, run="skirmish-ai"), after]),
+                      sweeps=sweep.Sweeps([dict(after, run="sweep space", build_id="a1")]))
+        audit = build_audit(dict(report, **after), "changed", ctx)
+        assert len(audit["stale_inputs"]) == 2, audit["stale_inputs"]
+        md = markdown(audit)
+        assert "Stale inputs" in md and "sweep space" in md and "skirmish-ai" in md and "content_hash" in md, md
     for fam in (checked_only, never_swept):
         assert not fam["measured"] and fam["summary"].startswith("not measured: ") and "figures" not in fam, fam
     assert "without the runs stage" in checked_only["summary"] and "no corpus sweep" in never_swept["summary"]
@@ -990,7 +1033,7 @@ def main() -> int:
     ap.add_argument("--report", help="an existing alamo.mod_report JSON document")
     ap.add_argument("--coverage", action="append", default=[],
                     help="an alamo.run_coverage document or a folder of *.coverage.json (repeatable; default with --setup: "
-                         "the setup's newest corpus sweep)")
+                         "the newest corpus runs and newest directed sweeps)")
     ap.add_argument("--sweep", action="append", default=[],
                     help="an alamo.sweep document or a folder of *.sweep.json (repeatable; default with --setup: the "
                          "setup's newest corpus folder that has one)")

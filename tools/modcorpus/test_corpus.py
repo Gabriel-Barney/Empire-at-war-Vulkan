@@ -100,12 +100,13 @@ def test_coverage(bin_dir: str, work: str, fixture: str, nosteam: str) -> None:
     rc, text = sweep(args + ["--date", "2000-01-03"])
     check("coverage: a cache without the documents is a miss", len(caches) == 1 and rc == 0 and "FixtureMod: cached (" not in text
           and os.path.isfile(os.path.join(setup_folder("2000-01-03"), doc)), text[-2000:] + str(caches))
-    # a sweep without the runs stage: the setup's newest folder has no document, so coverage is not measured (never zero)
+    # A newer check-only date must not hide the most recent runs.
     rc, text = sweep([a if a != "check,runs" else "check" for a in args] + ["--date", "2000-01-04"])
     report = load(os.path.join(setup_folder("2000-01-04"), "report.json")) if rc == 0 else {}
-    family = run_coverage.coverage_family(report, run_coverage.Coverage.from_corpus(out, "FixtureMod"))
-    check("coverage: a check-only sweep is not measured", rc == 0 and not family["measured"]
-          and "without the runs stage" in family["summary"], text[-2000:] + str(family))
+    cov = run_coverage.Coverage.from_corpus(out, "FixtureMod")
+    family = run_coverage.coverage_family(report, cov)
+    check("coverage: a check-only sweep preserves earlier runs", rc == 0 and family["measured"]
+          and cov.source == setup_folder("2000-01-03") and len(cov.docs) == 1, text[-2000:] + str(family))
 
 
 def main() -> int:

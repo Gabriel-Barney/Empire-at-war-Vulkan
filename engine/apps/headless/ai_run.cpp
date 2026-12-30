@@ -21,7 +21,6 @@
 #include "alamo/sim/battle_stats.hpp"
 #include "alamo/ai/ai_context.hpp"
 #include "alamo/core/sim_crc.hpp"
-#include "alamo/core/compat_issue.hpp"
 #include "alamo/ai/ai_definitions.hpp"
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/galactic_ai.hpp"
@@ -31,6 +30,7 @@
 #include "alamo/data/game_database.hpp"
 #include "alamo/game/difficulty_rules.hpp"
 #include "alamo/game/open_game_data.hpp"  // ref4 t05
+#include "audit_out.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/victory.hpp"  // campaign end report
 #include "alamo/galactic/conflicts.hpp"
@@ -117,12 +117,11 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
     // missing and the AI definitions (ai.goals CRC: the EaW-only Ewok / intervention / sandbox sets) would differ from the
     // goldens, which come from a full install. ALAMO_EAW_DATA (a folder with Data\XML: the install's GameData, or
     // eaw_data_text.zip unzipped) names the EaW tier explicitly. Only on the environment route; --game decides for itself.
-    // open_game_data picks --game, else ALAMO_FOC_DATA; no content hash (headless writes no GameData save).
+    // open_game_data picks --game, else ALAMO_FOC_DATA.
     game::OpenGameDataOptions gopt;
     if (opt.game_dir.empty()) gopt.eaw_root = game::eaw_data_from_env();  // nullopt = auto-detect
     std::string err;
-    IssueSink issues;  // the VFS findings (nothing reads them here yet)
-    game::OpenedGameData opened = game::open_game_data(opt.game_dir, opt.game_args, issues, std::move(gopt));
+    game::OpenedGameData opened = alamo_headless::open_audit_data(opt.game_dir, opt.game_args, std::move(gopt));
     if (opened.status == game::OpenedGameData::Status::NoData) {
         std::printf("--galactic-ai: no --game <corruption dir> and ALAMO_FOC_DATA unset: skipped\n");
         return 0;

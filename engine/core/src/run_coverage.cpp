@@ -85,9 +85,28 @@ Recording::~Recording() {
     g_shared.reset();
 }
 
-std::string to_json(const Tables& t, std::string_view run) {
+std::string Provenance::json_fields() const {
+    std::string out = ",\n  \"build_id\": ";
+    escape_into(out, build_id);
+    out += ",\n  \"mods\": [";
+    bool first = true;
+    for (const auto& [key, hash] : mods) {
+        out += first ? "{\"key\": " : ", {\"key\": ";
+        first = false;
+        escape_into(out, key);
+        char hex[24];
+        std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(hash));
+        out += ", \"content_hash\": \"";
+        out += hex;
+        out += "\"}";
+    }
+    return out + "]";
+}
+
+std::string to_json(const Tables& t, std::string_view run, const Provenance& provenance) {
     std::string out = "{\n  \"schema\": \"alamo.run_coverage\",\n  \"version\": 1,\n  \"run\": ";
     escape_into(out, run);
+    out += provenance.json_fields();
     out += ",\n  \"scripts\": [";
     bool first = true;
     for (const auto& [path, lines] : t.lines) {

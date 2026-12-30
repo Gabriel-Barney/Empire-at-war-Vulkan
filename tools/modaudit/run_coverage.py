@@ -58,15 +58,32 @@ class Coverage:
 
     @classmethod
     def from_corpus(cls, out_root: str, setup_folder: str) -> "Coverage":
-        """The documents of the setup's newest sweep under the corpus runner's out root (<out_root>/<date>/<setup>/)."""
+        """The newest corpus runs and newest directed sweeps, which may be on different dates."""
         dates = sorted((d for d in os.listdir(out_root) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)), reverse=True) \
             if os.path.isdir(out_root) else []
+        sources, selected = [], []
+        needed = {"run", "sweep"}
+        checked = False
         for date in dates:
             folder = os.path.join(out_root, date, setup_folder)
-            if os.path.isdir(folder):
-                docs = load_documents([folder])
-                return cls(docs, folder, f"the setup's newest corpus sweep ({date}) has no run coverage document: it was "
-                                         "swept without the runs stage, or no run started")
+            if not os.path.isdir(folder):
+                continue
+            checked = True
+            found = set()
+            for doc in load_documents([folder]):
+                kind = "sweep" if doc.get("run", "").startswith("sweep ") else "run"
+                if kind in needed:
+                    found.add(kind)
+                    selected.append(doc)
+            if found:
+                sources.append(folder)
+                needed -= found
+            if not needed:
+                break
+        if selected:
+            return cls(selected, ", ".join(sources))
+        if checked:
+            return cls(why="no run coverage document: swept without the runs stage, or no run started")
         return cls(why=f"no corpus sweep of the setup under {out_root}")
 
 

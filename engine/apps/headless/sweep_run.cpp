@@ -19,7 +19,6 @@
 #include <vector>
 
 #include "alamo/core/ascii.hpp"
-#include "alamo/core/compat_issue.hpp"
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/game_database.hpp"
@@ -357,8 +356,9 @@ bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
             skipped = true;
             return false;
         }
-        IssueSink issues;
-        game::OpenedGameData opened = game::open_game_data(root, a.game_args, issues);
+        game::OpenGameDataOptions options;
+        options.hash = !a.out.empty() || !alamo_headless::audit_out_path().empty();
+        game::OpenedGameData opened = alamo_headless::open_audit_data(root, a.game_args, options);
         if (!opened.ok()) {
             err = opened.error;
             return false;
@@ -976,6 +976,7 @@ int story_sweep(Data& d, const Args& a) {
                                          : def.inactive_delay > 0.0 ? "has an Inactive_Delay: fires only after that long without input"
                                                                     : "did not fire";
             if (!entry.failed.empty() || !after) live = false;
+            coverage.checkpoint();
             record(key, story_event_json(entry));
             if (!a.quiet && (!entry.errors.empty() || !entry.failed.empty()))
                 std::printf("  %s / %s: %zu message(s)%s\n", plot.name.c_str(), def.name.c_str(), entry.errors.size(),
@@ -1003,8 +1004,9 @@ int story_sweep(Data& d, const Args& a) {
         return o + (v.empty() ? "]" : "\n  ]");
     };
     const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
-                            json_string(a.kind) + ",\n  \"map\": " + json_string(a.map) + ",\n  \"types\": [],\n  \"scripts\": [],\n  \"campaigns\": " +
-                            list(campaign_entries) + ",\n  \"events\": " + list(events) + "\n}\n";
+                            json_string(a.kind) + coverage.provenance_fields() + ",\n  \"map\": " + json_string(a.map) +
+                            ",\n  \"types\": [],\n  \"scripts\": [],\n  \"campaigns\": " + list(campaign_entries) +
+                            ",\n  \"events\": " + list(events) + "\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);
     out << doc;
     if (!out.flush()) {
@@ -1106,6 +1108,7 @@ int run(const Args& a) {
             failures = r.failed;
         }
         if (!error.empty() || !session.battles->battle()) live = false;  // the next group starts a fresh battle
+        coverage.checkpoint();
         progress.note("done\t" + name + "\t" + entry);
         entries.push_back(entry);
         failed += !failures.empty();
@@ -1125,8 +1128,9 @@ int run(const Args& a) {
     };
     const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " +
                             json_string("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name) + ",\n  \"kind\": " +
-                            json_string(a.kind) + ",\n  \"map\": " + json_string(d.map_name) + ",\n  \"types\": " + list(!a.scripts) +
-                            ",\n  \"scripts\": " + list(a.scripts) + ",\n  \"campaigns\": [],\n  \"events\": []\n}\n";
+                            json_string(a.kind) + coverage.provenance_fields() + ",\n  \"map\": " + json_string(d.map_name) +
+                            ",\n  \"types\": " + list(!a.scripts) + ",\n  \"scripts\": " + list(a.scripts) +
+                            ",\n  \"campaigns\": [],\n  \"events\": []\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);
     out << doc;
     if (!out.flush()) {

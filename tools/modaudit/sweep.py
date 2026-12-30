@@ -404,7 +404,7 @@ def coverage_path(out: str, attempt: int) -> str:
 def sweep(exe: str, kind: str, out: str, extra: list[str], exit_at: str | None = None, log=print, stall: float = 900.0) -> int:
     """alamo_headless --sweep KIND --sweep-out OUT, resumed after each early end (a crash, or no progress for `stall`
     seconds). `exit_at` (tests) ends the first run while that type is fielded. Each run writes its run coverage
-    (coverage_path; a run that ends early writes none). Returns the last run's exit code (0: the document is written)."""
+    (coverage_path), checkpointed after each completed group. Returns the last run's exit code (0: the document is written)."""
     progress = out + ".progress"
     for stale in [progress] + glob.glob(glob.escape(coverage_path(out, 0)[:-len(".coverage.json")]) + "*.coverage.json"):
         if os.path.exists(stale):
@@ -516,8 +516,13 @@ def selftest(exe: str | None, out: str | None) -> int:
         assert turbo["failed"] == ["ability_effect:TURBO/SPEED", "ability_duration:TURBO"], turbo
         assert "SPEED (measured 1.5, data 0.75)" in turbo["text"] and "TURBO (measured 59, data 30)" in turbo["text"], turbo
         assert got["figures"]["types"] == 17, got
-        # #1865: the killed first run wrote no run coverage; its resume wrote what it ran (SWP_Dud_Frigate, after the crash)
-        assert not os.path.exists(coverage_path(path, 0)), path
+        # The completed frigate precedes the forced crash. The resumed process counts only its own groups.
+        first = load_coverage(coverage_path(path, 0))
+        assert "SWP_Frigate" in {c["type"] for c in first["objects_created"]}, first
+        assert "SWP_Dud_Frigate" not in {c["type"] for c in first["objects_created"]}, first
+        swept = load_documents([path])[0]
+        assert first["build_id"] == swept["build_id"]
+        assert first["mods"] == swept["mods"] == []
         resumed = load_coverage(coverage_path(path, 1))
         assert resumed["schema"] == "alamo.run_coverage" and {"mode": "space", "type": "SWP_Dud_Frigate"} in [
             {k: c[k] for k in ("mode", "type")} for c in resumed["objects_created"]], resumed["objects_created"]

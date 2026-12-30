@@ -21,6 +21,9 @@
 
 namespace alamo::game {
 
+// Committed source tree of the audit tools, empty in builds without Git metadata.
+std::string_view audit_build_id();
+
 // The FoC folder a host opens: `game_dir` when given, else the ALAMO_FOC_DATA environment variable ("" when neither).
 std::string game_data_root(std::string_view game_dir);
 // ALAMO_EAW_DATA as an explicit EaW tier (nullopt when unset or empty: the VFS auto-detects <game>\..\GameData).
@@ -62,7 +65,7 @@ struct OpenGameDataOptions {
     // vfs::ModEnvironmentOptions::eaw_root (nullopt = auto-detect). The headless galactic runs pass eaw_data_from_env() on
     // the environment route (no --game); everything else auto-detects.
     std::optional<std::string> eaw_root;
-    // vfs::ModEnvironmentOptions::hash: each mod's content hash. alamo_game's saves need it; the headless runs read none.
+    // vfs::ModEnvironmentOptions::hash: each mod's content hash for saves and audits.
     bool hash = false;
 };
 

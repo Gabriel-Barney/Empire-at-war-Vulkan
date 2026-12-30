@@ -1,4 +1,5 @@
 #include "alamo/game/open_game_data.hpp"
+#include "audit_revision.hpp"
 
 #include <cstdlib>
 #include <exception>
@@ -22,6 +23,8 @@
 #include "alamo/vfs/steam_workshop.hpp"
 
 namespace alamo::game {
+
+std::string_view audit_build_id() { return kAuditRevision; }
 
 namespace {
 
