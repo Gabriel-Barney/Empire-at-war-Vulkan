@@ -1178,12 +1178,15 @@ void radar_lifetime() {
     display.paint_fields(radar, {}, 0);
     CHECK(!display.pictures(radar).fields);  // the radar has not been laid out yet
     display.paint_fields(radar, {}, 300);
-    CHECK(display.pictures(radar).fields && display.pictures(radar).fields->width() == 300);
-    const uint64_t painted = display.pictures(radar).fields->generation();
+    const ui::RadarImage* fields = display.pictures(radar).fields;
+    CHECK(fields != nullptr);
+    if (!fields) return;
+    CHECK(fields->width() == 300);
+    const uint64_t painted = fields->generation();
     display.paint_fields(radar, {}, 300);
-    CHECK(display.pictures(radar).fields->generation() == painted);
+    CHECK(display.pictures(radar).fields == fields && fields->generation() == painted);
     display.paint_fields(radar, {}, 200);
-    CHECK(display.pictures(radar).fields->width() == 200);
+    CHECK(display.pictures(radar).fields == fields && fields->width() == 200);
     radar.terrain = {1, 2, 3, 4};
     radar.terrain_built = true;
     session.end_battle();

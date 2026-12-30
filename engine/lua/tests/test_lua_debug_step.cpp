@@ -186,7 +186,7 @@ end
 
 void test_errors() {
     alamo::test::section("errors");
-    constexpr const char* kScript = R"(function fail(t)
+    static constexpr const char* kScript = R"(function fail(t)
     local n = t.x + 1
 end
 ok = pcall(fail, {})

@@ -517,8 +517,11 @@ Nightly and local checks:
   `build-asan` with up to four tests at a time) and the analysis (`dev.cmd check --preset analyze`, build folder
   `build-analyze\`: clang-tidy with the checks of `.clang-tidy`, and stack frames over 16 KB outside test sources) every
   night and on demand. A finding missing from `tests\analyze_baseline.txt` fails it (`tools\analyze.py`), and the issue
-  "Nightly checks: last passing" records each check's last passing date and commit. A test that ASan slows far past its plain
-  limit gets its own ASan limit through `alamo_asan_test_limits` (`engine\CMakeLists.txt`), never a higher global one.
+  "Nightly checks: last passing" records each check's last passing date and commit. A check that fails on `main` opens one
+  bug issue, "Nightly check failing: <preset>", labelled `needs-triage`, with the first diagnostics and the run. Later
+  failing nights rewrite it, and it closes when the check passes (#2460: a red row alone prompted no fix for 12 days).
+  A test that ASan slows far past its plain limit gets its own ASan limit through `alamo_asan_test_limits`
+  (`engine\CMakeLists.txt`), never a higher global one.
 - Retail, Vulkan and trace checks stay local (`docs\DECISIONS.md` "Retail and GPU evidence is a recorded local run").
 
 Landing a change:

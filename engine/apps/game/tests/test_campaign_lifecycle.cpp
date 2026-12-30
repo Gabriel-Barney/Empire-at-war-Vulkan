@@ -610,8 +610,6 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
         CHECK(ground_companies(*panels, me) == troops && find_planet(*panels, "P_Home")->surface.size() == troops.size());
         CHECK(find_player_fleet_at(*panels, me, find_planet(*panels, "P_Home")->row) != nullptr);
         p_home = find_planet(*panels, "P_Home");
-        p_auto = find_planet(*panels, "P_Auto");
-        p_fight = find_planet(*panels, "P_Fight");
     }
 
     // Launch all ground companies at P_Home into our fleet so the fleet can invade P_Auto and P_Fight.
