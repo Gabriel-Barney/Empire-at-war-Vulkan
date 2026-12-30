@@ -78,8 +78,8 @@ find_package(Threads REQUIRED)
 # Shared precompiled header. alamo_pch is a tiny static library that owns the PCH; every engine target
 # created below reuses it (CMAKE_PRECOMPILE_HEADERS_REUSE_FROM), so the standard headers are parsed once per tree instead of
 # once per target (the loop at the end of this file points every target at it). -DALAMO_PCH=OFF builds without it. A target whose flags differ (vendored Lua) opts out in its own file.
-# Default: ON only when no compiler cache is active. sccache cannot cache a compile that uses /Fp (measured 2026-11-13:
-# 519 of ~880 compiles uncacheable), so with the cache on the PCH costs more in cross-tree cache hits than it saves.
+# Default: ON only when no compiler cache (ccache or sccache) is active. With a launcher set, PCH (/Fp) hurts
+# cross-tree cache hits (sccache cannot cache /Fp; ccache needs uniform compile flags), costing more than it saves.
 if(CMAKE_CXX_COMPILER_LAUNCHER)
   set(_alamo_pch_default OFF)
 else()

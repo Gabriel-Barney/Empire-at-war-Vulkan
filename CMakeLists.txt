@@ -14,9 +14,9 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
 add_compile_options(/utf-8 /permissive- /Zc:__cplusplus /EHsc)
 # Floating point is the same in every target, vendored ones included, because per-tick CRCs depend on it (docs/SIMULATION.md
-# "Floating point and compilers"). /fp:precise alone lets clang fuse a multiply and an add where the CPU can, so the second
-# flag forbids it; clang then warns that it overrides the first.
-add_compile_options(/fp:precise /clang:-ffp-contract=off -Wno-overriding-option)
+# "Floating point and compilers"). /fp:precise alone lets clang fuse a multiply and an add where the CPU can, so -Xclang
+# -ffp-contract=off forbids it without disabling ccache direct mode; -Wno-overriding-option silences option-override warnings.
+add_compile_options(/fp:precise -Xclang -ffp-contract=off -Wno-overriding-option)
 
 option(ALAMO_DEV_TOOLS "Include development-only debugging tools" ON)
 if(ALAMO_DEV_TOOLS)
@@ -88,8 +88,31 @@ if(ALAMO_ASAN)
   add_subdirectory(tools/asan)
 endif()
 
+option(ALAMO_FAST_TEST_COMPILE "Compile test executables at /Od in non-PCH Release builds to cut CI compile time" ON)
+
+function(alamo_apply_fast_test_compile)
+  if(NOT ALAMO_FAST_TEST_COMPILE OR NOT "${CMAKE_BUILD_TYPE}" STREQUAL "Release"
+     OR ALAMO_PCH OR ALAMO_ASAN OR ALAMO_THINLTO OR ALAMO_STACK_USAGE
+     OR (DEFINED ALAMO_PROFILE AND NOT "${ALAMO_PROFILE}" STREQUAL "none"))
+    return()
+  endif()
+  _alamo_collect_targets("${PROJECT_SOURCE_DIR}" _all_targets)
+  foreach(_t IN LISTS _all_targets)
+    if(NOT TARGET "${_t}")
+      continue()
+    endif()
+    get_target_property(_type "${_t}" TYPE)
+    if(_type STREQUAL "EXECUTABLE" AND _t MATCHES "(_tests|_selftest)$")
+      target_compile_options("${_t}" PRIVATE /Od)
+    endif()
+  endforeach()
+endfunction()
+
 # Apply the shared engine PCH to engine targets created in deferred calls of this directory.
 cmake_language(DEFER CALL alamo_apply_deferred_pch_targets)
+
+# Compile test-only executables at /Od in non-PCH Release builds (excluding ASan, fuzzers, benchmarks, and packaged binaries).
+cmake_language(DEFER CALL alamo_apply_fast_test_compile)
 
 # A tests/test_suites.txt rule that matches no configured test is stale (renamed test, or module not configured).
 # Deferred: engine/render and engine/apps/game add some tests in deferred calls of this directory.

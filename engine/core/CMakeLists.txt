@@ -177,6 +177,9 @@ if(ALAMO_LINT_PYTHON)
   set_tests_properties(alamo_test_slots_selftest alamo_test_slots_concurrent PROPERTIES TIMEOUT 300)
   # The suite runner's own checks (suite labels, retry policy, skip reasons, the report table).
   add_test(NAME alamo_test_suite_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/test_suite.py --selftest)
+  # Cross-platform source-lint runner parity and unit checks (tools/source_lints.py; tests/source_lints.txt).
+  add_test(NAME alamo_source_lints_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/source_lints.py --selftest)
+  set_tests_properties(alamo_source_lints_selftest PROPERTIES TIMEOUT 60)
   # Injected failures fail at the intended point (tools/injected_failures.py; tests/fixtures/injected_failures): a
   # compile error fails dev.cmd at the build step with the compiler's diagnostic, a wrong result fails the suite run.
   add_test(NAME alamo_injected_compile_failure

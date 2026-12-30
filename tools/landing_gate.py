@@ -23,31 +23,32 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict, deque
 import contextlib
 import fnmatch
 import io
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 # Only prose checked by the doc lint. docs/re/*.md feeds the tag-ledger lint and stays on the engine path.
 _PROSE = re.compile(r"(?:README|AGENTS|CLAUDE|docs/(?:(?:agents|research|evidence)/)?[^/]+)\.md")
 _SKILLS = ("workflow/skills/", ".agents/skills/", ".claude/skills/")
-# Each of these changed frequently or reached over 100 objects in the fast build.
-_BROAD_HEADERS = {
-    "engine/galactic/include/alamo/galactic/campaign.hpp",
-    "engine/galactic/include/alamo/galactic/conflicts.hpp",
-    "engine/apps/sim/include/alamo/sim/tactical_battle.hpp",
-    "engine/tactical/movement/include/alamo/tactical/movement/movement_system.hpp",
-    # Fewer objects, but among the slowest to compile (alamo_game and the HUD feed tests).
-    "engine/apps/game/app/game_app.hpp",
-    "engine/apps/game/include/alamo/game/live_session_host.hpp",
-    "engine/apps/game/include/alamo/game/tactical_hud_feed.hpp",
-}
+_GLOBAL_REBUILD_FILES = frozenset({"CMakeLists.txt", "CMakePresets.json", "engine/CMakeLists.txt"})
+_GLOBAL_REBUILD_PREFIXES = ("cmake/", "engine/pch/", "toolchain/")
+_HEADER_EXTS = (".h", ".hpp", ".inl", ".inc")
+_SOURCE_EXTS = (".c", ".cc", ".cpp")
+_CPP_EXTS = _HEADER_EXTS + _SOURCE_EXTS
+_SCAN_ROOTS = ("engine", "tools")
+_SCAN_SKIP_DIRS = frozenset({"third_party", "testdata", "build", ".git"})
+_INCLUDE_RE = re.compile(rb'^\s*#\s*include\s*["<]([^">]+)[">]', re.M)
 # The Command Center launcher (launcher/, Rust) has its own job, never the engine build (docs/DECISIONS.md "Command
 # Center launcher"). Both jobs check the documents shared with alamo_game (engine/apps/game/list_check.cmake).
 LAUNCHER = "launcher/"
@@ -83,12 +84,122 @@ def needs_launcher(files: list[str]) -> bool:
     return any(f.startswith(LAUNCHER) for f in files)
 
 
+def _is_global_rebuild_trigger(path: str) -> bool:
+    return path in _GLOBAL_REBUILD_FILES or path.startswith(_GLOBAL_REBUILD_PREFIXES)
+
+
+def affected_translation_units(root: Path | str, files: list[str]) -> tuple[str, set[str]]:
+    """Returns ('all', set()) when a global build/PCH/toolchain file changed, else ('affected', sources)
+    containing every .c/.cc/.cpp under engine/ or tools/ transitively affected by `files` via `#include`."""
+    norm_files = [f.replace("\\", "/") for f in files if f]
+    if any(_is_global_rebuild_trigger(f) for f in norm_files):
+        return "all", set()
+
+    scan_prefixes = tuple(f"{top}/" for top in _SCAN_ROOTS)
+    changed_cpp = [f for f in norm_files if f.startswith(scan_prefixes) and f.lower().endswith(_CPP_EXTS)]
+    if not changed_cpp:
+        return "affected", set()
+    if not any(f.lower().endswith(_HEADER_EXTS) for f in changed_cpp):
+        return "affected", {f for f in changed_cpp if f.lower().endswith(_SOURCE_EXTS)}
+
+    root_str = os.fspath(root).rstrip("/\\")
+    prefix_len = len(root_str) + 1
+    scanned: list[tuple[str, str, str]] = []
+    all_files: set[str] = set()
+    by_include: dict[str, list[str]] = defaultdict(list)
+    by_module_src: dict[tuple[str, str], list[str]] = defaultdict(list)
+
+    for top in _SCAN_ROOTS:
+        top_dir = os.path.join(root_str, top)
+        if not os.path.isdir(top_dir):
+            continue
+        for dirpath, dirnames, filenames in os.walk(top_dir):
+            dirnames[:] = [d for d in dirnames if d not in _SCAN_SKIP_DIRS]
+            rel_dir = dirpath[prefix_len:].replace("\\", "/")
+            for fn in filenames:
+                if not fn.lower().endswith(_CPP_EXTS):
+                    continue
+                rel = f"{rel_dir}/{fn}"
+                scanned.append((dirpath + os.sep + fn, rel, rel_dir))
+                all_files.add(rel)
+                inc_idx = rel.find("/include/")
+                if inc_idx != -1:
+                    by_include[rel[inc_idx + 9:]].append(rel)
+                else:
+                    src_idx = rel.find("/src/")
+                    if src_idx != -1:
+                        by_module_src[(rel[:src_idx], rel[src_idx + 5:])].append(rel)
+
+    rev: dict[str, set[str]] = defaultdict(set)
+    for full_path, rel, rel_dir in scanned:
+        try:
+            with open(full_path, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            continue
+        if b"include" not in data:
+            continue
+        for m in _INCLUDE_RE.finditer(data):
+            inc = m.group(1).decode("utf-8", "replace")
+            if "\\" in inc:
+                inc = inc.replace("\\", "/")
+            matched = False
+            if ".." in inc or inc.startswith("./"):
+                cand = os.path.normpath(f"{rel_dir}/{inc}").replace("\\", "/")
+            else:
+                cand = f"{rel_dir}/{inc}"
+            if cand in all_files:
+                rev[cand].add(rel)
+                matched = True
+            if inc in all_files:
+                rev[inc].add(rel)
+                matched = True
+            targets = by_include.get(inc)
+            if targets:
+                for target in targets:
+                    rev[target].add(rel)
+                matched = True
+            if not matched:
+                parts = rel_dir.split("/")
+                for k in range(len(parts), 1, -1):
+                    stargets = by_module_src.get(("/".join(parts[:k]), inc))
+                    if stargets:
+                        for target in stargets:
+                            rev[target].add(rel)
+                        break
+
+    seen = set(changed_cpp)
+    queue = deque(changed_cpp)
+    while queue:
+        cur = queue.popleft()
+        for nxt in rev.get(cur, ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append(nxt)
+
+    return "affected", {p for p in seen if p.lower().endswith(_SOURCE_EXTS)}
+
+
+def split_plan(event: str, files: list[str], root: Path | None = None) -> tuple[int, str, int]:
+    """Returns (shards, scope, affected_count) for sharding the Windows engine build across CI runners."""
+    if event != "pull_request" or not files or not needs_code(files):
+        return 1, "affected", 0
+    scope, affected = affected_translation_units(REPO_ROOT if root is None else root, files)
+    if scope == "all":
+        return 4, "all", 0
+    count = len(affected)
+    if count >= 40:
+        return min(6, max(2, (count + 49) // 50)), "affected", count
+    return 1, "affected", count
+
+
 def verdict(classify: str, code: str, docs: str, engine: str, launcher: str, launcher_job: str, *,
-            tested_run: str = "", seed: str = "") -> str | None:
+            tested_run: str = "", seed: str = "", lints: str | None = None) -> str | None:
     """None when landing passes, else the reason it fails. code and launcher are the classification's outputs, the
     rest GitHub's job results. Code needs the engine job and a launcher path the launcher job; a change that needs
     neither needs the docs job (the launcher job runs the doc-reference lint too). The engine job may be skipped only
-    when tested_run already passed on this tree and the seed job saved its compiler objects."""
+    when tested_run already passed on this tree and the seed job saved its compiler objects. When lints is not None
+    for a code change, it must also succeed (or be skipped with a passing tested_run + seed)."""
     if classify != "success":
         return f"the path classification job is '{classify or 'missing'}'"
     if code not in ("true", "false") or launcher not in ("true", "false"):
@@ -100,6 +211,9 @@ def verdict(classify: str, code: str, docs: str, engine: str, launcher: str, lau
             continue
         if result != "success":
             return f"the {job} job is '{result or 'missing'}', and this change needs it"
+    if code == "true" and lints is not None:
+        if not (lints == "skipped" and tested_run and seed == "success") and lints != "success":
+            return f"lints job {lints or 'missing'}"
     return None
 
 
@@ -284,9 +398,11 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
     out = f"code={flag(code)}\nlauncher={flag(launcher)}\nsimulation={flag(sim)}\n"
     if skills and not code:  # The engine runs these checks whenever it is selected.
         out += "skills=true\n"
-    if a.event == "pull_request" and any(
-            f in _BROAD_HEADERS or f.startswith("engine/apps/sim/include/alamo/sim/battle/") for f in files):
-        out += "split=true\n"
+    if a.event == "pull_request" and code:
+        root = Path(getattr(a, "root", "") or REPO_ROOT)
+        shards, split_scope, affected_tus = split_plan(a.event, files, root)
+        if shards > 1:
+            out += f"split=true\nshards={shards}\nsplit_scope={split_scope}\naffected_tus={affected_tus}\n"
     _append("GITHUB_OUTPUT", out)
     print(out, end="")
     return 0
@@ -296,10 +412,12 @@ def cmd_aggregate(a: argparse.Namespace) -> int:
     rows = [("event", a.event), ("head", a.head), ("base", a.base), ("tested candidate", a.candidate)]
     _append("GITHUB_STEP_SUMMARY", "### landing candidate\n\n| | |\n| --- | --- |\n"
             + "".join(f"| {k} | `{v or '-'}` |\n" for k, v in rows) + "\n")
+    lints = getattr(a, "lints", None)
     print(f"classify={a.classify} code={a.code} launcher={a.launcher} docs={a.docs} engine={a.engine} "
-          f"launcher-job={a.launcher_job} tested-run={a.tested_run} seed={a.seed}")
+          f"launcher-job={a.launcher_job} tested-run={a.tested_run} seed={a.seed}"
+          + (f" lints={lints}" if lints is not None else ""))
     reason = verdict(a.classify, a.code, a.docs, a.engine, a.launcher, a.launcher_job,
-                     tested_run=a.tested_run, seed=a.seed)
+                     tested_run=a.tested_run, seed=a.seed, lints=lints)
     if reason:
         raise GateError(reason)
     if a.tested_run and a.engine == "skipped":
@@ -319,13 +437,15 @@ def main(argv: list[str], changed_files=_changed_files, added_files=_added_files
     c.add_argument("--base", default="")
     c.add_argument("--head", default="")
     c.add_argument("--body-file", default="", help="the pull request description, for the Behaviour: line")
+    c.add_argument("--root", default=str(REPO_ROOT), help="repository root for reverse #include impact analysis")
     t = sub.add_parser("tested-run")
     t.add_argument("--tree", required=True)
     t.add_argument("--repository-id", type=int, required=True)
     g = sub.add_parser("aggregate")
-    for name in ("classify", "code", "launcher", "docs", "engine", "launcher-job", "tested-run", "seed", "event",
-                 "base", "head", "candidate"):
+    for name in ("classify", "code", "launcher", "docs", "engine", "launcher-job", "tested-run", "seed",
+                 "event", "base", "head", "candidate"):
         g.add_argument(f"--{name}", default="")
+    g.add_argument("--lints", default=None)
     a = p.parse_args(argv)
     try:
         if a.command == "classify":
@@ -372,13 +492,81 @@ class _Tests(_RunsMain, unittest.TestCase):
                 f.write("Behaviour: none\n")
             for path, expected in [("engine/galactic/include/alamo/galactic/conflicts.hpp", True),
                                    ("engine/apps/sim/include/alamo/sim/battle/orders.inl", True),
-                                   ("engine/apps/game/app/game_app.hpp", True),
+                                   ("engine/apps/game/include/alamo/game/live_session_host.hpp", True),
+                                   ("engine/apps/game/include/alamo/game/tactical_hud_feed.hpp", True),
                                    ("engine/galactic/src/conflicts.cpp", False)]:
                 result, out, flags, _ = self.run_main(["classify", "--event", "pull_request", "--body-file", body],
                                                       [path])
                 self.assertEqual(result, 0, out)
-                self.assertEqual("split=true" in flags, expected)
+                self.assertEqual("split=true" in flags, expected, (path, flags))
+                if expected:
+                    self.assertIn("split_scope=affected\n", flags)
+                    shards_line = [l for l in flags.splitlines() if l.startswith("shards=")]
+                    self.assertEqual(len(shards_line), 1, flags)
+                    self.assertGreaterEqual(int(shards_line[0].split("=", 1)[1]), 2)
+                else:
+                    self.assertNotIn("shards=", flags)
         self.assertNotIn("split=true", self.run_main(["classify", "--event", "push"])[2])
+
+    def test_affected_translation_units_and_split_plan(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            def write(rel: str, text: str) -> None:
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text, encoding="utf-8")
+
+            # Multi-hop: base.inl -> sibling mid.hpp -> /include/alamo/foo/pub.hpp -> a.cpp, b.cpp, c.cpp (<alamo/...>)
+            write("engine/foo/include/alamo/foo/base.inl", "// leaf\n")
+            write("engine/foo/include/alamo/foo/mid.hpp", '#include "base.inl"\n')
+            write("engine/foo/include/alamo/foo/pub.hpp", '#include "mid.hpp"\n')
+            write("engine/foo/src/a.cpp", '#include "alamo/foo/pub.hpp"\n')
+            write("engine/bar/src/b.cpp", '#include "alamo/foo/pub.hpp"\n')
+            write("engine/bar/include/alamo/bar/fixture.hpp", "#include <alamo/foo/pub.hpp>\n")
+            write("engine/bar/src/c.cpp", "#include <alamo/bar/fixture.hpp>\n")
+            write("engine/bar/src/unrelated.cpp", "#include <vector>\n")
+            write("engine/foo/third_party/ignored.cpp", '#include "alamo/foo/pub.hpp"\n')
+
+            scope, affected = affected_translation_units(root, ["engine/foo/include/alamo/foo/base.inl"])
+            self.assertEqual(scope, "affected")
+            self.assertEqual(affected, {"engine/foo/src/a.cpp", "engine/bar/src/b.cpp", "engine/bar/src/c.cpp"})
+
+            # 1-hop sibling include and direct source change
+            scope, affected = affected_translation_units(root, ["engine/bar/src/unrelated.cpp"])
+            self.assertEqual((scope, affected), ("affected", {"engine/bar/src/unrelated.cpp"}))
+
+            # Global rebuild triggers -> scope="all" & shards=4
+            for trig in ("CMakeLists.txt", "CMakePresets.json", "cmake/clang-cl.cmake",
+                         "engine/CMakeLists.txt", "engine/pch/pch.hpp", "toolchain/14_llvm.cmd"):
+                self.assertEqual(affected_translation_units(root, [trig]), ("all", set()), trig)
+                self.assertEqual(split_plan("pull_request", [trig], root), (4, "all", 0), trig)
+                self.assertEqual(split_plan("push", [trig], root), (1, "affected", 0), trig)
+
+            # Module CMakeLists.txt is NOT a global trigger
+            self.assertEqual(affected_translation_units(root, ["engine/foo/CMakeLists.txt"]), ("affected", set()))
+
+            # Missing engine/ and tools/ directories handled gracefully
+            with tempfile.TemporaryDirectory() as empty:
+                self.assertEqual(affected_translation_units(Path(empty), ["engine/foo/a.hpp"]), ("affected", set()))
+
+            # Shard count scaling thresholds: <40 -> 1, 50 -> 2, 160 -> 4, 350 -> 6
+            write("engine/scale/include/alamo/scale/big.hpp", "// big\n")
+            for total, want_shards in ((39, 1), (50, 2), (160, 4), (350, 6)):
+                for i in range(total):
+                    p = root / f"engine/scale/src/tu_{i:03d}.cpp"
+                    if not p.exists():
+                        write(f"engine/scale/src/tu_{i:03d}.cpp", '#include "alamo/scale/big.hpp"\n')
+                self.assertEqual(split_plan("pull_request", ["engine/scale/include/alamo/scale/big.hpp"], root),
+                                 (want_shards, "affected", total), total)
+            self.assertEqual(split_plan("push", ["engine/scale/include/alamo/scale/big.hpp"], root),
+                             (1, "affected", 0))
+
+            # --root flag in cmd_classify emits split outputs for synthetic root
+            code, out, flags, _ = self.run_main(
+                ["classify", "--event", "pull_request", "--root", str(root)],
+                ["engine/scale/include/alamo/scale/big.hpp"])
+            self.assertEqual(code, 0, out)
+            self.assertIn("split=true\nshards=6\nsplit_scope=affected\naffected_tus=350\n", flags)
 
     def test_docs_only_change_needs_docs_job(self):
         self.assertFalse(needs_code(["README.md", "docs/DECISIONS.md", "docs/agents/preplanning.md"]))
@@ -476,6 +664,35 @@ class _Tests(_RunsMain, unittest.TestCase):
         self.assertIsNone(verdict("success", "true", "skipped", "success", "false", "skipped"))
         for result in ("failure", "cancelled", "skipped", ""):
             self.assertIn("the engine job is", verdict("success", "true", "skipped", result, "false", "skipped"))
+
+    def test_lints_job_verdict_when_provided(self):
+        self.assertIsNone(verdict("success", "true", "skipped", "success", "false", "skipped", lints="success"))
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertEqual(verdict("success", "true", "skipped", "success", "false", "skipped", lints=result),
+                             f"lints job {result}")
+        # Empty string fails closed as missing, while omitting lints (None) keeps legacy callers passing.
+        self.assertEqual(verdict("success", "true", "skipped", "success", "false", "skipped", lints=""),
+                         "lints job missing")
+        # Non-code changes do not need lints even if skipped or empty.
+        self.assertIsNone(verdict("success", "false", "success", "skipped", "false", "skipped", lints="skipped"))
+        self.assertIsNone(verdict("success", "false", "success", "skipped", "false", "skipped", lints=""))
+        # Tested-tree seed skips both engine and lints if lints was skipped, but still fails if lints failed or missing.
+        self.assertIsNone(verdict("success", "true", "skipped", "skipped", "true", "success",
+                                  tested_run="7", seed="success", lints="skipped"))
+        self.assertEqual(verdict("success", "true", "skipped", "skipped", "true", "success",
+                                 tested_run="7", seed="success", lints="failure"),
+                         "lints job failure")
+        # CLI --lints flag propagates to aggregate and fails closed on empty string.
+        code, out, _, _ = self.run_main(["aggregate", "--classify", "success", "--code", "true", "--launcher", "false",
+                                         "--docs", "skipped", "--engine", "success", "--launcher-job", "skipped",
+                                         "--lints", "failure"])
+        self.assertEqual(code, 1)
+        self.assertIn("::error::lints job failure", out)
+        code, out, _, _ = self.run_main(["aggregate", "--classify", "success", "--code", "true", "--launcher", "false",
+                                         "--docs", "skipped", "--engine", "success", "--launcher-job", "skipped",
+                                         "--lints", ""])
+        self.assertEqual(code, 1)
+        self.assertIn("::error::lints job missing", out)
 
     def test_docs_change_passes_only_on_docs_success(self):
         self.assertIsNone(verdict("success", "false", "success", "skipped", "false", "skipped"))

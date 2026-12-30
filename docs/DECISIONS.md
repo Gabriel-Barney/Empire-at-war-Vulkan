@@ -100,9 +100,10 @@ Gabriel, 2026-12-25 (#2121). Replaces "MSVC is the only compiler" (2026-11-21).
   vendored sources keep their own.
 - **The MSVC download stays.** clang-cl uses its C++ standard library, C runtime and the Windows SDK. The Command Center
   (Rust) still links with its linker, and the setup scripts that build FFmpeg and the validation layer still use `cl.exe`.
-- **Floating point.** `/fp:precise` and `/clang:-ffp-contract=off` on every target, vendored code included. The second is
-  needed because clang fuses `a*b+c` into one FMA under `/fp:precise` as soon as the CPU baseline has FMA. clang warns
-  that one overrides the other (`-Woverriding-option`), so that warning is off.
+- **Floating point.** `/fp:precise` and `-Xclang -ffp-contract=off` on every target, vendored code included. The second is
+  needed because clang fuses `a*b+c` into one FMA under `/fp:precise` as soon as the CPU baseline has FMA (passed via
+  `-Xclang` rather than `/clang:` so `ccache` direct mode accepts it with identical LLVM IR). clang warns that one
+  overrides the other (`-Woverriding-option`), so that warning is off.
 - **Warnings are errors.** `/W4 -Wconversion -Wsign-conversion -Wnon-virtual-dtor` in project code; vendored code is exempt
   where it is built.
 - **Before a high-risk change lands:** the nightly checks (`dev.cmd check --preset analyze` and `--preset asan`), Debug
@@ -751,6 +752,13 @@ The shared PCH (`engine/pch`) holds std headers only and defaults ON only when n
 cannot cache `/Fp` compiles). Hosted CI builds through sccache with the PCH off (2026-11-21), except a pull request with no compiler cache to
 restore, which builds with the PCH and without sccache: a cold sccache build took ~37 min, the PCH build ~22 min
 (2026-11-21). Rejected as no gain: lld-link, removing `-U ALAMO_ENGINE_MODULES`.
+
+Amended 2026-12-30 (Gabriel): Hosted CI switches from `sccache` to pinned `ccache` 4.14.4 direct+depend mode (with
+`-Xclang -ffp-contract=off` for identical LLVM IR), avoiding per-hit preprocessing and server-lifecycle fragility;
+non-PCH Release CI builds compile test-only executables (`*_tests`, `*_selftest`) at `/Od` (`ALAMO_FAST_TEST_COMPILE`)
+while keeping engine libraries and package/profile/analyze builds unchanged; pure Python source-tree lints
+(`tests/source_lints.txt`) run on a parallel Ubuntu `lints` job; split-runner sharding uses static reverse `#include`
+closure across 2–6 runners with automatic `build.ninja` binary-dep exclusion.
 
 Amended 2026-12-12 for free hosted CI improvements. Allow targeted include changes beyond the bo3 split
 when Ninja dependency counts show fewer objects depend on a frequently edited header. Keep the interface,
