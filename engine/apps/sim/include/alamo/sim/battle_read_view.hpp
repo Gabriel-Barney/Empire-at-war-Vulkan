@@ -19,9 +19,10 @@
 #include "alamo/sim/battle_presentation.hpp"
 #include "alamo/sim/fleet_groups.hpp"
 #include "alamo/tactical/abilities/ability_display.hpp"
+#include "alamo/tactical/abilities/ability_events.hpp"
 #include "alamo/sim/battle_visuals.hpp"
 #include "alamo/tactical/abilities/space_fields.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_events.hpp"
 #include "alamo/tactical/combat/hero_clash.hpp"
 #include "alamo/tactical/combat/weather.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"
@@ -252,7 +253,7 @@ public:
     virtual std::string_view hardpoint_fire_sfx(int32_t hardpoint) const = 0;  // a ShotEvent's hardpoint type's Fire_SFXEvent
     virtual std::span<const tactical::combat::ObjectId> cough_events() const = 0;
     virtual std::span<const tactical::combat::HardpointEvent> hardpoint_events() const = 0;
-    virtual std::span<const tactical::combat::CombatSystem::BaseShieldSetState> base_shield_set_states() const = 0;
+    virtual std::span<const tactical::combat::BaseShieldSetState> base_shield_set_states() const = 0;
     virtual size_t projectile_count() const = 0;
     virtual tactical::combat::ProjectileView projectile(size_t index) const = 0;  // serial order
 
@@ -490,7 +491,7 @@ public:
     std::string_view hardpoint_fire_sfx(int32_t hardpoint) const override;
     std::span<const tactical::combat::ObjectId> cough_events() const override;
     std::span<const tactical::combat::HardpointEvent> hardpoint_events() const override;
-    std::span<const tactical::combat::CombatSystem::BaseShieldSetState> base_shield_set_states() const override;
+    std::span<const tactical::combat::BaseShieldSetState> base_shield_set_states() const override;
     size_t projectile_count() const override;
     tactical::combat::ProjectileView projectile(size_t index) const override;
     std::vector<ObjectId> movement_unit_ids() const override;

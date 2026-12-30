@@ -31,12 +31,7 @@
     // while it straddles one, else 1 (A2 "Speed": a plain factor after the SPEED multiplier, not a modifier entry).
     ObjectId base_shield_straddled(ObjectId id) const;
     float base_shield_speed_factor(ObjectId id) const;
-    // r3h t06 (TRU1_A_RE_ANSWERS Set_State 0x56b540 item 6): the generators whose Set_State got past its early outs in the
-    // last tick (unit order), with the new state (on) - the host plays SHIELD_ON / SHIELD_OFF. Presentation input, not saved.
-    struct BaseShieldSetState {
-        ObjectId id = kNoObject;
-        bool on = false;
-    };
+    using BaseShieldSetState = combat::BaseShieldSetState;
     std::span<const BaseShieldSetState> base_shield_set_states() const { return bshield_sets_; }
     // Hardpoint repair (command 45, RepairHardpointEvent 0x4308b0 -> 0x387d40; TACTICAL_GAPS §1.12): adds `player`
     // to the hardpoint's repairer list (no duplicates, no cancel, no ownership / credit check here). Serviced per

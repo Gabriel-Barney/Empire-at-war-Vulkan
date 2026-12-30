@@ -74,7 +74,7 @@
 #include <span>
 #include <vector>
 
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_data.hpp"
 #include "alamo/core/frames.hpp"
 
 namespace alamo {

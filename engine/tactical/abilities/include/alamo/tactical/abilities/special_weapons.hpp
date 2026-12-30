@@ -58,7 +58,8 @@
 #include <vector>
 
 #include "alamo/core/sim_rng.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_data.hpp"
+#include "alamo/tactical/world_queries.hpp"
 
 namespace alamo {
 class StateHasher;

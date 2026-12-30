@@ -25,7 +25,7 @@
 
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/sim_rng.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_data.hpp"
 
 namespace alamo {
 class ByteWriter;

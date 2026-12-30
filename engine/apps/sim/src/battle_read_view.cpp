@@ -227,7 +227,7 @@ std::string_view LiveBattleReadView::hardpoint_fire_sfx(int32_t hardpoint) const
 std::span<const tactical::combat::ShotEvent> LiveBattleReadView::shot_events() const { return b_->combat().shot_events(); }
 std::span<const tactical::combat::ObjectId> LiveBattleReadView::cough_events() const { return b_->combat().cough_events(); }
 std::span<const tactical::combat::HardpointEvent> LiveBattleReadView::hardpoint_events() const { return b_->combat().hardpoint_events(); }
-std::span<const tactical::combat::CombatSystem::BaseShieldSetState> LiveBattleReadView::base_shield_set_states() const {
+std::span<const tactical::combat::BaseShieldSetState> LiveBattleReadView::base_shield_set_states() const {
     return b_->combat().base_shield_set_states();
 }
 size_t LiveBattleReadView::projectile_count() const { return b_->combat().projectile_count(); }

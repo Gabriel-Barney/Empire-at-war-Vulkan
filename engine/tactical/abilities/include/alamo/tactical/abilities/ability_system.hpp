@@ -27,6 +27,7 @@
 
 #include "alamo/tactical/abilities/ability_host.hpp"
 #include "alamo/tactical/abilities/class_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::tactical::abilities {
 

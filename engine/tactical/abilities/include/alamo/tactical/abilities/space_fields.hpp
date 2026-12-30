@@ -14,7 +14,7 @@
 #include <span>
 #include <vector>
 
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_data.hpp"
 
 namespace alamo {
 class StateHasher;

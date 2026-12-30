@@ -13,6 +13,8 @@
 
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/reinforcement.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/terrain/ted.hpp"
 
 namespace alamo::test {
@@ -146,7 +148,7 @@ public:
     std::vector<tactical::combat::ShotEvent> shot_log;
     std::vector<tactical::combat::ObjectId> cough_log;
     std::vector<tactical::combat::HardpointEvent> hardpoint_log;
-    std::vector<tactical::combat::CombatSystem::BaseShieldSetState> base_shield_log;
+    std::vector<tactical::combat::BaseShieldSetState> base_shield_log;
     std::vector<tactical::combat::ProjectileView> projectiles;  // serial order
     tactical::movement::PassabilityGrid grid;
     std::vector<tactical::abilities::AbilityActivation> activation_log;
@@ -469,7 +471,7 @@ public:
     }
     std::span<const tactical::combat::ObjectId> cough_events() const override { return cough_log; }
     std::span<const tactical::combat::HardpointEvent> hardpoint_events() const override { if (combat) return combat->hardpoint_events(); return hardpoint_log; }
-    std::span<const tactical::combat::CombatSystem::BaseShieldSetState> base_shield_set_states() const override { return base_shield_log; }
+    std::span<const tactical::combat::BaseShieldSetState> base_shield_set_states() const override { return base_shield_log; }
     size_t projectile_count() const override { return projectiles.size(); }
     tactical::combat::ProjectileView projectile(size_t index) const override { return projectiles[index]; }
     std::vector<ObjectId> movement_unit_ids() const override {
