@@ -7,6 +7,8 @@
 
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/l1_loaders.hpp"
 #include "tactical_battle_common.hpp"

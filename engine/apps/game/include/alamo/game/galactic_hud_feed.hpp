@@ -26,12 +26,7 @@ struct GalacticHudPlanet {
 };
 
 // The planet row of a galactic planet object id (kInvalidPlanet when none).
-inline PlanetIndex planet_index(const galactic::GalacticSim& g, uint32_t planet_id) {
-    for (size_t i = 0; i < g.planets().size(); ++i)
-        if (g.store().exists(g.planets()[i].object) && static_cast<uint32_t>(g.store().id(g.planets()[i].object)) == planet_id)
-            return static_cast<PlanetIndex>(i);
-    return kInvalidPlanet;
-}
+PlanetIndex planet_index(const galactic::GalacticSim& g, uint32_t planet_id);
 
 bool planet_map_allowed(const galactic::GalacticSim* g, uint32_t planet, int32_t me);
 bool planet_map_allowed(const render::GalacticPanelSnapshot* snap, uint32_t planet, int32_t me);

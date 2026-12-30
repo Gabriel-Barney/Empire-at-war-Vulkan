@@ -3,6 +3,7 @@
 #include <string>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
 
 namespace alamo::render {

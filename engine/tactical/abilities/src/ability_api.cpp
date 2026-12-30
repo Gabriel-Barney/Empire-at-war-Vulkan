@@ -511,6 +511,13 @@ void AbilitySystem::set_black_market_blocked(int32_t player, std::vector<uint32_
     bm_blocked_[static_cast<size_t>(player)] = std::move(crcs);
 }
 
+void AbilityDisplay::set_text(const UnitAbilityRecord& record) {
+    has_record = true;
+    icon = record.alternate_icon_name;
+    name = record.alternate_name_text;
+    description = record.alternate_description_text;
+}
+
 std::optional<AbilityDisplay> ability_display(const AbilitySystem& system, ObjectId id, uint8_t type, uint32_t frame) {
     if (!system.has_ability(id, type)) return std::nullopt;
     AbilityDisplay out;

@@ -1,6 +1,7 @@
 #include "tactical_battle_internal.hpp"
 #include "alamo/sim/reinforcement.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/galactic/campaign.hpp"
 
 namespace alamo::sim {
 

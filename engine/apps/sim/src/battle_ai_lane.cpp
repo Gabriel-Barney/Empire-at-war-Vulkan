@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"

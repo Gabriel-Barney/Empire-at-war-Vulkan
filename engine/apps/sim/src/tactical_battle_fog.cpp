@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "alamo/core/dmath.hpp"
+#include "alamo/galactic/campaign.hpp"
 
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"

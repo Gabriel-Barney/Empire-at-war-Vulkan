@@ -26,6 +26,8 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/commands/recording.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/attract_mode.hpp"
 #include "alamo/game/game_data.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
@@ -36,6 +38,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/story_model.hpp"
+#include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"

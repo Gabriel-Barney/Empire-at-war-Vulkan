@@ -14,6 +14,7 @@
 
 #include "alamo/objects/ability_element.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/abilities/special_class.hpp"
 #include "alamo/tactical/abilities/unit_ability_desc.hpp"
 #include "alamo/tactical/combat/combat_data.hpp"
 

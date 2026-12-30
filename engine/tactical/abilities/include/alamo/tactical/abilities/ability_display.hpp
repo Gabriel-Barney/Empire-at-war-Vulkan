@@ -4,12 +4,13 @@
 #include <optional>
 #include <string_view>
 
-#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/objects/object_store.hpp"
 
 namespace alamo::tactical::abilities {
 
 class AbilitySystem;
-using combat::ObjectId;
+struct UnitAbilityRecord;
+using objects::ObjectId;
 
 // Borrowed text remains valid between ticks. An ability may exist without a type record.
 struct AbilityDisplay {
@@ -18,12 +19,7 @@ struct AbilityDisplay {
     bool has_record = false;
     std::string_view icon, name, description;
 
-    void set_text(const UnitAbilityRecord& record) {
-        has_record = true;
-        icon = record.alternate_icon_name;
-        name = record.alternate_name_text;
-        description = record.alternate_description_text;
-    }
+    void set_text(const UnitAbilityRecord& record);
 };
 
 std::optional<AbilityDisplay> ability_display(const AbilitySystem& system, ObjectId id, uint8_t type, uint32_t frame);

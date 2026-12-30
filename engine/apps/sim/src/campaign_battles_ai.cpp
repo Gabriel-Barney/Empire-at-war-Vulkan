@@ -10,6 +10,8 @@
 #include "alamo/lua/players.hpp"  // TacticalGalacticContext
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/battle_script_hooks.hpp"
+#include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/story_session.hpp"
 
 namespace alamo::sim {
 

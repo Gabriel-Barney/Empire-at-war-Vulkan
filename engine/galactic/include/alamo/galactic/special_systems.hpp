@@ -46,11 +46,11 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "alamo/commands/command.hpp"
 #include "alamo/core/galaxy.hpp"
-#include "alamo/galactic/special_data.hpp"
 #include "alamo/objects/object_store.hpp"
 
 namespace alamo::galactic {

@@ -1,6 +1,7 @@
 #include "tactical_battle_internal.hpp"
 #include "alamo/sim/hit_particle_pose.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/galactic/campaign.hpp"
 
 namespace alamo::sim {
 

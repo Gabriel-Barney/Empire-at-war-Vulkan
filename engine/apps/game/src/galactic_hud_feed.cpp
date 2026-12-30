@@ -4,9 +4,17 @@
 #include <cmath>
 #include <map>
 #include "alamo/core/ascii.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/ui/gui_screens.hpp"
 
 namespace alamo::game {
+
+PlanetIndex planet_index(const galactic::GalacticSim& g, uint32_t planet_id) {
+    for (size_t i = 0; i < g.planets().size(); ++i)
+        if (g.store().exists(g.planets()[i].object) && static_cast<uint32_t>(g.store().id(g.planets()[i].object)) == planet_id)
+            return static_cast<PlanetIndex>(i);
+    return kInvalidPlanet;
+}
 
 // g_planet_fleet faction-emblem index of `player` (game::galactic_faction_emblem, #1243: 0x3d18f0 by the GameConstants
 // side names); -1 = no player.

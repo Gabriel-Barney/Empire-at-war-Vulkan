@@ -7,9 +7,16 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/crc_dump.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/jobs/job_system.hpp"  // #109: the battle setup's background job
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/campaign_missions.hpp"
+#include "alamo/sim/l1_loaders.hpp"
 #include "alamo/sim/sim_anim.hpp"  // L1/S4 wave 2a story hookup (SimAnimation::world)
+#include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/sim/battle_ai.hpp"
 #include "save_io.hpp"  // N1 stage 2

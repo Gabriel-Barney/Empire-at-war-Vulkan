@@ -53,6 +53,7 @@
 #include "alamo/commands/recording.hpp"
 #include "alamo/commands/port_subtypes.hpp"
 #include "alamo/core/save_file.hpp"
+#include "alamo/galactic/campaign_types.hpp"
 #include "alamo/galactic/special_systems.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/save_games.hpp"
@@ -60,9 +61,11 @@
 #include "alamo/game/session_spec.hpp"  // SessionSpec and its builder
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/presentation_events.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/sim_anim.hpp"
+#include "alamo/sim/story_ui_types.hpp"
 #include "alamo/sim/galactic_ai_wiring.hpp"
 
 namespace alamo::game {

@@ -2,6 +2,7 @@
 // Between the retreat countdown's end and completion (coordinator state 3) the listed units are lined up at the
 // ATTACKER ENTRY POSITION marker and fly off one by one while the retreat cinematic runs. Serial code, no synced draws.
 #include "tactical_battle_internal.hpp"
+#include "alamo/galactic/campaign.hpp"
 
 namespace alamo::sim {
 

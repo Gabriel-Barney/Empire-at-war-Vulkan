@@ -31,7 +31,7 @@
 #include <string_view>
 
 #include "alamo/core/galaxy.hpp"
-#include "alamo/galactic/galactic_rules.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
 
 namespace alamo::galactic {
 

@@ -1,6 +1,7 @@
 // StoryOverlay camera adapter, scene rendering and galactic rewards.
 #include "game_app.hpp"
 #include "alamo/game/live_session_host.hpp"
+#include "alamo/sim/story_session.hpp"
 
 namespace alamo_game_app {
 

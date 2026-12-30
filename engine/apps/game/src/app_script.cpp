@@ -1,5 +1,7 @@
 // The smoke programs in execution order. Each command is implemented with its topic.
 #include "script_steps.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 
 namespace alamo_game_app {
 

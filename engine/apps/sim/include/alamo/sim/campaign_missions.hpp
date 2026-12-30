@@ -12,9 +12,16 @@
 #include <vector>
 
 #include "alamo/commands/command.hpp"
+#include "alamo/commands/events.hpp"
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
-#include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/conflict_types.hpp"
+
+namespace alamo::galactic {
+class GalacticSim;
+class ConflictManager;
+struct ConflictRules;
+}  // namespace alamo::galactic
 
 namespace alamo::sim {
 struct StoryLinkedTactical;

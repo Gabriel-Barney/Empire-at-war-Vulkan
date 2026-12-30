@@ -12,7 +12,6 @@
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/profile.hpp"
-#include "alamo/galactic/special_data.hpp"  // P4 tactical: special_name_crc (Black Market gate)
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/map_spawn.hpp"
 #include "alamo/tactical/movement/land_path.hpp"  // zone_connected (the staging search)

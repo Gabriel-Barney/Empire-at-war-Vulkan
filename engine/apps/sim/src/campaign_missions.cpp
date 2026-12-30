@@ -6,6 +6,7 @@
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "save_io.hpp"
 

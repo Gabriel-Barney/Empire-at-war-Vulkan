@@ -70,6 +70,7 @@
 //   [--golden F]                  and --golden compares them with that file (alamo_add_worker_count_check: 0 / 1 / 4)
 #include "battle_test_fixture.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/core/save_compare.hpp"  // #943: saves compared chunk by chunk
 #include "alamo/lua/story_model.hpp"  // #420: the story fixture's plot readout
 #include "campaign_transition_save_fixtures.hpp"  // #1937 (19a.3) / #1938 (19b): campaign transition save/continue fixtures

@@ -21,6 +21,8 @@
 #include "tactical_battle_common.hpp"
 #include "alamo/core/frames.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128
 
 #include "alamo/core/dmath.hpp"

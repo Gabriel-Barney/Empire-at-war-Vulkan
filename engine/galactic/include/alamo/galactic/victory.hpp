@@ -39,10 +39,19 @@
 #include <string_view>
 #include <vector>
 
-#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
 #include "alamo/galactic/victory_rules.hpp"
 
+namespace alamo {
+struct GalaxyMap;
+}
+namespace alamo::data {
+class GameDatabase;
+}
+
 namespace alamo::galactic {
+
+class GalacticSim;
 
 // From the campaign definition; planet names resolve through `map`. No campaign = empty rules (no records).
 // `starting_active_faction` overrides the campaign's Starting_Active_Player (empty: keep it).

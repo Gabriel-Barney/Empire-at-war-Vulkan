@@ -73,7 +73,8 @@
 #include "alamo/commands/events.hpp"
 #include "alamo/core/sim_crc_fwd.hpp"
 #include "alamo/core/sim_rng.hpp"
-#include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/conflict_rules.hpp"
+#include "alamo/galactic/conflict_types.hpp"
 #include "alamo/objects/type_tags.hpp"  // buildable_list_tag
 #include "alamo/sim/reinforcement.hpp"
 #include "alamo/sim/retreat.hpp"
@@ -140,6 +141,10 @@
 #include "alamo/tactical/garrison/capture.hpp"   // S4 garrisons + structure capture (owner: S4 agent)
 #include "alamo/tactical/garrison/cash_point.hpp"  // CASH_POINT markers
 #include "alamo/tactical/garrison/garrison.hpp"
+
+namespace alamo::galactic {
+class GalacticSim;
+}  // namespace alamo::galactic
 
 namespace alamo::anim {
 struct IdleRecord;  // s78l t03 (alamo/anim/anim_behaviors.hpp)

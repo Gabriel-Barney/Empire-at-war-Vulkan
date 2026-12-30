@@ -17,6 +17,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/data/game_database.hpp"  // load_tactical_ai_data
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/objects/game_object_types.hpp"

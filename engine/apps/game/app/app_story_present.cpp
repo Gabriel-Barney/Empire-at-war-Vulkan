@@ -8,6 +8,7 @@
 
 #include "alamo/galactic/economy.hpp"
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 

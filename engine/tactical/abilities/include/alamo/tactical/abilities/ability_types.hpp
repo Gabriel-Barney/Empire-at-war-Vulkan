@@ -1,5 +1,5 @@
-// S9 - unit-ability type enum, its static per-type info table and the special-ability enums
-// (legacy docs/re/ABILITIES_HARDPOINTS.md 2.1, 3.1). Pure data, no state.
+// S9 - unit-ability type enum, its static per-type info table and ActivationStyle
+// (legacy docs/re/ABILITIES_HARDPOINTS.md 2.1, 3.1). SpecialClass lives in special_class.hpp. Pure data, no state.
 #pragma once
 #include <cstdint>
 #include <string_view>
@@ -126,18 +126,5 @@ using objects::ActivationStyle;
 bool style_allowed(ActivationStyle style, GameMode mode, bool skirmish);
 // Styles applied when the unit is added (auras / passive abilities, 3.1 "event triggers") [M].
 bool style_automatic(ActivationStyle style);
-
-// Special-ability classes this module implements (the XML element name selects the class).
-enum class SpecialClass : uint8_t {
-    Unsupported = 0,  // parsed but no behaviour: apply fails, reported in events
-#define ALAMO_SPECIAL_CLASS(name, tag) name,
-#include "alamo/tactical/abilities/special_classes.inc"
-#undef ALAMO_SPECIAL_CLASS
-};
-SpecialClass special_class_from_tag(std::string_view element_name);
-const char* special_class_name(SpecialClass c);
-// OI abilities: the class's SAP service interval (vfunc +0x18, TACTICAL_GAPS §1.4) [H]: 0 never updated, 1 every
-// frame, FPS / 10 (integer divide) for Earthquake_Attack / Force_Telekinesis. Galactic / unknown classes: 0.
-int32_t special_service_interval(SpecialClass c, uint32_t fps);
 
 }  // namespace alamo::tactical::abilities

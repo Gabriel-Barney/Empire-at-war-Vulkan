@@ -54,15 +54,22 @@
 #include <string_view>
 #include <vector>
 
-#include "alamo/galactic/campaign.hpp"
-#include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/economy.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/objects/object_store.hpp"
 #include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/hud_markers.hpp"
 #include "alamo/ui/hud_panels.hpp"
 #include "alamo/ui/tactical_hud.hpp"
+
+namespace alamo::galactic {
+class GalacticSim;
+struct GalacticEvent;
+struct GalacticRules;
+struct FleetState;
+}  // namespace alamo::galactic
 
 namespace alamo::game {
 

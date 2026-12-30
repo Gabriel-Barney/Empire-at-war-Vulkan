@@ -11,6 +11,7 @@
 // app_session.cpp).
 #include "game_app.hpp"
 #include "alamo/objects/type_fields.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/ui/hotkeys.hpp"
 
 namespace alamo_game_app {

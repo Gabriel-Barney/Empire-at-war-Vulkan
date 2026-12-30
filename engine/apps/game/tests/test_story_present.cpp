@@ -34,6 +34,7 @@
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_rewards.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 #include "alamo/test/support.hpp"
 #include "campaign_special_cases_1938.hpp"

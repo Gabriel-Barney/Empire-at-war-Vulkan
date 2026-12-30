@@ -1,6 +1,7 @@
 // alamo_game host, the options kept between runs (game_display.hpp OptionsProfile) and the gameplay options the
 // sim host applies - alternate mouse controls, the tactical / galactic game speed and the abilities' default autofire.
 #include "game_app.hpp"
+#include "alamo/galactic/conflicts.hpp"
 
 namespace alamo_game_app {
 

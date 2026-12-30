@@ -6,6 +6,7 @@
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/game/galactic_panel_capture.hpp"
 #include "alamo/render/galactic/galactic_view_options.hpp"
 #include "alamo/sim/sim_host.hpp"

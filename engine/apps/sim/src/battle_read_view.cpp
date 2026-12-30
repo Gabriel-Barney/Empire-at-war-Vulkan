@@ -130,6 +130,20 @@ std::string_view LiveBattleReadView::spent_flame_emitter(ObjectId id) const {
 std::optional<tactical::abilities::AbilityDisplay> LiveBattleReadView::ability_display(ObjectId id, uint8_t type) const {
     return tactical::abilities::ability_display(b_->abilities(), id, type, frame());
 }
+std::optional<BattleReadView::AbilityRadii> BattleReadView::ability_radii(ObjectId id, uint8_t type) const {
+    const auto* r = ability_record(id, type);
+    if (!r) return std::nullopt;
+    return AbilityRadii{r->effective_radius, r->area_effect_decal_distance};
+}
+bool BattleReadView::can_enable_autofire(ObjectId id, uint8_t type) const {
+    if (!has_ability(id, type) || ability_autofire(id, type)) return false;
+    const auto* r = ability_record(id, type);
+    return r && r->supports_autofire;
+}
+BattleReadView::ObjectId BattleReadView::ability_target(ObjectId id, uint8_t type) const {
+    const auto* r = ability_record(id, type);
+    return r ? special_target(id, r->gui_name_crc) : objects::kNoObjectId;
+}
 
 void LiveBattleReadView::sidebar_feed(int32_t player, SidebarFeed& out) const { b_->sidebar_feed(player, out); }
 float LiveBattleReadView::garrison_respawn(int32_t player) const { return b_->garrison_respawn(player); }

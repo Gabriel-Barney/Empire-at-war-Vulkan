@@ -1,4 +1,5 @@
 #include "alamo/core/log.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "script_steps.hpp"
 
 namespace alamo_game_app::script {

@@ -1,4 +1,5 @@
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/abilities/special_class.hpp"
 
 #include <array>
 

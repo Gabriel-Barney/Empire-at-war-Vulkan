@@ -11,6 +11,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_tags.hpp"
 #include "alamo/sim/battle_read_view.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/ui/picking.hpp"
 
 namespace alamo::game {

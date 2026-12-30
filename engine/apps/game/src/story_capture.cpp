@@ -1,5 +1,6 @@
 #include "alamo/game/story_capture.hpp"
 
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/game/game_info.hpp"
 #include "alamo/game/game_session.hpp"
