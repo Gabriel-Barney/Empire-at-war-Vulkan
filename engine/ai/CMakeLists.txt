@@ -53,7 +53,7 @@ if(TARGET alamo_galactic_sim)
   target_compile_definitions(alamo_ai_unit_tests PRIVATE ALAMO_AI_HAVE_GALACTIC_SIM=1)
 endif()
 alamo_add_test_case(alamo_ai_unit_tests alamo_ai_tests)
-set_tests_properties(alamo_ai_tests PROPERTIES TIMEOUT 120)
+set_tests_properties(alamo_ai_tests PROPERTIES TIMEOUT 120 COST 10)
 # q6: galactic seed roles over Thrawn's Revenge (skips without the mod next to the Steam FoC install / ALAMO_TR_DATA).
 alamo_add_test_case(alamo_ai_unit_tests alamo_ai_tests_tr_seed_roles CASE alamo_ai_tests ARGS --tr-seed-roles)
 set_tests_properties(alamo_ai_tests_tr_seed_roles PROPERTIES TIMEOUT 300 COST 20)

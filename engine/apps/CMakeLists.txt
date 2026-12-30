@@ -254,7 +254,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     set_tests_properties(alamo_sim_r3g_tests PROPERTIES TIMEOUT 600)
     # the ability system's clips on the battle's animation world (Force_Sight rows per frame).
     alamo_add_test_case(alamo_sim_unit_tests alamo_sim_r3h_tests)
-    set_tests_properties(alamo_sim_r3h_tests PROPERTIES TIMEOUT 600)
+    set_tests_properties(alamo_sim_r3h_tests PROPERTIES TIMEOUT 600 COST 10)
     # #819: a unit leaving a battle - which systems each of the seven removal sites tells, in order (characterisation).
     alamo_add_test_case(alamo_sim_unit_tests alamo_sim_unit_removal_tests)
     set_tests_properties(alamo_sim_unit_removal_tests PROPERTIES TIMEOUT 600)
@@ -281,15 +281,40 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     # CRCs and lookup answers against a run that never stopped; #943 each loaded session re-saved before a tick against
     # its file, chunk by chunk, alamo/core/save_compare.hpp), one entry per worker count; and the battle save ledger
     # lint (tools/lint/check_battle_ledger.py, ctest alamo_sim_battle_ledger_lint).
+    add_custom_target(alamo_sim_save_continue DEPENDS alamo_sim_unit_tests)
     add_custom_target(alamo_sim_save_continue_tests DEPENDS alamo_sim_unit_tests)
-    alamo_add_worker_count_check(alamo_sim_save_continue REFERENCE
-        COMMAND alamo_sim_unit_tests --case alamo_sim_save_continue_tests
-        WORKERS 1 4
-        TIMEOUT 900)
-    # Seed CTest's scheduling estimates on fresh runners (w4 runs worker threads, so reserve 2 slots).
-    set_tests_properties(alamo_sim_save_continue PROPERTIES COST 45)
-    set_tests_properties(alamo_sim_save_continue_w1 PROPERTIES COST 15)
-    set_tests_properties(alamo_sim_save_continue_w4 PROPERTIES COST 40 PROCESSORS 2)
+    # Split across 2 fixture halves (~7.6s chain each; #2436) while keeping alamo_sim_save_continue_reference
+    # comparing the concatenated 0-worker output against tests/goldens/behaviour/alamo_sim_save_continue.crc.
+    foreach(_sc_shard RANGE 0 1)
+      alamo_add_worker_count_check(alamo_sim_save_continue_${_sc_shard}
+          COMMAND alamo_sim_unit_tests --case alamo_sim_save_continue_tests --shard ${_sc_shard}/2
+          WORKERS 1 4
+          TIMEOUT 900)
+      set_tests_properties(alamo_sim_save_continue_${_sc_shard} PROPERTIES COST 22)
+      set_tests_properties(alamo_sim_save_continue_${_sc_shard}_w1 PROPERTIES COST 8)
+      set_tests_properties(alamo_sim_save_continue_${_sc_shard}_w4 PROPERTIES COST 20 PROCESSORS 2)
+    endforeach()
+    find_program(ALAMO_BEHAVIOUR_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
+    find_program(ALAMO_BEHAVIOUR_PYTHON NAMES python python3)
+    if(NOT ALAMO_BEHAVIOUR_PYTHON)
+      message(FATAL_ERROR "alamo_sim_save_continue_reference: no python for the behaviour check")
+    endif()
+    # Independent per-half golden reference checks keep the two fixture chains decoupled so CTest sharding
+    # places half 0 (fixtures 0..11) and half 1 (fixtures 12..16) on separate runners against the untouched golden.
+    add_test(NAME alamo_sim_save_continue_0_reference
+             COMMAND ${ALAMO_BEHAVIOUR_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/goldens/behaviour_check.py
+                     compare --sections 0:12/17 alamo_sim_save_continue ${alamo_sim_save_continue_0_CRC})
+    set_tests_properties(alamo_sim_save_continue_0_reference PROPERTIES
+                         FIXTURES_REQUIRED alamo_sim_save_continue_0_w0
+                         RESOURCE_LOCK alamo_sim_save_continue_regen
+                         TIMEOUT 60 LABELS "behaviour;determinism")
+    add_test(NAME alamo_sim_save_continue_1_reference
+             COMMAND ${ALAMO_BEHAVIOUR_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/goldens/behaviour_check.py
+                     compare --sections 12:17/17 alamo_sim_save_continue ${alamo_sim_save_continue_1_CRC})
+    set_tests_properties(alamo_sim_save_continue_1_reference PROPERTIES
+                         FIXTURES_REQUIRED alamo_sim_save_continue_1_w0
+                         RESOURCE_LOCK alamo_sim_save_continue_regen
+                         TIMEOUT 60 LABELS "behaviour;determinism")
     find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
     find_program(ALAMO_LINT_PYTHON NAMES python python3)
     if(ALAMO_LINT_PYTHON)
@@ -316,7 +341,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
   # ALAMO_FOC_DATA is set (skipped otherwise). No stored golden and not compared across commits: --golden-out DIR
   # writes the results to a folder; ALAMO_SIM_TESTDATA is only the --regen default folder.
   alamo_add_test_case(alamo_sim_unit_tests alamo_sim_tests)
-  set_tests_properties(alamo_sim_tests PROPERTIES TIMEOUT 600)
+  set_tests_properties(alamo_sim_tests PROPERTIES TIMEOUT 600 COST 8)
   # STY1 lane B: story rewards (galactic / tutorial / Underworld / tactical) and the shipped-XML coverage table.
   alamo_add_test_case(alamo_sim_unit_tests alamo_sim_story_rewards_tests)
   set_tests_properties(alamo_sim_story_rewards_tests PROPERTIES TIMEOUT 600)
@@ -457,7 +482,7 @@ if(_alamo_sim)
   # FoC _MP_SPACE_KUAT, Empire vs Rebel; skipped (exit 0) without ALAMO_FOC_DATA.
   add_test(NAME alamo_headless_skirmish_ai_foc
            COMMAND alamo_headless --skirmish-ai foc --workers 4 --quiet)
-  set_tests_properties(alamo_headless_skirmish_ai_synthetic PROPERTIES TIMEOUT 1200)
+  set_tests_properties(alamo_headless_skirmish_ai_synthetic PROPERTIES TIMEOUT 1200 COST 8)
   set_tests_properties(alamo_headless_skirmish_ai_foc PROPERTIES TIMEOUT 1200 COST 25)
   # --ai-amortize (default on in live alamo_game play): the AI still plans, orders and fights. Its clock stagger once
   # stepped planning and execution off the every-tick goal clock on every tick, so the AI never acted.
@@ -548,7 +573,7 @@ if(_alamo_sim)
   add_test(NAME alamo_headless_skirmish_outcome_crc
            COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:alamo_headless>
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_outcome_crc.cmake)
-  set_tests_properties(alamo_headless_skirmish_outcome_crc PROPERTIES TIMEOUT 120)
+  set_tests_properties(alamo_headless_skirmish_outcome_crc PROPERTIES TIMEOUT 120 COST 6)
   # the running-plan re-test (TacticalAiConfig::plan_retest, on by default since skai t18) ends a running plan in the synthetic skirmish
   # (headless/check_plan_retest.cmake).
   add_test(NAME alamo_headless_skirmish_plan_retest
@@ -646,6 +671,7 @@ if(_alamo_sim)
       add_test(NAME alamo_headless_visual_log
                COMMAND ${CMAKE_COMMAND} -DHOST=$<TARGET_FILE:alamo_headless> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/visual_log
                        -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_visual_log.cmake)
+      set_tests_properties(alamo_headless_visual_log PROPERTIES COST 8)
       # #2210, #2211: a replay stopped and stepped in Lua scripts has the CRC log of one that is not (headless/check_lua_debug.py).
       # The retail one stops in scripts of a FoC space battle.
       find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
@@ -913,6 +939,7 @@ endif()
 # Self-check on synthetic data (no game files needed): determinism across worker counts
 # (final checksum + every tick's CRC record, 0/1/4/N workers).
 add_test(NAME alamo_headless_selfcheck COMMAND alamo_headless --selfcheck)
+set_tests_properties(alamo_headless_selfcheck PROPERTIES COST 6)
 
 # Q1 replay: a fixed recorded command stream must give identical per-tick CRC sequences for 0/1/4/N workers.
 # alamo_headless_replay_workers* is the OPT3 t07 worker-count check (one process per count); alamo_headless_replay_golden
@@ -942,7 +969,7 @@ add_test(NAME alamo_headless_crc_checkpoint
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/crc_checkpoint -DPY=${ALAMO_GOLDEN_PYTHON}
                  -DCONVERT=${CMAKE_SOURCE_DIR}/tools/goldens/convert_goldens.py
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_crc_checkpoint.cmake)
-set_tests_properties(alamo_headless_crc_checkpoint PROPERTIES TIMEOUT 300)
+set_tests_properties(alamo_headless_crc_checkpoint PROPERTIES TIMEOUT 300 COST 8)
 if(ALAMO_GOLDEN_PYTHON)
   add_test(NAME alamo_goldens_bench_scenarios_selftest
            COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${CMAKE_SOURCE_DIR}/tools/goldens/bench_scenarios.py --selftest)

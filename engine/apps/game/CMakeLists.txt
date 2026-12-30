@@ -418,7 +418,7 @@ set_tests_properties(alamo_game_conformance_values_tests PROPERTIES TIMEOUT 120)
 alamo_add_test_case(alamo_game_unit_tests alamo_game_conformance_stacks_tests
                     ARGS ${CMAKE_CURRENT_SOURCE_DIR}/testdata/conformance/stacks
                          $<TARGET_FILE:alamo_mod_check> ${CMAKE_CURRENT_BINARY_DIR}/conformance_stacks_tests)
-set_tests_properties(alamo_game_conformance_stacks_tests PROPERTIES TIMEOUT 120)
+set_tests_properties(alamo_game_conformance_stacks_tests PROPERTIES TIMEOUT 120 COST 6)
 
 # the corpus runner (tools/modcorpus) without game data: grade.py's rules, check-stage sweeps of the
 # conformance mods `stacks` and of mod_fixture (alamo_mod_check --list-mods / --resolve), and a deliberately broken copy
@@ -427,7 +427,7 @@ if(ALAMO_GOLDEN_PYTHON)
   add_test(NAME alamo_modcorpus_tests
            COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modcorpus/test_corpus.py
                    --bin $<TARGET_FILE_DIR:alamo_mod_check> --work ${CMAKE_CURRENT_BINARY_DIR}/modcorpus_tests)
-  set_tests_properties(alamo_modcorpus_tests PROPERTIES TIMEOUT 300)
+  set_tests_properties(alamo_modcorpus_tests PROPERTIES TIMEOUT 300 COST 12)
   # the mod audit (tools/modaudit, docs/MODS.md "Audit"): its ranking on a canned report, then mod_fixture end to end.
   add_test(NAME alamo_modaudit_tests
            COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modaudit/run_audit.py --selftest
@@ -538,7 +538,7 @@ function(alamo_game_add_exe)
   add_test(NAME alamo_cpu_check_tests
            COMMAND alamo_cpu_check_tests $<TARGET_FILE:alamo_cpu_check_probe> $<TARGET_FILE:alamo_headless> $<TARGET_FILE:alamo_mod_check>
                    --windowed $<TARGET_FILE:alamo_game> $<TARGET_FILE:alamo_play>)
-  set_tests_properties(alamo_cpu_check_tests PROPERTIES TIMEOUT 120)
+  set_tests_properties(alamo_cpu_check_tests PROPERTIES TIMEOUT 120 COST 6)
   add_dependencies(alamo_cpu_check_tests alamo_cpu_check_probe alamo_headless alamo_mod_check alamo_game alamo_play)
   target_link_libraries(alamo_game PRIVATE alamo_game_dedicated alamo_core alamo_game_core alamo_render_galactic alamo_render_sim alamo_ui_draw alamo_ui_hud
                                            alamo_ui_rhi alamo_engine_flags alamo_crash)

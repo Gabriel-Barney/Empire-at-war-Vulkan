@@ -1,13 +1,14 @@
 # The required check for every pull request into main (docs/GROUND_UP_WORKFLOW_DESIGN.md "Evidence and integration").
 # One aggregate status, "landing", succeeds only when the jobs the change needs report success for this candidate:
-#   prose/skills only -> docs     (doc-reference lint, with skill checks in classify when needed)
-#   launcher/ change  -> launcher (pinned C++ and Rust toolchains, the doc-reference and mod-system lints,
-#                                  dev.cmd launcher-test)
-#   anything else     -> engine   (pinned clang-cl toolchain, dev.cmd doctor, dev.cmd check --preset fast = build with /WX
-#                                  using the shared PCHs through ccache direct mode, or directly without ccache when a
-#                                  pull request has no cache to restore, and the compiled/Windows synthetic suite)
-#                        + lints  (parallel Ubuntu runner executing the pure cross-platform Python source-tree lints
-#                                  and selftests from tests/source_lints.txt)
+#   prose/skills only -> docs           (doc-reference lint, with skill checks in classify when needed)
+#   launcher/ change  -> launcher       (pinned C++ and Rust toolchains, the doc-reference and mod-system lints,
+#                                        dev.cmd launcher-test)
+#   anything else     -> engine-primary (pull_request, starts speculatively in parallel with classify; exits early if
+#                                        code=false; restores slim toolchain & ccache, coordinates with engine-helpers
+#                                        on multi-shard PRs, runs dev.cmd check --preset fast --no-source-lints)
+#                        or engine      (push to main / workflow_dispatch, waits on classify and seed)
+#                        + lints        (parallel Ubuntu runner executing the pure cross-platform Python source-tree
+#                                        lints and selftests from tests/source_lints.txt)
 # A change can need engine and launcher both; on a push to main whose previous commit passed landing, unchanged
 # launcher/ skips the launcher job (and docs/skills-only changes also skip engine and lints, running docs), while a
 # push whose exact source tree already passed as a pull request runs seed (adds that run's compiler objects to main's
@@ -40,8 +41,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # classify, docs, lints and landing run only Python (standard library) and git, so they take the faster-starting
-  # Ubuntu runner; the engine and launcher jobs need the Windows toolchain, and seed the engine's Windows caches.
+  # classify, docs, lints, prune and landing run only Python 3 (standard library) and git/gh, so they take the
+  # faster-starting Ubuntu runner with preinstalled python3; engine-primary, engine-helpers, engine, launcher and seed
+  # need the Windows toolchain or caches.
   classify:
     runs-on: ubuntu-latest
     permissions:
@@ -53,13 +55,21 @@ jobs:
       code: ${{ steps.paths.outputs.code }}
       launcher: ${{ steps.paths.outputs.launcher }}
       simulation: ${{ steps.paths.outputs.simulation }}
-      matrix_json: ${{ steps.matrix.outputs.matrix_json }}
+      compile_shards: ${{ steps.matrix.outputs.compile_shards }}
+      test_shards: ${{ steps.matrix.outputs.test_shards }}
+      has_test_shards: ${{ steps.matrix.outputs.has_test_shards }}
+      test_shards_matrix_json: ${{ steps.matrix.outputs.test_shards_matrix_json }}
+      has_helpers: ${{ steps.matrix.outputs.has_helpers }}
+      helpers_matrix_json: ${{ steps.matrix.outputs.helpers_matrix_json }}
+      cache_room: ${{ steps.budget.outputs.cache_room }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # PRs need the merge base for the three-dot diff, pushes the previous tip. engine/ and tools/ are checked out
-          # so tools/landing_gate.py can compute the reverse #include closure for dynamic shard planning.
-          fetch-depth: 0
+          # PRs diff HEAD^1..HEAD on GitHub's 2-parent merge commit; pushes compare before...head and deepen on demand
+          # if a multi-commit push needs more history. engine/ and tools/ are checked out so tools/landing_gate.py can
+          # compute the reverse #include closure for dynamic shard planning.
+          fetch-depth: 2
+          persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /CMakeLists.txt
@@ -71,16 +81,13 @@ jobs:
             /workflow/skills/
             /.agents/skills/
             /.claude/skills/
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.15"
       # tools/landing_gate.py (self-test: CTest alamo_landing_gate_selftest) prints each path's class and writes
       # code= and launcher=true|false; an empty change list or a path it cannot classify fails a pull request's job and
-      # gives a push the full check. A simulation change
-      # (tests/simulation_paths.txt) fails without a "Behaviour:" line in the description (docs/SIMULATION.md "Declared
-      # behaviour changes"), and so does a changed behaviour check reference under "Behaviour: none" (docs/SIMULATION.md
-      # "Behaviour check"). The description is read now, not from the event, so re-running the failed jobs after
-      # editing it sees the edit.
+      # gives a push the full check. A simulation change (tests/simulation_paths.txt) fails without a "Behaviour:" line
+      # in the description (docs/SIMULATION.md "Declared behaviour changes"), and so does a changed behaviour check
+      # reference under "Behaviour: none" (docs/SIMULATION.md "Behaviour check"). The description is fetched lazily via
+      # gh pr view only when a simulation path or behaviour reference changed, so re-running after editing it sees the
+      # edit while non-simulation PRs skip the API round-trip.
       - id: paths
         name: Classify changed paths
         shell: bash
@@ -93,39 +100,94 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          body="$RUNNER_TEMP/pr-body.md"
-          : > "$body"
-          if [ "$EVENT" = pull_request ]; then gh pr view "$PR" --json body -q .body > "$body"; fi
-          python -I tools/landing_gate.py classify --event "$EVENT" --base "$BASE" --head "$HEAD" --body-file "$body"
+          if [ "$EVENT" = push ] && [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ]; then
+            if ! git merge-base "$BASE" "$HEAD" >/dev/null 2>&1; then
+              auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+              for depth in 20 100; do
+                git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --deepen="$depth" origin || true
+                git merge-base "$BASE" "$HEAD" >/dev/null 2>&1 && break
+              done
+              if ! git merge-base "$BASE" "$HEAD" >/dev/null 2>&1 && [ -f "$(git rev-parse --git-dir)/shallow" ]; then
+                git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --unshallow origin || true
+              fi
+            fi
+          fi
+          args=(classify --event "$EVENT" --base "$BASE" --head "$HEAD")
+          if [ "$EVENT" = pull_request ]; then
+            args+=(--merge-commit --pr "$PR")
+          fi
+          python3 -I tools/landing_gate.py "${args[@]}"
 
       - id: matrix
-        name: Build engine shard matrix
+        name: Build engine test-shard and helper shard matrices
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
+          CODE: ${{ steps.paths.outputs.code }}
           SPLIT: ${{ steps.paths.outputs.split }}
           SHARDS: ${{ steps.paths.outputs.shards }}
           SCOPE: ${{ steps.paths.outputs.split_scope }}
           ATTEMPT: ${{ github.run_attempt }}
           SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           PRIVATE: ${{ github.event.repository.private }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          python -I - <<'PY' >> "$GITHUB_OUTPUT"
+          rerun_test_shards=1
+          if [ "$EVENT" = "pull_request" ] && [ "$CODE" = "true" ] && [ "$ATTEMPT" -gt 1 ] && [ "$SAME_REPO" = "true" ] && [ "$PRIVATE" != "true" ]; then
+            # On "Re-run failed jobs" after a classify failure, speculative engine-primary may have already passed on
+            # attempt 1 with test_shards=3 (uploading ctest-shard-0). Keep test_shards=3 so shards 1..2 still run.
+            has_shard0=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts?name=ctest-shard-0&per_page=5" \
+              --jq '[.artifacts[] | select(.expired == false)] | length' 2>/dev/null || echo 0)
+            if [ "${has_shard0:-0}" -gt 0 ]; then
+              rerun_test_shards=3
+            fi
+          fi
+          RERUN_TEST_SHARDS="$rerun_test_shards" python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
-          can_split = (
+          same_repo_pr = (
               os.environ.get("EVENT") == "pull_request"
-              and os.environ.get("SPLIT") == "true"
+              and os.environ.get("CODE") == "true"
               and os.environ.get("ATTEMPT") == "1"
               and os.environ.get("SAME_REPO") == "true"
               and os.environ.get("PRIVATE") != "true"
           )
-          shards = max(2, min(8, int(os.environ.get("SHARDS") or "1"))) if can_split else 1
+          test_shards = 3 if same_repo_pr else int(os.environ.get("RERUN_TEST_SHARDS") or "1")
+          can_split = same_repo_pr and os.environ.get("SPLIT") == "true"
+          compile_shards = max(test_shards, min(16, int(os.environ.get("SHARDS") or "1"))) if can_split else 1
           scope = (os.environ.get("SCOPE") or "affected") if can_split else "all"
-          entries = [{"role": "primary", "shard": 0, "shards": shards, "scope": scope}]
-          for i in range(1, shards):
-              entries.append({"role": "helper", "shard": i, "shards": shards, "scope": scope})
-          print("matrix_json=" + json.dumps({"include": entries}, separators=(",", ":")))
+          test_entries = [
+              {"shard": i, "test_shards": test_shards, "compile_shards": compile_shards, "scope": scope}
+              for i in range(1, test_shards)
+          ]
+          helper_entries = [
+              {"shard": i, "shards": compile_shards, "scope": scope}
+              for i in range(test_shards, compile_shards)
+          ]
+          print(f"compile_shards={compile_shards}")
+          print(f"test_shards={test_shards}")
+          print("has_test_shards=" + ("true" if test_entries else "false"))
+          print("has_helpers=" + ("true" if helper_entries else "false"))
+          # Keep include non-empty so GitHub's matrix parser stays valid when a job is skipped.
+          test_matrix = {"include": test_entries or [{"shard": 1, "test_shards": 1, "compile_shards": 1, "scope": "all"}]}
+          helper_matrix = {"include": helper_entries or [{"shard": 1, "shards": 1, "scope": "all"}]}
+          print("test_shards_matrix_json=" + json.dumps(test_matrix, separators=(",", ":")))
+          print("helpers_matrix_json=" + json.dumps(helper_matrix, separators=(",", ":")))
           PY
+
+      # Check Actions cache headroom once for the whole PR run instead of repeating gh cache list on every helper.
+      # Leave room for two concurrent 1 GiB main saves plus optional PR/helper uploads.
+      - id: budget
+        name: Check Actions cache budget
+        if: github.event_name == 'pull_request' && steps.paths.outputs.code == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          room=$(gh cache list --limit 100 --json sizeInBytes --jq 'length < 100 and (map(.sizeInBytes) | add // 0) < 6000000000' 2>/dev/null || echo false)
+          echo "cache_room=$room" >> "$GITHUB_OUTPUT"
+          echo "Actions cache budget has room: $room"
 
       # A squash merge of an up-to-date pull request pushes the same tree its run tested. Any doubt means a full check;
       # a manual run is always full.
@@ -137,17 +199,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: >-
-          python -I tools/landing_gate.py tested-run --tree "$(git rev-parse 'HEAD^{tree}')"
+          python3 -I tools/landing_gate.py tested-run --tree "$(git rev-parse 'HEAD^{tree}')"
           --repository-id "$GITHUB_REPOSITORY_ID"
 
       # A failure here fails classify and therefore landing, including for mixed launcher and skill changes.
       - name: Check skill sources and generated files
         if: steps.paths.outputs.skills == 'true'
         run: |
-          python -I tools/skills.py check
-          python -I tools/skills.py selftest
-          python -I tools/claude_hooks.py selftest
-          python -I tools/landing_gate.py selftest
+          python3 -I tools/skills.py check
+          python3 -I tools/skills.py selftest
+          python3 -I tools/claude_hooks.py selftest
+          python3 -I tools/landing_gate.py selftest
 
   # Launcher and engine/lints each run the doc lint when selected.
   docs:
@@ -156,13 +218,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
         with:
-          python-version: "3.15"
+          persist-credentials: false
       - name: Doc-reference lint
         run: |
-          python -I tools/lint/check_doc_refs.py --root .
-          python -I tools/lint/check_doc_refs.py --selftest
+          python3 -I tools/lint/check_doc_refs.py --root .
+          python3 -I tools/lint/check_doc_refs.py --selftest
 
   # Runs the pure cross-platform Python source-tree lints and selftests (tests/source_lints.txt) in parallel with the
   # Windows engine job so Windows CTest only runs compiled binaries and Windows-specific tooling checks.
@@ -173,11 +234,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
         with:
-          python-version: "3.15"
+          persist-credentials: false
       - name: Source-tree lints and Python selftests
-        run: python -I tools/source_lints.py
+        run: python3 -I tools/source_lints.py
 
   # Stands in for the engine job on a push whose tree a pull request run already checked: saves the compiler cache that
   # building it again would have saved, and ensures main's slim (and, when launcher is skipped, full) engine toolchain
@@ -194,6 +254,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/actions/toolchain/
@@ -268,39 +329,423 @@ jobs:
           save: true
           slim: "true"
 
-  engine:
-    needs: [classify, seed]
-    if: ${{ !cancelled() && needs.classify.result == 'success' && needs.classify.outputs.code == 'true' && needs.seed.result != 'success' }}
-    # Helpers only warm the primary's compiler cache. Reruns use one runner for comparison and recovery.
-    continue-on-error: ${{ matrix.role == 'helper' }}
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.classify.outputs.matrix_json) }}
+  # Speculative Windows engine job on pull_request: starts at T+0s in parallel with classify without waiting for the
+  # Ubuntu job hop. After a shallow checkout, inline classification exits cleanly in ~9s for docs-only or launcher-only
+  # PRs before restoring ccache or the toolchain. For multi-shard PRs it deterministically computes the exact same
+  # shard count and scope as classify and compiles shard 0 while classify fans out engine-helpers.
+  engine-primary:
+    if: github.event_name == 'pull_request'
     runs-on: windows-2025
     timeout-minutes: 180
     permissions:
       contents: read
-      actions: write  # reading helper job status and removing temporary helper caches; forks get read-only
-    # ccache 4.14.4 direct+depend mode caches compiles across runs alongside ALAMO_PCH=ON (alamo_pch at /O2 and
-    # alamo_pch_test at /Od, docs/DECISIONS.md "Build speed"); CMake reads the launcher variables from the environment
-    # at configure time, and dev.cmd passes the environment through. The check step sets the launcher only when the
-    # "mode" step chooses ccache.
-    # CTEST_PARALLEL_LEVEL runs the synthetic suite four tests at a time (the hosted runner has 4 vCPUs), as
-    # dev.local.cmd does on the development machine; tests that share state carry a CTest RESOURCE_LOCK.
-    # Two retained main entries (1 GiB each) plus concurrent saves share the 10 GB allowance with toolchain and launcher.
+      actions: read  # reading helper caches and helper job status during streaming parallel restore
     env:
       CTEST_PARALLEL_LEVEL: 4
       CCACHE_DEPEND: "1"
       CCACHE_NOHASHDIR: "1"
       CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros,pch_defines
       # Allow room for PR objects locally without increasing the size of main's uploaded caches.
-      CCACHE_MAXSIZE: ${{ github.event_name == 'pull_request' && '2G' || '1G' }}
+      CCACHE_MAXSIZE: "2G"
       HELPER_KEY_PREFIX: helper-objects-${{ github.run_id }}-${{ github.run_attempt }}-
-      HELPER_KEY: helper-objects-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          # Fetch 2 commits so HEAD^1..HEAD is available for inline classification and affected-TU filtering.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: classify
+        name: Classify pull request paths and shards
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          ATTEMPT: ${{ github.run_attempt }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          PRIVATE: ${{ github.event.repository.private }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          py=""
+          for cand in python python3; do
+            if "$cand" -I -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>/dev/null; then
+              py="$cand"
+              break
+            fi
+          done
+          if [ -z "$py" ]; then
+            echo "::warning::preinstalled Python >= 3.10 not found; falling back to single-shard engine run"
+            printf 'code=true\nshards=1\nsplit_scope=all\ntest_shards=1\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tmp_out="$RUNNER_TEMP/inline-classify.out"
+          : > "$tmp_out"
+          GITHUB_OUTPUT="$tmp_out" "$py" -I tools/landing_gate.py classify \
+            --event "$EVENT" --base "$BASE" --head "$HEAD" --merge-commit --skip-behaviour
+          # On "Re-run failed jobs" (ATTEMPT > 1), classify from attempt 1 may still expect test_shards=3;
+          # detect existing engine-test-shard jobs so primary matches classify's expected shard count.
+          rerun_test_shards=1
+          if [ "$ATTEMPT" -gt 1 ] && [ "$SAME_REPO" = "true" ] && [ "$PRIVATE" != "true" ]; then
+            existing=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name | contains("engine-test-shard"))] | length' 2>/dev/null || echo 0)
+            if [ "${existing:-0}" -gt 0 ]; then
+              rerun_test_shards=$((existing + 1))
+            fi
+          fi
+          RERUN_TEST_SHARDS="$rerun_test_shards" "$py" -I - "$tmp_out" <<'PY' >> "$GITHUB_OUTPUT"
+          import os, sys
+          kv = {}
+          with open(sys.argv[1], encoding="utf-8") as f:
+              for line in f:
+                  if "=" in line:
+                      k, v = line.rstrip("\r\n").split("=", 1)
+                      kv[k] = v
+          code = kv.get("code", "false")
+          same_repo_pr = (
+              code == "true"
+              and os.environ.get("ATTEMPT") == "1"
+              and os.environ.get("SAME_REPO") == "true"
+              and os.environ.get("PRIVATE") != "true"
+          )
+          test_shards = 3 if same_repo_pr else (int(os.environ.get("RERUN_TEST_SHARDS") or "1") if code == "true" else 1)
+          can_split = same_repo_pr and kv.get("split") == "true"
+          shards = max(test_shards, min(16, int(kv.get("shards") or "1"))) if can_split else 1
+          scope = (kv.get("split_scope") or "affected") if can_split else "all"
+          print(f"code={code}")
+          print(f"shards={shards}")
+          print(f"test_shards={test_shards}")
+          print(f"split_scope={scope}")
+          PY
       # Keep Defender's real-time scan off the workspace and runner temp folder when real-time monitoring is active.
       # The hosted image already turns real-time monitoring off; checking the registry first avoids importing the slow
       # Defender PowerShell 5.1 compatibility module (~8-10s saved per runner).
+      - name: Exclude the build folders from Windows Defender
+        if: steps.classify.outputs.code == 'true'
+        shell: pwsh
+        run: |
+          try {
+            $rtOff = $false
+            $policy = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue).DisableRealtimeMonitoring
+            if ($null -ne $policy) {
+              $rtOff = ($policy -eq 1)
+            } else {
+              $local = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection' -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue).DisableRealtimeMonitoring
+              $rtOff = ($local -eq 1)
+            }
+            if ($rtOff) {
+              Write-Host "real-time monitoring off (registry); skipping Defender module import"
+            } else {
+              $pref = Get-MpPreference
+              if (-not $pref.DisableRealtimeMonitoring) {
+                Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP -ErrorAction Stop
+                $pref = Get-MpPreference
+              }
+              Write-Host "real-time monitoring off: $($pref.DisableRealtimeMonitoring); excluded: $($pref.ExclusionPath -join ', ')"
+            }
+          } catch { Write-Host "Defender exclusion check skipped: $_" }
+      # The runner context and checked-out files are not available in a job's env, so CCACHE_DIR, CCACHE_BASEDIR and
+      # CCACHE_COMPILERCHECK are set here. string:<toolchain-hash> avoids hashing clang-cl.exe on every ccache hit while
+      # still invalidating whenever any pinned toolchain script changes.
+      - name: Point ccache at the runner's temp directory
+        if: steps.classify.outputs.code == 'true'
+        shell: bash
+        run: |
+          toolchain_hash="${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}"
+          echo "CCACHE_DIR=$RUNNER_TEMP\\ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=string:${toolchain_hash}" >> "$GITHUB_ENV"
+          echo "CACHE_PREFIX=ccache-engine-pch-${{ env.ALAMO_CCACHE_VERSION }}-${toolchain_hash}-" >> "$GITHUB_ENV"
+          echo "CACHE_BASE=${{ github.event.pull_request.base.sha || github.sha }}" >> "$GITHUB_ENV"
+      - id: ccache
+        if: steps.classify.outputs.code == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}\ccache
+          key: ${{ env.CACHE_PREFIX }}${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ env.CACHE_PREFIX }}${{ env.CACHE_BASE }}-
+            ${{ env.CACHE_PREFIX }}
+      # Both paths build with ALAMO_PCH=ON (alamo_pch + alamo_pch_test). A pull request with nothing to restore builds
+      # directly without ccache instead of a cold cache.
+      - id: mode
+        name: Choose ccache or direct PCH build
+        if: steps.classify.outputs.code == 'true'
+        shell: bash
+        env:
+          MATCHED: ${{ steps.ccache.outputs.cache-matched-key }}
+          SHARDS: ${{ steps.classify.outputs.shards }}
+          SCOPE: ${{ steps.classify.outputs.split_scope }}
+        run: |
+          if [ -n "$MATCHED" ]; then
+            use=true
+          else
+            use=false
+          fi
+          echo "ccache=$use" >> "$GITHUB_OUTPUT"
+          echo "restored: ${MATCHED:-nothing}; event: pull_request; role: primary; shards: $SHARDS; scope: $SCOPE; build through ccache: $use"
+          echo "Compiler cache requested for \`$CACHE_BASE\`, restored \`${MATCHED:-nothing}\`." >> "$GITHUB_STEP_SUMMARY"
+      - id: python
+        if: steps.classify.outputs.code == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      # Most PRs land on their first run. On subsequent pushes reuse one immutable, PR-scoped set of extra
+      # objects. Require a warm main cache and never use the PR cache as a substitute for it.
+      - id: pr-cache
+        if: >-
+          steps.classify.outputs.code == 'true' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          (github.event.action == 'synchronize' || github.run_attempt > 1) && steps.mode.outputs.ccache == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}\pr-objects
+          key: pr-objects-${{ github.event.pull_request.number }}-${{ env.CACHE_PREFIX }}v1
+      - name: Inventory main objects and load PR objects
+        id: prepare-pr
+        if: steps.classify.outputs.code == 'true' && steps.mode.outputs.ccache == 'true'
+        continue-on-error: true
+        run: python -I tools/pr_cache.py prepare
+      - id: toolchain
+        if: steps.classify.outputs.code == 'true'
+        uses: ./.github/actions/toolchain
+        with:
+          python-version: ${{ steps.python.outputs.python-version }}
+          save: false
+          slim: "true"
+      # On warm PR toolchain cache hits CMake still enforces the pinned compiler; run doctor on cold installs.
+      - name: dev.cmd doctor
+        if: steps.classify.outputs.code == 'true' && steps.toolchain.outputs.cache-hit != 'true'
+        shell: cmd
+        run: call .\dev.cmd doctor --engine-only --slim
+      - name: Compile primary objects (shard 0/${{ steps.classify.outputs.shards }}, ${{ steps.classify.outputs.split_scope }})
+        id: objects
+        if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 1 && steps.mode.outputs.ccache == 'true'
+        shell: cmd
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          ccache -z || exit /b 1
+          call .\dev.cmd build-objects primary --shard 0 --shards ${{ steps.classify.outputs.shards }} --scope ${{ steps.classify.outputs.split_scope }} || exit /b 1
+          if not exist build\logs mkdir build\logs
+          ccache -sv > build\logs\objects-stats.txt || exit /b 1
+          type build\logs\objects-stats.txt
+      - name: Report object compilation
+        if: steps.objects.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo '### Object group (primary shard 0/${{ steps.classify.outputs.shards }}, ${{ steps.classify.outputs.split_scope }})' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat build/logs/objects-stats.txt >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build/.ninja_log ]; then
+            ./dev.cmd build-report --preset fast --top 10 --json build/logs/objects.json >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      # When running multi-shard CTest on a multi-compile-shard PR, share shard 0's newly compiled objects so
+      # test-shard runners 1..T-1 can restore them instead of recompiling. Remove local shard-0 staging after upload
+      # so merge-helpers only imports peer shards 1..N-1.
+      - name: Stage primary objects for peer test shards
+        id: stage-primary-peer
+        if: >-
+          steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 1 &&
+          fromJSON(steps.classify.outputs.test_shards || '1') > 1 && steps.objects.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HELPER_SHARD: "0"
+        run: |
+          room=$(gh cache list --limit 100 --json sizeInBytes --jq 'length < 100 and (map(.sizeInBytes) | add // 0) < 6000000000' 2>/dev/null || echo false)
+          unset GH_TOKEN
+          if [ "$room" = true ]; then
+            python -I tools/pr_cache.py stage-helper
+          else
+            echo "Skipping peer upload to reserve space for main"
+          fi
+      - name: Send primary objects to peer test shards
+        if: steps.stage-primary-peer.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}\helper-objects\shard-0
+          key: ${{ env.HELPER_KEY_PREFIX }}0
+      - name: Clear local primary peer staging
+        if: steps.stage-primary-peer.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/helper-objects/shard-0"
+      # Poll every 2s (up to 180s) and download/extract each peer shard in parallel as soon as its cache appears,
+      # overlapping downloads with waiting for the slowest peer. Helpers remain optional; primary compiles misses.
+      - name: Stream and restore helper shards in parallel
+        if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 1 && steps.objects.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/restore-helpers
+        with:
+          shards: ${{ steps.classify.outputs.shards }}
+          exclude-shard: "0"
+          key-prefix: ${{ env.HELPER_KEY_PREFIX }}
+          dest-root: ${{ runner.temp }}\helper-objects
+          timeout-seconds: "180"
+          poll-seconds: "2"
+          token: ${{ github.token }}
+      - name: Import helper objects
+        if: steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.shards || '1') > 1 && steps.objects.outcome == 'success'
+        continue-on-error: true
+        run: python -I tools/pr_cache.py merge-helpers
+      - name: dev.cmd check --preset fast --no-source-lints
+        id: check
+        if: steps.classify.outputs.code == 'true'
+        shell: cmd
+        env:
+          USE_CCACHE: ${{ steps.mode.outputs.ccache }}
+          TEST_SHARDS: ${{ steps.classify.outputs.test_shards }}
+        run: |
+          if "%USE_CCACHE%"=="true" (
+            ccache -z || exit /b 1
+            set "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            set "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          )
+          set "SHARD_FLAG="
+          if not "%TEST_SHARDS%"=="" if not "%TEST_SHARDS%"=="1" set "SHARD_FLAG=--test-shard 0/%TEST_SHARDS%"
+          call .\dev.cmd check --preset fast --no-source-lints --skip-configure %SHARD_FLAG%
+      - name: Upload CTest shard 0 results
+        if: always() && steps.classify.outputs.code == 'true' && fromJSON(steps.classify.outputs.test_shards || '1') > 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: ctest-shard-0
+          path: |
+            build/test-results/shard-0.json
+            build/test-results/shard-0.xml
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Report
+        if: always() && steps.classify.outputs.code == 'true'
+        shell: bash
+        run: |
+          if [ -f build/.ninja_log ] && [ -f build/logs/dev-last.json ]; then
+            # Every dev.cmd invocation updates dev-last.json. Preserve the check result for the summary and logs.
+            cp build/logs/dev-last.json build/logs/check.json
+            echo '### Ninja build during dev.cmd check' >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            ./dev.cmd build-report --preset fast --top 10 --json build/logs/ninja.json >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Ninja timings unavailable"
+            cp build/logs/check.json build/logs/dev-last.json
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          for f in build/test-results/report-synthetic.md build/logs/dev-last.json; do
+            [ -f "$f" ] || continue
+            echo "### $f" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$f" == *.json ]]; then echo '```json' >> "$GITHUB_STEP_SUMMARY"; cat "$f" >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+            else cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+      - name: ccache stats
+        id: stats
+        if: always() && steps.classify.outputs.code == 'true' && steps.mode.outputs.ccache == 'true'
+        shell: bash
+        run: |
+          echo '### ccache during dev.cmd check' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          ccache -sv | tee -a "$GITHUB_STEP_SUMMARY" || true
+          if python -I tools/pr_cache.py has-objects; then
+            echo "populated=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Compiler cache contains no cached objects; skipping cache and tested-tree publication."
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      # Avoid pushing out main/toolchain caches. Leave room for two concurrent 1 GiB main saves plus
+      # this upload (512 MiB maximum). If the listing is incomplete or unavailable, skip this optional save.
+      - name: Stage new compiler objects within the cache budget
+        id: stage-pr
+        if: >-
+          success() && steps.classify.outputs.code == 'true' &&
+          steps.prepare-pr.outcome == 'success' && steps.pr-cache.outcome == 'success' &&
+          steps.pr-cache.outputs.cache-hit != 'true' && steps.stats.outputs.populated == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          room=$(gh cache list --limit 100 --json sizeInBytes --jq 'length < 100 and (map(.sizeInBytes) | add // 0) < 6000000000')
+          unset GH_TOKEN
+          if [ "$room" = true ]; then
+            python -I tools/pr_cache.py stage
+          else
+            echo "Skipping upload to reserve space for main"
+          fi
+      - name: Save new PR objects
+        if: steps.stage-pr.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}\pr-objects
+          key: ${{ steps.pr-cache.outputs.cache-primary-key }}
+      # Lets the push that lands this exact tree reuse this check (the seed job). An artifact, because main cannot
+      # restore a pull request's caches. Without it that push runs the full check.
+      - name: Stage this build's objects for main
+        id: stage-tested
+        if: >-
+          success() && steps.classify.outputs.code == 'true' && steps.check.outcome == 'success' &&
+          steps.prepare-pr.outcome == 'success' && steps.stats.outputs.populated == 'true' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          python -I tools/pr_cache.py stage-tested
+      - name: Record the tested tree
+        if: steps.stage-tested.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-tree-${{ steps.stage-tested.outputs.tree }}
+          path: ${{ runner.temp }}\tested-tree
+          compression-level: 0  # ccache objects are already compressed
+          overwrite: true  # a rerun
+          retention-days: 7
+      - name: Upload test results and logs
+        if: always() && steps.classify.outputs.code == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: landing-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/test-results/
+            build/logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Required LPT CTest shard runners (shards 1..T-1) on same-repo PRs (attempt 1): pre-warmed in parallel with
+  # engine-primary, linking only the ~28 test executables their shard runs (~3-5s) and uploading ctest-shard-<i> for
+  # fail-closed completeness verification in landing. On multi-compile-shard PRs they also compile and exchange objects.
+  engine-test-shards:
+    name: engine-test-shard (${{ matrix.shard }}/${{ matrix.test_shards }})
+    needs: classify
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && needs.classify.result == 'success' &&
+      needs.classify.outputs.code == 'true' && needs.classify.outputs.has_test_shards == 'true' }}
+    continue-on-error: false
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.classify.outputs.test_shards_matrix_json) }}
+    runs-on: windows-2025
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CTEST_PARALLEL_LEVEL: 4
+      CCACHE_DEPEND: "1"
+      CCACHE_NOHASHDIR: "1"
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros,pch_defines
+      CCACHE_MAXSIZE: "2G"
+      HELPER_KEY_PREFIX: helper-objects-${{ github.run_id }}-${{ github.run_attempt }}-
+      HELPER_KEY: helper-objects-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+    steps:
       - name: Exclude the build folders from Windows Defender
         shell: pwsh
         run: |
@@ -326,11 +771,8 @@ jobs:
           } catch { Write-Host "Defender exclusion check skipped: $_" }
       - uses: actions/checkout@v7
         with:
-          # Pull requests fetch 2 commits so HEAD^1..HEAD is available for affected-TU filtering on split shards.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-      # The runner context and checked-out files are not available in a job's env, so CCACHE_DIR, CCACHE_BASEDIR and
-      # CCACHE_COMPILERCHECK are set here. string:<toolchain-hash> avoids hashing clang-cl.exe on every ccache hit while
-      # still invalidating whenever any pinned toolchain script changes.
+          fetch-depth: 2
+          persist-credentials: false
       - name: Point ccache at the runner's temp directory
         shell: bash
         run: |
@@ -339,10 +781,7 @@ jobs:
           echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           echo "CCACHE_COMPILERCHECK=string:${toolchain_hash}" >> "$GITHUB_ENV"
           echo "CACHE_PREFIX=ccache-engine-pch-${{ env.ALAMO_CCACHE_VERSION }}-${toolchain_hash}-" >> "$GITHUB_ENV"
-          echo "CACHE_BASE=${{ github.event.pull_request.base.sha || github.event.before || github.sha }}" >> "$GITHUB_ENV"
-      # Prefer the tested base (previous tip for pushes), then the newest compatible entry. Only main publishes under
-      # this prefix. All shards (primary and helpers) restore main's compact cache (~4s) so helpers get a direct hit on
-      # main's exact alamo_pch.pch and alamo_pch_test.pch (independently built clang-cl .pch files are not byte-identical).
+          echo "CACHE_BASE=${{ github.event.pull_request.base.sha || github.sha }}" >> "$GITHUB_ENV"
       - id: ccache
         uses: actions/cache/restore@v6
         with:
@@ -351,172 +790,80 @@ jobs:
           restore-keys: |
             ${{ env.CACHE_PREFIX }}${{ env.CACHE_BASE }}-
             ${{ env.CACHE_PREFIX }}
-      # Both paths build with ALAMO_PCH=ON (alamo_pch + alamo_pch_test). A pull request with nothing to restore builds
-      # directly without ccache instead of a cold cache; helpers see the same empty MATCHED and skip split compile with
-      # zero wasted work. A push to main always builds through ccache, even cold, because its cache seeds pull requests.
       - id: mode
         name: Choose ccache or direct PCH build
         shell: bash
         env:
           MATCHED: ${{ steps.ccache.outputs.cache-matched-key }}
-          EVENT: ${{ github.event_name }}
-          ROLE: ${{ matrix.role }}
-          SCOPE: ${{ matrix.scope }}
         run: |
-          if [ -n "$MATCHED" ] || [ "$EVENT" = push ]; then
+          if [ -n "$MATCHED" ]; then
             use=true
           else
             use=false
           fi
           echo "ccache=$use" >> "$GITHUB_OUTPUT"
-          echo "restored: ${MATCHED:-nothing}; event: $EVENT; role: $ROLE; scope: $SCOPE; build through ccache: $use"
-          echo "Compiler cache requested for \`$CACHE_BASE\`, restored \`${MATCHED:-nothing}\`." >> "$GITHUB_STEP_SUMMARY"
+          echo "restored: ${MATCHED:-nothing}; role: test-shard; shard: ${{ matrix.shard }}/${{ matrix.test_shards }}; compile_shards: ${{ matrix.compile_shards }}; build through ccache: $use"
       - id: python
         uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-      # Most PRs land on their first run. On subsequent pushes reuse one immutable, PR-scoped set of extra
-      # objects. Require a warm main cache and never use the PR cache as a substitute for it.
-      - id: pr-cache
-        if: >-
-          matrix.role == 'primary' && github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          (github.event.action == 'synchronize' || github.run_attempt > 1) && steps.mode.outputs.ccache == 'true'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\pr-objects
-          key: pr-objects-${{ github.event.pull_request.number }}-${{ env.CACHE_PREFIX }}v1
-      - name: Inventory main objects and load PR objects
-        id: prepare-pr
-        if: matrix.role == 'primary' && github.event_name == 'pull_request' && steps.mode.outputs.ccache == 'true'
-        continue-on-error: true
-        run: python -I tools/pr_cache.py prepare
       - uses: ./.github/actions/toolchain
         with:
           python-version: ${{ steps.python.outputs.python-version }}
-          save: ${{ github.event_name == 'push' && matrix.role == 'primary' }}
+          save: false
           slim: "true"
-      - name: dev.cmd doctor
-        if: matrix.role == 'primary'
-        shell: cmd
-        run: call .\dev.cmd doctor --engine-only --slim
-      - name: Compile ${{ matrix.role }} objects (shard ${{ matrix.shard }}/${{ matrix.shards }}, ${{ matrix.scope }})
+      - name: Compile shard objects (${{ matrix.shard }}/${{ matrix.compile_shards }}, ${{ matrix.scope }})
         id: objects
-        if: matrix.shards > 1 && steps.mode.outputs.ccache == 'true'
+        if: matrix.compile_shards > 1 && steps.mode.outputs.ccache == 'true'
         shell: cmd
         env:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: |
-          if "${{ matrix.role }}"=="helper" python -I tools/pr_cache.py snapshot-helper || exit /b 1
+          python -I tools/pr_cache.py snapshot-helper || exit /b 1
           ccache -z || exit /b 1
-          call .\dev.cmd build-objects ${{ matrix.role }} --shard ${{ matrix.shard }} --shards ${{ matrix.shards }} --scope ${{ matrix.scope }} || exit /b 1
+          call .\dev.cmd build-objects helper --shard ${{ matrix.shard }} --shards ${{ matrix.compile_shards }} --scope ${{ matrix.scope }} || exit /b 1
           if not exist build\logs mkdir build\logs
           ccache -sv > build\logs\objects-stats.txt || exit /b 1
           type build\logs\objects-stats.txt
-      - name: Report object compilation
-        if: steps.objects.outcome == 'success'
-        continue-on-error: true
-        shell: bash
-        run: |
-          echo '### Object group (${{ matrix.role }} shard ${{ matrix.shard }}/${{ matrix.shards }}, ${{ matrix.scope }})' >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          cat build/logs/objects-stats.txt >> "$GITHUB_STEP_SUMMARY"
-          if [ -f build/.ninja_log ]; then
-            ./dev.cmd build-report --preset fast --top 10 --json build/logs/objects.json >> "$GITHUB_STEP_SUMMARY" || true
-          fi
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-      # Wait briefly (up to 180s) for helper shards that are almost done, exiting immediately once all caches exist or
-      # all helper jobs finish. Never blocks on a failed or stuck helper.
-      - name: Wait briefly for helper shards
-        if: matrix.role == 'primary' && matrix.shards > 1 && steps.objects.outcome == 'success'
+      - name: Stage shard objects within the cache budget
+        id: stage-pr
+        if: success() && matrix.compile_shards > 1 && needs.classify.outputs.cache_room == 'true' && steps.objects.outcome == 'success'
         continue-on-error: true
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          NEEDED: ${{ matrix.shards }}
-          KEY_PREFIX: ${{ env.HELPER_KEY_PREFIX }}
-        run: |
-          set -euo pipefail
-          helpers=$((NEEDED - 1))
-          deadline=$(($(date +%s) + 180))
-          while true; do
-            ready=$(gh cache list --ref "$GITHUB_REF" --key "$KEY_PREFIX" --limit 20 --json key --jq 'length' 2>/dev/null || echo 0)
-            if [ "$ready" -ge "$helpers" ]; then
-              echo "All $ready/$helpers helper caches ready."
-              break
-            fi
-            active=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=30" \
-              --jq '[.jobs[] | select((.name | contains("helper")) and .status != "completed")] | length' 2>/dev/null || echo 0)
-            if [ "$active" -eq 0 ]; then
-              echo "All helper jobs completed ($ready/$helpers caches available)."
-              break
-            fi
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "Wait limit reached ($ready/$helpers caches ready, $active helper(s) still running); continuing."
-              break
-            fi
-            echo "Waiting for helpers ($ready/$helpers caches ready, $active active)..."
-            sleep 5
-          done
-      - name: Receive helper shard 1
-        if: matrix.role == 'primary' && matrix.shards > 1 && steps.objects.outcome == 'success'
+          HELPER_SHARD: ${{ matrix.shard }}
+        run: python -I tools/pr_cache.py stage-helper
+      - name: Send objects to peers
+        if: steps.stage-pr.outputs.save == 'true'
         continue-on-error: true
-        uses: actions/cache/restore@v6
+        uses: actions/cache/save@v6
         with:
-          path: ${{ runner.temp }}\helper-objects\shard-1
-          key: ${{ env.HELPER_KEY_PREFIX }}1
-      - name: Receive helper shard 2
-        if: matrix.role == 'primary' && matrix.shards > 2 && steps.objects.outcome == 'success'
+          path: ${{ runner.temp }}\helper-objects\shard-${{ matrix.shard }}
+          key: ${{ env.HELPER_KEY }}
+      - name: Clear local shard staging
+        if: steps.stage-pr.outcome == 'success'
         continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-2
-          key: ${{ env.HELPER_KEY_PREFIX }}2
-      - name: Receive helper shard 3
-        if: matrix.role == 'primary' && matrix.shards > 3 && steps.objects.outcome == 'success'
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/helper-objects/shard-${{ matrix.shard }}"
+      - name: Stream and restore peer compile shards in parallel
+        if: matrix.compile_shards > 1 && needs.classify.outputs.cache_room == 'true' && steps.mode.outputs.ccache == 'true' && steps.objects.outcome == 'success'
         continue-on-error: true
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/restore-helpers
         with:
-          path: ${{ runner.temp }}\helper-objects\shard-3
-          key: ${{ env.HELPER_KEY_PREFIX }}3
-      - name: Receive helper shard 4
-        if: matrix.role == 'primary' && matrix.shards > 4 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-4
-          key: ${{ env.HELPER_KEY_PREFIX }}4
-      - name: Receive helper shard 5
-        if: matrix.role == 'primary' && matrix.shards > 5 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-5
-          key: ${{ env.HELPER_KEY_PREFIX }}5
-      - name: Receive helper shard 6
-        if: matrix.role == 'primary' && matrix.shards > 6 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-6
-          key: ${{ env.HELPER_KEY_PREFIX }}6
-      - name: Receive helper shard 7
-        if: matrix.role == 'primary' && matrix.shards > 7 && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-7
-          key: ${{ env.HELPER_KEY_PREFIX }}7
-      - name: Import helper objects
-        if: matrix.role == 'primary' && matrix.shards > 1 && steps.objects.outcome == 'success'
+          shards: ${{ matrix.compile_shards }}
+          exclude-shard: ${{ matrix.shard }}
+          key-prefix: ${{ env.HELPER_KEY_PREFIX }}
+          dest-root: ${{ runner.temp }}\helper-objects
+          timeout-seconds: "180"
+          poll-seconds: "2"
+          token: ${{ github.token }}
+      - name: Import peer objects
+        if: matrix.compile_shards > 1 && needs.classify.outputs.cache_room == 'true' && steps.mode.outputs.ccache == 'true' && steps.objects.outcome == 'success'
         continue-on-error: true
         run: python -I tools/pr_cache.py merge-helpers
-      - name: dev.cmd check --preset fast --no-source-lints
+      - name: dev.cmd check --test-shard ${{ matrix.shard }}/${{ matrix.test_shards }}
         id: check
-        if: matrix.role == 'primary'
         shell: cmd
         env:
           USE_CCACHE: ${{ steps.mode.outputs.ccache }}
@@ -526,9 +873,267 @@ jobs:
             set "CMAKE_C_COMPILER_LAUNCHER=ccache"
             set "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
           )
-          call .\dev.cmd check --preset fast --no-source-lints --skip-configure
+          call .\dev.cmd check --preset fast --no-source-lints --skip-configure --test-shard ${{ matrix.shard }}/${{ matrix.test_shards }}
+      - name: Upload CTest shard ${{ matrix.shard }} results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ctest-shard-${{ matrix.shard }}
+          path: |
+            build/test-results/shard-${{ matrix.shard }}.json
+            build/test-results/shard-${{ matrix.shard }}.xml
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Best-effort compile-only helper shards (shards T..compile_shards-1) for multi-shard pull requests: warm ccache
+  # objects for engine-primary and engine-test-shards without blocking landing if a helper fails or lags.
+  engine-helpers:
+    name: engine-helper (${{ matrix.shard }}/${{ matrix.shards }})
+    needs: classify
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && needs.classify.result == 'success' &&
+      needs.classify.outputs.code == 'true' && needs.classify.outputs.has_helpers == 'true' }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.classify.outputs.helpers_matrix_json) }}
+    runs-on: windows-2025
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CCACHE_DEPEND: "1"
+      CCACHE_NOHASHDIR: "1"
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros,pch_defines
+      CCACHE_MAXSIZE: "2G"
+      HELPER_KEY: helper-objects-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+    steps:
+      - name: Exclude the build folders from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            $rtOff = $false
+            $policy = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue).DisableRealtimeMonitoring
+            if ($null -ne $policy) {
+              $rtOff = ($policy -eq 1)
+            } else {
+              $local = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection' -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue).DisableRealtimeMonitoring
+              $rtOff = ($local -eq 1)
+            }
+            if ($rtOff) {
+              Write-Host "real-time monitoring off (registry); skipping Defender module import"
+            } else {
+              $pref = Get-MpPreference
+              if (-not $pref.DisableRealtimeMonitoring) {
+                Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP -ErrorAction Stop
+                $pref = Get-MpPreference
+              }
+              Write-Host "real-time monitoring off: $($pref.DisableRealtimeMonitoring); excluded: $($pref.ExclusionPath -join ', ')"
+            }
+          } catch { Write-Host "Defender exclusion check skipped: $_" }
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Point ccache at the runner's temp directory
+        shell: bash
+        run: |
+          toolchain_hash="${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}"
+          echo "CCACHE_DIR=$RUNNER_TEMP\\ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=string:${toolchain_hash}" >> "$GITHUB_ENV"
+          echo "CACHE_PREFIX=ccache-engine-pch-${{ env.ALAMO_CCACHE_VERSION }}-${toolchain_hash}-" >> "$GITHUB_ENV"
+          echo "CACHE_BASE=${{ github.event.pull_request.base.sha || github.sha }}" >> "$GITHUB_ENV"
+      # All shards restore main's compact cache (~4s) so helpers get a direct hit on main's exact alamo_pch.pch and
+      # alamo_pch_test.pch (independently built clang-cl .pch files are not byte-identical).
+      - id: ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}\ccache
+          key: ${{ env.CACHE_PREFIX }}${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ env.CACHE_PREFIX }}${{ env.CACHE_BASE }}-
+            ${{ env.CACHE_PREFIX }}
+      - id: mode
+        name: Choose ccache or skip helper on cold cache
+        shell: bash
+        env:
+          MATCHED: ${{ steps.ccache.outputs.cache-matched-key }}
+          SCOPE: ${{ matrix.scope }}
+        run: |
+          if [ -n "$MATCHED" ]; then
+            use=true
+          else
+            use=false
+          fi
+          echo "ccache=$use" >> "$GITHUB_OUTPUT"
+          echo "restored: ${MATCHED:-nothing}; role: helper; shard: ${{ matrix.shard }}/${{ matrix.shards }}; scope: $SCOPE; build through ccache: $use"
+          echo "Compiler cache requested for \`$CACHE_BASE\`, restored \`${MATCHED:-nothing}\`." >> "$GITHUB_STEP_SUMMARY"
+      - id: python
+        if: steps.mode.outputs.ccache == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - uses: ./.github/actions/toolchain
+        if: steps.mode.outputs.ccache == 'true'
+        with:
+          python-version: ${{ steps.python.outputs.python-version }}
+          save: false
+          slim: "true"
+      - name: Compile helper objects (shard ${{ matrix.shard }}/${{ matrix.shards }}, ${{ matrix.scope }})
+        id: objects
+        if: steps.mode.outputs.ccache == 'true'
+        shell: cmd
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          python -I tools/pr_cache.py snapshot-helper || exit /b 1
+          ccache -z || exit /b 1
+          call .\dev.cmd build-objects helper --shard ${{ matrix.shard }} --shards ${{ matrix.shards }} --scope ${{ matrix.scope }} || exit /b 1
+          if not exist build\logs mkdir build\logs
+          ccache -sv > build\logs\objects-stats.txt || exit /b 1
+          type build\logs\objects-stats.txt
+      - name: Report object compilation
+        if: steps.objects.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo '### Object group (helper shard ${{ matrix.shard }}/${{ matrix.shards }}, ${{ matrix.scope }})' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat build/logs/objects-stats.txt >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build/.ninja_log ]; then
+            ./dev.cmd build-report --preset fast --top 10 --json build/logs/objects.json >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Stage helper objects within the cache budget
+        id: stage-pr
+        if: success() && needs.classify.outputs.cache_room == 'true' && steps.objects.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          HELPER_SHARD: ${{ matrix.shard }}
+        run: python -I tools/pr_cache.py stage-helper
+      - name: Send objects to this run's primary
+        if: steps.stage-pr.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}\helper-objects\shard-${{ matrix.shard }}
+          key: ${{ env.HELPER_KEY }}
+
+  # Full Windows engine check for pushes to main (when seed did not stand in) and manual workflow_dispatch runs.
+  # Saves main's slim toolchain and compiler caches that pull requests restore.
+  engine:
+    needs: [classify, seed]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.classify.result == 'success' && needs.classify.outputs.code == 'true' && needs.seed.result != 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    # ccache 4.14.4 direct+depend mode caches compiles across runs alongside ALAMO_PCH=ON (alamo_pch at /O2 and
+    # alamo_pch_test at /Od, docs/DECISIONS.md "Build speed"); CMake reads the launcher variables from the environment
+    # at configure time, and dev.cmd passes the environment through.
+    # CTEST_PARALLEL_LEVEL runs the synthetic suite four tests at a time (the hosted runner has 4 vCPUs), as
+    # dev.local.cmd does on the development machine; tests that share state carry a CTest RESOURCE_LOCK.
+    # Two retained main entries (1 GiB each) plus concurrent saves share the 10 GB allowance with toolchain and launcher.
+    env:
+      CTEST_PARALLEL_LEVEL: 4
+      CCACHE_DEPEND: "1"
+      CCACHE_NOHASHDIR: "1"
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros,pch_defines
+      CCACHE_MAXSIZE: "1G"
+    steps:
+      - name: Exclude the build folders from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            $rtOff = $false
+            $policy = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue).DisableRealtimeMonitoring
+            if ($null -ne $policy) {
+              $rtOff = ($policy -eq 1)
+            } else {
+              $local = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection' -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue).DisableRealtimeMonitoring
+              $rtOff = ($local -eq 1)
+            }
+            if ($rtOff) {
+              Write-Host "real-time monitoring off (registry); skipping Defender module import"
+            } else {
+              $pref = Get-MpPreference
+              if (-not $pref.DisableRealtimeMonitoring) {
+                Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP -ErrorAction Stop
+                $pref = Get-MpPreference
+              }
+              Write-Host "real-time monitoring off: $($pref.DisableRealtimeMonitoring); excluded: $($pref.ExclusionPath -join ', ')"
+            }
+          } catch { Write-Host "Defender exclusion check skipped: $_" }
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Point ccache at the runner's temp directory
+        shell: bash
+        run: |
+          toolchain_hash="${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}"
+          echo "CCACHE_DIR=$RUNNER_TEMP\\ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=string:${toolchain_hash}" >> "$GITHUB_ENV"
+          echo "CACHE_PREFIX=ccache-engine-pch-${{ env.ALAMO_CCACHE_VERSION }}-${toolchain_hash}-" >> "$GITHUB_ENV"
+          echo "CACHE_BASE=${{ github.event.before || github.sha }}" >> "$GITHUB_ENV"
+      - id: ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}\ccache
+          key: ${{ env.CACHE_PREFIX }}${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ env.CACHE_PREFIX }}${{ env.CACHE_BASE }}-
+            ${{ env.CACHE_PREFIX }}
+      # A push to main always builds through ccache, even cold, because its cache seeds pull requests.
+      - id: mode
+        name: Choose ccache or direct PCH build
+        shell: bash
+        env:
+          MATCHED: ${{ steps.ccache.outputs.cache-matched-key }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -n "$MATCHED" ] || [ "$EVENT" = push ]; then
+            use=true
+          else
+            use=false
+          fi
+          echo "ccache=$use" >> "$GITHUB_OUTPUT"
+          echo "restored: ${MATCHED:-nothing}; event: $EVENT; build through ccache: $use"
+          echo "Compiler cache requested for \`$CACHE_BASE\`, restored \`${MATCHED:-nothing}\`." >> "$GITHUB_STEP_SUMMARY"
+      - id: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - id: toolchain
+        uses: ./.github/actions/toolchain
+        with:
+          python-version: ${{ steps.python.outputs.python-version }}
+          save: ${{ github.event_name == 'push' }}
+          slim: "true"
+      - name: dev.cmd doctor
+        if: github.event_name == 'push' || steps.toolchain.outputs.cache-hit != 'true'
+        shell: cmd
+        run: call .\dev.cmd doctor --engine-only --slim
+      - name: dev.cmd check --preset fast --no-source-lints
+        id: check
+        shell: cmd
+        env:
+          USE_CCACHE: ${{ steps.mode.outputs.ccache }}
+        run: |
+          if "%USE_CCACHE%"=="true" (
+            ccache -z || exit /b 1
+            set "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            set "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          )
+          call .\dev.cmd check --preset fast --no-source-lints
       - name: Report
-        if: always() && matrix.role == 'primary'
+        if: always()
         shell: bash
         run: |
           if [ -f build/.ninja_log ] && [ -f build/logs/dev-last.json ]; then
@@ -548,7 +1153,7 @@ jobs:
           done
       - name: ccache stats
         id: stats
-        if: always() && matrix.role == 'primary' && steps.mode.outputs.ccache == 'true'
+        if: always() && steps.mode.outputs.ccache == 'true'
         shell: bash
         run: |
           echo '### ccache during dev.cmd check' >> "$GITHUB_STEP_SUMMARY"
@@ -557,79 +1162,14 @@ jobs:
           if python -I tools/pr_cache.py has-objects; then
             echo "populated=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Compiler cache contains no cached objects; skipping cache and tested-tree publication."
+            echo "::warning::Compiler cache contains no cached objects; skipping cache publication."
           fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - name: Remove this run's temporary helper caches
-        if: always() && matrix.role == 'primary' && matrix.shards > 1 && steps.mode.outputs.ccache == 'true'
+      # Record compact per-TU compile timings inside CCACHE_DIR for LPT shard packing on PRs.
+      - name: Save per-TU compile timings
+        if: ${{ success() && github.event_name == 'push' && steps.stats.outputs.populated == 'true' }}
         continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          KEY_PREFIX: ${{ env.HELPER_KEY_PREFIX }}
-        run: |
-          for key in $(gh cache list --ref "$GITHUB_REF" --key "$KEY_PREFIX" --limit 20 --json key --jq '.[].key'); do
-            gh cache delete "$key" --ref "$GITHUB_REF" || true
-          done
-      # Avoid pushing out main/toolchain caches. Leave room for two concurrent 1 GiB main saves plus
-      # this upload (512 MiB maximum). If the listing is incomplete or unavailable, skip this optional save.
-      - name: Stage new compiler objects within the cache budget
-        id: stage-pr
-        if: >-
-          success() && ((matrix.role == 'helper' && steps.objects.outcome == 'success') ||
-          (steps.prepare-pr.outcome == 'success' && steps.pr-cache.outcome == 'success' &&
-          steps.pr-cache.outputs.cache-hit != 'true' && steps.stats.outputs.populated == 'true'))
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          HELPER_SHARD: ${{ matrix.shard }}
-        run: |
-          room=$(gh cache list --limit 100 --json sizeInBytes --jq 'length < 100 and (map(.sizeInBytes) | add // 0) < 6000000000')
-          unset GH_TOKEN
-          if [ "$room" = true ]; then
-            python -I tools/pr_cache.py ${{ matrix.role == 'helper' && 'stage-helper' || 'stage' }}
-          else
-            echo "Skipping upload to reserve space for main"
-          fi
-      - name: Send objects to this run's primary
-        if: matrix.role == 'helper' && steps.stage-pr.outputs.save == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}\helper-objects\shard-${{ matrix.shard }}
-          key: ${{ env.HELPER_KEY }}
-      - name: Save new PR objects
-        if: matrix.role == 'primary' && steps.stage-pr.outputs.save == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}\pr-objects
-          key: ${{ steps.pr-cache.outputs.cache-primary-key }}
-      # Lets the push that lands this exact tree reuse this check (the seed job). An artifact, because main cannot
-      # restore a pull request's caches. Without it that push runs the full check.
-      - name: Stage this build's objects for main
-        id: stage-tested
-        if: >-
-          success() && steps.check.outcome == 'success' && steps.prepare-pr.outcome == 'success' &&
-          steps.stats.outputs.populated == 'true' && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        shell: bash
-        run: |
-          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
-          python -I tools/pr_cache.py stage-tested
-      - name: Record the tested tree
-        if: steps.stage-tested.outputs.save == 'true'
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: tested-tree-${{ steps.stage-tested.outputs.tree }}
-          path: ${{ runner.temp }}\tested-tree
-          compression-level: 0  # ccache objects are already compressed
-          overwrite: true  # a rerun
-          retention-days: 7
+        run: python -I tools/pr_cache.py save-tu-timings
       # Only a successful push to main saves the full cache.
       - name: Save the compiler cache
         timeout-minutes: 5
@@ -640,7 +1180,7 @@ jobs:
           path: ${{ runner.temp }}\ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
       - name: Upload test results and logs
-        if: always() && matrix.role == 'primary'
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: landing-${{ github.run_id }}-${{ github.run_attempt }}
@@ -665,6 +1205,7 @@ jobs:
           # without downloading historical file contents, so Cargo skips rebuilding unchanged sources on cache hits.
           fetch-depth: 0
           filter: blob:none
+          persist-credentials: false
       - id: python
         uses: actions/setup-python@v7
         with:
@@ -718,6 +1259,27 @@ jobs:
             launcher/target
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
+  # Remove this run's temporary helper caches off primary's critical path. landing does not wait for it.
+  cleanup-helpers:
+    needs: [classify, engine-primary, engine-test-shards, engine-helpers]
+    if: ${{ always() && github.event_name == 'pull_request' && fromJSON(needs.classify.outputs.compile_shards || '1') > 1 }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Remove this run's temporary helper caches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY_PREFIX: helper-objects-${{ github.run_id }}-${{ github.run_attempt }}-
+        run: |
+          for key in $(gh cache list --ref "$GITHUB_REF" --key "$KEY_PREFIX" --limit 30 --json key --jq '.[].key'); do
+            gh cache delete "$key" --ref "$GITHUB_REF" || true
+          done
+
   # Delete the caches nothing will restore again, which otherwise fill the budget the pull request caches need
   # (tools/pr_cache.py stale_caches). landing does not wait for it. If it fails, GitHub evicts old entries itself.
   prune:
@@ -734,39 +1296,70 @@ jobs:
         with:
           sparse-checkout: tools/pr_cache.py
           sparse-checkout-cone-mode: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.15"
+          persist-credentials: false
       - name: Delete stale caches
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python -I tools/pr_cache.py prune
+        run: python3 -I tools/pr_cache.py prune
 
   landing:
-    needs: [classify, docs, lints, seed, engine, launcher]
+    needs: [classify, docs, lints, seed, engine-primary, engine-test-shards, engine, launcher]
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      actions: read  # downloading ctest-shard-* artifacts from this run
+      contents: read
     steps:
-      # The aggregate needs only the gate script.
-      - uses: actions/checkout@v7
+      - name: Download CTest shard results
+        if: >-
+          github.event_name == 'pull_request' && needs.classify.outputs.code == 'true' &&
+          fromJSON(needs.classify.outputs.test_shards || '1') > 1
+        continue-on-error: true
+        uses: actions/download-artifact@v8
         with:
-          sparse-checkout: tools/landing_gate.py
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.15"
-      # Fails unless the jobs this change needs report success (or seed stood in for engine and lints); a skipped,
-      # cancelled, failed or missing result fails with the job named. The step summary records the head, base and
-      # tested merge candidate (github.sha) (tools/landing_gate.py aggregate, self-test CTest alamo_landing_gate_selftest).
+          pattern: ctest-shard-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/ctest-shards
+      # Fail-closed completeness check across all 0..T-1 CTest shards against tests/required_synthetic.txt.
+      - name: Verify CTest shard completeness
+        if: >-
+          github.event_name == 'pull_request' && needs.classify.outputs.code == 'true' &&
+          fromJSON(needs.classify.outputs.test_shards || '1') > 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TEST_SHARDS: ${{ needs.classify.outputs.test_shards }}
+        run: |
+          set -euo pipefail
+          for f in tools/test_suite.py tests/required_synthetic.txt tests/source_lints.txt; do
+            gh api "repos/$GH_REPO/contents/$f?ref=$GITHUB_SHA" \
+              -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/$(basename "$f")"
+          done
+          python3 -I "$RUNNER_TEMP/test_suite.py" \
+            --merge-shards "$RUNNER_TEMP/ctest-shards" \
+            --expected-shards "$TEST_SHARDS" \
+            --required-file "$RUNNER_TEMP/required_synthetic.txt" \
+            --exclude-file "$RUNNER_TEMP/source_lints.txt" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+      # Fetch only the gate script from the tested commit and run it with system python3.
+      # Fails unless the jobs this change needs report success (or seed stood in for engine and lints on push); a
+      # skipped, cancelled, failed or missing result fails with the job named. The step summary records the head, base
+      # and tested merge candidate (github.sha) (tools/landing_gate.py aggregate, CTest alamo_landing_gate_selftest).
       - name: Aggregate result
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           CLASSIFY: ${{ needs.classify.result }}
           CODE: ${{ needs.classify.outputs.code }}
           LAUNCHER: ${{ needs.classify.outputs.launcher }}
           DOCS: ${{ needs.docs.result }}
           LINTS: ${{ needs.lints.result }}
+          ENGINE_PRIMARY: ${{ needs.engine-primary.result }}
+          ENGINE_TEST_SHARDS: ${{ needs.engine-test-shards.result }}
+          TEST_SHARDS: ${{ needs.classify.outputs.test_shards || '1' }}
           ENGINE: ${{ needs.engine.result }}
           LAUNCHER_JOB: ${{ needs.launcher.result }}
           TESTED_RUN: ${{ needs.classify.outputs.tested_run }}
@@ -775,8 +1368,13 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           CANDIDATE: ${{ github.sha }}
-        run: >-
-          python -I tools/landing_gate.py aggregate --classify "$CLASSIFY" --code "$CODE" --launcher "$LAUNCHER"
-          --docs "$DOCS" --lints "$LINTS" --engine "$ENGINE" --launcher-job "$LAUNCHER_JOB"
-          --tested-run "$TESTED_RUN" --seed "$SEED"
-          --event "$EVENT" --base "$BASE" --head "$HEAD" --candidate "$CANDIDATE"
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/contents/tools/landing_gate.py?ref=$GITHUB_SHA" \
+            -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/landing_gate.py"
+          python3 -I "$RUNNER_TEMP/landing_gate.py" aggregate --classify "$CLASSIFY" --code "$CODE" \
+            --launcher "$LAUNCHER" --docs "$DOCS" --lints "$LINTS" \
+            --engine-primary "$ENGINE_PRIMARY" --engine-test-shards "$ENGINE_TEST_SHARDS" \
+            --test-shards "$TEST_SHARDS" --engine "$ENGINE" --launcher-job "$LAUNCHER_JOB" \
+            --tested-run "$TESTED_RUN" --seed "$SEED" \
+            --event "$EVENT" --base "$BASE" --head "$HEAD" --candidate "$CANDIDATE"
