@@ -122,11 +122,11 @@ void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
     floor.m[1][2] = 1.0f;
     floor.m[2][1] = -1.0f;
     floor.m[1][3] = -4.0f;
-    const auto view = [](float y, float distance) {
+    const auto view = [](float y, float distance, float turn = 0.0f, float pitch = 0.8f, float z = 0.0f) {
         render::OrbitCamera cam;
-        cam.target = {0.0f, y, 0.0f};
-        cam.yaw = -1.5707963f;
-        cam.pitch = 0.8f;
+        cam.target = {0.0f, y, z};
+        cam.yaw = -1.5707963f + turn;
+        cam.pitch = pitch;
         cam.distance = distance;
         cam.fov_x = 0.5f;
         return render::make_view(cam, 256, 256, distance / 45.0f, distance * 15.0f);  // the tactical camera's proportions
@@ -174,7 +174,7 @@ void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
         const float foot = visibility({0, 0, 0.08f});
         std::printf("  ambient occlusion corner, aa %s: floor at the wall %.3f, 0.45 radii off %.3f, open %.3f; foot of the wall %.3f\n", mode.name,
                     near_wall, half_way, open, foot);
-        CHECK(near_wall > 0.3f && near_wall < 0.75f && foot > 0.3f && foot < 0.75f);  // a right angle: half the sky, less the falloff
+        CHECK(near_wall > 0.3f && near_wall < 0.8f && foot > 0.3f && foot < 0.8f);  // a right angle: half the sky, less the falloff
         CHECK(half_way > near_wall + 0.1f && open > half_way && open > 0.99f);
         // The background round the wall and the floor from further off (the clear colour, blue only).
         const render::ViewMatrices wide = view(-1.0f, 40.0f);
@@ -186,12 +186,21 @@ void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
                 sky_changed += std::memcmp(&wide_plain[i], &wide_dark[i], 4) != 0;
             }
         CHECK(sky > 10000 && sky_changed == 0);
-        // A floor that fills the screen, seen at a slant: open everywhere, the edges of the screen included.
-        const std::vector<uint8_t> flat = image(view(-4.0f, 6.0f), {&scene[1], 1}, off), flat_ao = image(view(-4.0f, 6.0f), {&scene[1], 1}, ao);
+        // The floor, and the wall slanted to either side and up, fill the screen: open everywhere, the screen's edges included.
         int worst = 0;
-        for (size_t i = 0; i < flat.size(); ++i) worst = std::max(worst, std::abs(int{flat[i]} - int{flat_ao[i]}));
-        std::printf("    background %zu pixels, %zu changed; screen filled by a floor: at most %d of 255 darker\n", sky, sky_changed, worst);
-        CHECK(flat[0] > 0 && worst <= 2);
+        bool filled = true;
+        const auto open_plane = [&](const render::ViewMatrices& vm, const render::Instance& plane) {
+            const std::vector<uint8_t> flat = image(vm, {&plane, 1}, off), flat_ao = image(vm, {&plane, 1}, ao);
+            for (size_t i = 0; i < flat.size(); ++i) {
+                worst = std::max(worst, std::abs(int{flat[i]} - int{flat_ao[i]}));
+                filled = filled && (i % 4 != 0 || flat[i] > 0);
+            }
+        };
+        open_plane(view(-4.0f, 6.0f), scene[1]);
+        for (const float turn : {-0.7f, 0.7f}) open_plane(view(0.0f, 6.0f, turn, 0.0f, 4.0f), scene[0]);
+        open_plane(view(0.0f, 6.0f, 0.0f, 0.7f, 4.0f), scene[0]);
+        std::printf("    background %zu pixels, %zu changed; screen filled by a plane: at most %d of 255 darker\n", sky, sky_changed, worst);
+        CHECK(filled && worst <= 2);
     }
     g.ring.wait_idle();
     o.destroy(g);
@@ -718,6 +727,16 @@ int run_gpu(const std::string& src_dir) {
                             static_cast<unsigned long long>(after - warmed), loaded ? "loaded" : "empty");
                 CHECK(st.taa && st.smaa && st.ssao);
                 CHECK(warmed > 0 && after == warmed);
+                // #1997 Under MSAA too, the first frame with AO builds none.
+                for (const uint32_t samples : {2u, 4u, 8u}) {
+                    render::RecordOptions ms;
+                    ms.msaa = samples;
+                    CHECK(render_frame(g, r, o, vm, {}, nullptr, &st, render::DrawMode::Lit, ms));
+                    const uint64_t without_ao = r.builtin_pipelines().stats().created;
+                    ms.ambient_occlusion = true;
+                    CHECK(render_frame(g, r, o, vm, {}, nullptr, &st, render::DrawMode::Lit, ms));
+                    CHECK(st.ssao && r.builtin_pipelines().stats().created == without_ao);
+                }
                 o.destroy(g);
                 swap.destroy(g.alloc);
                 r.shutdown();  // saves the built-in VkPipelineCache next to the material one

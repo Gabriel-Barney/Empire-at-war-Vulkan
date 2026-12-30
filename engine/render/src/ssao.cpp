@@ -1,6 +1,6 @@
 // [port] Screen-space ambient occlusion: pipelines, half-res targets and the pass recording (ssao.hpp,
-// shaders/ssao.hlsl). Three fullscreen-triangle graphics passes, no vertex input; one descriptor set of two
-// combined samplers (scene depth, AO input) and an 88-byte push block per pass.
+// shaders/ssao.hlsl). Fullscreen-triangle graphics passes (AO, blur across and down, apply), no vertex input; one
+// descriptor set of two combined samplers (scene depth, AO input) and an 88-byte push block per pass.
 #include "alamo/render/ssao.hpp"
 
 #include <algorithm>
@@ -68,8 +68,9 @@ GtaoSlice gtao_slice(float nv, float nt, float horizon_plus, float horizon_minus
 
 namespace {
 constexpr float kMaxRadiusFraction = 0.25f;  // of the scene height: the largest radius on screen
-// (visibility, view distance). Half floats are enough: the distance only weights neighbouring texels by similarity. Its
-// 1/2048 steps moved 4K land captures by at most 2 / 255 against RG32F (5 / 255 at full strength and a radius of 200).
+// (visibility, view distance). Half floats are enough: the distance only weights neighbouring texels by similarity. Against
+// RG32F its 1/2048 steps moved about 0.03 % of the colour values of 4K land captures by more than 2 / 255, single ones by up
+// to 24 / 255 (#1997; 0.1 % and 39 / 255 at full strength and a radius of 200).
 // The pass runs on land maps only, so the distances stay far below the largest half (65504).
 constexpr rhi::Format kAoFormat = rhi::Format::RG16F;
 }  // namespace

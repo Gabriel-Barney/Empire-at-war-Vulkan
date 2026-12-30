@@ -106,8 +106,9 @@ float4 PSAo(VSOut i) : SV_Target0 {
     const float3 pl = ViewPos(cuv - float2(texel.x, 0.0), DepthAt(cuv - float2(texel.x, 0.0)));
     const float3 pd = ViewPos(cuv + float2(0.0, texel.y), DepthAt(cuv + float2(0.0, texel.y)));
     const float3 pu = ViewPos(cuv - float2(0.0, texel.y), DepthAt(cuv - float2(0.0, texel.y)));
-    const float3 dx = abs(pr.z - P.z) < abs(P.z - pl.z) ? pr - P : P - pl;
-    const float3 dy = abs(pd.z - P.z) < abs(P.z - pu.z) ? pd - P : P - pu;
+    const bool2 last = cuv + texel > 1.0;  // the last column / row: no depth to its right / below
+    const float3 dx = !last.x && abs(pr.z - P.z) < abs(P.z - pl.z) ? pr - P : P - pl;
+    const float3 dy = !last.y && abs(pd.z - P.z) < abs(P.z - pu.z) ? pd - P : P - pu;
     float3 N = normalize(cross(dy, dx));
     if (dot(N, P) > 0.0) N = -N;  // towards the camera
     // Towards the camera by a fraction of a pixel's width: samples snap to depth pixels a little beside their slice, and on a
