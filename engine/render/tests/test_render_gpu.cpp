@@ -122,25 +122,26 @@ void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
     floor.m[1][2] = 1.0f;
     floor.m[2][1] = -1.0f;
     floor.m[1][3] = -4.0f;
-    const auto view = [](float y, float distance, float turn = 0.0f, float pitch = 0.8f, float z = 0.0f) {
+    const auto view = [](float y, float distance, float turn = 0.0f, float pitch = 0.8f, float z = 0.0f, uint32_t size = 256) {
         render::OrbitCamera cam;
         cam.target = {0.0f, y, z};
         cam.yaw = -1.5707963f + turn;
         cam.pitch = pitch;
         cam.distance = distance;
         cam.fov_x = 0.5f;
-        return render::make_view(cam, 256, 256, distance / 45.0f, distance * 15.0f);  // the tactical camera's proportions
+        return render::make_view(cam, size, size, distance / 45.0f, distance * 15.0f);  // the tactical camera's proportions
     };
-    Offscreen o;
-    CHECK(o.create(g, 256, 256));
+    Offscreen even, scaled;  // 996: 1080 at a Render Scale of 85 %, where 0.5 / 498 * 996 can round to below 1
+    CHECK(even.create(g, 256, 256) && scaled.create(g, 996, 996));
     const auto image = [&](const render::ViewMatrices& vm, std::span<const render::Instance> inst, const render::RecordOptions& ro) {
+        Offscreen& o = vm.width == even.w ? even : scaled;
         for (int k = 0; k < (ro.taa ? 24 : 1); ++k) {
             render::DrawStats st;
             CHECK(render_settled(g, r, o, vm, inst, &gm, st, render::DrawMode::Lit, ro));
             CHECK(st.ssao == ro.ambient_occlusion);
         }
         r.reset_taa_history();
-        return std::vector<uint8_t>(o.px(0, 0), o.px(0, 0) + size_t{256} * 256 * 4);
+        return std::vector<uint8_t>(o.px(0, 0), o.px(0, 0) + size_t{o.w} * o.h * 4);
     };
     struct Mode {
         const char* name;
@@ -196,14 +197,17 @@ void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
                 filled = filled && (i % 4 != 0 || flat[i] > 0);
             }
         };
-        open_plane(view(-4.0f, 6.0f), scene[1]);
-        for (const float turn : {-0.7f, 0.7f}) open_plane(view(0.0f, 6.0f, turn, 0.0f, 4.0f), scene[0]);
-        open_plane(view(0.0f, 6.0f, 0.0f, 0.7f, 4.0f), scene[0]);
+        for (const uint32_t size : {even.w, scaled.w}) {
+            open_plane(view(-4.0f, 6.0f, 0.0f, 0.8f, 0.0f, size), scene[1]);
+            for (const float turn : {-0.7f, 0.7f}) open_plane(view(0.0f, 6.0f, turn, 0.0f, 4.0f, size), scene[0]);
+            for (const float pitch : {-0.5f, 0.7f}) open_plane(view(0.0f, 6.0f, 0.0f, pitch, 4.0f, size), scene[0]);
+        }
         std::printf("    background %zu pixels, %zu changed; screen filled by a plane: at most %d of 255 darker\n", sky, sky_changed, worst);
         CHECK(filled && worst <= 2);
     }
     g.ring.wait_idle();
-    o.destroy(g);
+    even.destroy(g);
+    scaled.destroy(g);
     r.destroy_model(gm);
 }
 

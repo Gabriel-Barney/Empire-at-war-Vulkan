@@ -93,9 +93,9 @@ float SliceVisibility(float nv, float nt, float2 horizon) {
 }
 
 float4 PSAo(VSOut i) : SV_Target0 {
-    const float2 uv = i.pos.xy / PC.Size.zw;
     const float2 texel = 1.0 / PC.Size.xy;
-    const float2 cpix = floor(uv * PC.Size.xy) + 0.5;  // the depth pixel under this AO pixel: every read is an exact sample
+    // The depth pixel under this AO pixel, from its index: a product of uv rounds to the pixel before it at some sizes.
+    const float2 cpix = min(floor(i.pos.xy) * 2.0 + 1.0, PC.Size.xy - 1.0) + 0.5;
     const float2 cuv = cpix * texel;
     const float d = DepthAt(cuv);
     if (IsEmpty(d)) return float4(1.0, 0.0, 0.0, 0.0);
