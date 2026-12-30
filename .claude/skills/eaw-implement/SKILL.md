@@ -25,4 +25,4 @@ Commit only the verified task changes to the task branch. At the final PR head, 
 
 When the ticket is in a **batch** (it carries a `Batch: #<n>` line, or later tickets name it in theirs; see `eaw-to-tickets`), work the batch's tickets on one branch in blocking order, one commit per ticket with that ticket's number in the message, and open one pull request for the batch.
 
-Unless the user requested an earlier stop, push the branch once the task or entire batch passes and call the Skill tool with "eaw-pr" for the pull request body. Open or update the PR, wait for `landing`, squash-merge the verified head into `main` and run `dev.cmd sync` as described above.
+Unless the user requested an earlier stop, push the branch once the task or entire batch passes and call the Skill tool with "eaw-pr" for the pull request body. Open or update the PR, then run `dev.cmd land` in the background. It waits for `landing`, squash-merges the verified head and syncs local `main`. When it refuses, follow its message.

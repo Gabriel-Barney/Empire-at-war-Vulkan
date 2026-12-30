@@ -51,6 +51,7 @@ Open PowerShell in the project root.
 | `.\dev.cmd launcher-test` | Run the launcher tests |
 | `.\dev.cmd play` | Launch `build\bin\command-center.exe` against `build\bin\alamo_game.exe` (builds missing binaries first; `--build` forces a rebuild; extra args go to Command Center) |
 | `.\dev.cmd sync` | Fast-forward local `main` to `origin/main` and rebuild `build\bin\` (`alamo_game`, `alamo_mod_check`, `Play.exe`, `command-center.exe`; `--no-build` skips the rebuild) |
+| `.\dev.cmd land [PR]` | Wait for a pull request's `landing` run, squash-merge the head it checked and sync local `main` ("Automatic landing"; `--no-build` skips the rebuild) |
 
 A failed step prints the first meaningful diagnostic, the toolchain and commit, a command that reproduces it, the elapsed time and the log path. Every run's log is in `build\logs\`, and `build\logs\dev-last.json` holds the last result.
 
@@ -341,35 +342,38 @@ the requested output. Client permissions and repository protections still apply.
    and branch from it. Use a separate worktree if the checkout has unrelated work. Keep other changes
    out of the index, commits and branch history.
 2. **Publish the verified commit.** After verification and review, stage only task changes and inspect
-   `git diff --cached` before committing. Record `git rev-parse HEAD` as `<sha>` and run required local
-   suites at that commit. Check `git log origin/main..HEAD` and `git diff origin/main...HEAD` for unrelated
-   work before running `git push -u origin HEAD`. If other PRs are waiting to land, push when this one's turn
-   comes ("Several pull requests at once").
+   `git diff --cached` before committing. Run required local suites at that commit. Check `git log origin/main..HEAD` and `git diff origin/main...HEAD` for unrelated
+   work before running `git push -u origin HEAD`. Push as soon as the work is verified, even when other PRs are
+   waiting to land. `dev.cmd land` says whether the branch needs `main` first.
 3. **Open or update the PR.** Use `eaw-pr` for the body. Include the required `Behaviour:` line for
    simulation changes. Update the task's existing PR or run
    `gh pr create --base main --head <branch> --draft --title <title> --body-file <file>`.
    Publish one PR per completed batch. Mark the workflow's draft ready with `gh pr ready <PR>` once the
    evidence is in place. Respect any explicit review hold.
-4. **Wait for CI.** Run `gh pr checks <PR> --required --watch`. Allow time for checks to register.
-   Require an explicit successful `landing` for the verified head. Inspect failures and fix task-related
-   problems through the same verification and review steps. Refresh the PR evidence and wait again
-   after each push. A missing, skipped or cancelled check cannot authorize a merge.
-5. **Merge the checked head.** Confirm the PR still targets `main`, its head is `<sha>` and all required
-   reviews and checks pass. Run `gh pr merge <PR> --squash --match-head-commit <sha>` without bypasses.
-   If the head changes, inspect the new changes and repeat verification before retrying.
-6. **Confirm and sync.** Verify `MERGED` and the squash commit with
-   `gh pr view <PR> --json state,mergeCommit,url`. Run `dev.cmd sync` in the local `main` checkout
-   (`--no-build` for changes that need no rebuild). It refuses uncommitted changes to
-   tracked files. Untracked files stay as they are; if one is in the way of an incoming file, sync stops and git names
-   it, so move it and run sync again. Report the PR URL, merge SHA and sync result.
+4. **Land it.** Run `dev.cmd land` from the branch's checkout, or `dev.cmd land <PR>` from any other. It waits for
+   `landing` on the PR's head, squash-merges exactly that head and runs `dev.cmd sync` in the checkout of `main`
+   (`--no-build` for changes that need no rebuild). The wait is as long as the CI run, so start it in the background.
+   It merges nothing and says why when:
+   - the PR is a draft, conflicts with `main`, targets another branch or waits for a review, or the local branch has
+     commits the PR lacks;
+   - `landing` failed. Inspect the failure and fix task-related problems through the same verification and review
+     steps, refresh the PR evidence, push and land again;
+   - `main` changed code files this PR also changes after the PR's run started. Prose and
+     lists (`.md` and `.txt` files, `CMakeLists.txt` included) count only when they conflict. Update the branch once:
+     merge `origin/main`, run `dev.cmd check` and the affected local suites, push, refresh the evidence and land again;
+   - `main`'s own last `landing` run did not pass. Rerun it if the runner was at fault. Otherwise land the repair with
+     `--fix-main` before anything else.
+5. **Confirm.** Report the PR URL, merge SHA and sync result. When `land` says that `main` checks the tree in full,
+   look at that run before the task ends. The next merge does not wait for it.
+   Sync refuses uncommitted changes to tracked files. Untracked files stay as they are; if one is in the way of an
+   incoming file, sync stops and git names it, so move it and run `dev.cmd sync` again.
    If blocked at any step, preserve local work and report the last completed step and the blocker.
 
 ### Landing an engine change without a second build
 
-Keep the PR up to date with `main` before its final push and land one PR at a time. Wait for the required
-`landing` job on the exact head and squash-merge with `--match-head-commit` as above. The PR tests GitHub's
-merge candidate. The squash commit has a different commit ID, but when the files match it has the same Git
-tree ID. That lets `main` reuse the engine check without bypassing branch protection.
+When `main` has not moved since the PR's run, the squash commit has a different commit ID but the same Git tree as the
+merge candidate the run tested. `main` then reuses that check instead of building again. When `main` has moved, its run
+builds the new tree in full. Nothing waits for that build, so never update a branch only to avoid it.
 
 To verify reuse, check both runs in Actions.
 
@@ -388,29 +392,22 @@ Let it finish. The local `dev.cmd sync` rebuild is independent of this hosted CI
 
 ### Several pull requests at once
 
-When one piece of work (an issue run, a roadmap box, several tickets) has more than one PR open, land them so the
-PRs still open never need a rebase:
+A branch takes in `main` only when `dev.cmd land` stops it: it conflicts, or `main` changed the same code files. Plan the work so that rarely happens, and
+let every PR's CI run at the same time.
 
-- **Plan for independence.** Branch each PR from `origin/main` and give it files no other open PR touches. When two
-  tickets must edit the same files, put them in one PR, or hold the second until the first has merged and then branch
-  it from the new `main`. Stack PRs only when one truly needs the other's code.
-- **Test each PR once, on the `main` it lands on.** Keep finished work local and checked with `dev.cmd check` until its
-  turn. Every push starts a CI run, on a draft PR too. When the PR before it has merged, bring in `origin/main` (rebase
-  a branch that was never pushed, merge into one that was). If that moved the head, record the new `<sha>` and rerun
-  `dev.cmd check` and the affected local suites on it. Push once and merge when `landing` passes. See
-  "Landing an engine change without a second build" for the conditions that let `main` skip the engine job.
-- **When `main` moved after a PR passed**, updating the branch costs the CI run it saves on `main`. Merge an unrelated
-  change as it is and let `main` run in full. Update a PR that overlaps what landed, so a break shows on the PR.
+- **Give each module one owner at a time.** Branch each PR from `origin/main` and give it files no other open PR
+  touches. When two tickets change the same files, put them in one PR, or start the second from `main` once the first
+  has merged.
+- **Do not stack PRs.** A squash merge replaces the lower PR's commits, so the PR above it conflicts with its own code.
+  Put dependent tickets in one PR with one commit each. A simulation behaviour change still gets its own PR
+  (`docs/SIMULATION.md` "Declared behaviour changes"), so work that needs it starts after it has merged.
+- **Push each PR when it is finished.** Its CI runs beside the others.
+- **Land in any order** with `dev.cmd land`. Several can wait for CI at once; they merge and sync one at a time, without
+  waiting for `main`'s run. Use `--no-build` for all but the last, since a rebuild holds the next one's turn.
 - **Group small related work.** One PR with several small related tickets needs one engine run. Put a docs change in
-  the code PR it belongs to. Keep risky or unrelated changes, and any change to simulation behaviour, in their own PRs.
-- **Merge one at a time.** Merge a PR only once no other merge is in flight, then confirm it with step 6 before
-  merging the next. Before each merge, check that its files do not overlap another open PR of the run
-  (`gh pr diff <PR> --name-only`); where they do, merge the one the other builds on first.
-- **Stacks merge bottom first.** Turn on auto-merge for the bottom PR only. A squash merge leaves the next PR's base
-  commits off `main`, so retarget it to `main` (`gh pr edit <PR> --base main`) and rebase it only if GitHub then
-  reports a conflict. Otherwise put every issue's `Closes` line in the top PR and land the stack as one.
-- **When a rebase is unavoidable**, rebase only the PR that conflicts, repeat verification on the new head and record
-  it as a step that broke this rule, so the next plan splits the work differently.
+  the code PR it belongs to. Keep risky or unrelated changes in their own PRs.
+- **When a branch must be updated**, merge `origin/main` into it; never rebase or force-push a pushed branch. Update only
+  the PR `dev.cmd land` stopped, and only when it is the next to land.
 
 ## Continuous integration
 
@@ -532,11 +529,12 @@ Landing a change:
   reported by GitHub Actions, must pass on the pull request.
 - The branch does not have to be up to date with `main`: the pull request run tests the branch merged with `main` as
   it was then, and the full run on a push to `main` of an untested tree catches a break between two changes that
-  landed close together
-  (`docs\DECISIONS.md` "Pull requests land squashed without an up-to-date rule").
+  landed close together. `dev.cmd land` asks for an update only when both changed the same code files
+  (`docs\DECISIONS.md` "A branch is updated only when its files overlap").
 - No approving review is required, because the maintainer cannot approve their own pull request.
 - Work on a branch from the latest `main`, push it, and open a pull request into `main`.
-  `gh pr merge --auto --squash` lands it when `landing` passes, and the branch is deleted after the merge.
+  `dev.cmd land` merges it when `landing` passes, and the branch is deleted after the merge. Do not turn on GitHub's
+  auto-merge: it skips the overlap check.
 
 ### Size and coupling budgets
 
@@ -553,8 +551,10 @@ measured count in the baseline for review. For example, `members App: measured 4
 Move the state to its owner or reduce the count in the same change. The check also counts distinct files
 directly including `game_app.hpp` or `tactical_battle.hpp`. The latter has a hard limit of 11.
 
-When a count drops, run `python -I tools/lint/check_maintainability.py --update` from the root and commit
-the lower limits in `tools/lint/maintainability.txt`. Files that shrink to 1,500 lines or less leave the list.
+A count below its budget passes, and the check says how many budgets can be lowered. Do not lower them in a feature
+PR: nearly every PR would then change `tools/lint/maintainability.txt` and conflict with the others. After a batch of
+work has landed, or when the check reports ten or more, run `python -I tools/lint/check_maintainability.py --update` from the root and land the lower limits
+in a PR of their own. Files that shrink to 1,500 lines or less leave the list.
 The command refuses to rewrite the baseline while any budget is exceeded.
 
 ## Internal packages

@@ -43,6 +43,10 @@
                                           (builds missing game/launcher binaries first, or always with --build)
   dev.cmd sync [--no-build] [--preset P]  fast-forward local main to origin/main and rebuild build\\bin\\
                                           (alamo_game, alamo_mod_check, Play.exe and command-center.exe)
+  dev.cmd land [PR] [--no-build] [--fix-main]
+                                          wait for the pull request's landing run, squash-merge the checked head and
+                                          sync main; refuses when main has since changed the same code files
+                                          (tools\\land.py)
   dev.cmd selftest                        this script's own unit tests
 
 check, test and suite run their tests inside one of the machine's test slots (tools\\test_slots.py,
@@ -1428,6 +1432,10 @@ def cmd_sync(r: Runner, args: list[str]) -> None:
         r.log.write(ready + "\n")
 
 
+def cmd_land(r: Runner, args: list[str]) -> None:
+    r.run("land", [sys.executable, "-I", os.path.join(ROOT, "tools", "land.py"), *args])
+
+
 def cargo_metadata(r: Runner) -> dict:
     """`cargo metadata` of launcher/ for Windows x64, offline: the crates the launcher build just fetched."""
     step = "cargo metadata"
@@ -1866,6 +1874,7 @@ COMMANDS = {
     "launcher": lambda r, a: cmd_launcher(r, a, "build"),
     "launcher-test": lambda r, a: cmd_launcher(r, a, "test"),
     "sync": cmd_sync,
+    "land": cmd_land,
 }
 
 
