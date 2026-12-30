@@ -48,7 +48,7 @@ the save load. The first difference was in `objects` at tick 186. This compariso
 ### Floating point and compilers
 
 - The pinned clang-cl is the only compiler (`docs/DECISIONS.md` "clang-cl is the only compiler").
-- IEEE single precision, no FMA contraction: `/fp:precise /clang:-ffp-contract=off` on every target, set once in the root
+- IEEE single precision, no FMA contraction: `/fp:precise -Xclang -ffp-contract=off` on every target, set once in the root
   `CMakeLists.txt`. `sqrt` only, which is correctly rounded.
 - No C-runtime transcendentals in sim code; `alamo/core/dmath.hpp` instead (lint `alamo_core_sim_math_lint`,
   `docs/DECISIONS.md` "No C-runtime math in sim code").

@@ -425,19 +425,20 @@ What a change runs:
 | Prose or skills only | Ubuntu runs the doc-reference lint and self-test. Skill changes also require the generated skill check and skill, hook and gate self-tests during classification |
 | Under `launcher\` | The launcher job instead of the engine build: the pinned MSVC and Rust toolchains, the doc-reference and mod-system lints and `dev.cmd launcher-test`, with the Rust toolchain and the release build's dependencies cached by `main`'s push runs |
 | `launcher\src\testdata\game_flags.json`, `launcher\src\testdata\video_options.json`, or launcher changes mixed with engine changes | Both Windows jobs |
-| Anything else | The engine job: it installs the pinned toolchain without Rust (`2_setup.cmd --engine-only --accept-msvc-license`, cached by the setup scripts' hash), then runs `dev.cmd doctor` and `dev.cmd check` with compiles going through sccache and the tests four at a time (`CTEST_PARALLEL_LEVEL=4`) |
-| Push to `main` of a source tree that already passed as a pull request | The launcher job, and the `seed` job instead of the engine job (`docs\DECISIONS.md` "A tree is checked once") |
+| Anything else | The engine job and parallel Ubuntu `lints` job: Windows installs the pinned toolchain without Rust (`2_setup.cmd --engine-only --accept-msvc-license`, cached by the setup scripts' hash), then runs `dev.cmd doctor` and `dev.cmd check --preset fast --no-source-lints` with compiles going through `ccache` direct mode and tests four at a time (`CTEST_PARALLEL_LEVEL=4`); Ubuntu runs all pure Python source-tree lints and selftests (`tools/source_lints.py`, listed in `tests/source_lints.txt`) in parallel |
+| Push to `main` of a source tree that already passed as a pull request | The launcher job, and the `seed` job instead of the engine and `lints` jobs (`docs\DECISIONS.md` "A tree is checked once") |
 | Push to `main` that adds only prose or skills to a commit whose own `landing` passed | The launcher job, which includes the doc-reference lint, and the skill checks when needed |
-| Any other push to `main`, or a manual run | Both jobs |
+| Any other push to `main`, or a manual run | Engine, `lints`, and launcher jobs |
 
 Prose includes the root README, AGENTS and CLAUDE Markdown files and Markdown directly under `docs/`,
 `docs/agents/`, `docs/evidence/` and `docs/research/`. Skills include `workflow/skills/`, `.agents/skills/`,
 `.claude/skills/` and `tools/skills.py`. For launcher changes mixed with skills, Ubuntu checks the skills and
 the launcher job covers the doc lint.
 
-Classification and the aggregate run on Ubuntu. The Windows engine and launcher jobs can run in parallel.
-CTest starts long tests early on fresh runners. The engine summary shows the requested base, restored key,
-Ninja timings and compiler cache statistics when available. The test results and `build\logs\` are attached.
+Classification, `lints`, and the aggregate run on Ubuntu. The Windows engine, Ubuntu `lints`, and Windows launcher
+jobs run in parallel. CTest starts long tests early on fresh runners (`COST` and `PROCESSORS` hints). The engine
+summary shows the requested base, restored key, Ninja timings and compiler cache statistics when available. The test
+results and `build\logs\` are attached.
 
 Rules for simulation changes:
 
@@ -450,17 +451,18 @@ Rules for simulation changes:
 Caches:
 
 - Only pushes to `main` publish shared compiler caches, after a successful engine check or from `seed`. Keep two
-  distinct commits capped at 1536 MiB each, prioritizing the tip of `main` and then recency. Prefer the PR base or previous tip for pushes, then the newest compatible
-  entry with the same sccache version and toolchain scripts. A PR never waits for a cache to finish building.
+  distinct commits capped at 1024 MiB each, prioritizing the tip of `main` and then recency. Prefer the PR base or
+  previous tip for pushes, then the newest compatible entry with the same `ccache` version and toolchain scripts.
+  A PR never waits for a cache to finish building.
 - A passing engine check on a same-repository PR with a warm cache uploads `tested-tree-<tree>`. It lists the
   objects the build used and includes the new ones. On a push of that tree, `seed` adds them to `main`'s cache
   and drops the least recently used objects over the cap. Cold builds and builds with more than 512 MiB of new
   objects skip the upload. Artifacts expire after 7 days. The launcher job saves `main`'s toolchain cache when
   it is missing, since `seed` does not install one.
-- The runner shell starts sccache before each cached `dev.cmd build-objects` or `dev.cmd check` and stops it
-  after that phase. Keep the server outside the Windows job that cleans up command descendants on exit.
-  If the PR's `sccache stats` step reports a refused connection, the workflow cannot confirm a clean cache
-  flush and skips **Record the tested tree** even when the tests pass.
+- Hosted CI builds through pinned `ccache` (`CCACHE_DEPEND=1`, `CCACHE_COMPILERCHECK=content`, `CCACHE_NOHASHDIR=1`,
+  and `CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros,pch_defines`), avoiding preprocessing on
+  cache hits and avoiding any background server process. In non-PCH Release builds (hosted CI), test-only executables
+  (`*_tests`, `*_selftest`) compile at `/Od` (`ALAMO_FAST_TEST_COMPILE`) while engine libraries stay at `/O2 /Ob2`.
 - The validation layers and FFmpeg are compiled from source, 18 of a toolchain install's 20 minutes on the hosted runner.
   They also have their own cache entry, so only a change to their own setup scripts builds them again
   (`.github/actions/toolchain`).
@@ -470,15 +472,18 @@ Caches:
   the shared cache, `tools/pr_cache.py` copies in only missing objects. The first successful eligible run
   can save one set of new objects per PR and toolchain, up to 512 MiB, while repository cache usage is below
   6 GB. An unavailable cache or a failed budget check skips this optimization. Forks and first runs skip it.
-- A pull request with no such entry builds with the shared PCH instead (about 22 minutes against 37 for a cold sccache
+- A pull request with no such entry builds with the shared PCH instead (about 22 minutes against a cold uncached
   build), so every push of a pull request that changes the toolchain builds that way until it lands.
-- On public, same-repository PRs touching the expensive headers listed in `tools/landing_gate.py`, the first
-  attempt on each push can use a second standard Windows runner. With a warm cache, `dev.cmd build-objects`
-  divides the default build's independent objects 60/40. The animation test that requires the linked renderer
-  stays in the final build. The helper sends only new sccache entries under a run-specific key
-  with the same budget checks. The primary imports available entries without waiting, then runs the full
-  `dev.cmd check --preset fast` including all links and tests. It rebuilds any misses and removes the temporary
-  cache if present. Reruns use one runner.
+- On public, same-repository PRs, `tools/landing_gate.py` computes the static reverse `#include` closure across
+  `engine/` and `tools/`. When at least 40 translation units are affected (or a global CMake/PCH/toolchain file
+  changed), the first attempt fans out across 2 to 6 standard Windows runners (1 primary + 1–5 helpers).
+  `dev.cmd build-objects` automatically excludes objects whose `build.ninja` order-only dependencies pull in
+  compiled binaries (such as `alamo_cpu_check_tests` and `alamo_render_anim_tests`), and on affected-header PRs
+  restricts shards to the affected translation units so helpers skip restoring `main`'s full cache. Helpers upload
+  only their newly compiled objects under run-specific keys within the same budget checks. Primary waits up to 90 s
+  (stopping immediately once all helper caches or jobs finish), merges available shards via `tools/pr_cache.py
+  merge-helpers`, runs `dev.cmd check --preset fast --no-source-lints`, rebuilds any misses, and deletes the
+  temporary helper caches. Reruns use one runner.
 - Every push to `main` gets its own run, which is never cancelled or replaced by a later push, so no
   untested tree on `main` goes unchecked. A run of the engine or `seed` job saves the caches new pull requests start from.
 

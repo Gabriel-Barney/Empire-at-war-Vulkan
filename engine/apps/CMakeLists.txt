@@ -175,6 +175,10 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       add_test(NAME ${_exe} COMMAND ${_exe})
       set_tests_properties(${_exe} PROPERTIES TIMEOUT 900)
     endforeach()
+    # Seed CTest's scheduling estimates on fresh runners so long battle suites start early.
+    set_tests_properties(alamo_sim_battle_fighter_tests PROPERTIES COST 25)
+    set_tests_properties(alamo_sim_battle_ai_tests PROPERTIES COST 12)
+    set_tests_properties(alamo_sim_battle_tests PROPERTIES COST 11)
     # The SP5 services-graph check (serial / reverse / parallel / debug write check of one 1500-tick battle) runs as its own
     # entry per battle: about 13 s each, which kept alamo_sim_battle_tests over the landing tier's 30 s per-test limit.
     foreach(_b space land)
@@ -298,6 +302,10 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
         COMMAND alamo_sim_save_continue_tests
         WORKERS 1 4
         TIMEOUT 900)
+    # Seed CTest's scheduling estimates on fresh runners (w4 runs worker threads, so reserve 2 slots).
+    set_tests_properties(alamo_sim_save_continue PROPERTIES COST 45)
+    set_tests_properties(alamo_sim_save_continue_w1 PROPERTIES COST 15)
+    set_tests_properties(alamo_sim_save_continue_w4 PROPERTIES COST 40 PROCESSORS 2)
     find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
     find_program(ALAMO_LINT_PYTHON NAMES python python3)
     if(ALAMO_LINT_PYTHON)

@@ -5,8 +5,9 @@
                                           warns when the shell is elevated
   dev.cmd configure [--preset P]          configure the preset's build tree (CMakePresets.json; default: fast)
   dev.cmd build [TARGET] [--preset P]     configure, check TARGET exists, build it (default: everything)
-  dev.cmd build-objects primary|helper    compile one group of the fast build's objects for CI
-  dev.cmd check [--preset P] [--target T] [--quick]
+  dev.cmd build-objects primary|helper [--shard N] [--shards K] [--scope all|affected] [--base REF]
+                                          compile one shard of the fast build's objects for CI
+  dev.cmd check [--preset P] [--target T] [--quick] [--no-source-lints]
                                           build, then run the preset's tests:
                                             fast  build\\       suite synthetic (--quick: without slow tests;
                                                                --target T: only T and the tests named T*)
@@ -442,35 +443,251 @@ def cmd_build(r: Runner, args: list[str]) -> None:
     build(r, configure(r, preset), target)
 
 
-def object_group(inputs: list[str], role: str) -> list[str]:
-    # Interleave each target's objects. Give the helper less work so its cache can arrive before linking.
-    # This test target explicitly depends on alamo_render.exe. Requesting even one of its objects makes
-    # Ninja build and link the renderer first, duplicating the other runner's work. Leave it for check.
-    objects = sorted({path for path in inputs if path.endswith(".obj")
-                      and "CMakeFiles/alamo_render_anim_tests.dir/" not in path.replace("\\", "/")})
-    return [path for i, path in enumerate(objects) if (i % 5 >= 3) == (role == "helper")]
+def _split_ninja_paths(text: str) -> list[str]:
+    """Splits a Ninja path list on unescaped whitespace and unescapes $$, '$ ' and '$:'."""
+    out: list[str] = []
+    cur: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "$" and i + 1 < n and text[i + 1] in ("$", " ", ":"):
+            cur.append(text[i + 1])
+            i += 2
+            continue
+        if c in (" ", "\t"):
+            if cur:
+                out.append("".join(cur))
+                cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    if cur:
+        out.append("".join(cur))
+    return out
+
+
+_NINJA_BUILD_RE = re.compile(r"^build\s+(.*?)(?<!\$):\s*(\S+)(.*)$")
+_NINJA_ORDER_SPLIT_RE = re.compile(r"(?<!\$)\s+\|\|\s+")
+_NINJA_IMPLICIT_SPLIT_RE = re.compile(r"(?<!\$)\s+\|\s+")
+
+
+def _parse_ninja_edges(build_ninja_text: str) -> tuple[dict[str, list[str]], dict[str, tuple[list[str], list[str], list[str]]]]:
+    """Returns (all_deps, obj_edges) parsed from build.ninja text.
+    all_deps maps every build output to all its explicit, implicit and order-only dependencies.
+    obj_edges maps each .obj output (normalized with '/') to (explicit, implicit, order_only)."""
+    joined = build_ninja_text.replace("$\r\n", "").replace("$\n", "")
+    all_deps: dict[str, list[str]] = {}
+    obj_edges: dict[str, tuple[list[str], list[str], list[str]]] = {}
+    for line in joined.splitlines():
+        if not line.startswith("build "):
+            continue
+        m = _NINJA_BUILD_RE.match(line)
+        if not m:
+            continue
+        outs_raw, _, rest = m.groups()
+        outs_parts = _NINJA_IMPLICIT_SPLIT_RE.split(outs_raw, maxsplit=1)
+        outs = _split_ninja_paths(outs_parts[0])
+        if len(outs_parts) > 1:
+            outs += _split_ninja_paths(outs_parts[1])
+        order_parts = _NINJA_ORDER_SPLIT_RE.split(rest, maxsplit=1)
+        order = _split_ninja_paths(order_parts[1]) if len(order_parts) > 1 else []
+        imp_parts = _NINJA_IMPLICIT_SPLIT_RE.split(order_parts[0], maxsplit=1)
+        explicit = _split_ninja_paths(imp_parts[0])
+        implicit = _split_ninja_paths(imp_parts[1]) if len(imp_parts) > 1 else []
+        deps = explicit + implicit + order
+        for out in outs:
+            all_deps[out] = deps
+            if out.endswith(".obj"):
+                obj_edges[out.replace("\\", "/")] = (explicit, implicit, order)
+    return all_deps, obj_edges
+
+
+def _ninja_excluded_objects_from_edges(
+    all_deps: dict[str, list[str]],
+    obj_edges: dict[str, tuple[list[str], list[str], list[str]]],
+) -> set[str]:
+    memo: dict[str, bool] = {}
+
+    def reaches_binary(node: str, visiting: set[str]) -> bool:
+        if node in memo:
+            return memo[node]
+        if node.lower().endswith((".exe", ".dll", ".lib")) and (node in all_deps or not os.path.isabs(node)):
+            memo[node] = True
+            return True
+        if node in visiting or node not in all_deps:
+            return False
+        visiting.add(node)
+        hit = any(reaches_binary(dep, visiting) for dep in all_deps[node])
+        visiting.remove(node)
+        memo[node] = hit
+        return hit
+
+    excluded: set[str] = set()
+    visiting: set[str] = set()
+    for obj, (_, implicit, order) in obj_edges.items():
+        if any(reaches_binary(dep, visiting) for dep in (*implicit, *order)):
+            excluded.add(obj)
+    return excluded
+
+
+def ninja_excluded_objects(build_ninja_text: str) -> set[str]:
+    """Objects in build.ninja whose implicit or order-only dependencies transitively reach a binary/library
+    (.exe, .dll or .lib), so requesting them in build-objects would trigger linking and duplicate work."""
+    all_deps, obj_edges = _parse_ninja_edges(build_ninja_text)
+    return _ninja_excluded_objects_from_edges(all_deps, obj_edges)
+
+
+def _ninja_object_sources_from_edges(
+    obj_edges: dict[str, tuple[list[str], list[str], list[str]]],
+    root: str = ROOT,
+) -> dict[str, str]:
+    root_norm = os.path.normcase(os.path.abspath(root)).replace("\\", "/").rstrip("/") + "/"
+    mapping: dict[str, str] = {}
+    for obj, (explicit, _, _) in obj_edges.items():
+        if not explicit:
+            continue
+        src = explicit[0].replace("\\", "/")
+        src_case = os.path.normcase(src).replace("\\", "/")
+        if src_case.startswith(root_norm):
+            mapping[obj] = src[len(root_norm):]
+        elif not os.path.isabs(src):
+            mapping[obj] = src.lstrip("./")
+    return mapping
+
+
+def ninja_object_sources(build_ninja_text: str, root: str = ROOT) -> dict[str, str]:
+    """Maps each .obj output (normalized with '/') in build.ninja to its repo-relative source path."""
+    _, obj_edges = _parse_ninja_edges(build_ninja_text)
+    return _ninja_object_sources_from_edges(obj_edges, root)
+
+
+def object_group(inputs: list[str], role: str = "primary", *, shard: int | None = None, shards: int = 2,
+                 excluded: set[str] | frozenset[str] | None = None) -> list[str]:
+    """Partitions .obj inputs across CI compile runners.
+    When `excluded` is given, excludes those normalized .obj paths; otherwise falls back to excluding
+    alamo_render_anim_tests. In legacy 2-shard mode (shard=None, shards=2), keeps the 60/40 primary/helper
+    interleave. In sharded mode (shard is not None or shards > 2), uses weighted round-robin giving primary
+    (shard 0) 0.6x weight (3 slots) and each helper (shard >= 1) full weight (5 slots)."""
+    if shards < 1:
+        raise ValueError(f"shards must be >= 1, got {shards}")
+    if shard is not None and not (0 <= shard < shards):
+        raise ValueError(f"shard {shard} out of range 0..{shards - 1}")
+    if excluded is None:
+        objects = sorted({path for path in inputs if path.endswith(".obj")
+                          and "CMakeFiles/alamo_render_anim_tests.dir/" not in path.replace("\\", "/")})
+    else:
+        excluded_norm = {p.replace("\\", "/") for p in excluded}
+        objects = sorted({path for path in inputs if path.endswith(".obj")
+                          and path.replace("\\", "/") not in excluded_norm})
+    if shards == 1:
+        return objects
+    if shard is None and shards == 2:
+        return [path for i, path in enumerate(objects) if (i % 5 >= 3) == (role == "helper")]
+    idx = (0 if role == "primary" else 1) if shard is None else shard
+    # 5 rounds: helpers 1..shards-1 take every round (weight 5); primary 0 takes rounds 0, 2, 4 (weight 3 = 0.6x)
+    # after helpers, guaranteeing len(primary) <= len(helper) for every object count.
+    cycle: list[int] = []
+    for round_idx in range(5):
+        cycle.extend(range(1, shards))
+        if round_idx in (0, 2, 4):
+            cycle.append(0)
+    period = len(cycle)
+    return [path for i, path in enumerate(objects) if cycle[i % period] == idx]
+
+
+def parse_build_objects_args(args: list[str]) -> dict:
+    if not args or args[0] not in ("primary", "helper"):
+        raise SystemExit("dev.cmd build-objects: expected primary or helper")
+    role = args[0]
+    shard: int | None = None
+    shards = 2
+    scope = "all"
+    base = "HEAD^1"
+    it = iter(args[1:])
+    for a in it:
+        if a == "--shard":
+            raw = next(it, "")
+            try:
+                shard = int(raw)
+            except ValueError:
+                raise SystemExit(f"dev.cmd build-objects: --shard expects an integer, got {raw!r}") from None
+        elif a == "--shards":
+            raw = next(it, "")
+            try:
+                shards = int(raw)
+            except ValueError:
+                raise SystemExit(f"dev.cmd build-objects: --shards expects an integer, got {raw!r}") from None
+        elif a == "--scope":
+            scope = next(it, "")
+            if scope not in ("all", "affected"):
+                raise SystemExit(f"dev.cmd build-objects: --scope must be all or affected, got {scope!r}")
+        elif a == "--base":
+            base = next(it, "")
+            if not base:
+                raise SystemExit("dev.cmd build-objects: --base needs a git ref")
+        else:
+            raise SystemExit(f"dev.cmd build-objects: unknown argument '{a}'")
+    if shards < 1:
+        raise SystemExit(f"dev.cmd build-objects: --shards must be >= 1, got {shards}")
+    if shard is not None and not (0 <= shard < shards):
+        raise SystemExit(f"dev.cmd build-objects: --shard {shard} out of range 0..{shards - 1}")
+    return {"role": role, "shard": shard, "shards": shards, "scope": scope, "base": base}
 
 
 def cmd_build_objects(r: Runner, args: list[str]) -> None:
-    if args not in (["primary"], ["helper"]):
-        raise SystemExit("dev.cmd build-objects: expected primary or helper")
+    opts = parse_build_objects_args(args)
     r.env = msvc_env()
     bdir = configure(r, "fast")
+    build_ninja_path = os.path.join(bdir, "build.ninja")
+    with open(build_ninja_path, encoding="utf-8", errors="replace") as f:
+        all_deps, obj_edges = _parse_ninja_edges(f.read())
+    excluded = _ninja_excluded_objects_from_edges(all_deps, obj_edges)
     # Only objects reachable from all. A compilation database also includes excluded targets.
     ninja = resolve(["ninja", "-C", bdir], r.env)
     result = run_captured([*ninja, "-t", "inputs", "-E", "all"], env=r.env, cwd=ROOT, text=True)
-    group = object_group(result.stdout.splitlines(), args[0])
-    if result.returncode or not group:
-        raise StepFailed("list objects", result.returncode or 1, result.stderr.splitlines() or ["no objects found"])
+    if result.returncode:
+        raise StepFailed("list objects", result.returncode, result.stderr.splitlines() or ["ninja inputs failed"])
+    inputs = result.stdout.splitlines()
+    if not any(p.endswith(".obj") for p in inputs):
+        raise StepFailed("list objects", 1, ["no objects found"])
+
+    candidates = inputs
+    if opts["scope"] == "affected":
+        diff = run_captured(["git", "-c", "core.quotepath=off", "diff", "--name-only", "--no-renames",
+                             opts["base"], "HEAD"], text=True, cwd=ROOT)
+        changed = [line for line in diff.stdout.splitlines() if line] if diff.returncode == 0 else []
+        if changed:
+            import landing_gate
+            eff_scope, affected_sources = landing_gate.affected_translation_units(ROOT, changed)
+            if eff_scope == "affected" and affected_sources:
+                obj_sources = _ninja_object_sources_from_edges(obj_edges, ROOT)
+                affected_lower = {p.replace("\\", "/").lower() for p in affected_sources}
+                candidates = [p for p in inputs if p.endswith(".obj")
+                              and obj_sources.get(p.replace("\\", "/"), "").lower() in affected_lower]
+                msg = (f"dev.cmd: affected scope selected {len(candidates)} objects from "
+                       f"{len(affected_sources)} translation units")
+                print(msg, flush=True)
+                r.log.write(msg + "\n")
+
+    group = object_group(candidates, opts["role"], shard=opts["shard"], shards=opts["shards"], excluded=excluded)
+    eff_shard = (0 if opts["role"] == "primary" else 1) if opts["shard"] is None else opts["shard"]
+    label = (f"{opts['role']} shard {eff_shard}/{opts['shards']}"
+             if opts["shard"] is not None or opts["shards"] != 2 else opts["role"])
+    if not group:
+        msg = f"dev.cmd: no objects assigned to {label}; skipping compile"
+        print(msg, flush=True)
+        r.log.write(msg + "\n")
+        return
     # One phony target avoids the Windows command length limit. Ninja still owns generated prerequisites.
     targets = " ".join(p.replace("$", "$$").replace(" ", "$ ").replace(":", "$:") for p in group)
     with open(os.path.join(bdir, "objects.ninja"), "w", encoding="utf-8") as f:
         f.write(f"include build.ninja\nbuild ci_objects: phony {targets}\n")
-    r.run(f"compile {len(group)} objects ({args[0]})", [*ninja, "-f", "objects.ninja", "ci_objects"], r.env)
+    r.run(f"compile {len(group)} objects ({label})", [*ninja, "-f", "objects.ninja", "ci_objects"], r.env)
 
 
-def cmd_check(r: Runner, args: list[str]) -> None:
-    preset, target, quick = DEFAULT_PRESET, None, False
+def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool]:
+    preset, target, quick, no_source_lints = DEFAULT_PRESET, None, False, False
     it = iter(args)
     for a in it:
         if a == "--preset":
@@ -479,9 +696,16 @@ def cmd_check(r: Runner, args: list[str]) -> None:
             target = next(it, "")
         elif a == "--quick":
             quick = True
+        elif a == "--no-source-lints":
+            no_source_lints = True
         else:
             raise SystemExit(f"dev.cmd check: unknown argument '{a}'")
-    plan = check_plan(preset, target, quick)
+    return preset, target, quick, no_source_lints
+
+
+def cmd_check(r: Runner, args: list[str]) -> None:
+    preset, target, quick, no_source_lints = parse_check_args(args)
+    plan = check_plan(preset, target, quick, no_source_lints=no_source_lints)
     r.env = msvc_env()
     bdir = configure(r, preset, fresh=plan["fresh"])
     build(r, bdir, target, clean=plan["clean"])
@@ -498,11 +722,11 @@ def cmd_check(r: Runner, args: list[str]) -> None:
         test_suite(r, bdir, plan["suite"])
 
 
-def check_plan(preset: str, target: str | None, quick: bool) -> dict:
+def check_plan(preset: str, target: str | None, quick: bool, *, no_source_lints: bool = False) -> dict:
     """What dev.cmd check does for a preset: fresh configure, clean build, the suite arguments, the analysis."""
     if preset == "analyze":
-        if target or quick:
-            raise SystemExit("dev.cmd check: --target and --quick do not apply to --preset analyze")
+        if target or quick or no_source_lints:
+            raise SystemExit("dev.cmd check: --target, --quick and --no-source-lints do not apply to --preset analyze")
         return {"fresh": False, "clean": False, "suite": None, "analyze": True}
     if preset not in ("fast", "debug", "full", "asan", "package"):
         raise SystemExit(f"dev.cmd check: preset '{preset}' has no check yet (fast, debug, full, analyze, asan, package)")
@@ -510,7 +734,15 @@ def check_plan(preset: str, target: str | None, quick: bool) -> dict:
     suite = ["all"] if full else ["synthetic"]
     if quick:
         suite.append("--fast")
-    ctest = ["-LE", "^no_asan$"] if preset == "asan" else []  # deliberate crashes ASan would intercept
+    exclude_labels: list[str] = []
+    if preset == "asan":
+        exclude_labels.append("no_asan")  # deliberate crashes ASan would intercept
+    if no_source_lints and not full:
+        exclude_labels.append("source_lint")
+    ctest: list[str] = []
+    if exclude_labels:
+        pattern = f"^{exclude_labels[0]}$" if len(exclude_labels) == 1 else f"^({'|'.join(exclude_labels)})$"
+        ctest += ["-LE", pattern]
     if target:
         ctest += ["-R", "^" + re.escape(target)]
     if ctest:
@@ -1236,6 +1468,51 @@ class _Tests(unittest.TestCase):
                   "engine/render/anim/CMakeFiles/alamo_render_anim_tests.dir/tests/another.cpp.obj", "file.cpp.obj"]
         self.assertEqual(object_group(inputs, "primary") + object_group(inputs, "helper"), ["file.cpp.obj"])
 
+    def test_ninja_excluded_objects_and_sources(self):
+        ninja = "\n".join([
+            r"build cmake_object_order_depends_target_alamo_sim: phony ||",
+            r"build cmake_object_order_depends_target_alamo_cpu_check_tests: phony || bin\Play.exe cmake_object_order_depends_target_alamo_sim",
+            r"build cmake_object_order_depends_target_transitive: phony || cmake_object_order_depends_target_alamo_cpu_check_tests",
+            r"build engine\sim\a.cpp.obj: CXX C$:\repo\engine\sim\a.cpp | pch.pch || cmake_object_order_depends_target_alamo_sim",
+            r"build engine\apps\cpu_check\t.cpp.obj: CXX C$:\repo\engine\apps\cpu_check\t.cpp || cmake_object_order_depends_target_alamo_cpu_check_tests",
+            r"build engine\other\u.cpp.obj: CXX C$:\repo\engine\other\u.cpp || cmake_object_order_depends_target_transitive",
+            r"build engine\direct\d.cpp.obj: CXX C$:\repo\engine\direct\d.cpp | bin\helper.dll",
+        ])
+        excluded = ninja_excluded_objects(ninja)
+        self.assertEqual(excluded, {
+            "engine/apps/cpu_check/t.cpp.obj",
+            "engine/other/u.cpp.obj",
+            "engine/direct/d.cpp.obj",
+        })
+        sources = ninja_object_sources(ninja, root=r"C:\repo")
+        self.assertEqual(sources["engine/sim/a.cpp.obj"], "engine/sim/a.cpp")
+        self.assertEqual(sources["engine/apps/cpu_check/t.cpp.obj"], "engine/apps/cpu_check/t.cpp")
+        # Excluded objects are filtered out by object_group when passed explicitly.
+        inputs = [r"engine\sim\a.cpp.obj", r"engine\apps\cpu_check\t.cpp.obj"]
+        self.assertEqual(object_group(inputs, "primary", excluded=excluded)
+                         + object_group(inputs, "helper", excluded=excluded),
+                         [r"engine\sim\a.cpp.obj"])
+
+    def test_object_groups_multi_shard_partition_and_primary_weight(self):
+        objects = [f"engine/{i:03d}/CMakeFiles/t.dir/u.cpp.obj" for i in range(100)]
+        for shards in (3, 4, 6):
+            parts = [object_group(objects, "primary" if s == 0 else "helper", shard=s, shards=shards)
+                     for s in range(shards)]
+            combined = [p for part in parts for p in part]
+            self.assertEqual(sorted(combined), sorted(objects), shards)
+            self.assertEqual(len(combined), len(set(combined)), shards)
+            for h in range(1, shards):
+                self.assertLessEqual(len(parts[0]), len(parts[h]), (shards, h, [len(p) for p in parts]))
+        self.assertEqual(parse_build_objects_args(["primary"]),
+                         {"role": "primary", "shard": None, "shards": 2, "scope": "all", "base": "HEAD^1"})
+        self.assertEqual(parse_build_objects_args(["helper", "--shard", "2", "--shards", "4",
+                                                   "--scope", "affected", "--base", "origin/main"]),
+                         {"role": "helper", "shard": 2, "shards": 4, "scope": "affected", "base": "origin/main"})
+        for bad in ([], ["other"], ["primary", "--shards", "0"], ["helper", "--shard", "4", "--shards", "4"],
+                    ["primary", "--scope", "bogus"], ["primary", "--unknown"]):
+            with self.assertRaises(SystemExit, msg=bad):
+                parse_build_objects_args(bad)
+
     def test_first_diagnostic_prefers_compiler_error(self):
         lines = ["[3/9] Building CXX object a.obj", "FAILED: a.obj", "a.cpp(3,5): error: use of undeclared identifier 'x'",
                  "ninja: build stopped: subcommand failed."]
@@ -1276,9 +1553,20 @@ class _Tests(unittest.TestCase):
                           "analyze": False})
         self.assertEqual(check_plan("asan", "alamo_x_tests", True)["suite"],
                          ["synthetic", "--fast", "--", "-LE", "^no_asan$", "-R", "^alamo_x_tests"])
+        self.assertEqual(check_plan("fast", None, False, no_source_lints=True)["suite"],
+                         ["synthetic", "--", "-LE", "^source_lint$"])
+        self.assertEqual(check_plan("asan", None, False, no_source_lints=True)["suite"],
+                         ["synthetic", "--", "-LE", "^(no_asan|source_lint)$"])
+        self.assertEqual(check_plan("full", None, False, no_source_lints=True)["suite"], ["all"])
+        self.assertEqual(parse_check_args(["--preset", "fast", "--no-source-lints"]), ("fast", None, False, True))
+        self.assertEqual(parse_check_args(["--target", "alamo_x_tests", "--quick"]), ("fast", "alamo_x_tests", True, False))
+        with self.assertRaises(SystemExit):
+            parse_check_args(["--bogus"])
         for bad in (("nope", None, False), ("analyze", "alamo_x_tests", False), ("analyze", None, True)):
             with self.assertRaises(SystemExit):
                 check_plan(*bad)
+        with self.assertRaises(SystemExit):
+            check_plan("analyze", None, False, no_source_lints=True)
 
     def test_analyze_preset_has_its_own_build_folder(self):
         presets = load_presets()
