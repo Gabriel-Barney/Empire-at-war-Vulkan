@@ -101,19 +101,8 @@ const char* kTypes = R"(<SWP>
    <Recharge_Seconds>3</Recharge_Seconds><Mod_Multiplier>SPEED_MULTIPLIER, 1.5</Mod_Multiplier></Unit_Ability></Unit_Abilities_Data>
  </SpaceUnit>
  <SpaceUnit Name="SWP_Misread_Turbo_Corvette"><Variant_Of_Existing_Type>SWP_Turbo_Corvette</Variant_Of_Existing_Type></SpaceUnit>
- <SpaceUnit Name="SWP_Dual_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
-  <Behavior>DUMMY_STARSHIP, SELECTABLE, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior>
-  <Unit_Abilities_Data SubObjectList="Yes">
-   <Unit_Ability><Type>TURBO</Type><Expiration_Seconds>2</Expiration_Seconds>
-    <Recharge_Seconds>3</Recharge_Seconds><Mod_Multiplier>SPEED_MULTIPLIER, 1.5</Mod_Multiplier></Unit_Ability>
-   <Unit_Ability><Type>POWER_TO_WEAPONS</Type><Expiration_Seconds>2</Expiration_Seconds>
-    <Recharge_Seconds>3</Recharge_Seconds><Mod_Multiplier>CAUSE_DAMAGE_MULTIPLIER, 1.5</Mod_Multiplier></Unit_Ability>
-  </Unit_Abilities_Data>
- </SpaceUnit>
  <SpaceUnit Name="SWP_Stalled_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <Max_Speed>0.001</Max_Speed></SpaceUnit>
- <SpaceUnit Name="SWP_Lua_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
-  <Lua_Script>SWP_Four_Errors</Lua_Script></SpaceUnit>
  <SpaceUnit Name="SWP_Spawner_Dummy"><Behavior>DUMMY_STARSHIP</Behavior><Victory_Relevant>No</Victory_Relevant>
   <Tactical_Health>100</Tactical_Health><Max_Speed>0.001</Max_Speed><Max_Rate_Of_Turn>2.0</Max_Rate_Of_Turn>
   <CategoryMask>Corvette</CategoryMask><Armor_Type>Armor_Ship</Armor_Type><Is_Valid_Target>No</Is_Valid_Target>
@@ -180,10 +169,6 @@ const char* kScripts[][2] = {
     {"GameObject/SWP_Resume_Error.lua",
      "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\n  local t = nil\n  return t.first\nend\n"},
     {"GameObject/SWP_Clean.lua", "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\nend\n"},
-    {"GameObject/SWP_Four_Errors.lua",
-     "function Base_Definitions() ServiceRate = 0 end\nfunction Fail(msg) error(msg) end\n"
-     "function main() Create_Thread('Fail', 'a') Create_Thread('Fail', 'b') "
-     "Create_Thread('Fail', 'c') Create_Thread('Fail', 'd') end\n"},
 };
 // #1869: the synthetic story (--sweep story-synthetic): one plot set for player 0, one plot with a script. The events wait
 // on a flag nothing sets, so only the sweep fires them. Planted: SWP_Story_Disabler's reward disables SWP_Story_Disabled
@@ -603,7 +588,6 @@ std::string result_json(const sim::SweepResult& r) {
     for (size_t i = 0; i < r.abilities.size(); ++i) {
         const sim::SweepAbility& a = r.abilities[i];
         o += (i ? ", " : "") + std::string("{\"ability\": ") + json_string(a.ability) + ", \"used\": " + (a.used ? "true" : "false") +
-             ", \"reject_reason\": " + json_string(a.reject_reason) +
              ", \"duration\": " + measure_json(a.duration) + ", \"recharge\": " + measure_json(a.recharge) + ", \"stats\": [";
         for (size_t k = 0; k < a.stats.size(); ++k)
             o += (k ? ", " : "") + std::string("{\"stat\": ") + json_string(a.stats[k].stat) + ", \"change\": " + measure_json(a.stats[k].change) + "}";

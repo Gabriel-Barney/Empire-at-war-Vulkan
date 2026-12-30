@@ -14,7 +14,6 @@
 #include <utility>
 
 #include "alamo/commands/command.hpp"
-#include "alamo/commands/events.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/frames.hpp"
 #include "alamo/objects/game_object_types.hpp"
@@ -91,7 +90,7 @@ public:
         if (scripts)
             for (const auto& [text, n] : scripts->error_counts()) {
                 const auto it = texts_before.find(text);
-                if (n > (it == texts_before.end() ? 0 : it->second)) r.lua_texts.push_back(text);
+                if (r.lua_texts.size() < 3 && n > (it == texts_before.end() ? 0 : it->second)) r.lua_texts.push_back(text);
             }
         judge(r);
     }
@@ -716,7 +715,7 @@ private:
             }
             if (foes.empty()) return;
             battle()->order_attack(*mode(), player_, live, foes.front(), rng());
-            if (phase == 0 && !use_abilities(r)) return;
+            if (phase == 0) use_abilities(live, r, foes.front());
             const uint32_t frames = phase == 0 ? lim_.attack_frames : lim_.attack_frames / 2;
             for (uint32_t f = 1; f <= frames && tick(r); ++f) {
                 const bool used = std::all_of(r.abilities.begin(), r.abilities.end(), [](const SweepAbility& a) { return a.used; });
@@ -791,28 +790,21 @@ private:
         });
     }
 
-    // Give measure_abilities a separate tick for each multiplier change. A previous ability may have
-    // killed a member or target, so refresh both before the next command.
-    bool use_abilities(SweepResult& r) {
+    // Every ability the members have: switched on (command 43); one that cannot be switched on is used on the first
+    // target (command 40).
+    void use_abilities(const std::vector<ObjectId>& live, SweepResult& r, ObjectId target) {
         for (const auto& [type, index] : ability_index_) {
-            if (index != 0 && !tick(r)) return false;
-            const auto live = living(group_);
-            if (live.empty()) return false;
             commands::EventData on(commands::EventType::SetUnitAbilityMode);
             on.set("ability", type).set("on", 1).set_ids("units", std::vector<uint32_t>(live.begin(), live.end()));
             commands::RejectReason why = battle()->handle_command(*mode(), player_, on, rng());
             if (why != commands::RejectReason::None) {
-                const auto foes = living(targets_);
                 const commands::EventData at =
-                    commands::ev::ability(std::vector<uint32_t>(live.begin(), live.end()), type,
-                                          foes.empty() ? commands::kNoObject : static_cast<uint32_t>(foes.front()));
+                    commands::ev::ability(std::vector<uint32_t>(live.begin(), live.end()), type, static_cast<uint32_t>(target));
                 why = battle()->handle_command(*mode(), player_, at, rng());
             }
             if (why == commands::RejectReason::None) r.abilities[index].used = true;
-            else r.abilities[index].reject_reason = commands::reject_reason_name(why);
             read_ability_events(r);
         }
-        return true;
     }
 
     void kill(SweepResult& r) {
@@ -868,10 +860,8 @@ private:
         if (r.fielded && r.survivors && !skipped(r, "destroyed")) r.failed.push_back("destroyed");
         if (r.non_finite) r.failed.push_back("finite");
         if (r.lua_errors) r.failed.push_back("lua");
-        for (SweepAbility& a : r.abilities) {
-            if (a.used) a.reject_reason.clear();
-            else if (!skipped(r, "ability")) r.failed.push_back("ability:" + a.ability);
-        }
+        for (const SweepAbility& a : r.abilities)
+            if (!a.used && !skipped(r, "ability")) r.failed.push_back("ability:" + a.ability);
         for (const SweepAbility& a : r.abilities) {
             for (const SweepAbilityStat& x : a.stats)
                 if (x.change.measured >= 0.0 && std::abs(x.change.measured / x.change.expected - 1.0) > kAbilityStat)

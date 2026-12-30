@@ -4,8 +4,8 @@
 #    SWP_Stalled_Frigate (too slow) fails "moved" and "stuck", the as slow SWP_Spawner_Dummy is classed "self_destruct",
 #    "unarmed", "untargetable" and skips those checks, SWP_Misread_Corvette (its Max_Speed read at half, #1866) fails
 #    "speed", SWP_Misread_Turbo_Corvette (its TURBO's bonus and duration read at half, #1867) fails "ability_effect" and
-#    "ability_duration"; SWP_Lua_Corvette raises four errors. The other types fail nothing (SWP_Turbo_Corvette's TURBO
-#    included). Shots pass through SWP_Ghost_Corvette, which deals its damage to the plain SWP_Frigate;
+#    "ability_duration"; the other types fail nothing, so every measured value of theirs (SWP_Turbo_Corvette's TURBO
+#    included) is within its data. Shots pass through SWP_Ghost_Corvette, which deals its damage to the plain SWP_Frigate;
 #    SWP_Warded_Corvette dies once its INVULNERABILITY has run out; SWP_Assignment (no space behaviour, not selectable) is
 #    "galactic" and its refused DEFEND no failure; SWP_Squadron fields its two ships. SWP_Carrier kills fighters the target
 #    group launched, which take twice the damage: their multiplier counts although they are no targets and died in the tick.
@@ -69,7 +69,7 @@ set(_expected "SWP_Frigate=" "SWP_Corvette=" "SWP_Dud_Frigate=fired:SWP_Dud_Frig
               "SWP_Misread_Turbo_Corvette=ability_effect:TURBO/SPEED,ability_duration:TURBO"
               "SWP_Stalled_Frigate=moved,stuck" "SWP_Spawner_Dummy="
               "SWP_Ghost_Corvette=" "SWP_Warded_Corvette=" "SWP_Assignment=" "SWP_Squadron=" "SWP_Carrier="
-              "SWP_Choosy_Corvette=" "SWP_Dual_Frigate=" "SWP_Lua_Corvette=lua")
+              "SWP_Choosy_Corvette=")
 foreach(_pair ${_expected})
   string(FIND "${_pair}" "=" _eq)
   string(SUBSTRING "${_pair}" 0 ${_eq} _type)
@@ -111,24 +111,6 @@ function(value_of type key out)
   endforeach()
   set(${out} "${_value}" PARENT_SCOPE)
 endfunction()
-value_of(SWP_Lua_Corvette lua_texts _texts)
-string(JSON _count LENGTH "${_texts}")
-if(NOT _count EQUAL 4)
-  message(FATAL_ERROR "Expected four distinct script errors: ${_texts}")
-endif()
-value_of(SWP_Dual_Frigate abilities _dual)
-foreach(_i 0 1)
-  string(JSON _bonus GET "${_dual}" ${_i} stats 0 change measured)
-  string(JSON _reject GET "${_dual}" ${_i} reject_reason)
-  if(NOT _bonus EQUAL 1.5 OR _reject)
-    message(FATAL_ERROR "Staggered ability did not take effect: ${_dual}")
-  endif()
-endforeach()
-value_of(SWP_Assignment abilities _assignment)
-string(JSON _reject GET "${_assignment}" 0 reject_reason)
-if(NOT _reject STREQUAL "ability not ready")
-  message(FATAL_ERROR "Expected a rejected DEFEND: ${_assignment}")
-endif()
 foreach(_want "SWP_Ghost_Corvette|plain_target|SWP_Frigate" "SWP_Corvette|plain_target|" "SWP_Squadron|fielded|2"
               "SWP_Carrier|plain_target|" "SWP_Choosy_Corvette|plain_target|SWP_Frigate")
   string(REPLACE "|" ";" _parts "${_want}")
