@@ -151,20 +151,9 @@ public:
     // Between ticks only. The text in the display state is borrowed from the ability data.
     virtual std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const = 0;
     struct AbilityRadii { float effective, decal; };
-    std::optional<AbilityRadii> ability_radii(ObjectId id, uint8_t type) const {
-        const auto* r = ability_record(id, type);
-        if (!r) return std::nullopt;
-        return AbilityRadii{r->effective_radius, r->area_effect_decal_distance};
-    }
-    bool can_enable_autofire(ObjectId id, uint8_t type) const {
-        if (!has_ability(id, type) || ability_autofire(id, type)) return false;
-        const auto* r = ability_record(id, type);
-        return r && r->supports_autofire;
-    }
-    ObjectId ability_target(ObjectId id, uint8_t type) const {
-        const auto* r = ability_record(id, type);
-        return r ? special_target(id, r->gui_name_crc) : objects::kNoObjectId;
-    }
+    std::optional<AbilityRadii> ability_radii(ObjectId id, uint8_t type) const;
+    bool can_enable_autofire(ObjectId id, uint8_t type) const;
+    ObjectId ability_target(ObjectId id, uint8_t type) const;
     virtual float bribe_cost(std::span<const uint32_t> users, ObjectId target) const = 0;
     virtual std::string_view spent_flame_emitter(ObjectId id) const = 0;
 

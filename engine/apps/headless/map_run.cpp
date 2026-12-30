@@ -25,6 +25,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/scenario.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/game/open_game_data.hpp"  // ref4 t05

@@ -2237,7 +2237,7 @@ END
         CameraParams p = c.params(4.0f / 3.0f);
         CHECK(std::fabs(p.roll - 30.0f * kDegToRad) < 1e-5f && !(p.up.x == 0.0f && p.up.y == 0.0f && p.up.z == 1.0f));
         // up is perpendicular to the view direction and unit length
-        const Vec3 v{p.target.x - p.eye.x, p.target.y - p.eye.y, p.target.z - p.eye.z};
+        const ui::Vec3 v{p.target.x - p.eye.x, p.target.y - p.eye.y, p.target.z - p.eye.z};
         const float vl = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
         CHECK(std::fabs((v.x * p.up.x + v.y * p.up.y + v.z * p.up.z) / vl) < 1e-4f &&
               std::fabs(p.up.x * p.up.x + p.up.y * p.up.y + p.up.z * p.up.z - 1.0f) < 1e-4f);
@@ -2440,9 +2440,9 @@ void test_camera_hotkeys() {
     cam.set_home({-1200, 800, 0});
     CameraFocus focus;
     focus.space = true;
-    focus.group = [](int8_t g) -> std::optional<Vec3> {
+    focus.group = [](int8_t g) -> std::optional<ui::Vec3> {
         if (g != 3) return std::nullopt;
-        const Vec3 pts[2] = {{100, 200, 0}, {300, 400, 0}};
+        const ui::Vec3 pts[2] = {{100, 200, 0}, {300, 400, 0}};
         return focus_point(pts);
     };
     std::vector<HotkeyEvent> centre_only(ev.begin(), ev.begin() + 1);

@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "alamo/core/sim_crc.hpp"
-#include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/campaign_poll.hpp"
 #include "alamo/game/battle_summary.hpp"
 #include "alamo/game/command_admission.hpp"

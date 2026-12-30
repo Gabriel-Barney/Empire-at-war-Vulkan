@@ -6,6 +6,7 @@
 #include "alamo/core/type_remap.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/lua/script_remaining.hpp"  // GlobalValueStore
 #include "alamo/lua/script_save.hpp"       // the GameScoring script block

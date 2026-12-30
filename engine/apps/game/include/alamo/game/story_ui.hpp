@@ -51,7 +51,7 @@
 
 #include "alamo/commands/command.hpp"
 #include "alamo/commands/port_subtypes.hpp"
-#include "alamo/sim/story_session.hpp"
+#include "alamo/sim/story_ui_types.hpp"
 
 namespace alamo::game {
 

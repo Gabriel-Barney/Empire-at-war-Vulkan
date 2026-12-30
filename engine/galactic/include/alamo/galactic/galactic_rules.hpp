@@ -15,6 +15,7 @@
 
 #include "alamo/core/file_provider.hpp"
 #include "alamo/galactic/economy.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
 #include "alamo/galactic/special_data.hpp"  // P4 sim
 
 namespace alamo::data {
@@ -25,8 +26,6 @@ class GameObjectTypes;
 }
 
 namespace alamo::galactic {
-
-inline constexpr uint32_t kNoIndex = 0xFFFFFFFFu;
 
 // How a type takes part in the galaxy: from its DUMMY_* behaviours and PLANET, never from its XML element tag
 // (D4; legacy docs/re/MCX1_RE_ANSWERS.md Q7; galactic_unit_kind below).

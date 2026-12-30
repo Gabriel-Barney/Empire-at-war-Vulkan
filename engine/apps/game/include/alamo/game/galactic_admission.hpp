@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "alamo/commands/command.hpp"
-#include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/conflict_types.hpp"
 #include "alamo/game/command_admission.hpp"
 #include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 

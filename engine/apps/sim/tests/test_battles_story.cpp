@@ -8,6 +8,8 @@
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/players.hpp"
 #include "alamo/sim/battle_script_hooks.hpp"
+#include "alamo/sim/campaign_missions.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/sim/battle_ai.hpp"
 

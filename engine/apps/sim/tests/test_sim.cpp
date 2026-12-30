@@ -49,6 +49,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/scenario.hpp"
 #include "alamo/sim/sim_anim.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/galaxy_setup_builder.hpp"

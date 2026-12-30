@@ -21,10 +21,22 @@
 #include <vector>
 
 #include "alamo/ai/galactic_ai.hpp"
-#include "alamo/sim/campaign_battles.hpp"
-#include "alamo/sim/sim_host.hpp"
+#include "alamo/ai/tactical/tactical_credits.hpp"
+
+namespace alamo {
+class FileProvider;
+}
+namespace alamo::galactic {
+class GalacticSim;
+}
+namespace alamo::objects {
+class GameObjectTypes;
+}
 
 namespace alamo::sim {
+class SimHost;
+class CampaignBattles;
+struct CampaignBattleOptions;
 
 // What start() builds the world from and how it hooks it in. The pointers must outlive the world.
 struct GalacticAiStart {

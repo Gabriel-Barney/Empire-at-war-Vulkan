@@ -12,6 +12,7 @@
 
 #include "alamo/core/host_fs.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/tactical/movement/constants.hpp"
 #include "alamo/test/support.hpp"

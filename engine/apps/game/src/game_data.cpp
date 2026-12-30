@@ -16,6 +16,7 @@
 #include "alamo/data/xml.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/battle_recipe.hpp"
 #include "alamo/terrain/chunk.hpp"
@@ -25,6 +26,11 @@
 #include "alamo/ai/ai_types.hpp"
 
 namespace alamo::game {
+
+GameData::GameData() = default;
+GameData::~GameData() = default;
+GameData::GameData(GameData&&) = default;
+GameData& GameData::operator=(GameData&&) = default;
 
 std::string GameData::mod_list() const {
     std::string result;

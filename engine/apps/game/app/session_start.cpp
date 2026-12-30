@@ -1,5 +1,6 @@
 #include "session_start.hpp"
 
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/sim_host.hpp"

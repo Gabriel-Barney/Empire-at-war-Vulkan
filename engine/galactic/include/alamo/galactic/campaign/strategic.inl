@@ -68,11 +68,7 @@
     //   MajorStealthHeroes (0x50b2f0) B 0x4000; ForceSensitiveHeroes (0x50b820) 0x20000.
     // False for an invalid player or planet. The composite ownership check 0x50bf10 and the per-object 0x50bba0 are not
     // exposed ([M] readings).
-    enum class PlanetInfo : uint8_t {
-        StarbaseLevel, GroundBaseLevel, FleetContents, FleetPresence, NumFleets, GroundCompanyContents, NumGroundCompanies,
-        MostPowerfulShip, SpecialStructures, PoliticalControl, CreditIncome, CreditIncomeBreakdown, MinorStealthHeroes,
-        MajorStealthHeroes, ForceSensitiveHeroes
-    };
+    using PlanetInfo = galactic::PlanetInfo;
     bool can_see_planet_info(int32_t player, PlanetIndex planet, PlanetInfo what) const;
     // Same as can_see_planet_info when the caller already computed visibility_mask(planet, player).
     bool can_see_planet_info_masked(int32_t player, PlanetIndex planet, PlanetInfo what, uint32_t vis_mask) const;

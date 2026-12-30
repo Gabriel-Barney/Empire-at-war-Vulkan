@@ -1,4 +1,5 @@
 #include "alamo/sim/battle_recipe.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"

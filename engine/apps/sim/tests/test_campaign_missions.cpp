@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/story_session.hpp"

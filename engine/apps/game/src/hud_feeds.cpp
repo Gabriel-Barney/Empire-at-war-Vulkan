@@ -11,7 +11,11 @@
 #include "alamo/data/values.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/ui/hud_buttons.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/economy.hpp"
+#include "alamo/galactic/galactic_events.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
+#include "alamo/galactic/special_data.hpp"
 #include "alamo/objects/type_fields.hpp"
 
 namespace alamo::game {

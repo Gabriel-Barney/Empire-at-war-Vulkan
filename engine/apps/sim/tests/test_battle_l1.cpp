@@ -34,6 +34,7 @@
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/l1_loaders.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"

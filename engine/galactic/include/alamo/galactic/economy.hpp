@@ -21,6 +21,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/galaxy.hpp"  // Vec3
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
 
 namespace alamo::galactic {
 
@@ -30,8 +31,7 @@ enum class ForceSide : int8_t { Light = 0, Neutral = 1, Dark = 2 };
 ForceSide parse_force_side(std::string_view text);  // "Light" / "Dark" (case-insensitive), else Neutral
 
 // Corruption types 0..7 (GE 1.3 [M] index<->name): Intimidation, Piracy, Kidnapping, Racketeering,
-// Corrupt_Militia, Bribery, Black_Market, Bonded_Citizens; -1 = Corruption_None.
-inline constexpr int8_t kCorruptionNone = -1;
+// Corrupt_Militia, Bribery, Black_Market, Bonded_Citizens; kCorruptionNone (-1) is in galactic_ids.hpp.
 inline constexpr int8_t kCorruptionPiracy = 1;
 inline constexpr int8_t kCorruptionRacketeering = 3;  // GE 4.2: the type a planet starts with [H]
 

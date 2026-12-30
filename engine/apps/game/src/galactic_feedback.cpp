@@ -6,6 +6,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 
 namespace alamo::game {
 

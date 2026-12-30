@@ -33,7 +33,7 @@
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/order_feedback.hpp"
 #include "alamo/galactic/galactic_events.hpp"
-#include "alamo/galactic/special_data.hpp"  // #62 t06 SpecialAbilityClass
+#include "alamo/galactic/galactic_ids.hpp"  // #62 t06 SpecialAbilityClass
 #include "alamo/objects/object_store.hpp"
 #include "alamo/tactical/abilities/ability_events.hpp"  // AbilityActivation
 

@@ -10,9 +10,12 @@
 #include <vector>
 
 #include "alamo/data/game_database.hpp"
-#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_l1.hpp"
+
+namespace alamo::galactic {
+struct GalacticRules;
+}  // namespace alamo::galactic
 
 namespace alamo::sim {
 

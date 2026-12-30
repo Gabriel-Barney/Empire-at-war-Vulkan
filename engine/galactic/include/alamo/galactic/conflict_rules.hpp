@@ -7,10 +7,20 @@
 #include <utility>
 #include <vector>
 
+#include "alamo/core/file_provider.hpp"
 #include "alamo/galactic/auto_resolve.hpp"
-#include "alamo/galactic/galactic_rules.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
+
+namespace alamo::data {
+class GameDatabase;
+}
+namespace alamo::objects {
+class GameObjectTypes;
+}
 
 namespace alamo::galactic {
+
+struct GalacticRules;
 
 struct ConflictTypeInfo {
     uint64_t categories = 0;                  // CategoryMask

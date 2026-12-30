@@ -24,7 +24,6 @@
 #include "alamo/game/skirmish_rules.hpp"  // AI types, default forces, map planet type (shared with alamo_headless)
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
-#include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/battle_settings.hpp"  // #1515
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/mod_registry.hpp"
@@ -38,6 +37,7 @@ struct GalacticSetup;
 }
 
 namespace alamo::sim {
+class BattleCatalog;
 struct TacticalAiSetup;
 }
 
@@ -61,6 +61,10 @@ struct AiData {
 // resolve_ai_type: alamo/game/skirmish_rules.hpp.
 
 struct GameData {
+    GameData();
+    ~GameData();
+    GameData(GameData&&);
+    GameData& operator=(GameData&&);
     void enable_live_play_modes();
     std::string root;                      // game folder (FoC "corruption") or synthetic data folder
     std::unique_ptr<FileProvider> files;   // the ModEnvironment for real data, DirectoryProvider for synthetic data

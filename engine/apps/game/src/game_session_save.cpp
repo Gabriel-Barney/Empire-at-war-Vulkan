@@ -5,6 +5,8 @@
 #include <cstdlib>
 
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/session_assembly.hpp"
 #include "alamo/sim/battle_read_view.hpp"

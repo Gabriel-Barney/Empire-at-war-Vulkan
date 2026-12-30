@@ -14,12 +14,18 @@
 
 #include "alamo/commands/events.hpp"
 #include "alamo/core/galaxy.hpp"
-#include "alamo/galactic/campaign.hpp"
-#include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/conflict_types.hpp"
 #include "alamo/galactic/fleet_path.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
 #include "alamo/galactic/planet_graph.hpp"
 #include "alamo/galactic/special_systems.hpp"
 
+namespace alamo::galactic {
+class ConflictManager;
+struct EconomyConstants;
+struct GalacticRules;
+class GalacticSim;
+}  // namespace alamo::galactic
 namespace alamo::objects {
 class GameObjectTypes;
 }
@@ -31,8 +37,8 @@ struct GalacticRgba8 {
     friend bool operator==(const GalacticRgba8&, const GalacticRgba8&) = default;
 };
 
-// Bitmask helpers for GalacticSim::PlanetInfo visibility queries.
-constexpr uint32_t planet_info_bit(galactic::GalacticSim::PlanetInfo info) {
+// Bitmask helpers for galactic::PlanetInfo visibility queries.
+constexpr uint32_t planet_info_bit(galactic::PlanetInfo info) {
     return 1u << static_cast<uint32_t>(info);
 }
 
@@ -203,7 +209,7 @@ struct GalacticPlanetPanelSnap {
         int32_t ground_structure_count() const {
             return static_cast<int32_t>(std::ranges::count_if(structures, &StructureEntry::ground));
         }
-        bool can_see(galactic::GalacticSim::PlanetInfo info) const {
+        bool can_see(galactic::PlanetInfo info) const {
             return (info_mask & planet_info_bit(info)) != 0;
         }
     };

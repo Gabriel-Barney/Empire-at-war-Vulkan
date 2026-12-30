@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <vector>
 
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/sim/campaign_missions.hpp"
+
 namespace alamo::game {
 
 bool capture_galactic_session_panels(const GameSession& session, const GalacticSessionCaptureInputs& in,

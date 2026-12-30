@@ -19,8 +19,11 @@
 #include "alamo/game/battle_orders.hpp"
 #include "alamo/game/story_ui.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/battle_recipe.hpp"

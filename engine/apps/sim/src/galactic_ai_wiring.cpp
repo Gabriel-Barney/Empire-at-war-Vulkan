@@ -3,8 +3,12 @@
 
 #include <span>
 
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/save_session.hpp"
+#include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/lua/players.hpp"  // q6: the story player world's perception source
 

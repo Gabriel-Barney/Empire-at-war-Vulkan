@@ -1,6 +1,7 @@
 #include "alamo/sim/campaign_battles.hpp"
 
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/sim/sim_host.hpp"
 #include "alamo/lua/lua_vm.hpp"
 
 namespace alamo::sim {

@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/game_session.hpp"
 
 namespace alamo::game {

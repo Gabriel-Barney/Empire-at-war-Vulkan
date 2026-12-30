@@ -30,6 +30,8 @@
 #include "alamo/galactic/victory.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/story_model.hpp"
+#include "alamo/sim/campaign_missions.hpp"
+#include "alamo/sim/story_session.hpp"
 
 namespace campaign_save_fixtures {
 

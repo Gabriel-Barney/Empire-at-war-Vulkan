@@ -17,6 +17,7 @@
 #include "alamo/game/story_capture.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_session.hpp"
 

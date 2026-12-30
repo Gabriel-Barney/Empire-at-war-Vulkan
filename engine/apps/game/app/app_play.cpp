@@ -14,6 +14,7 @@
 #include "present_latency.hpp"
 #include "alamo/sim/reinforcement.hpp"
 #include "alamo/sim/sim_anim.hpp"
+#include "alamo/sim/story_session.hpp"
 
 namespace alamo_game_app {
 

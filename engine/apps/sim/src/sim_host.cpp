@@ -1,4 +1,5 @@
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/core/heartbeat.hpp"
 #include "alamo/core/crc_dump.hpp"
 
@@ -55,6 +56,18 @@ SimHost::SimHost(const objects::GameObjectTypes& types, jobs::JobSystem& js, Sim
     crc_every_ = std::max<uint32_t>(1u, g_crc_every.load(std::memory_order_relaxed));
     crc_ring_ = g_crc_ring.load(std::memory_order_relaxed);
     make_recorder();
+}
+
+SimHost::~SimHost() = default;
+
+void SimHost::set_switch_control_hook(std::function<void(const StorySwitchControl&)> hook) {
+    switch_control_ = std::move(hook);
+    if (story_) story_->set_switch_control_hook(switch_control_);
+}
+
+void SimHost::set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn) {
+    story_text_lookup_ = std::move(fn);
+    if (story_) story_->set_text_lookup(story_text_lookup_);
 }
 
 void SimHost::set_default_crc_cadence(uint32_t every, size_t ring) {

@@ -3,8 +3,11 @@
 
 #include <utility>
 
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflict_rules.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/sim/story_session.hpp"
 
 namespace alamo::sim {
 

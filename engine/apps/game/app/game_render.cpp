@@ -7,6 +7,7 @@
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/log.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/economy.hpp"  // #314 kFramesPerSecond
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/values.hpp"

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/lua/presentation.hpp"
 #include "alamo/render/map_scene.hpp"
@@ -15,10 +16,12 @@
 #include "alamo/render/snapshot_fill.hpp"
 #include "alamo/render/anim/anim_pose_cache.hpp"
 #include "alamo/sim/battle_read_view.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/sim/battle_records.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/ship_names.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/sim_host.hpp"

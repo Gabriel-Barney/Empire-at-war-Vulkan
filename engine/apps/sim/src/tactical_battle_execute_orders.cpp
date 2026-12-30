@@ -1,4 +1,5 @@
 #include "tactical_battle_internal.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/type_fields.hpp"            // find_type_field (snap_move_point)
 #include "alamo/tactical/movement/formation.hpp"    // snap_order_center
 #include "alamo/core/frames.hpp"

@@ -11,6 +11,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/sim/battle_read_view.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #endif
 

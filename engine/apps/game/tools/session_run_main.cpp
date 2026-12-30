@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/jobs/job_system.hpp"
 

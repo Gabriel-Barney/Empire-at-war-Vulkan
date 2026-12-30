@@ -57,6 +57,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "alamo/core/profile.hpp"
 #include <vector>
@@ -65,6 +66,7 @@
 #include "alamo/commands/recording.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/galactic/galactic_events.hpp"
 #include "alamo/jobs/crc_recorder.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/jobs/tick.hpp"
@@ -73,7 +75,6 @@
 #include "alamo/sim/pacing.hpp"
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/ship_names.hpp"
-#include "alamo/sim/story_session.hpp"
 #include "alamo/lua/lua_vm.hpp"           // the GameScoring script VM
 #include "alamo/lua/script_remaining.hpp"  // Int-final: GlobalValueStore
 
@@ -114,11 +115,15 @@ struct SimConfig {
 
 // Per-player controller run at T7 (AI / script stand-ins). May call execute_direct.
 class SimHost;
+class StorySession;
+struct StoryStart;
+struct StorySwitchControl;
 using PlayerController = std::function<void(SimHost& host, uint8_t player, uint64_t frame)>;
 
 class SimHost {
 public:
     SimHost(const objects::GameObjectTypes& types, jobs::JobSystem& js, SimConfig cfg = {});
+    ~SimHost();
     SimHost(const SimHost&) = delete;
     SimHost& operator=(const SimHost&) = delete;
 
@@ -374,16 +379,10 @@ public:
     // q6: the story reward SWITCH_CONTROL (StorySession::set_switch_control_hook) -> the host's AI players. Kept here and
     // installed on every story session start_story creates, before its plots load (a load-time Story_Event can fire it).
     // Set it before start_story; the hook runs on the sim thread inside T9 (or the load) and may call set_controller.
-    void set_switch_control_hook(std::function<void(const StorySwitchControl&)> hook) {
-        switch_control_ = std::move(hook);
-        if (story_) story_->set_switch_control_hook(switch_control_);
-    }
+    void set_switch_control_hook(std::function<void(const StorySwitchControl&)> hook);
     // The game text table for Lua Add_Dialog_Text (StorySession::set_text_lookup), installed like the hook above on
     // every story session before its plots load. Unset (headless): text ids show as themselves.
-    void set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn) {
-        story_text_lookup_ = std::move(fn);
-        if (story_) story_->set_text_lookup(story_text_lookup_);
-    }
+    void set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn);
 
     // ---- N1 save / load (owner: n1-host; save_session.hpp) ----
     // The application describes the session it built (kind, campaign, data, players, options, data fingerprint);

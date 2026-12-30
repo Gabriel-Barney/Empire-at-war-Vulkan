@@ -30,25 +30,39 @@
 #include <string_view>
 #include <vector>
 
+#include "alamo/commands/command.hpp"
+#include "alamo/commands/events.hpp"
 #include "alamo/core/file_provider.hpp"
-#include "alamo/galactic/conflicts.hpp"
-#include "alamo/sim/battle_catalog.hpp"
-#include "alamo/sim/tactical_conclusion.hpp"
+#include "alamo/core/sim_crc_fwd.hpp"
+#include "alamo/galactic/conflict_types.hpp"
+#include "alamo/objects/behaviors.hpp"
+#include "alamo/objects/object_store.hpp"
+#include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_host.hpp"
-#include "alamo/sim/campaign_missions.hpp"
-#include "alamo/sim/l1_loaders.hpp"  // the L1 loaders (alamo_sim_battle)
-#include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/battle_l1.hpp"
+#include "alamo/sim/tactical_conclusion.hpp"
 #include "alamo/terrain/ted.hpp"
 #include <map>
 
 #include "alamo/lua/object_bridge.hpp"  // L1/S4 wave 2a story hookup
 #include "alamo/lua/script_gaps.hpp"    // L1/S4 wave 2b story hookup
 #include "alamo/lua/fog_bridge.hpp"     // fog follow-up: FogOfWar.* for the tactical story VMs
-#include <span>
 
 #include "alamo/ai/tactical/tactical_credits.hpp"
 
 #include "alamo/lua/bindings.hpp"  // lua::BridgeHookSets
+namespace alamo {
+class ByteWriter;
+class ByteReader;
+}  // namespace alamo
+namespace alamo::data {
+struct GameConstants;
+}
+namespace alamo::galactic {
+class ConflictManager;
+struct ConflictRules;
+struct GalacticRules;
+}  // namespace alamo::galactic
 namespace alamo::ai {
 class PlanPrebuild;
 class TokenResolver;
@@ -66,6 +80,14 @@ struct HeroClashData;
 }
 
 namespace alamo::sim {
+using objects::ModeKind;
+
+class SimHost;
+class BattleCatalog;
+class CampaignMissions;
+class GameMode;
+class StorySession;
+struct StoryBattleStart;
 class TacticalBattle;
 class SimAnimation;
 

@@ -21,6 +21,7 @@
 #include "alamo/sim/sim_host.hpp"
 #ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/sim/battle_read_view.hpp"  // #812: the battle readers take the battle read view
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/abilities/space_fields.hpp"
 #endif

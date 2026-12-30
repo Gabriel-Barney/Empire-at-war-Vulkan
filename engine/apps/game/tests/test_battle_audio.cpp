@@ -14,11 +14,13 @@
 #include "../../sim/tests/battle_test_fixture.hpp"
 #include "alamo/audio/audio_system.hpp"
 #include "alamo/audio/game_audio.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/game/battle_audio_capture.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/game_audio_host.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/battle_records.hpp"
 
 using namespace battle_fixture;

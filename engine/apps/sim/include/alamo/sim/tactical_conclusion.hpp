@@ -4,7 +4,7 @@
 #include <optional>
 #include <string>
 
-#include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/conflict_types.hpp"
 
 namespace alamo::sim {
 

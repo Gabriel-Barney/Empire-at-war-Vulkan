@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "alamo/galactic/campaign.hpp"
+
 namespace alamo::game {
 
 GalacticPanels::DragCue GalacticPanels::drag_cue(bool active, bool issued_order) {

@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
 #include "alamo/objects/object_store.hpp"
 
 namespace alamo::sim {

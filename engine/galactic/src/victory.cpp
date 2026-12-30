@@ -1,6 +1,8 @@
 // Galactic victory monitor (victory.hpp; legacy docs/re/STRATEGIC_GAPS.md §1.4, legacy docs/re/Q6_T15_RETAIL_RUN.md "ELIM C" / "q6 t25").
 #include "alamo/galactic/victory.hpp"
 
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/galactic/victory_monitor.hpp"
 
 #include <algorithm>

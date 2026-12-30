@@ -15,6 +15,8 @@
 #include "alamo/core/log.hpp"
 #include "alamo/crash/crash_handler.hpp"
 #include "alamo/game/exit_codes.hpp"
+#include "alamo/sim/campaign_missions.hpp"
+#include "alamo/sim/story_session.hpp"
 
 namespace alamo_game_app {
 

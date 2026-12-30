@@ -7,6 +7,7 @@
 #include "alamo/galactic/economy.hpp"
 #include "alamo/game/galactic_ability_fx.hpp"
 #include "alamo/game/galactic_feedback.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 
 namespace alamo_game_app {
 

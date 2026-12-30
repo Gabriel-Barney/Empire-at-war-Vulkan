@@ -30,6 +30,8 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/battle_audio_batch.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_transition.hpp"
