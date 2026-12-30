@@ -7,7 +7,7 @@
   dev.cmd build [TARGET] [--preset P]     configure, check TARGET exists, build it (default: everything)
   dev.cmd build-objects primary|helper [--shard N] [--shards K] [--scope all|affected] [--base REF]
                                           compile one shard of the fast build's objects for CI
-  dev.cmd check [--preset P] [--target T] [--quick] [--no-source-lints] [--skip-configure]
+  dev.cmd check [--preset P] [--target T] [--quick] [--no-source-lints] [--skip-configure] [--test-shard i/T]
                                           build, then run the preset's tests:
                                             fast  build\\       suite synthetic (--quick: without slow tests;
                                                                --target T: only T and the tests named T*)
@@ -80,7 +80,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I leaves the script's folder off sys.path
 import dev_job  # noqa: E402
 import test_slots  # noqa: E402
-from test_suite import game_resources  # noqa: E402
+from test_suite import game_resources, parse_shard_spec  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLCHAIN = os.path.join(ROOT, "toolchain")
@@ -1110,8 +1110,9 @@ def cmd_build_objects(r: Runner, args: list[str]) -> None:
     r.run(f"compile {len(group)} objects ({label})", [*ninja, "-f", "objects.ninja", "ci_objects"], r.env)
 
 
-def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool]:
+def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool, tuple[int, int] | None]:
     preset, target, quick, no_source_lints, skip_configure = DEFAULT_PRESET, None, False, False, False
+    test_shard: tuple[int, int] | None = None
     it = iter(args)
     for a in it:
         if a == "--preset":
@@ -1124,21 +1125,75 @@ def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool
             no_source_lints = True
         elif a == "--skip-configure":
             skip_configure = True
+        elif a == "--test-shard" or a.startswith("--test-shard="):
+            raw = a.split("=", 1)[1] if "=" in a else next(it, "")
+            try:
+                test_shard = parse_shard_spec(raw)
+            except ValueError as e:
+                raise SystemExit(f"dev.cmd check: {e}") from None
         else:
             raise SystemExit(f"dev.cmd check: unknown argument '{a}'")
-    return preset, target, quick, no_source_lints, skip_configure
+    return preset, target, quick, no_source_lints, skip_configure, test_shard
+
+
+def _escape_ninja_path(path: str) -> str:
+    return path.replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
+
+
+def write_shard_targets_ninja(bdir: str, targets: list[str]) -> str:
+    """Write `<bdir>/shard_targets.ninja` with a single phony target covering `targets`."""
+    ninja_targets_list = [_escape_ninja_path(os.path.normpath(t)) for t in targets]
+    path = os.path.join(bdir, "shard_targets.ninja")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"include build.ninja\nbuild ci_shard_targets: phony {' '.join(ninja_targets_list)}\n")
+    return path
+
+
+def plan_shard_build_targets(r: Runner, bdir: str, suite_args: list[str]) -> list[str]:
+    """Query tools/test_suite.py --plan-targets for the bin/<target>.exe paths needed by this test shard."""
+    py = os.path.join(TOOLCHAIN, "venv", "Scripts", "python.exe")
+    suite = suite_args[0] if suite_args and not suite_args[0].startswith("-") else "synthetic"
+    rest = suite_args[1:] if suite_args and not suite_args[0].startswith("-") else suite_args
+    if "--" in rest:
+        sep = rest.index("--")
+        plan_rest = [*rest[:sep], "--plan-targets", *rest[sep:]]
+    else:
+        plan_rest = [*rest, "--plan-targets"]
+    cmd = [py, "-I", os.path.join(ROOT, "tools", "test_suite.py"), "--build", bdir, "--suite", suite, *plan_rest]
+    p = run_captured(resolve(cmd, r.env), env=r.env, cwd=ROOT, text=True)
+    if p.returncode != 0:
+        lines = (p.stdout + "\n" + p.stderr).splitlines()
+        raise StepFailed("plan shard targets", p.returncode, lines or ["test_suite.py --plan-targets failed"])
+    return [line.strip() for line in p.stdout.splitlines() if line.strip()]
+
+
+def build_shard_targets(r: Runner, bdir: str, targets: list[str], label: str) -> None:
+    """Link only the executables needed by a helper test shard (shards 1..T-1)."""
+    if not targets:
+        msg = f"dev.cmd: no binary targets needed for {label}; skipping link"
+        print(msg, flush=True)
+        r.log.write(msg + "\n")
+        return
+    write_shard_targets_ninja(bdir, targets)
+    ninja = resolve(["ninja", "-C", bdir], r.env)
+    r.run(f"build {len(targets)} targets ({label})", [*ninja, "-f", "shard_targets.ninja", "ci_shard_targets"], r.env)
 
 
 def cmd_check(r: Runner, args: list[str]) -> None:
-    preset, target, quick, no_source_lints, skip_configure = parse_check_args(args)
-    plan = check_plan(preset, target, quick, no_source_lints=no_source_lints)
+    preset, target, quick, no_source_lints, skip_configure, test_shard = parse_check_args(args)
+    plan = check_plan(preset, target, quick, no_source_lints=no_source_lints, test_shard=test_shard)
     r.env = msvc_env()
     bdir = build_dir(preset)
     if not (skip_configure and not plan["fresh"]
             and os.path.isfile(os.path.join(bdir, "build.ninja"))
             and not other_compiler(bdir)):
         bdir = configure(r, preset, fresh=plan["fresh"])
-    build(r, bdir, target, clean=plan["clean"])
+    if test_shard is not None and test_shard[0] > 0 and test_shard[1] > 1:
+        assert plan["suite"] is not None
+        targets = plan_shard_build_targets(r, bdir, plan["suite"])
+        build_shard_targets(r, bdir, targets, f"shard {test_shard[0]}/{test_shard[1]}")
+    else:
+        build(r, bdir, target, clean=plan["clean"])
     if plan["analyze"]:
         py = os.path.join(TOOLCHAIN, "venv", "Scripts", "python.exe")
         try:
@@ -1152,18 +1207,32 @@ def cmd_check(r: Runner, args: list[str]) -> None:
         test_suite(r, bdir, plan["suite"])
 
 
-def check_plan(preset: str, target: str | None, quick: bool, *, no_source_lints: bool = False) -> dict:
+def check_plan(
+    preset: str,
+    target: str | None,
+    quick: bool,
+    *,
+    no_source_lints: bool = False,
+    test_shard: tuple[int, int] | None = None,
+) -> dict:
     """What dev.cmd check does for a preset: fresh configure, clean build, the suite arguments, the analysis."""
     if preset == "analyze":
-        if target or quick or no_source_lints:
-            raise SystemExit("dev.cmd check: --target, --quick and --no-source-lints do not apply to --preset analyze")
+        if target or quick or no_source_lints or test_shard is not None:
+            raise SystemExit("dev.cmd check: --target, --quick, --no-source-lints and --test-shard do not apply to --preset analyze")
         return {"fresh": False, "clean": False, "suite": None, "analyze": True}
     if preset not in ("fast", "debug", "full", "asan", "package"):
         raise SystemExit(f"dev.cmd check: preset '{preset}' has no check yet (fast, debug, full, analyze, asan, package)")
     full = preset == "full"
+    if test_shard is not None:
+        if full:
+            raise SystemExit("dev.cmd check: --test-shard does not apply to --preset full")
+        if target:
+            raise SystemExit("dev.cmd check: --test-shard cannot be combined with --target")
     suite = ["all"] if full else ["synthetic"]
     if quick:
         suite.append("--fast")
+    if test_shard is not None:
+        suite += ["--shard", f"{test_shard[0]}/{test_shard[1]}"]
     exclude_labels: list[str] = []
     if preset == "asan":
         exclude_labels.append("no_asan")  # deliberate crashes ASan would intercept
@@ -2094,18 +2163,74 @@ class _Tests(unittest.TestCase):
                          ["synthetic", "--", "-LE", "^(no_asan|source_lint)$"])
         self.assertEqual(check_plan("full", None, False, no_source_lints=True)["suite"], ["all"])
         self.assertEqual(parse_check_args(["--preset", "fast", "--no-source-lints"]),
-                         ("fast", None, False, True, False))
+                         ("fast", None, False, True, False, None))
         self.assertEqual(parse_check_args(["--preset", "fast", "--no-source-lints", "--skip-configure"]),
-                         ("fast", None, False, True, True))
+                         ("fast", None, False, True, True, None))
         self.assertEqual(parse_check_args(["--target", "alamo_x_tests", "--quick"]),
-                         ("fast", "alamo_x_tests", True, False, False))
-        with self.assertRaises(SystemExit):
-            parse_check_args(["--bogus"])
+                         ("fast", "alamo_x_tests", True, False, False, None))
+        self.assertEqual(parse_check_args(["--preset", "fast", "--test-shard", "1/3", "--no-source-lints"]),
+                         ("fast", None, False, True, False, (1, 3)))
+        self.assertEqual(parse_check_args(["--test-shard=0/3"]),
+                         ("fast", None, False, False, False, (0, 3)))
+        self.assertEqual(check_plan("fast", None, False, no_source_lints=True, test_shard=(2, 3))["suite"],
+                         ["synthetic", "--shard", "2/3", "--", "-LE", "^source_lint$"])
+        for bad_args in (["--bogus"], ["--test-shard", "3/3"], ["--test-shard", "abc"], ["--test-shard"]):
+            with self.assertRaises(SystemExit, msg=bad_args):
+                parse_check_args(bad_args)
         for bad in (("nope", None, False), ("analyze", "alamo_x_tests", False), ("analyze", None, True)):
             with self.assertRaises(SystemExit):
                 check_plan(*bad)
         with self.assertRaises(SystemExit):
             check_plan("analyze", None, False, no_source_lints=True)
+        for bad_shard in (("analyze", None, False, (0, 3)), ("full", None, False, (0, 3)),
+                          ("fast", "alamo_x_tests", False, (0, 3))):
+            with self.assertRaises(SystemExit, msg=bad_shard):
+                check_plan(bad_shard[0], bad_shard[1], bad_shard[2], test_shard=bad_shard[3])
+
+    def test_check_test_shard_build_dispatch_and_ninja_file(self):
+        import tempfile
+        from unittest import mock
+
+        class _FakeRunner:
+            env = None
+
+        with tempfile.TemporaryDirectory() as d:
+            ninja_path = os.path.join(d, "build.ninja")
+            with open(ninja_path, "w", encoding="utf-8") as f:
+                f.write("# generated\n")
+
+            shard_ninja = write_shard_targets_ninja(d, ["bin/alamo_fuzz_smoke.exe", "bin/alamo_sim_unit_tests.exe"])
+            text = open(shard_ninja, encoding="utf-8").read()
+            self.assertIn("include build.ninja\n", text)
+            self.assertIn("build ci_shard_targets: phony ", text)
+            self.assertIn(os.path.normpath("bin/alamo_fuzz_smoke.exe"), text)
+            self.assertIn(os.path.normpath("bin/alamo_sim_unit_tests.exe"), text)
+
+            full_builds: list[tuple[str, str | None, bool]] = []
+            shard_builds: list[tuple[str, list[str], str]] = []
+            suites: list[list[str]] = []
+
+            with mock.patch.object(sys.modules[__name__], "msvc_env", return_value={}), \
+                 mock.patch.object(sys.modules[__name__], "build_dir", return_value=d), \
+                 mock.patch.object(sys.modules[__name__], "other_compiler", return_value=False), \
+                 mock.patch.object(sys.modules[__name__], "build",
+                                   side_effect=lambda r, bdir, target, clean=False: full_builds.append((bdir, target, clean))), \
+                 mock.patch.object(sys.modules[__name__], "plan_shard_build_targets",
+                                   return_value=["bin/alamo_fuzz_smoke.exe"]), \
+                 mock.patch.object(sys.modules[__name__], "build_shard_targets",
+                                   side_effect=lambda r, bdir, targets, label: shard_builds.append((bdir, targets, label))), \
+                 mock.patch.object(sys.modules[__name__], "test_suite",
+                                   side_effect=lambda r, bdir, suite: suites.append(suite)):
+                # Shard 0 builds `all` (verifying alamo_game.exe / Play.exe / alamo_render.exe link).
+                cmd_check(_FakeRunner(), ["--preset", "fast", "--skip-configure", "--no-source-lints", "--test-shard", "0/3"])
+                self.assertEqual(len(full_builds), 1)
+                self.assertEqual(len(shard_builds), 0)
+                self.assertEqual(suites[-1], ["synthetic", "--shard", "0/3", "--", "-LE", "^source_lint$"])
+                # Helper shard 1 builds ONLY the extracted shard targets.
+                cmd_check(_FakeRunner(), ["--preset", "fast", "--skip-configure", "--no-source-lints", "--test-shard", "1/3"])
+                self.assertEqual(len(full_builds), 1)
+                self.assertEqual(shard_builds, [(d, ["bin/alamo_fuzz_smoke.exe"], "shard 1/3")])
+                self.assertEqual(suites[-1], ["synthetic", "--shard", "1/3", "--", "-LE", "^source_lint$"])
 
     def test_check_skip_configure(self):
         import tempfile

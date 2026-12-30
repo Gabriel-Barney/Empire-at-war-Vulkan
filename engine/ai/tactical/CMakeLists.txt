@@ -86,8 +86,11 @@ if(TARGET alamo_ai_lua)
                                                              Threads::Threads)
   target_compile_definitions(alamo_ai_tactical_unit_tests PRIVATE
                              "ALAMO_AI_TACTICAL_GOLDEN_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/golden\"")
-  alamo_add_test_case(alamo_ai_tactical_unit_tests alamo_ai_tactical_world_tests)
-  set_tests_properties(alamo_ai_tactical_world_tests PROPERTIES TIMEOUT 600 COST 34)
+  foreach(_shard RANGE 0 2)
+    alamo_add_test_case(alamo_ai_tactical_unit_tests alamo_ai_tactical_world_tests_${_shard}
+                        CASE alamo_ai_tactical_world_tests ARGS --shard ${_shard}/3)
+    set_tests_properties(alamo_ai_tactical_world_tests_${_shard} PROPERTIES TIMEOUT 600 COST 12)
+  endforeach()
 
   # the world's state records and their one field list each (src/tactical_ai_records.hpp, not installed):
   # round trip, CRC byte order pin, per-field coverage of the save and the CRC.

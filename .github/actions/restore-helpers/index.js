@@ -358,7 +358,13 @@ async function listHelperCaches(apiUrl, repo, ref, keyPrefix, token) {
   return Array.isArray(data.actions_caches) ? data.actions_caches : [];
 }
 
-async function pollHelperJobState(apiUrl, repo, runId, token) {
+function peerShardFromJobName(name) {
+  if (name === "engine-primary") return 0;
+  const m = /(?:engine-helper|engine-test-shard)\s*\((\d+)\//.exec(name);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+async function pollHelperJobState(apiUrl, repo, runId, token, shards, excludeShard, startedShards) {
   const data = await fetchJson(`${apiUrl}/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, {
     headers: {
       Authorization: `Bearer ${token}`,
@@ -368,16 +374,28 @@ async function pollHelperJobState(apiUrl, repo, runId, token) {
     },
   });
   const jobs = Array.isArray(data.jobs) ? data.jobs : [];
-  const active = jobs.filter(
-    (j) => typeof j.name === "string" && (j.name === "classify" || j.name.includes("helper")) && j.status !== "completed"
-  ).length;
-  const helperCount = jobs.filter((j) => typeof j.name === "string" && j.name.includes("helper")).length;
-  const classifyOk = jobs.some((j) => j.name === "classify" && j.conclusion === "success");
-  return { active, helperCount, classifyOk };
+  let active = 0;
+  let peerCount = 0;
+  let classifyOk = false;
+  for (const j of jobs) {
+    if (typeof j.name !== "string") continue;
+    if (j.name === "classify") {
+      if (j.status !== "completed") active++;
+      if (j.conclusion === "success") classifyOk = true;
+      continue;
+    }
+    const shard = peerShardFromJobName(j.name);
+    if (shard === null || shard < 0 || shard >= shards || shard === excludeShard) continue;
+    peerCount++;
+    // Once a peer's compile cache is already discovered, do not wait for it to finish CTest.
+    if (j.status !== "completed" && !startedShards.has(shard)) active++;
+  }
+  return { active, helperCount: peerCount, classifyOk };
 }
 
 async function run() {
   const shards = parseInt(getInput("shards", "1"), 10);
+  const excludeShard = parseInt(getInput("exclude-shard", "0"), 10);
   const keyPrefix = getInput("key-prefix");
   const destRoot = getInput("dest-root");
   const timeoutMs = parseInt(getInput("timeout-seconds", "180"), 10) * 1000;
@@ -386,7 +404,7 @@ async function run() {
 
   const expected = Math.max(0, shards - 1);
   if (expected === 0) {
-    console.log("No helper shards configured; skipping helper restore.");
+    console.log("No peer shards configured; skipping helper restore.");
     return;
   }
 
@@ -409,6 +427,7 @@ async function run() {
   const tStart = Date.now();
   const deadline = tStart + timeoutMs;
   const started = new Map();
+  const startedShards = new Set();
   let finalCheckAfterDone = false;
   let classifyGraceUsed = false;
 
@@ -420,7 +439,8 @@ async function run() {
       const suffix = entry.key.slice(keyPrefix.length);
       if (!/^\d+$/.test(suffix)) continue;
       const shard = parseInt(suffix, 10);
-      if (shard < 1 || shard >= shards) continue;
+      if (shard < 0 || shard >= shards || shard === excludeShard) continue;
+      startedShards.add(shard);
       started.set(entry.key, restoreShard(resultsUrl, runtimeToken, destRoot, shard, entry));
     }
   };
@@ -434,26 +454,26 @@ async function run() {
     }
 
     if (started.size >= expected) {
-      console.log(`All ${started.size}/${expected} helper caches discovered; awaiting in-flight downloads.`);
+      console.log(`All ${started.size}/${expected} peer caches discovered; awaiting in-flight downloads.`);
       break;
     }
 
     let state = { active: 1, helperCount: 0, classifyOk: false };
     try {
-      state = await pollHelperJobState(apiUrl, repo, runId, token);
+      state = await pollHelperJobState(apiUrl, repo, runId, token, shards, excludeShard, startedShards);
     } catch (err) {
       console.log(`::warning::Job status poll failed: ${err && err.message || err}`);
     }
 
     if (state.active === 0) {
-      if (state.helperCount === 0 && state.classifyOk && !classifyGraceUsed) {
+      if (state.helperCount < expected && state.classifyOk && !classifyGraceUsed) {
         classifyGraceUsed = true;
-        console.log("classify just succeeded; waiting briefly for helper jobs to register...");
+        console.log("classify just succeeded; waiting briefly for peer jobs to register...");
         await sleep(3000);
         continue;
       }
       if (finalCheckAfterDone) {
-        console.log(`All helper jobs completed (${started.size}/${expected} caches discovered).`);
+        console.log(`All peer compile jobs completed (${started.size}/${expected} caches discovered).`);
         break;
       }
       finalCheckAfterDone = true;
@@ -466,7 +486,7 @@ async function run() {
       break;
     }
 
-    console.log(`Waiting for helpers (${started.size}/${expected} caches downloading/ready, ${state.active} active)...`);
+    console.log(`Waiting for peers (${started.size}/${expected} caches downloading/ready, ${state.active} active)...`);
     await sleep(pollMs);
   }
 

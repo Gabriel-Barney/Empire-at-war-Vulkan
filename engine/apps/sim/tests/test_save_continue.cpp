@@ -1405,17 +1405,52 @@ void test_tactical_scripts_missing(const Data& d, uint32_t workers) {
 
 ALAMO_TEST_MAIN_ARGS("alamo_sim_save_continue_tests") {
     uint32_t workers = 0;
+    size_t shard_index = 0, shard_total = 1;
     std::string out_path, golden;
     for (int i = 1; i + 1 < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--workers") workers = static_cast<uint32_t>(std::strtoul(argv[i + 1], nullptr, 10));
-        else if (a == "--crc-out") out_path = argv[i + 1];
-        else if (a == "--golden") golden = argv[i + 1];
+        if (a == "--workers") workers = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        else if (a == "--crc-out") out_path = argv[++i];
+        else if (a == "--golden") golden = argv[++i];
+        else if (a == "--shard") {
+            const char* spec = argv[++i];
+            const char* slash = std::strchr(spec, '/');
+            char* end1 = nullptr;
+            char* end2 = nullptr;
+            const unsigned long idx = slash ? std::strtoul(spec, &end1, 10) : 0;
+            const unsigned long tot = slash ? std::strtoul(slash + 1, &end2, 10) : 0;
+            if (!slash || end1 == spec || end1 != slash || !end2 || end2 == slash + 1 || *end2 != '\0' || tot == 0 ||
+                idx >= tot) {
+                std::printf("alamo_sim_save_continue_tests: invalid --shard '%s' (expected <i>/<N> with 0 <= i < N)\n",
+                            spec);
+                return 2;
+            }
+            shard_index = static_cast<size_t>(idx);
+            shard_total = static_cast<size_t>(tot);
+        }
     }
-    static std::string prefix;  // a data folder per worker count (the ctest entries run side by side)
-    prefix = "alamo_sim_save_continue_w" + std::to_string(workers);
+    const size_t total_fixtures = std::size(kFixtures);
+    size_t fix_begin = 0, fix_end = total_fixtures;
+    if (shard_total == 2 && total_fixtures == 17) {
+        // Fixtures 12..16 carry the tactical-AI, object-script, first-pass-failure and #1779 checks,
+        // so splitting 0..11 vs 12..16 balances wall-clock runtime across the two halves (~1:1).
+        constexpr size_t kHalfSplit = 12;
+        fix_begin = (shard_index == 0) ? 0 : kHalfSplit;
+        fix_end = (shard_index == 0) ? kHalfSplit : total_fixtures;
+    } else {
+        const size_t fix_base = total_fixtures / shard_total;
+        const size_t fix_rem = total_fixtures % shard_total;
+        fix_begin = shard_index * fix_base + std::min(shard_index, fix_rem);
+        fix_end = fix_begin + fix_base + (shard_index < fix_rem ? 1 : 0);
+    }
+
+    static std::string prefix;  // a data folder per shard & worker count (the ctest entries run side by side)
+    prefix = "alamo_sim_save_continue" +
+             (shard_total > 1 ? ("_s" + std::to_string(shard_index)) : std::string()) +
+             "_w" + std::to_string(workers);
     g_temp_prefix = prefix.c_str();
-    std::printf("REF2 t01: save and continue at every %" PRIu64 "-tick checkpoint, %u workers\n", kCheckpoint, workers);
+    std::printf("REF2 t01: save and continue at every %" PRIu64 "-tick checkpoint, %u workers (shard %zu/%zu: fixtures %zu..%zu)\n",
+                kCheckpoint, workers, shard_index, shard_total, fix_begin, fix_end);
     auto d = make_data();
     // map3: the records fixture's data adds a ground structure and a build pad (its own temp folder)
     static std::string records_prefix;
@@ -1524,14 +1559,26 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_save_continue_tests") {
                : f.object_script          ? *dos
                                           : *d;
     };
-    for (const Fixture& f : kFixtures) text += test_fixture(data_of(f), f, workers);
-    for (const Fixture& f : kFixtures)  // #920 / #953: the space fixture; #947 / #948: and the object-script and AI fixtures
-        if (std::string_view(f.name) == "space" || f.object_script || f.tactical_ai || f.map_battle)  // #949: and the map battle
+    for (size_t fi = fix_begin; fi < fix_end; ++fi) {
+        const Fixture& f = kFixtures[fi];
+        text += test_fixture(data_of(f), f, workers);
+    }
+    for (size_t fi = fix_begin; fi < fix_end; ++fi) {  // #920 / #953: space; #947 / #948 / #949: object-script, AI, map battle
+        const Fixture& f = kFixtures[fi];
+        if (std::string_view(f.name) == "space" || f.object_script || f.tactical_ai || f.map_battle)
             test_first_pass_failure(data_of(f), f, workers);
-    test_pad_record_types(*dp, workers);  // #916
-    test_tactical_scripts_missing(*d, workers);  // #954
-    std::printf("19a.3 / 19b: campaign transition save-and-continue fixtures (%u workers)\n", workers);
-    const std::string ct_crc = campaign_save_fixtures::run_all_campaign_transition_fixtures(*d, *dg, *g_story_files, workers);
+    }
+    if (fix_begin <= 3 && 3 < fix_end) test_pad_record_types(*dp, workers);  // #916 (uses kFixtures[3] = land_records)
+    for (size_t fi = fix_begin; fi < fix_end; ++fi) {
+        if (kFixtures[fi].tactical_plot) {
+            test_tactical_scripts_missing(*d, workers);  // #954
+            break;
+        }
+    }
+    std::printf("19a.3 / 19b: campaign transition save-and-continue fixtures (%u workers, shard %zu/%zu)\n", workers,
+                shard_index, shard_total);
+    const std::string ct_crc = campaign_save_fixtures::run_all_campaign_transition_fixtures(
+        *d, *dg, *g_story_files, workers, shard_index, shard_total);
     if (workers > 0) {
         std::string ct_crc_w0;
         if (!golden.empty()) {
@@ -1543,7 +1590,8 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_save_continue_tests") {
             }
         }
         if (ct_crc_w0.empty()) {
-            ct_crc_w0 = campaign_save_fixtures::run_all_campaign_transition_fixtures(*d, *dg, *g_story_files, 0);
+            ct_crc_w0 = campaign_save_fixtures::run_all_campaign_transition_fixtures(
+                *d, *dg, *g_story_files, 0, shard_index, shard_total);
         }
         if (ct_crc != ct_crc_w0) {
             std::printf("  19a.3 / 19b: campaign transition CRCs differ between 0 and %u workers\n", workers);
@@ -1552,11 +1600,16 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_save_continue_tests") {
     }
     // #1779: the same profile from a campaign assignment alone must reproduce
     // the playable faction's complete checkpoint sequence at every worker count.
-    auto& underworld = d->rules.factions[d->rules.find_faction("Underworld")];
-    underworld.is_playable = false;
-    underworld.basic_ai.clear();
-    for (const Fixture& f : kFixtures)
-        if (f.tactical_ai == 2) CHECK(text.find(test_fixture(*d, f, workers)) != std::string::npos);
+    bool has_ai_lane = false;
+    for (size_t fi = fix_begin; fi < fix_end; ++fi)
+        if (kFixtures[fi].tactical_ai == 2) has_ai_lane = true;
+    if (has_ai_lane) {
+        auto& underworld = d->rules.factions[d->rules.find_faction("Underworld")];
+        underworld.is_playable = false;
+        underworld.basic_ai.clear();
+        for (size_t fi = fix_begin; fi < fix_end; ++fi)
+            if (kFixtures[fi].tactical_ai == 2) CHECK(text.find(test_fixture(*d, kFixtures[fi], workers)) != std::string::npos);
+    }
     if (!out_path.empty()) {
         std::ofstream o(out_path, std::ios::binary | std::ios::trunc);
         o << text;

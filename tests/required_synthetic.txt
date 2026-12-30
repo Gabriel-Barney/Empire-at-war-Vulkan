@@ -7,7 +7,9 @@ alamo_ai_tactical_perception_tests
 alamo_ai_tactical_readings_tests
 alamo_ai_tactical_records_tests
 alamo_ai_tactical_tests
-alamo_ai_tactical_world_tests
+alamo_ai_tactical_world_tests_0
+alamo_ai_tactical_world_tests_1
+alamo_ai_tactical_world_tests_2
 alamo_ai_tests
 alamo_analyze_selftest
 alamo_anim_tests
@@ -56,7 +58,10 @@ alamo_crash_tests
 alamo_data_tests
 alamo_dev_selftest
 alamo_formats_tests
-alamo_fuzz_smoke slow
+alamo_fuzz_smoke_0 slow
+alamo_fuzz_smoke_1 slow
+alamo_fuzz_smoke_2 slow
+alamo_fuzz_smoke_3 slow
 alamo_galactic_conflict_tests
 alamo_galactic_economy_synthetic_campaign
 alamo_galactic_economy_tests
@@ -256,10 +261,13 @@ alamo_sim_map1_tests
 alamo_sim_order_ends_tests
 alamo_sim_r3g_tests
 alamo_sim_r3h_tests
-alamo_sim_save_continue
+alamo_sim_save_continue_0
+alamo_sim_save_continue_0_w1
+alamo_sim_save_continue_0_w4
+alamo_sim_save_continue_1
+alamo_sim_save_continue_1_w1
+alamo_sim_save_continue_1_w4
 alamo_sim_save_continue_reference
-alamo_sim_save_continue_w1
-alamo_sim_save_continue_w4
 alamo_sim_ship_names_tests
 alamo_sim_story_audience_tests
 alamo_sim_story_rewards_tests

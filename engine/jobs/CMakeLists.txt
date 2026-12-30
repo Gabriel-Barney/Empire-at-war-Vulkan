@@ -16,7 +16,7 @@ add_executable(alamo_jobs_unit_tests
 target_link_libraries(alamo_jobs_unit_tests PRIVATE alamo_jobs alamo_test_runner)
 
 alamo_add_test_case(alamo_jobs_unit_tests alamo_jobs_tests)
-set_tests_properties(alamo_jobs_tests PROPERTIES TIMEOUT 900)
+set_tests_properties(alamo_jobs_tests PROPERTIES TIMEOUT 900 COST 12)
 
 # Benchmark (not a test): alamo_jobs_bench [max_workers]
 add_executable(alamo_jobs_bench bench/bench_jobs.cpp)

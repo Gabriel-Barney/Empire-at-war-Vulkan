@@ -2,8 +2,9 @@
 """The behaviour check: each synthetic scenario's 0-worker CRC log against the reference stored in the repository
 (docs/SIMULATION.md "Behaviour check").
 
-  behaviour_check.py compare NAME ACTUAL    ACTUAL (the scenario's <name>_w0.crc) against tests/goldens/behaviour/NAME.crc;
-                                            exit 1 naming the first difference. CTest <name>_reference runs it.
+  behaviour_check.py compare NAME ACTUAL... ACTUAL file(s) (concatenated in order when split across shards) against
+                                            tests/goldens/behaviour/NAME.crc; exit 1 naming the first difference.
+                                            CTest <name>_reference runs it.
   behaviour_check.py regen [-- CTEST_ARGS]  rebuild nothing, run the scenarios (dev.cmd test -L behaviour) and rewrite
                                             every reference from this build's logs; review the diff, then declare the
                                             change in the pull request ('Behaviour: <scenarios and systems>')
@@ -76,17 +77,21 @@ def difference(reference: str, actual: str) -> str | None:
     return None
 
 
-def compare(name: str, actual_path: str, refs: str = REFS, out=sys.stdout) -> int:
+def compare(name: str, actual_path: str | list[str], refs: str = REFS, out=sys.stdout) -> int:
     ref_path = os.path.join(refs, name + ".crc")
     try:
         shown = os.path.relpath(ref_path, ROOT).replace("\\", "/")
     except ValueError:  # another drive (the self-test's temporary folder)
         shown = ref_path
-    try:
-        actual = _read(actual_path)
-    except OSError as e:
-        print(f"behaviour check {name}: cannot read the scenario's log {actual_path}: {e}", file=out)
-        return 2
+    paths = [actual_path] if isinstance(actual_path, str) else list(actual_path)
+    parts: list[str] = []
+    for p in paths:
+        try:
+            parts.append(_read(p))
+        except OSError as e:
+            print(f"behaviour check {name}: cannot read the scenario's log {p}: {e}", file=out)
+            return 2
+    actual = "".join(parts)
     if os.environ.get(REGEN_ENV) == "1":
         os.makedirs(refs, exist_ok=True)
         with open(ref_path, "w", encoding="utf-8", newline="\n") as f:
@@ -219,6 +224,18 @@ class Tests(_Case):
         import io
         self.assertEqual(compare("s", os.path.join(self.dir, "absent.crc"), self.refs, io.StringIO()), 2)
 
+    def test_multi_part_actual_concatenates_in_order(self):
+        import io
+        lines = _DIGESTS.splitlines(True)
+        p0 = self.write("part0.crc", "".join(lines[:20]))
+        p1 = self.write("part1.crc", "".join(lines[20:]))
+        os.environ[REGEN_ENV] = "1"
+        self.assertEqual(compare("multi", [p0, p1], self.refs, io.StringIO()), 0)
+        os.environ.pop(REGEN_ENV)
+        self.assertEqual(compare("multi", [p0, p1], self.refs, io.StringIO()), 0)
+        self.assertEqual(compare("multi", [p1, p0], self.refs, io.StringIO()), 1)
+        self.assertEqual(compare("multi", [p0, os.path.join(self.dir, "missing.crc")], self.refs, io.StringIO()), 2)
+
 
 class StoredReferences(unittest.TestCase):
     """Every stored reference reads, and a one-record change to it is caught (the injected failure on real data)."""
@@ -245,8 +262,8 @@ def selftest() -> int:
 def main(argv: list[str]) -> int:
     if argv == ["selftest"]:
         return selftest()
-    if len(argv) == 3 and argv[0] == "compare":
-        return compare(argv[1], argv[2])
+    if len(argv) >= 3 and argv[0] == "compare":
+        return compare(argv[1], argv[2:])
     if argv[:1] == ["regen"]:
         rest = argv[1:]
         return regen(rest[1:] if rest[:1] == ["--"] else rest)

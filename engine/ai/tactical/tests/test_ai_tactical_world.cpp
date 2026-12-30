@@ -4514,9 +4514,10 @@ end
 
 ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_world_tests") {
     // --only <name>: run only the scenarios whose name contains <name> (one scenario per run while iterating;
-    // --list prints the names). ctest runs them all.
+    // --shard i/N: run deterministic round-robin shard i of N (0 <= i < N); --list prints the names).
     const char* only = nullptr;
     bool list = false;
+    size_t shard_index = 0, shard_total = 1;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--write-golden") == 0) g_write_golden = true;
         if (std::strcmp(argv[i], "--golden-out") == 0 && i + 1 < argc) {  // wr1 t05
@@ -4524,14 +4525,33 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_world_tests") {
             g_golden_out = argv[++i];
         }
         if (std::strcmp(argv[i], "--only") == 0 && i + 1 < argc) only = argv[++i];
+        if (std::strcmp(argv[i], "--shard") == 0 && i + 1 < argc) {
+            const char* spec = argv[++i];
+            const char* slash = std::strchr(spec, '/');
+            char* end1 = nullptr;
+            char* end2 = nullptr;
+            const unsigned long idx = slash ? std::strtoul(spec, &end1, 10) : 0;
+            const unsigned long tot = slash ? std::strtoul(slash + 1, &end2, 10) : 0;
+            if (!slash || end1 == spec || end1 != slash || !end2 || end2 == slash + 1 || *end2 != '\0' || tot == 0 ||
+                idx >= tot) {
+                std::printf("alamo_ai_tactical_world_tests: invalid --shard '%s' (expected <i>/<N> with 0 <= i < N)\n",
+                            spec);
+                return 2;
+            }
+            shard_index = static_cast<size_t>(idx);
+            shard_total = static_cast<size_t>(tot);
+        }
         if (std::strcmp(argv[i], "--list") == 0) list = true;
     }
     if (g_write_golden && g_golden_out.empty()) {
         std::printf("%s: --regen / --write-golden needs --golden-out DIR (wr1 t07: no stored goldens in the source tree)\n", "alamo_ai_tactical_world_tests");
         return 2;
     }
+    size_t scenario_idx = 0;
     size_t ran = 0;
     const auto scenario = [&](const char* name, const std::function<void()>& fn) {
+        const size_t idx = scenario_idx++;
+        if (shard_total > 1 && (idx % shard_total) != shard_index) return;
         if (list) {
             std::printf("%s\n", name);
             return;
@@ -4576,8 +4596,8 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_world_tests") {
     scenario("prepare_ambush_land", test_prepare_ambush_land);  // S7 t33
     scenario("ability_order_replaced", test_ability_order_replaced);  // S7 t26
     scenario("story_world", test_story_world);  // aitac t01
-    scenario("block_new_order_signals", test_block_new_order_signals);  // aitac t05
     scenario("explore_area", test_explore_area);  // aitac t07
+    scenario("block_new_order_signals", test_block_new_order_signals);  // aitac t05
     scenario("evaluate_type_list", test_evaluate_type_list);  // #1403
     scenario("no_units_remaining_heroes", test_no_units_remaining_heroes);  // S7 t26
     scenario("ability_finished", test_ability_finished);
@@ -4589,8 +4609,8 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_world_tests") {
     scenario("plan_retest", test_plan_retest);  // skai t15
     scenario("logging_off", test_logging_off);  // REF1 t04
     scenario("outside_owner_lists", test_outside_owner_lists);  // skai t22
-    scenario("attack_move_result", test_attack_move_result);  // q6 t19
     scenario("attack_positioning", test_attack_positioning);  // mcx6 t06
+    scenario("attack_move_result", test_attack_move_result);  // q6 t19
     scenario("attack_positioning_save", test_attack_positioning_save);  // mcx6 t06
     scenario("prevent_ai_usage_save", test_prevent_ai_usage_save);      // #911
     scenario("set_difficulty_save", test_set_difficulty_save);          // #911

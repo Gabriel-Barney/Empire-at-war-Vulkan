@@ -30,11 +30,42 @@ else()
   set(_fuzz_iterations ted=70000 dat=2000000 mtd=3000000 rc=200000 clip=150000 particle=350000 lc=180000 wav=90000
       bink=3000000 alo=80000 meg=1000000 texture=2000000 xml=420000 save=52000)
 endif()
-list(JOIN _fuzz_iterations "," _fuzz_iterations)
-add_test(NAME alamo_fuzz_smoke
-         COMMAND alamo_fuzz_smoke --iterations ${_fuzz_iterations} --seconds ${_fuzz_seconds}
-                 --out ${CMAKE_CURRENT_BINARY_DIR}/fuzz_smoke)
-# Start the long smoke test early on fresh runners. It otherwise starts near the end of the parallel suite.
-set_tests_properties(alamo_fuzz_smoke PROPERTIES LABELS slow TIMEOUT 600 COST 32
-                     PASS_REGULAR_EXPRESSION "FUZZ_SMOKE PASS")
-alamo_asan_test_limits(alamo_fuzz_smoke TIMEOUT 3600)  # 4 minutes on the development machine
+list(JOIN _fuzz_iterations "," _fuzz_iterations_csv)
+# Partition all 14 fuzz targets across 4 balanced CTest entries (~4s each on CI; #2436).
+set(_fuzz_shards
+    "save,particle,rc"
+    "lc,alo,ted,bink"
+    "meg,texture,clip"
+    "wav,xml,dat,mtd")
+# Verify at configure time that the shard partition covers every target in _fuzz_iterations exactly once.
+set(_fuzz_expected_targets "")
+foreach(_entry IN LISTS _fuzz_iterations)
+  string(REGEX REPLACE "=.*$" "" _tname "${_entry}")
+  list(APPEND _fuzz_expected_targets "${_tname}")
+endforeach()
+set(_fuzz_covered_targets "")
+foreach(_shard_only IN LISTS _fuzz_shards)
+  string(REPLACE "," ";" _shard_list "${_shard_only}")
+  list(APPEND _fuzz_covered_targets ${_shard_list})
+endforeach()
+list(LENGTH _fuzz_covered_targets _fuzz_covered_raw_len)
+list(REMOVE_DUPLICATES _fuzz_covered_targets)
+list(LENGTH _fuzz_covered_targets _fuzz_covered_uniq_len)
+if(NOT _fuzz_covered_raw_len EQUAL _fuzz_covered_uniq_len)
+  message(FATAL_ERROR "tools/fuzz/CMakeLists.txt: duplicate target across _fuzz_shards")
+endif()
+list(SORT _fuzz_expected_targets)
+list(SORT _fuzz_covered_targets)
+if(NOT _fuzz_expected_targets STREQUAL _fuzz_covered_targets)
+  message(FATAL_ERROR "tools/fuzz/CMakeLists.txt: _fuzz_shards (${_fuzz_covered_targets}) must match _fuzz_iterations targets (${_fuzz_expected_targets})")
+endif()
+set(_fuzz_idx 0)
+foreach(_shard_only IN LISTS _fuzz_shards)
+  add_test(NAME alamo_fuzz_smoke_${_fuzz_idx}
+           COMMAND alamo_fuzz_smoke --iterations ${_fuzz_iterations_csv} --seconds ${_fuzz_seconds}
+                   --only ${_shard_only} --out ${CMAKE_CURRENT_BINARY_DIR}/fuzz_smoke_${_fuzz_idx})
+  set_tests_properties(alamo_fuzz_smoke_${_fuzz_idx} PROPERTIES LABELS slow TIMEOUT 600 COST 8
+                       PASS_REGULAR_EXPRESSION "FUZZ_SMOKE PASS")
+  alamo_asan_test_limits(alamo_fuzz_smoke_${_fuzz_idx} TIMEOUT 1800)
+  math(EXPR _fuzz_idx "${_fuzz_idx} + 1")
+endforeach()

@@ -198,13 +198,15 @@ def split_plan(event: str, files: list[str], root: Path | None = None) -> tuple[
 
 def verdict(classify: str, code: str, docs: str, engine: str, launcher: str, launcher_job: str, *,
             tested_run: str = "", seed: str = "", lints: str | None = None,
-            engine_primary: str | None = None, event: str = "") -> str | None:
+            engine_primary: str | None = None, engine_test_shards: str | None = None,
+            test_shards: int = 1, event: str = "") -> str | None:
     """None when landing passes, else the reason it fails. code and launcher are the classification's outputs, the
-    rest GitHub's job results. Code needs the engine job (engine-primary on pull_request when provided, else engine)
-    and a launcher path needs the launcher job; a change that needs neither needs the docs job (the launcher job runs
-    the doc-reference lint too). The push/manual engine job may be skipped only when tested_run already passed on this
-    tree and the seed job saved its compiler objects. When lints is not None for a code change, it must also succeed
-    (or be skipped with a passing tested_run + seed on non-PR events)."""
+    rest GitHub's job results. Code needs the engine job (engine-primary on pull_request when provided, plus
+    engine-test-shards when test_shards > 1, else engine) and a launcher path needs the launcher job; a change that
+    needs neither needs the docs job (the launcher job runs the doc-reference lint too). The push/manual engine job may
+    be skipped only when tested_run already passed on this tree and the seed job saved its compiler objects. When lints
+    is not None for a code change, it must also succeed (or be skipped with a passing tested_run + seed on non-PR
+    events)."""
     if classify != "success":
         return f"the path classification job is '{classify or 'missing'}'"
     if code not in ("true", "false") or launcher not in ("true", "false"):
@@ -214,6 +216,8 @@ def verdict(classify: str, code: str, docs: str, engine: str, launcher: str, lau
     needed = [(job, result) for job, result, need in ((engine_name, engine_result, code),
                                                       ("launcher", launcher_job, launcher))
               if need == "true"]
+    if use_primary and code == "true" and test_shards > 1 and engine_test_shards is not None:
+        needed.append(("engine-test-shards", engine_test_shards))
     for job, result in needed or [("docs", docs)]:
         if job == "engine" and result == "skipped" and tested_run and seed == "success":
             continue
@@ -535,13 +539,18 @@ def cmd_aggregate(a: argparse.Namespace) -> int:
             + "".join(f"| {k} | `{v or '-'}` |\n" for k, v in rows) + "\n")
     lints = getattr(a, "lints", None)
     engine_primary = getattr(a, "engine_primary", None)
+    engine_test_shards = getattr(a, "engine_test_shards", None)
+    test_shards = getattr(a, "test_shards", 1)
     print(f"classify={a.classify} code={a.code} launcher={a.launcher} docs={a.docs}"
           + (f" engine-primary={engine_primary}" if engine_primary is not None else "")
+          + (f" engine-test-shards={engine_test_shards} test-shards={test_shards}"
+             if engine_test_shards is not None else "")
           + f" engine={a.engine} launcher-job={a.launcher_job} tested-run={a.tested_run} seed={a.seed}"
           + (f" lints={lints}" if lints is not None else ""))
     reason = verdict(a.classify, a.code, a.docs, a.engine, a.launcher, a.launcher_job,
                      tested_run=a.tested_run, seed=a.seed, lints=lints,
-                     engine_primary=engine_primary, event=a.event)
+                     engine_primary=engine_primary, engine_test_shards=engine_test_shards,
+                     test_shards=test_shards, event=a.event)
     if reason:
         raise GateError(reason)
     if a.tested_run and a.engine == "skipped" and a.event != "pull_request":
@@ -576,6 +585,8 @@ def main(argv: list[str], changed_files=_changed_files, added_files=_added_files
                  "event", "base", "head", "candidate"):
         g.add_argument(f"--{name}", default="")
     g.add_argument("--engine-primary", default=None)
+    g.add_argument("--engine-test-shards", default=None)
+    g.add_argument("--test-shards", type=int, default=1)
     g.add_argument("--lints", default=None)
     a = p.parse_args(argv)
     try:
@@ -1249,6 +1260,39 @@ class _BehaviourTests(_RunsMain, unittest.TestCase):
                     self.assertIn("determinism", summary)
                 else:
                     self.assertNotIn("Simulation change", summary)
+
+    def test_aggregate_with_engine_test_shards(self):
+        # PR code change with test_shards=3 requires both engine-primary and engine-test-shards.
+        self.assertIsNone(verdict("success", "true", "skipped", "skipped", "false", "skipped",
+                                  lints="success", engine_primary="success", engine_test_shards="success",
+                                  test_shards=3, event="pull_request"))
+        for bad in ("failure", "cancelled", "skipped", ""):
+            reason = verdict("success", "true", "skipped", "skipped", "false", "skipped",
+                             lints="success", engine_primary="success", engine_test_shards=bad,
+                             test_shards=3, event="pull_request")
+            self.assertIn("the engine-test-shards job is", reason, bad)
+        # Single-shard PR (test_shards=1) ignores skipped engine-test-shards.
+        self.assertIsNone(verdict("success", "true", "skipped", "skipped", "false", "skipped",
+                                  lints="success", engine_primary="success", engine_test_shards="skipped",
+                                  test_shards=1, event="pull_request"))
+        # Docs-only PR ignores skipped engine-test-shards.
+        self.assertIsNone(verdict("success", "false", "success", "skipped", "false", "skipped",
+                                  lints="skipped", engine_primary="success", engine_test_shards="skipped",
+                                  test_shards=1, event="pull_request"))
+        # Push to main uses engine/seed, ignoring skipped engine-test-shards.
+        self.assertIsNone(verdict("success", "true", "skipped", "skipped", "false", "skipped",
+                                  tested_run="7", seed="success", lints="skipped",
+                                  engine_primary="skipped", engine_test_shards="skipped",
+                                  test_shards=1, event="push"))
+        # CLI flags propagate through cmd_aggregate.
+        code, out, _, _ = self.run_main([
+            "aggregate", "--classify", "success", "--code", "true", "--launcher", "false",
+            "--docs", "skipped", "--lints", "success", "--engine-primary", "success",
+            "--engine-test-shards", "failure", "--test-shards", "3",
+            "--engine", "skipped", "--launcher-job", "skipped", "--event", "pull_request",
+        ])
+        self.assertEqual(code, 1)
+        self.assertIn("::error::the engine-test-shards job is 'failure'", out)
 
 
 def selftest() -> int:
