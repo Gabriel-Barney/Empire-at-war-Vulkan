@@ -91,3 +91,4 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/toolchain/vvl/bin/VkLayer_khronos_validation.js
   list(APPEND _xlat_gpu_env "VK_LAYER_PATH=${PROJECT_SOURCE_DIR}/toolchain/vvl/bin")
 endif()
 set_tests_properties(alamo_shaderxlat_gpu_tests PROPERTIES ENVIRONMENT "${_xlat_gpu_env}" COST 40 PROCESSORS 4)
+alamo_label_suite_slow(alamo_shaderxlat_gpu_tests retail+vulkan)

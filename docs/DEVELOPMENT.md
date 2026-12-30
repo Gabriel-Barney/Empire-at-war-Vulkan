@@ -41,6 +41,7 @@ Open PowerShell in the project root.
 | `.\dev.cmd suite synthetic --fast` | The same without tests labelled `slow` (the inner loop) |
 | `.\dev.cmd suite all` | Run every suite; retail and Vulkan entries skip with a reason when the machine lacks them |
 | `.\dev.cmd suite retail` | Run the retail-data suite; missing game data fails the run |
+| `.\dev.cmd suite retail --fast` | Run the retail-data suite without `slow` entries (>~20–30 s) for fast iteration (`vulkan --fast` does the same for Vulkan) |
 | `.\dev.cmd suite validation` | Run the game's smoke scenes under synchronization and GPU-assisted validation ("Test suites"); a validation error or warning fails the run |
 | `.\dev.cmd test -R alamo_core_tests` | Run CTest directly with any CTest options |
 | `.\dev.cmd package --commit <sha>` | Build that commit (it must be `HEAD`, with a clean tree) and stage an internal package outside the checkout ("Internal packages") |
@@ -620,6 +621,10 @@ Each failed test gets one retry, except determinism checks and the `validation` 
 A known flaky, non-critical test can be quarantined in `tests\quarantine.txt`: test name, tracking issue, owner and expiry date, tab-separated. Through its expiry date (local time), the test's failure is listed under "Quarantined" in the report and does not fail the run. After the expiry it fails again, and the run names the expired entry. Determinism checks and `validation` entries cannot be quarantined, and a malformed or repeated entry fails the run before any test runs.
 
 Tests write images and reports to `build\artifacts\<entry>\`, never to the source tree.
+
+**Fast iteration tier (`--fast`).** Pass `--fast` to `dev.cmd suite synthetic --fast`, `dev.cmd suite retail --fast`, or `dev.cmd suite vulkan --fast` to exclude entries labelled `slow` (long-running retail/Vulkan entries over ~20–30 s, and slow synthetic checks). Mixed tests can mark only their slow suite companion via `alamo_label_suite_slow` (`cmake\AlamoTestSuites.cmake`) so their `synthetic` and `vulkan` entries stay in the fast tier. Full `dev.cmd suite retail` and `dev.cmd suite vulkan` runs remain required for recorded PR evidence.
+
+**Subsystem labels.** Non-lint tests and their suite companions also carry domain/subsystem CTest labels assigned in `cmake\AlamoTestSuites.cmake`: `render`, `ai`, `sim`, `saves`, `mods`, `smokes`, `outcomes`, `bench`, `ui`, and `audio`. Pass `-L` to `dev.cmd suite <suite> --` to intersect a suite with a subsystem (for example, `.\dev.cmd suite retail -- -L render`, `.\dev.cmd suite retail -- -L '"^ai$"'`, or `.\dev.cmd suite vulkan --fast -- -L render`), or to `dev.cmd test` across all suites. In `cmd`, plain `"^ai$"` is enough — `cmd` strips unquoted `^`, so keep double quotes around anchored patterns as noted under "Build and test". Always anchor `-L ^ai$`, because unanchored `ai` is a substring of the `retail` suite label and would select every retail test.
 
 ### Validation suite
 

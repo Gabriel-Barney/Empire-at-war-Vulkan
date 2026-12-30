@@ -1125,7 +1125,7 @@ struct SaveDiffs {
     }
 };
 
-// --save-session KIND --save-check --save-at T FILE --ticks K
+// --save-session KIND --save-check / --save-check-fast --save-at T FILE --ticks K
 int check_mode(Harness& hz, const SaveRunOptions& opt) {
     std::string err;
     bool ok = true;
@@ -1136,7 +1136,8 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
     const std::string fixture = save_fixture(opt.save_file);
     auto a = hz.build(opt.seed, opt.workers, err);
     if (!a) { std::printf("check: %s\n", err.c_str()); return 1; }
-    a->host->record_to(&rec_a);
+    const bool check_fast = opt.check_mode == SaveCheckMode::Fast;
+    if (!check_fast) a->host->record_to(&rec_a);
     if (!run_to_save(*a, opt.save_at, opt.save_when, save, err) || !save.write_file(opt.save_file, &err)) {
         std::printf("check: %s\n", err.c_str());
         return 1;
@@ -1144,7 +1145,7 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
     const CrcRecord at_save = a->host->crc_log().records.back();
     const SimRng rng_save = a->host->random().synced();
     const uint64_t T = save.tick;
-    const commands::SavePoint at = save_point(save);
+    const commands::SavePoint at = check_fast ? commands::SavePoint{} : save_point(save);
     const std::vector<uint64_t> checkpoints = compare_ticks(T, opt.ticks);
 
     // A session with another seed must refuse the save (descriptor check, nothing read).
@@ -1191,7 +1192,7 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
     };
 
     // #2439: 3 concurrent post-save lanes (each Session built, ticked and destroyed on its own thread for LuaVm):
-    // Lane 1 (main): A T..T+K + E; Lane 2: B load + resave + T..T+K + D; Lane 3: C fresh process --load.
+    // Lane 1 (main): A T..T+K + E; Lane 2: B load + resave + T..T+K + D; Lane 3: C fresh process --load (--save-check-fast skips C, D, E).
     // Serial fallback when profiling is enabled; C stays serial for synthetic skirmish (shared %TEMP% data folder).
     std::string a_err, a_end_state;
     uint64_t a_end_frame = T;
@@ -1212,7 +1213,7 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
                                std::to_string(static_cast<int64_t>(a->gs->credits(static_cast<int32_t>(p))));
         }
         a.reset();
-        re = run_replay(rec_a);
+        if (!check_fast) re = run_replay(rec_a);
     };
 
     struct {
@@ -1246,12 +1247,12 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
         else if (!save_now(*b, again, why)) { ++rb.resave.compared; rb.resave.note(T, {"(save)", "refused: " + why}); }
         else rb.resave.add(T, file, again);
         commands::CommandRecording rec_b;
-        b->host->record_after_load(&rec_b, at);
+        if (!check_fast) b->host->record_after_load(&rec_b, at);
         (void)run_checkpoints(*b, rb.later, rb.later_refused, rb.tick_err);
         rb.log = b->host->crc_log();
         rb.rng_end = b->host->random().synced();
         b.reset();
-        rb.d = run_replay(rec_b);
+        if (!check_fast) rb.d = run_replay(rec_b);
     };
 
     struct {
@@ -1267,7 +1268,7 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
     };
 
     const bool parallel = !profile::enabled();
-    const bool parallel_c = parallel && !(opt.session == "skirmish" && opt.campaign == "synthetic");
+    const bool parallel_c = !check_fast && parallel && !(opt.session == "skirmish" && opt.campaign == "synthetic");
     std::fflush(stdout);
     {
         std::jthread tb, tc;
@@ -1278,7 +1279,7 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
         run_lane_a_e();
     }
     if (!parallel && a_err.empty()) run_lane_b();
-    if (!parallel_c && a_err.empty() && rb.build_err.empty() && rb.rep.descriptor_error.empty() && rb.loaded) run_lane_c();
+    if (!check_fast && !parallel_c && a_err.empty() && rb.build_err.empty() && rb.rep.descriptor_error.empty() && rb.loaded) run_lane_c();
 
     // Flush diagnostics and check results in deterministic order: A, seed+1, B, C, D, E.
     if (!a_err.empty()) { std::printf("check: %s\n", a_err.c_str()); return 1; }
@@ -1334,25 +1335,27 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
         if (!(rb.rng_end == rng_end)) fail("B: the synced RNG at T+K differs from the original's");
     }
 
-    if (!rc.child_out.empty()) std::printf("%s", rc.child_out.c_str());
-    if (rc.rc != 0) fail("fresh process exited with " + std::to_string(rc.rc));
-    else if (!rc.log_ok) fail("fresh process CRC log: " + rc.log_err);
-    else {
-        const auto d = first_divergence(log_a, rc.log);
-        std::printf("C fresh process load vs original: %s\n", d.message.c_str());
-        if (d.diverged) fail("C diverged");
-    }
+    if (!check_fast) {
+        if (!rc.child_out.empty()) std::printf("%s", rc.child_out.c_str());
+        if (rc.rc != 0) fail("fresh process exited with " + std::to_string(rc.rc));
+        else if (!rc.log_ok) fail("fresh process CRC log: " + rc.log_err);
+        else {
+            const auto d = first_divergence(log_a, rc.log);
+            std::printf("C fresh process load vs original: %s\n", d.message.c_str());
+            if (d.diverged) fail("C diverged");
+        }
 
-    auto report_replay = [&](const char* label, const ReplayRun& rr) {
-        if (!rr.err.empty()) { fail(std::string(label) + ": " + rr.err); return; }
-        if (!rr.tick_err.empty()) fail(std::string(label) + ": " + rr.tick_err);
-        const auto d = first_divergence(log_a, rr.log);
-        std::printf("%s (%zu commands): %s\n", label, rr.commands, d.message.c_str());
-        if (d.diverged) fail(std::string(label) + " diverged");
-        if (rr.replay_failures != 0) fail(std::string(label) + ": recorded commands failed to insert");
-    };
-    report_replay("D load + replay of the stream recorded after the load", rb.d);
-    report_replay("E load + replay of the original's tick-0 stream", re);
+        auto report_replay = [&](const char* label, const ReplayRun& rr) {
+            if (!rr.err.empty()) { fail(std::string(label) + ": " + rr.err); return; }
+            if (!rr.tick_err.empty()) fail(std::string(label) + ": " + rr.tick_err);
+            const auto d = first_divergence(log_a, rr.log);
+            std::printf("%s (%zu commands): %s\n", label, rr.commands, d.message.c_str());
+            if (d.diverged) fail(std::string(label) + " diverged");
+            if (rr.replay_failures != 0) fail(std::string(label) + ": recorded commands failed to insert");
+        };
+        report_replay("D load + replay of the stream recorded after the load", rb.d);
+        report_replay("E load + replay of the original's tick-0 stream", re);
+    }
 
     std::printf("save check (%s, save at %" PRIu64 ", +%" PRIu64 " ticks): %s\n", opt.session.c_str(), T, opt.ticks, ok ? "OK" : "FAILED");
     return ok ? 0 : 1;
@@ -1448,7 +1451,8 @@ int save_run(const SaveRunOptions& opt) {
 #ifdef ALAMO_DEV_TOOLS
     if (!valid_diagnostic_paths(opt)) return 2;
 #endif
-    if (!opt.load_file.empty() && !opt.check) return load_mode(opt);
+    const bool checking = opt.check_mode != SaveCheckMode::Off;
+    if (!opt.load_file.empty() && !checking) return load_mode(opt);
     if (opt.session.empty() || !opt.save_at_set || opt.save_file.empty()) {
         std::fprintf(stderr, "save: --save-session KIND needs --save-at TICK FILE (or use --load FILE)\n");
         return 2;
@@ -1479,5 +1483,5 @@ int save_run(const SaveRunOptions& opt) {
         });
     }
 #endif
-    return opt.check ? check_mode(*hz, opt) : save_mode(*hz, opt);
+    return checking ? check_mode(*hz, opt) : save_mode(*hz, opt);
 }

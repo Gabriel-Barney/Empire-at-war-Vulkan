@@ -607,7 +607,7 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
     std::unique_ptr<CampaignPollChannel> poll_ch;
     if (want_campaign_poll) {
         const size_t cap = cfg.campaign_poll_capacity == 0 ? CampaignPollChannel::kDefaultCapacity : cfg.campaign_poll_capacity;
-        poll_ch = std::make_unique<CampaignPollChannel>(cap, cfg.campaign_poll_fps_cap);
+        poll_ch = std::make_unique<CampaignPollChannel>(cap, cfg.campaign_poll_fps_cap, cfg.fast_clock);
         poll_ch->set_wake_callback([owner_raw = owner.get()] { owner_raw->wake(); });
     }
 
@@ -623,6 +623,7 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
     owner_cfg.crc_cadence = cfg.crc_cadence;
     owner_cfg.max_ticks = cfg.max_ticks;
     owner_cfg.realtime_pacing = cfg.realtime_pacing;
+    owner_cfg.fast_clock = cfg.fast_clock;
     owner_cfg.allow_isolated_profile = cfg.allow_isolated_profile;
     owner_cfg.keep_tick_timings = cfg.keep_tick_timings;
     owner_cfg.start_paused = cfg.start_paused || cfg.hold_on_battle_enter;  // released below, after hold_for_battle_enter
@@ -1013,7 +1014,7 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
     std::unique_ptr<CampaignPollChannel> cand_poll;
     if (cfg_.enable_campaign_poll || cfg_.spec.kind == SessionKind::Campaign || campaign_poll_ != nullptr) {
         const size_t cap = cfg_.campaign_poll_capacity == 0 ? CampaignPollChannel::kDefaultCapacity : cfg_.campaign_poll_capacity;
-        cand_poll = std::make_unique<CampaignPollChannel>(cap, cfg_.campaign_poll_fps_cap);
+        cand_poll = std::make_unique<CampaignPollChannel>(cap, cfg_.campaign_poll_fps_cap, cfg_.fast_clock);
     }
 
     SimOwnerConfig cand_cfg;
@@ -1027,6 +1028,7 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
     cand_cfg.crc_cadence = cfg_.crc_cadence;
     cand_cfg.max_ticks = cfg_.max_ticks;
     cand_cfg.realtime_pacing = cfg_.realtime_pacing;
+    cand_cfg.fast_clock = cfg_.fast_clock;
     cand_cfg.allow_isolated_profile = cfg_.allow_isolated_profile;
     cand_cfg.keep_tick_timings = cfg_.keep_tick_timings;
     // Keep candidate paused until state_ and coordinator_ are promoted, eliminating any pre-promotion tick race.

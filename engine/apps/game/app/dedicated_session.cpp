@@ -76,6 +76,7 @@ LiveSessionConfig live_config(const DedicatedSessionConfig& cfg, const std::shar
     lcfg.fleet_cohesion = cfg.fleet_cohesion;
     lcfg.session_generation = cfg.session_generation;
     lcfg.realtime_pacing = true;
+    lcfg.fast_clock = cfg.fast_clock;
     lcfg.start_paused = true;
     lcfg.queue_capacity = 4;
     lcfg.max_ticks = cfg.max_ticks;

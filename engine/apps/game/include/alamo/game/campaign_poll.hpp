@@ -67,7 +67,8 @@ class CampaignPollChannel {
 public:
     static constexpr size_t kDefaultCapacity = 64;  // limit: guard bounded campaign poll signal queue without catch-up backlog
 
-    explicit CampaignPollChannel(size_t capacity = kDefaultCapacity, uint32_t fps_cap = sim::kDefaultFpsCap);
+    explicit CampaignPollChannel(size_t capacity = kDefaultCapacity, uint32_t fps_cap = sim::kDefaultFpsCap,
+                                 bool fast_clock = false);
 
     CampaignPollChannel(const CampaignPollChannel&) = delete;
     CampaignPollChannel& operator=(const CampaignPollChannel&) = delete;
@@ -105,6 +106,7 @@ public:
     size_t pending_count() const noexcept { return pending_count_.load(std::memory_order_acquire); }
     size_t capacity() const noexcept { return capacity_; }
     uint32_t fps_cap() const noexcept { return fps_cap_; }
+    bool has_pending_reset() const noexcept { return pending_resets_.load(std::memory_order_acquire) > 0; }
 
     uint64_t active_generation() const;
     uint32_t active_mode_instance() const;
@@ -127,9 +129,11 @@ private:
 
     const size_t capacity_;
     const uint32_t fps_cap_;
+    const bool fast_clock_;
 
     mutable std::mutex mu_;
     std::atomic<size_t> pending_count_{0};
+    std::atomic<size_t> pending_resets_{0};
     std::deque<CampaignPollSignal> queue_;
     std::mutex wake_mu_;               // held for the length of a wake call; never taken under mu_
     std::function<void()> on_signal_;  // guarded by wake_mu_

@@ -221,6 +221,38 @@ def merge_source_lint_results(
     return merged
 
 
+def split_label_includes(args: list[str]) -> tuple[list[str], list[str]]:
+    """Separate -L/--label-regex patterns from other CTest args so suite + subsystem -L filters intersect."""
+    patterns: list[str] = []
+    rest: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-L", "--label-regex") and i + 1 < len(args):
+            patterns.append(args[i + 1])
+            i += 2
+            continue
+        if a.startswith("--label-regex="):
+            patterns.append(a.split("=", 1)[1])
+            i += 1
+            continue
+        rest.append(a)
+        i += 1
+    return patterns, rest
+
+
+def filter_by_label_regexes(tests: dict[str, list[str]], patterns: list[str]) -> dict[str, list[str]]:
+    """Keep tests whose labels match every regex in `patterns` (CTest -L AND intersection)."""
+    if not patterns:
+        return tests
+    compiled = [re.compile(p) for p in patterns]
+    return {
+        name: lbls
+        for name, lbls in tests.items()
+        if all(any(rx.search(lbl) for lbl in lbls) for rx in compiled)
+    }
+
+
 def run_ctest(args: list[str], env: dict) -> int:
     args = [*args, *game_resources(args)]
     print("+ " + " ".join(args), flush=True)
@@ -266,11 +298,25 @@ def main(argv: list[str]) -> int:
         for a in extra
     )
 
-    filters = ([] if suite == "all" else ["-L", f"^{suite}$"]) + (["-LE", "^slow$"] if fast else []) + extra
-    selected = show_tests(build, filters)
-    if not selected:
-        print(f"test_suite.py: no tests selected ({' '.join(filters) or 'no filter'}): configure and build first")
-        return 1
+    extra_label_includes, extra_no_l = split_label_includes(extra)
+    if suite != "all" and extra_label_includes:
+        # CTest honors only the last -L flag; intersect the suite's entries with the caller's -L regexes so
+        # `dev.cmd suite retail -- -L render` selects only tests in both `retail` and `render`.
+        base_filters = ["-L", f"^{suite}$"] + (["-LE", "^slow$"] if fast else []) + extra_no_l
+        base_selected = show_tests(build, base_filters)
+        selected = filter_by_label_regexes(base_selected, extra_label_includes)
+        if not selected:
+            joined = " ".join(base_filters + [x for p in extra_label_includes for x in ("-L", p)])
+            print(f"test_suite.py: no tests selected ({joined}): configure and build first")
+            return 1
+        name_regex = "^(" + "|".join(re.escape(n) for n in sorted(selected)) + ")$"
+        filters = base_filters + ["-R", name_regex]
+    else:
+        filters = ([] if suite == "all" else ["-L", f"^{suite}$"]) + (["-LE", "^slow$"] if fast else []) + extra
+        selected = show_tests(build, filters)
+        if not selected:
+            print(f"test_suite.py: no tests selected ({' '.join(filters) or 'no filter'}): configure and build first")
+            return 1
 
     try:  # checked before the run, so a bad list fails at once
         quarantine = load_quarantine()
@@ -649,6 +695,18 @@ def selftest() -> int:
         m5 = merge_source_lint_results(base_res, ["lint_a", "lint_b"], jpath, 1, "err\n")
         ok(m5["lint_a"]["status"] == "failed" and m5["lint_b"]["status"] == "failed",
            f"merge_source_lint_results missing JSON file: {m5}")
+    pats, rest = split_label_includes(["-L", "render", "--label-regex=^ai$", "-R", "foo"])
+    ok(pats == ["render", "^ai$"] and rest == ["-R", "foo"], f"split_label_includes: {pats!r} {rest!r}")
+    inter = filter_by_label_regexes(
+        {"t_render": ["retail", "render"], "t_ai": ["retail", "ai"], "t_syn_render": ["synthetic", "render"]},
+        ["^retail$", "render"],
+    )
+    ok(list(inter.keys()) == ["t_render"], f"filter_by_label_regexes: {inter!r}")
+    inter_ai = filter_by_label_regexes(
+        {"t_render": ["retail", "render"], "t_ai": ["retail", "ai"]},
+        ["^retail$", "^ai$"],
+    )
+    ok(list(inter_ai.keys()) == ["t_ai"], f"filter_by_label_regexes anchored ai: {inter_ai!r}")
     today = datetime.date(2026, 11, 22)
     entries = parse_quarantine(["# comment", "", "alamo_flaky_tests\t#40\tGabriel\t2026-12-01",
                                 "alamo_old_tests\t#41\tGabriel\t2026-11-21"])

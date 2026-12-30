@@ -240,8 +240,8 @@ struct Options {
     std::string save_session, save_file, load_file;
     std::string save_when = "any";  // N1 stage 2: --save-when any|battle|galactic|pending|scheduled
     uint64_t save_at = 0;
-    bool save_at_set = false, save_check = false;
-    bool seed_set = false;
+    bool save_at_set = false, seed_set = false;
+    SaveCheckMode save_check = SaveCheckMode::Off;
     // BM1 benchmark (bench_run.hpp)
     std::string bench, bench_make, bench_regen, bench_json, bench_baseline, bench_desc;
     uint32_t bench_runs = 3, bench_warmup = 1, bench_every = 1;
@@ -1041,7 +1041,8 @@ static int headless_main(int argc, char** argv) {
             opt.save_at_set = true;
             opt.save_file = next();
         } else if (a == "--load") opt.load_file = next();
-        else if (a == "--save-check") opt.save_check = true;
+        else if (a == "--save-check") opt.save_check = SaveCheckMode::Full;
+        else if (a == "--save-check-fast") opt.save_check = SaveCheckMode::Fast;
         else if (a == "--bench") opt.bench = next();  // BM1
         else if (a == "--bench-make") opt.bench_make = next();
         else if (a == "--bench-regen") opt.bench_regen = next();
@@ -1075,7 +1076,7 @@ static int headless_main(int argc, char** argv) {
         (!opt.bench.empty() || !opt.bench_make.empty() || !opt.bench_regen.empty() || !opt.golden.empty() ||
          opt.check_workers || !opt.compare_a.empty() || !opt.record_stream.empty())) return usage();
     if (!diagnostics.visual_log.empty() &&
-        (opt.load_file.empty() || opt.replay.empty() || opt.save_check || !opt.save_session.empty() ||
+        (opt.load_file.empty() || opt.replay.empty() || opt.save_check != SaveCheckMode::Off || !opt.save_session.empty() ||
          !diagnostics.divergence.empty() || (opt.ticks_set && !opt.ticks))) {
         std::fprintf(stderr, "--visual-log FILE needs --load SAVE --replay STREAM and at least one tick\n");
         return 2;
@@ -1084,7 +1085,7 @@ static int headless_main(int argc, char** argv) {
         const bool reload = !opt.save_session.empty() && opt.load_file.empty() && opt.replay.empty() && diagnostics.against_workers < 0;
         const bool workers = opt.save_session.empty() && !opt.load_file.empty() && diagnostics.against_workers >= 0;
         if (diagnostics.divergence.empty() || (!reload && !workers) || (diagnostics.inject_health && opt.save_session != "synthetic") ||
-            opt.save_check || crc_ring || !opt.record_orders.empty() || !opt.crc_out.empty()) {
+            opt.save_check != SaveCheckMode::Off || crc_ring || !opt.record_orders.empty() || !opt.crc_out.empty()) {
             std::fprintf(stderr, "--divergence PREFIX takes --load SAVE [--replay FILE] --against-workers N or --save-session KIND "
                                  "--save-at T FILE, without other checks, recording or CRC output\n");
             return 2;
@@ -1187,8 +1188,8 @@ static int headless_main(int argc, char** argv) {
         s.save_at = opt.save_at;
         s.save_at_set = opt.save_at_set;
         s.load_file = opt.load_file;
-        s.check = opt.save_check;
-        s.ticks = opt.ticks_set ? opt.ticks : (opt.save_session.empty() || opt.save_check ? 600 : 0);
+        s.check_mode = opt.save_check;
+        s.ticks = opt.ticks_set ? opt.ticks : (opt.save_session.empty() || opt.save_check != SaveCheckMode::Off ? 600 : 0);
 #ifdef ALAMO_DEV_TOOLS
         s.diagnostics = diagnostics;
         if (!opt.ticks_set && !diagnostics.divergence.empty()) s.ticks = 600;

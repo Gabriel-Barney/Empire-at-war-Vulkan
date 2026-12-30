@@ -115,6 +115,7 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
     dcfg.autosave_time = now;
     dcfg.fleet_cohesion = menu_.options.camera.fleet_cohesion;
     dcfg.session_generation = admission.session_generation;
+    dcfg.fast_clock = smoke_uses_fast_clock(opt_.smoke, !env_or_empty("ALAMO_SMOKE_SOAK").empty());
     dcfg.show_path_lines = menu_.options.camera.show_path_lines;
     dcfg.story_text = ui_.story_text_lookup();
     dcfg.admission_queue = &admission.queue();
@@ -1152,6 +1153,20 @@ bool App::crc_check() {
     if (session_) session_->host().capture_crc_now();  // both logs end with the current tick (checkpoint cadence)
     const CrcLog& on = tb ? tb->owner().crc_log() : session_->host().crc_log();
     const uint64_t ticks = tb ? tb->owner().ticks_completed() : session_->ticks();
+    bool saved = true;
+    if (!opt_.png_dir.empty() && !opt_.smoke.empty()) {  // the run's CRC log and command stream, for cross-build comparisons
+        std::string e;
+        const std::string base = opt_.png_dir + "/game_smoke_" + opt_.smoke;
+        if (!on.save(base + ".crc", &e) || !recording_.save(base + ".rec", &e)) {
+            log::errorf("replay", "crc / recording save: %s", e.c_str());
+            saved = false;
+        }
+    }
+    if (opt_.no_smoke_replay && !opt_.smoke.empty()) {
+        std::printf("smoke crc: replay skipped (--no-smoke-replay), wrote %zu records, final %016" PRIx64 "\n",
+                    on.records.size(), final_crc(on));
+        return saved && !on.records.empty();
+    }
     CrcLog off;
     if (tb || session_->loaded()) {  // N1 / t09: the same save loaded again, then the stream recorded after the load
         jobs::JobSystem js(jobs::JobSystemConfig{opt_.workers});
@@ -1180,15 +1195,10 @@ bool App::crc_check() {
         replay.host().capture_crc_now();
         off = replay.host().crc_log();
     }
-    if (!opt_.png_dir.empty() && !opt_.smoke.empty()) {  // the run's CRC log and command stream, for cross-build comparisons
-        std::string e;
-        const std::string base = opt_.png_dir + "/game_smoke_" + opt_.smoke;
-        if (!on.save(base + ".crc", &e) || !recording_.save(base + ".rec", &e)) log::errorf("replay", "crc / recording save: %s", e.c_str());
-    }
     const CrcDivergence d = first_divergence(on, off);
     std::printf("presentation on vs off (replay of %zu recorded batches): %zu vs %zu records, final %016" PRIx64 " vs %016" PRIx64 ": %s\n",
                 recording_.batches.size(), on.records.size(), off.records.size(), final_crc(on), final_crc(off), d.message.c_str());
-    return !d.diverged && on.records.size() == off.records.size() && !on.records.empty();
+    return saved && !d.diverged && on.records.size() == off.records.size() && !on.records.empty();
 }
 
 bool App::fast_mode_active() const {

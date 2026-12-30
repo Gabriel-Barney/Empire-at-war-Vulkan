@@ -562,6 +562,7 @@ bool App::start_session(const SessionSpec& spec) {
             dcfg.autosave_time = now;
             dcfg.fleet_cohesion = menu_.options.camera.fleet_cohesion;
             dcfg.session_generation = session_ui_.admission.session_generation;
+            dcfg.fast_clock = smoke_uses_fast_clock(opt_.smoke, !env_or_empty("ALAMO_SMOKE_SOAK").empty());
             dcfg.show_path_lines = menu_.options.camera.show_path_lines;
             dcfg.story_text = ui_.story_text_lookup();
             dcfg.admission_queue = &session_ui_.admission.queue();

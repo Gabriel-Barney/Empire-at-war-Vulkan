@@ -982,7 +982,7 @@ const char* alamo_game_app::usage_text() {
         "                  [--log ai=debug,vk=warn] [--log-flush] [--developer [--console-command LINE]...]\n"
         "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--vsync|--mailbox|--immediate]\n"
         "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
-        "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
+        "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [--no-smoke-replay] [MODPATH=..]\n"
         "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-trace FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
         "                  [--sim-thread dedicated|inline] [--present-latency-out FILE] [--inject-device-lost FRAME] [--hang-gpu FRAME]\n"
 #ifdef ALAMO_DEV_TOOLS
@@ -1153,6 +1153,7 @@ static const GameFlag kGameFlags[] = {
          if (v == "dedicated") t.opt.sim_thread = "dedicated";  // #2046: the App on the dedicated sim thread
          return true;
      }},
+    {"--no-smoke-replay", false, "", false, [](FT& t, const GF&, FV) { t.opt.no_smoke_replay = true; return true; }},
     {"--movie", true, "", false, [](FT& t, const GF&, FV v) { t.opt.movies.push_back(v); return true; }},
     {"--no-intro", false, "", false, [](FT& t, const GF&, FV) { t.opt.intro = false; return true; }},
     {"--attract", false, "", false, [](FT& t, const GF&, FV) { t.opt.attract = true; return true; }},

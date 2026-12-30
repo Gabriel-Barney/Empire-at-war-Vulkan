@@ -69,13 +69,13 @@ ScriptStep step_menu(std::string name, ui::MenuAction act) {
     }, 10);
 }
 
-// The game stands still for two seconds of frames. The first frames let what was already under way arrive.
+// The game stands still across 20 frames. The first 5 frames let what was already under way arrive.
 ScriptStep step_stands_still(std::string name) {
     auto n = std::make_shared<int>(0);
     auto held = std::make_shared<uint64_t>(0);
     return step_wait(std::move(name), [n, held](AppProbe& a) {
-        if (*n == 15) *held = a.game_clock();
-        if (++*n < 75) return false;
+        if (*n == 5) *held = a.game_clock();
+        if (++*n < 25) return false;
         if (a.game_clock() != *held) fail(a, "pause", "the game ran " + std::to_string(a.game_clock() - *held) + " frames");
         return true;
     }, 600);

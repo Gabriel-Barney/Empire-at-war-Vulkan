@@ -144,6 +144,7 @@ struct LiveSessionConfig {
     uint32_t fast_run_max_ticks = 200;
     uint64_t session_generation = 1;
     bool realtime_pacing = true;
+    bool fast_clock = false;
     bool enable_campaign_poll = false;
     uint32_t campaign_poll_fps_cap = sim::kDefaultFpsCap;
     size_t campaign_poll_capacity = CampaignPollChannel::kDefaultCapacity;

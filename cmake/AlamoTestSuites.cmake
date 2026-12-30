@@ -233,10 +233,99 @@ endfunction()
 set(_alamo_copied_test_props TIMEOUT ENVIRONMENT ENVIRONMENT_MODIFICATION PASS_REGULAR_EXPRESSION FAIL_REGULAR_EXPRESSION
     WILL_FAIL PROCESSORS RUN_SERIAL RESOURCE_LOCK RESOURCE_GROUPS FIXTURES_REQUIRED DEPENDS COST TIMEOUT_SIGNAL_NAME)
 
+# Labels specific suite entries of `name` as "slow" without affecting its other entries (for example, marking a mixed
+# test's retail+vulkan companion slow while keeping its synthetic and vulkan entries in the fast tier). Call from the
+# directory that created `name` with one or more suite specs (e.g. retail, vulkan, retail+vulkan). Unknown test names
+# are a no-op, matching alamo_label_slow().
+function(alamo_label_suite_slow name)
+  if(NOT ARGN)
+    message(FATAL_ERROR "alamo_label_suite_slow(${name}): expected one or more suite specs")
+  endif()
+  if(NOT TEST ${name})
+    return()
+  endif()
+  set(_normalized "")
+  foreach(_spec IN LISTS ARGN)
+    _alamo_suite_parse("${_spec}" _suites _needs _suffix)
+    string(REPLACE ";" "+" _key "${_suites}")
+    list(APPEND _normalized "${_key}")
+  endforeach()
+  set_property(TEST ${name} APPEND PROPERTY ALAMO_SLOW_SUITES ${_normalized})
+endfunction()
+
+# Public helper: sets `${out}` to TRUE when `name` has a synthetic entry in tests/test_suites.txt (or defaults to synthetic).
+function(alamo_test_is_synthetic name out)
+  _alamo_suite_entries(${name} _entries)
+  if("synthetic" IN_LIST _entries)
+    set(${out} TRUE PARENT_SCOPE)
+  else()
+    set(${out} FALSE PARENT_SCOPE)
+  endif()
+endfunction()
+
+# Derives domain/subsystem CTest labels from a test's base name. Applied to both the primary entry and every suite
+# companion so `-L ^<label>$` selects a subsystem across suites without interfering with suite labels or retry rules.
+function(_alamo_subsystem_labels name out)
+  set(_sub "")
+  if(name MATCHES "^alamo_(render|rhi|shaderxlat|materials|assets|terrain|video|formats)_"
+     OR name MATCHES "^alamo_ui_(draw|gui_draw)_"
+     OR name MATCHES "^alamo_game_(asset_audit|list_video_options)")
+    list(APPEND _sub render)
+  endif()
+  if(name MATCHES "^alamo_ai_"
+     OR name MATCHES "^alamo_headless_(galactic_ai|skirmish_ai|eval_uw_infra|outcome_)"
+     OR name MATCHES "^alamo_sim_(battle_ai|ai_orders)")
+    list(APPEND _sub ai)
+  endif()
+  if(name MATCHES "^alamo_(sim|tactical|galactic|anim|objects|commands|jobs|data|vfs|core|lua|meg|crash|cpu_check|fuzz|play|test_slots|injected)_"
+     OR name MATCHES "^alamo_headless_(replay|selfcheck|crc_checkpoint|divergence|visual_log|lua_debug|story_esc|galactic_trace|skirmish_trace|skirmish_outcome|skirmish_plan_retest|skirmish_verdict|audit_out|sweep|limits|unicode_paths)"
+     OR name MATCHES "^alamo_game_(session|sim_|campaign_|live_skirmish|dedicated_session|present_latency|skirmish_maps|battle_summary|battle_cam|battle_fx|battle_overlay|ability_|story_|script_cinematics|world_pick|galactic_pick|pick_mode|tactical_targeting|retail_batch|list_flags)")
+    list(APPEND _sub sim)
+  endif()
+  if(name MATCHES "^alamo_headless_save_"
+     OR name MATCHES "^alamo_game_(save_|export_unicode_paths)"
+     OR name MATCHES "^alamo_sim_save_continue"
+     OR name MATCHES "_save_(tests|size)")
+    list(APPEND _sub saves)
+  endif()
+  if(name MATCHES "^alamo_(mod|modaudit|modcorpus)_"
+     OR name MATCHES "^alamo_game_(mod_|conformance_|shared_constants|open_tests)"
+     OR name MATCHES "^alamo_headless_(mod_golden|limits)_"
+     OR name MATCHES "^alamo_ai_tests_tr_"
+     OR name MATCHES "^parity_(autoresolve_tr|mod_)")
+    list(APPEND _sub mods)
+  endif()
+  if(name MATCHES "^alamo_game_(smoke|validation)_")
+    list(APPEND _sub smokes)
+  endif()
+  if(name MATCHES "^alamo_headless_outcome_"
+     OR name MATCHES "^parity_")
+    list(APPEND _sub outcomes)
+  endif()
+  if(name MATCHES "^alamo_(bench|headless_bench|game_bench)_"
+     OR name MATCHES "^alamo_game_benchmark_")
+    list(APPEND _sub bench)
+  endif()
+  if(name MATCHES "^alamo_ui_"
+     OR name MATCHES "^alamo_game_(galactic_hud|tactical_hud|galactic_emblem|screen_flow|display|console|frame_overlay|debug_draw|unit_inspector|visual_timeline|host_text)")
+    list(APPEND _sub ui)
+  endif()
+  if(name MATCHES "^alamo_audio_"
+     OR name MATCHES "^alamo_game_(audio_host|battle_audio|lua_audio)")
+    list(APPEND _sub audio)
+  endif()
+  set(${out} "${_sub}" PARENT_SCOPE)
+endfunction()
+
 # Deferred to the end of the directory that created the test.
 function(_alamo_suite_finish name)
   _alamo_suite_entries(${name} _entries)
   get_test_property(${name} LABELS _labels)
+  get_test_property(${name} ALAMO_SLOW_SUITES _slow_suites)
+  if(_slow_suites STREQUAL "NOTFOUND")
+    set(_slow_suites "")
+  endif()
+  _alamo_subsystem_labels(${name} _sub_labels)
   # The limits are for optimised builds, and whole battles take over ten times as long in Debug.
   get_test_property(${name} TIMEOUT _limit)
   if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND _limit)
@@ -245,6 +334,7 @@ function(_alamo_suite_finish name)
   endif()
   # Companions first, so they copy the test's own properties before the synthetic environment is added to it.
   set(_first TRUE)
+  set(_configured_suite_keys "")
   foreach(_e IN LISTS _entries)
     _alamo_suite_parse("${_e}" _suites _needs _suffix)
     if(_first)
@@ -267,12 +357,30 @@ function(_alamo_suite_finish name)
         set_property(TEST ${_comp} PROPERTY ${_p} "${_v}")
       endif()
     endforeach()
-    if("slow" IN_LIST _labels)
+    string(REPLACE ";" "+" _comp_suite_key "${_suites}")
+    list(APPEND _configured_suite_keys "${_comp_suite_key}")
+    if("slow" IN_LIST _labels OR _comp_suite_key IN_LIST _slow_suites)
       set_property(TEST ${_comp} APPEND PROPERTY LABELS slow)
+    endif()
+    if(_sub_labels)
+      set_property(TEST ${_comp} APPEND PROPERTY LABELS ${_sub_labels})
     endif()
     _alamo_suite_apply_env(${_comp} "${_suites}")
     set_property(GLOBAL APPEND PROPERTY ALAMO_SUITE_COMPANIONS ${_comp})
   endforeach()
+  string(REPLACE ";" "+" _primary_suite_key "${_primary_suites}")
+  list(APPEND _configured_suite_keys "${_primary_suite_key}")
+  foreach(_sk IN LISTS _slow_suites)
+    if(NOT _sk IN_LIST _configured_suite_keys)
+      message(FATAL_ERROR "alamo_label_suite_slow(${name}): suite '${_sk}' is not among configured entries (${_configured_suite_keys})")
+    endif()
+  endforeach()
+  if(_primary_suite_key IN_LIST _slow_suites AND NOT "slow" IN_LIST _labels)
+    set_property(TEST ${name} APPEND PROPERTY LABELS slow)
+  endif()
+  if(_sub_labels)
+    set_property(TEST ${name} APPEND PROPERTY LABELS ${_sub_labels})
+  endif()
   _alamo_suite_apply_env(${name} "${_primary_suites}")
   get_property(_source_lints GLOBAL PROPERTY ALAMO_SOURCE_LINT_TESTS)
   if(name IN_LIST _source_lints)
