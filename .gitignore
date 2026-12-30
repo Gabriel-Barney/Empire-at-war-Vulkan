@@ -8,6 +8,7 @@
 !/toolchain/portable-msvc.py
 !/toolchain/verify_sha256.py
 !/toolchain/extract_llvm.py
+!/toolchain/prune_slim.py
 /extracted/
 /Data/
 /logs/

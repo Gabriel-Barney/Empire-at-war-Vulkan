@@ -10,7 +10,7 @@ By default, take implementation tasks and review fixes through commit, push, pul
 
 1. **Land one PR at a time.** Before the final push, bring the branch up to date with `origin/main` and verify that head. For related PRs, follow [Several pull requests at once](docs/DEVELOPMENT.md#several-pull-requests-at-once).
 2. **Merge only the checked head.** Confirm the PR targets `main`, required reviews are satisfied and `landing` passed for the verified SHA. For an engine PR from this repository, look for the `tested-tree-<tree>` artifact before merging. Run `gh pr merge <PR> --squash --match-head-commit <sha>`. If the head changes, verify it again.
-3. **Check engine reuse.** When the squash commit matches the artifact's Git tree, verify that `seed`, `launcher` and `landing` pass and `engine` is skipped on the [push run for the merge commit](docs/DEVELOPMENT.md#landing-an-engine-change-without-a-second-build). If the tree differs, evidence is missing or `seed` fails, let the full engine check finish.
+3. **Check engine reuse.** When the squash commit matches the artifact's Git tree, verify that `seed` and `landing` pass, `engine` and `lints` are skipped, and `launcher` is skipped unless `launcher/` or `toolchain/` changed (or passes when it did) on the [push run for the merge commit](docs/DEVELOPMENT.md#landing-an-engine-change-without-a-second-build). If the tree differs, evidence is missing or `seed` fails, let the full engine check finish.
 4. **Sync local `main` after every merge.** Run `dev.cmd sync` to fast-forward to `origin/main` and rebuild the game and Command Center in `build\bin\`. Use `dev.cmd sync --no-build` when no local rebuild is needed. This choice has no effect on hosted CI.
 
 ## Agent skills

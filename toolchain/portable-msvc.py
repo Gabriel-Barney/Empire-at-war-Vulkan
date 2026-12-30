@@ -371,8 +371,11 @@ shutil.rmtree(OUTPUT / "VC/Tools/MSVC" / msvcv / "Auxiliary")
 for target in targets:
   for f in [f"store", "uwp", "enclave", "onecore"]:
     shutil.rmtree(OUTPUT / "VC/Tools/MSVC" / msvcv / "lib" / target / f, ignore_errors=True)
+  for f in (OUTPUT / "VC/Tools/MSVC" / msvcv / "lib" / target).glob("clang_rt.fuzzer_*.lib"):
+    f.unlink(missing_ok=True)
   shutil.rmtree(OUTPUT / "VC/Tools/MSVC" / msvcv / f"bin/Host{host}" / target / "onecore", ignore_errors=True)
-for f in ["Catalogs", "DesignTime", f"bin/{sdkv}/chpe", f"Lib/{sdkv}/ucrt_enclave"]:
+for f in ["Catalogs", "DesignTime", "Redist/D3D", f"bin/{sdkv}/chpe", f"Lib/{sdkv}/ucrt_enclave",
+          f"Include/{sdkv}/winrt", f"Include/{sdkv}/cppwinrt"]:
   shutil.rmtree(OUTPUT / "Windows Kits/10" / f, ignore_errors=True)
 for arch in ["x86", "x64", "arm", "arm64"]:
   if arch not in targets:
@@ -409,7 +412,7 @@ set VCToolsInstallDir=%~dp0VC\Tools\MSVC\{msvcv}\
 set WindowsSdkBinPath=%~dp0Windows Kits\10\bin\
 
 set PATH=%~dp0VC\Tools\MSVC\{msvcv}\bin\Host{host}\{target};%~dp0Windows Kits\10\bin\{sdkv}\{host};%~dp0Windows Kits\10\bin\{sdkv}\{host}\ucrt;%PATH%
-set INCLUDE=%~dp0VC\Tools\MSVC\{msvcv}\include;%~dp0Windows Kits\10\Include\{sdkv}\ucrt;%~dp0Windows Kits\10\Include\{sdkv}\shared;%~dp0Windows Kits\10\Include\{sdkv}\um;%~dp0Windows Kits\10\Include\{sdkv}\winrt;%~dp0Windows Kits\10\Include\{sdkv}\cppwinrt
+set INCLUDE=%~dp0VC\Tools\MSVC\{msvcv}\include;%~dp0Windows Kits\10\Include\{sdkv}\ucrt;%~dp0Windows Kits\10\Include\{sdkv}\shared;%~dp0Windows Kits\10\Include\{sdkv}\um
 set LIB=%~dp0VC\Tools\MSVC\{msvcv}\lib\{target};%~dp0Windows Kits\10\Lib\{sdkv}\ucrt\{target};%~dp0Windows Kits\10\Lib\{sdkv}\um\{target}
 """
   (OUTPUT / f"setup_{target}.bat").write_text(SETUP)

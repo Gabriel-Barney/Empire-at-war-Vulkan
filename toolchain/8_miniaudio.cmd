@@ -13,6 +13,7 @@ set MA_SHA=B900EDCFFE979816E2560A0580B9B1216D674B4F17FBADECA8F777A7F8AB0274
     if not exist %MA_TGZ% curl.exe -fsSL -o %MA_TGZ% %MA_URL% 2>&1
     call :verify %MA_TGZ% %MA_SHA% || goto :fail
     tar.exe -xzf %MA_TGZ% 2>&1
+    for %%D in (data extras tests examples) do if exist miniaudio-0.11.25\%%D rmdir /s /q miniaudio-0.11.25\%%D
   )
   if not exist miniaudio-0.11.25\miniaudio.c (echo miniaudio-0.11.25\miniaudio.c missing after extract& goto :fail)
   if not exist miniaudio-0.11.25\miniaudio.h (echo miniaudio-0.11.25\miniaudio.h missing after extract& goto :fail)

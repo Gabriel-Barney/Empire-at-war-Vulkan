@@ -886,6 +886,14 @@ Extended the same day (Gabriel): a push that adds only prose or skills to a comm
 also skips the engine job, as such a pull request already does. If that earlier run is unfinished or failed, the push
 gets the full run.
 
+Amended 2026-12-30 (Gabriel, #2435, Option 7B): a push to `main` also skips the `launcher` job when no `launcher/` or
+`toolchain/` path changed since `github.event.before` and `before`'s `landing` passed on `main`. On a seeded `main`
+push, `seed` checks and ensures `main`'s slim engine toolchain cache (and, when `launcher` is skipped, the full engine
+toolchain cache) exists for subsequent pull requests. Any push that touches `launcher/` or `toolchain/`, lacks a passing
+`landing` on `before`, fails the lookup, or runs via `workflow_dispatch` still runs `launcher` in full. Why: unchanged
+`main` pushes were spinning up a Windows runner and rebuilding the launcher crate on every non-launcher merge despite
+nothing under `launcher/` or `toolchain/` changing.
+
 ## Big-file splits are by position, with named-namespace helpers
 
 Gabriel, 2026-11-13 (roadmap bo3).

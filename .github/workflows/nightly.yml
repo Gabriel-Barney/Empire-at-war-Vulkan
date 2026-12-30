@@ -39,8 +39,7 @@ jobs:
       - name: dev.cmd doctor
         shell: cmd
         run: call .\dev.cmd doctor --engine-only
-      # The GPU tests in the suite need the pinned validation layer, which an elevated loader finds only in HKLM
-      # (the same step as landing.yml).
+      # The GPU tests in the suite need the pinned validation layer, which an elevated loader finds only in HKLM.
       - name: Register the validation layer for the elevated Vulkan loader
         if: matrix.preset == 'asan'
         shell: pwsh
