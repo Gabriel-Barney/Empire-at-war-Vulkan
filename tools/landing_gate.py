@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """The landing gate's logic (docs/GROUND_UP_WORKFLOW_DESIGN.md "Evidence and integration").
 
-  landing_gate.py classify --event E [--base SHA --head SHA --body-file F]
+  landing_gate.py classify --event E [--base SHA --head SHA --body-file F --pr N --merge-commit --skip-behaviour]
                       which jobs a change needs: prints each path's class and writes code=, launcher= and
                       simulation=true|false to GITHUB_OUTPUT; a simulation change (tests/simulation_paths.txt) whose
-                      pull request description F has no 'Behaviour:' line fails, and so does a changed behaviour check
-                      reference (tests/goldens/behaviour/, other than a new one) under 'Behaviour: none'. A push to main
-                      needs every job unless landing passed on main at base, in which case unchanged launcher/ skips the
-                      launcher job and docs/skills-only changes skip both engine and launcher
+                      pull request description F (or --pr N, fetched lazily only when needed) has no 'Behaviour:' line
+                      fails, and so does a changed behaviour check reference (tests/goldens/behaviour/, other than a
+                      new one) under 'Behaviour: none'. A push to main needs every job unless landing passed on main
+                      at base, in which case unchanged launcher/ skips the launcher job and docs/skills-only changes
+                      skip both engine and launcher
   landing_gate.py tested-run --tree SHA --repository-id N
                       for a push to main: writes tested_run=<id of the pull request run that already passed on exactly
                       this source tree>, or nothing, to GITHUB_OUTPUT
   landing_gate.py aggregate --classify R --code C --launcher C --docs R --engine R --launcher-job R
-                      [--tested-run ID --seed R] [--event E --base SHA --head SHA --candidate SHA]
+                      [--engine-primary R] [--lints R] [--tested-run ID --seed R]
+                      [--event E --base SHA --head SHA --candidate SHA]
                       the one "landing" verdict from the job results; the candidate's commits go in the step summary
   landing_gate.py selftest
                       this script's own unit tests (CTest alamo_landing_gate_selftest)
@@ -195,17 +197,22 @@ def split_plan(event: str, files: list[str], root: Path | None = None) -> tuple[
 
 
 def verdict(classify: str, code: str, docs: str, engine: str, launcher: str, launcher_job: str, *,
-            tested_run: str = "", seed: str = "", lints: str | None = None) -> str | None:
+            tested_run: str = "", seed: str = "", lints: str | None = None,
+            engine_primary: str | None = None, event: str = "") -> str | None:
     """None when landing passes, else the reason it fails. code and launcher are the classification's outputs, the
-    rest GitHub's job results. Code needs the engine job and a launcher path the launcher job; a change that needs
-    neither needs the docs job (the launcher job runs the doc-reference lint too). The engine job may be skipped only
-    when tested_run already passed on this tree and the seed job saved its compiler objects. When lints is not None
-    for a code change, it must also succeed (or be skipped with a passing tested_run + seed)."""
+    rest GitHub's job results. Code needs the engine job (engine-primary on pull_request when provided, else engine)
+    and a launcher path needs the launcher job; a change that needs neither needs the docs job (the launcher job runs
+    the doc-reference lint too). The push/manual engine job may be skipped only when tested_run already passed on this
+    tree and the seed job saved its compiler objects. When lints is not None for a code change, it must also succeed
+    (or be skipped with a passing tested_run + seed on non-PR events)."""
     if classify != "success":
         return f"the path classification job is '{classify or 'missing'}'"
     if code not in ("true", "false") or launcher not in ("true", "false"):
         return f"unknown path classification code='{code}' launcher='{launcher}'"
-    needed = [(job, result) for job, result, need in (("engine", engine, code), ("launcher", launcher_job, launcher))
+    use_primary = engine_primary is not None and event == "pull_request"
+    engine_name, engine_result = ("engine-primary", engine_primary) if use_primary else ("engine", engine)
+    needed = [(job, result) for job, result, need in ((engine_name, engine_result, code),
+                                                      ("launcher", launcher_job, launcher))
               if need == "true"]
     for job, result in needed or [("docs", docs)]:
         if job == "engine" and result == "skipped" and tested_run and seed == "success":
@@ -213,7 +220,7 @@ def verdict(classify: str, code: str, docs: str, engine: str, launcher: str, lau
         if result != "success":
             return f"the {job} job is '{result or 'missing'}', and this change needs it"
     if code == "true" and lints is not None:
-        if not (lints == "skipped" and tested_run and seed == "success") and lints != "success":
+        if not (not use_primary and lints == "skipped" and tested_run and seed == "success") and lints != "success":
             return f"lints job {lints or 'missing'}"
     return None
 
@@ -357,23 +364,108 @@ def _append(env_var: str, text: str) -> None:
             f.write(text)
 
 
-def _changed_files(base: str, head: str) -> list[str]:
+def _git_output(args: list[str], *, cwd: Path | str | None = None,
+                check: bool = True) -> subprocess.CompletedProcess[str]:
+    cmd = ["git"]
+    if cwd is not None:
+        cmd += ["-C", os.fspath(cwd)]
+    cmd += ["-c", "core.quotepath=off", *args]
+    return subprocess.run(cmd, capture_output=True, encoding="utf-8", check=check)
+
+
+def _head_parents(cwd: Path | str | None = None) -> list[str]:
+    proc = _git_output(["rev-list", "--parents", "-n", "1", "HEAD"], cwd=cwd, check=False)
+    if proc.returncode != 0:
+        return []
+    parts = proc.stdout.strip().split()
+    return parts[1:] if len(parts) > 1 else []
+
+
+def _resolve_commit(ref: str, cwd: Path | str | None = None) -> str:
+    if not ref:
+        return ""
+    proc = _git_output(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=cwd, check=False)
+    return proc.stdout.strip() if proc.returncode == 0 else ref
+
+
+def _has_merge_base(base: str, head: str, cwd: Path | str | None = None) -> bool:
+    if not base or not head:
+        return False
+    return _git_output(["merge-base", base, head], cwd=cwd, check=False).returncode == 0
+
+
+def _resolve_diff_args(base: str, head: str, *, merge_commit: bool = False,
+                       cwd: Path | str | None = None) -> list[str]:
+    """Resolve git diff arguments for pull_request merge commits (including fetch-depth: 2) and standard ranges."""
+    if merge_commit:
+        parents = _head_parents(cwd)
+        if len(parents) != 2:
+            raise GateError(f"--merge-commit requires HEAD to have 2 parents, found {len(parents)}")
+        if head:
+            resolved_head = _resolve_commit(head, cwd)
+            if parents[1] != resolved_head:
+                raise GateError(f"HEAD^2 ({parents[1]}) does not match --head ({resolved_head})")
+        return ["HEAD^1", "HEAD"]
+
+    if _has_merge_base(base, head, cwd):
+        return [f"{base}...{head}"]
+
+    parents = _head_parents(cwd)
+    if len(parents) == 2 and head:
+        resolved_head = _resolve_commit(head, cwd)
+        resolved_base = _resolve_commit(base, cwd) if base else ""
+        base_ok = (not base) or (parents[0] == resolved_base) or (
+            _git_output(["cat-file", "-e", f"{base}^{{commit}}"], cwd=cwd, check=False).returncode != 0
+        )
+        if parents[1] == resolved_head and base_ok:
+            return ["HEAD^1", "HEAD"]
+
+    return [f"{base}...{head}"]
+
+
+def _git_diff_names(diff_args: list[str], *, added_only: bool = False,
+                    cwd: Path | str | None = None) -> list[str]:
     # --no-renames lists a moved file at both paths, so moving code out of a simulation folder counts as touching it.
-    out = subprocess.run(["git", "-c", "core.quotepath=off", "diff", "--name-only", "--no-renames",
-                          f"{base}...{head}"], capture_output=True, encoding="utf-8", check=True).stdout
+    args = ["diff", "--name-only", "--no-renames"]
+    if added_only:
+        args.append("--diff-filter=A")
+    args.extend(diff_args)
+    out = _git_output(args, cwd=cwd, check=True).stdout
     return [f for f in out.splitlines() if f]
 
 
-def _added_files(base: str, head: str) -> list[str]:
-    out = subprocess.run(["git", "-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "--diff-filter=A",
-                          f"{base}...{head}"], capture_output=True, encoding="utf-8", check=True).stdout
-    return [f for f in out.splitlines() if f]
+def _changed_files(base: str, head: str, *, merge_commit: bool = False,
+                   cwd: Path | str | None = None) -> list[str]:
+    return _git_diff_names(_resolve_diff_args(base, head, merge_commit=merge_commit, cwd=cwd), cwd=cwd)
 
 
-def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_files=_added_files, api=_gh_api) -> int:
+def _added_files(base: str, head: str, *, merge_commit: bool = False,
+                 cwd: Path | str | None = None) -> list[str]:
+    return _git_diff_names(_resolve_diff_args(base, head, merge_commit=merge_commit, cwd=cwd),
+                           added_only=True, cwd=cwd)
+
+
+def _fetch_pr_body(pr: str) -> str:
+    try:
+        return subprocess.run(["gh", "pr", "view", pr, "--json", "body", "-q", ".body"],
+                              capture_output=True, encoding="utf-8", check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        raise GateError(f"cannot read pull request #{pr} description for Behaviour check: {e}") from None
+
+
+def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_files=_added_files,
+                 api=_gh_api, fetch_pr_body=_fetch_pr_body) -> int:
+    root = Path(getattr(a, "root", "") or REPO_ROOT)
+    merge_commit = bool(getattr(a, "merge_commit", False))
+    skip_behaviour = bool(getattr(a, "skip_behaviour", False))
+    changed_fn = ((lambda b, h: _changed_files(b, h, merge_commit=merge_commit, cwd=root))
+                  if changed_files is _changed_files else changed_files)
+    added_fn = ((lambda b, h: _added_files(b, h, merge_commit=merge_commit, cwd=root))
+                if added_files is _added_files else added_files)
+
     files, sim, skills = [], set(), False
     if a.event == "pull_request":
-        files = changed_files(a.base, a.head)
+        files = changed_fn(a.base, a.head)
         code, launcher = needs_code(files), needs_launcher(files)
         sim = set(simulation_paths(files, load_simulation_patterns()))
     else:
@@ -383,7 +475,7 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
         code, launcher = True, True
         if a.event == "push":
             try:
-                code, launcher, files = classify_push(a.base, a.head, api, changed_files)
+                code, launcher, files = classify_push(a.base, a.head, api, changed_fn)
             except (GateError, *_LOOKUP_ERRORS) as e:
                 print(f"::warning::cannot classify this push, so it gets a full check: {e!r}")
         if code and launcher:
@@ -403,28 +495,32 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
         kind = path_class(f)
         skills |= kind == "skills"
         print(f"{kind}{shared}{' (simulation)' if f in sim else ''}: {f}")
-    if a.event == "pull_request":
-        body = ""
-        if a.body_file:
-            with open(a.body_file, encoding="utf-8") as fh:
-                body = fh.read()
-        error = missing_behaviour_error(sorted(sim), body) or changed_reference_error(
-            files, body, frozenset(added_files(a.base, a.head)))
-        if error:
-            raise GateError(error)
-        if sim:
-            declared = behaviour_line(body)
-            print(f"Behaviour: {declared}")
-            _append("GITHUB_STEP_SUMMARY",
-                    f"### Simulation change\n\n`Behaviour: {declared}`\n\nThis run includes the synthetic `determinism` "
-                    "entries. The ones that need game data run in the local `dev.cmd suite retail` that the pull "
-                    "request records (docs/SIMULATION.md \"Declared behaviour changes\").\n\n")
+    if a.event == "pull_request" and not skip_behaviour:
+        has_ref = any(f.startswith(BEHAVIOUR_REFERENCES) for f in files)
+        added = frozenset(added_fn(a.base, a.head)) if has_ref else frozenset()
+        changed_refs = any(f.startswith(BEHAVIOUR_REFERENCES) and f not in added for f in files)
+        if sim or changed_refs:
+            body = ""
+            if a.body_file:
+                with open(a.body_file, encoding="utf-8") as fh:
+                    body = fh.read()
+            elif getattr(a, "pr", ""):
+                body = fetch_pr_body(a.pr)
+            error = missing_behaviour_error(sorted(sim), body) or changed_reference_error(files, body, added)
+            if error:
+                raise GateError(error)
+            if sim:
+                declared = behaviour_line(body)
+                print(f"Behaviour: {declared}")
+                _append("GITHUB_STEP_SUMMARY",
+                        f"### Simulation change\n\n`Behaviour: {declared}`\n\nThis run includes the synthetic `determinism` "
+                        "entries. The ones that need game data run in the local `dev.cmd suite retail` that the pull "
+                        "request records (docs/SIMULATION.md \"Declared behaviour changes\").\n\n")
     flag = lambda v: "true" if v else "false"
     out = f"code={flag(code)}\nlauncher={flag(launcher)}\nsimulation={flag(sim)}\n"
     if skills and not code:  # The engine runs these checks whenever it is selected.
         out += "skills=true\n"
     if a.event == "pull_request" and code:
-        root = Path(getattr(a, "root", "") or REPO_ROOT)
         shards, split_scope, affected_tus = split_plan(a.event, files, root)
         if shards > 1:
             out += f"split=true\nshards={shards}\nsplit_scope={split_scope}\naffected_tus={affected_tus}\n"
@@ -438,20 +534,24 @@ def cmd_aggregate(a: argparse.Namespace) -> int:
     _append("GITHUB_STEP_SUMMARY", "### landing candidate\n\n| | |\n| --- | --- |\n"
             + "".join(f"| {k} | `{v or '-'}` |\n" for k, v in rows) + "\n")
     lints = getattr(a, "lints", None)
-    print(f"classify={a.classify} code={a.code} launcher={a.launcher} docs={a.docs} engine={a.engine} "
-          f"launcher-job={a.launcher_job} tested-run={a.tested_run} seed={a.seed}"
+    engine_primary = getattr(a, "engine_primary", None)
+    print(f"classify={a.classify} code={a.code} launcher={a.launcher} docs={a.docs}"
+          + (f" engine-primary={engine_primary}" if engine_primary is not None else "")
+          + f" engine={a.engine} launcher-job={a.launcher_job} tested-run={a.tested_run} seed={a.seed}"
           + (f" lints={lints}" if lints is not None else ""))
     reason = verdict(a.classify, a.code, a.docs, a.engine, a.launcher, a.launcher_job,
-                     tested_run=a.tested_run, seed=a.seed, lints=lints)
+                     tested_run=a.tested_run, seed=a.seed, lints=lints,
+                     engine_primary=engine_primary, event=a.event)
     if reason:
         raise GateError(reason)
-    if a.tested_run and a.engine == "skipped":
+    if a.tested_run and a.engine == "skipped" and a.event != "pull_request":
         _append("GITHUB_STEP_SUMMARY", f"Engine check not repeated: run {a.tested_run} passed on this source tree.\n")
     print("landing: pass")
     return 0
 
 
-def main(argv: list[str], changed_files=_changed_files, added_files=_added_files, api=_gh_api) -> int:
+def main(argv: list[str], changed_files=_changed_files, added_files=_added_files,
+         api=_gh_api, fetch_pr_body=_fetch_pr_body) -> int:
     if argv == ["selftest"]:
         return selftest()
     p = argparse.ArgumentParser(prog="landing_gate.py", description=__doc__,
@@ -462,6 +562,11 @@ def main(argv: list[str], changed_files=_changed_files, added_files=_added_files
     c.add_argument("--base", default="")
     c.add_argument("--head", default="")
     c.add_argument("--body-file", default="", help="the pull request description, for the Behaviour: line")
+    c.add_argument("--pr", default="", help="pull request number; fetched lazily via gh pr view only when needed")
+    c.add_argument("--merge-commit", action="store_true",
+                   help="diff HEAD^1..HEAD on GitHub's 2-parent merge commit (fetch-depth: 2)")
+    c.add_argument("--skip-behaviour", action="store_true",
+                   help="skip PR Behaviour: validation (used by speculative engine-primary while classify enforces it)")
     c.add_argument("--root", default=str(REPO_ROOT), help="repository root for reverse #include impact analysis")
     t = sub.add_parser("tested-run")
     t.add_argument("--tree", required=True)
@@ -470,11 +575,12 @@ def main(argv: list[str], changed_files=_changed_files, added_files=_added_files
     for name in ("classify", "code", "launcher", "docs", "engine", "launcher-job", "tested-run", "seed",
                  "event", "base", "head", "candidate"):
         g.add_argument(f"--{name}", default="")
+    g.add_argument("--engine-primary", default=None)
     g.add_argument("--lints", default=None)
     a = p.parse_args(argv)
     try:
         if a.command == "classify":
-            return cmd_classify(a, changed_files, added_files, api)
+            return cmd_classify(a, changed_files, added_files, api, fetch_pr_body)
         if a.command == "tested-run":
             return cmd_tested_run(a, api)
         return cmd_aggregate(a)
@@ -487,17 +593,21 @@ def main(argv: list[str], changed_files=_changed_files, added_files=_added_files
 
 class _RunsMain:
     def run_main(self, argv: list[str], files: list[str] | None = None,
-                 added: list[str] | None = None, api=None) -> tuple[int, str, str, str]:
+                 added: list[str] | None = None, api=None, fetch_pr_body=None,
+                 use_real_git: bool = False) -> tuple[int, str, str, str]:
         """Runs main() as the workflow does; returns exit code, stdout, GITHUB_OUTPUT and GITHUB_STEP_SUMMARY."""
         with tempfile.TemporaryDirectory() as d:
             out_path, summary_path = os.path.join(d, "output"), os.path.join(d, "summary")
             old = {k: os.environ.get(k) for k in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY")}
             os.environ["GITHUB_OUTPUT"], os.environ["GITHUB_STEP_SUMMARY"] = out_path, summary_path
             buf = io.StringIO()
+            changed_fn = _changed_files if use_real_git else (lambda base, head: list(files or []))
+            added_fn = _added_files if use_real_git else (lambda base, head: list(added or []))
+            pr_fn = _fetch_pr_body if fetch_pr_body is None else fetch_pr_body
             try:
                 with contextlib.redirect_stdout(buf):
-                    code = main(argv, changed_files=lambda base, head: list(files or []),
-                                added_files=lambda base, head: list(added or []), api=api)
+                    code = main(argv, changed_files=changed_fn, added_files=added_fn,
+                                api=api, fetch_pr_body=pr_fn)
             finally:
                 for k, v in old.items():
                     if v is None:
@@ -834,6 +944,221 @@ class _Tests(_RunsMain, unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("::error::the engine job is 'cancelled'", out)
         self.assertIn("| head | `-` |", summary)
+
+    def test_speculative_engine_primary_and_engine_aggregation(self):
+        # PR code change: engine-primary + lints decide landing; engine is skipped.
+        self.assertIsNone(verdict("success", "true", "skipped", "skipped", "false", "skipped",
+                                  lints="success", engine_primary="success", event="pull_request"))
+        # PR code + launcher change: engine-primary, lints, and launcher must all succeed.
+        self.assertIsNone(verdict("success", "true", "skipped", "skipped", "true", "success",
+                                  lints="success", engine_primary="success", event="pull_request"))
+        self.assertIn("the launcher job is", verdict("success", "true", "skipped", "skipped", "true", "failure",
+                                                     lints="success", engine_primary="success", event="pull_request"))
+        # PR code failure/cancelled/skipped/missing on engine-primary fails closed, even if engine or seed succeeded.
+        for bad in ("failure", "cancelled", "skipped", ""):
+            self.assertIn("the engine-primary job is",
+                          verdict("success", "true", "skipped", "success", "false", "skipped",
+                                  tested_run="7", seed="success", lints="success",
+                                  engine_primary=bad, event="pull_request"), bad)
+        # Seed cannot bypass lints on pull_request either.
+        self.assertEqual(verdict("success", "true", "skipped", "skipped", "false", "skipped",
+                                 tested_run="7", seed="success", lints="skipped",
+                                 engine_primary="success", event="pull_request"),
+                         "lints job skipped")
+        # PR docs-only: engine-primary exited early (success) or skipped; docs decides landing.
+        for primary_res in ("success", "skipped"):
+            self.assertIsNone(verdict("success", "false", "success", "skipped", "false", "skipped",
+                                      lints="skipped", engine_primary=primary_res, event="pull_request"))
+            self.assertIn("the docs job is",
+                          verdict("success", "false", "failure", "skipped", "false", "skipped",
+                                  lints="skipped", engine_primary=primary_res, event="pull_request"))
+        # PR launcher-only: engine-primary exited early (success) or skipped; launcher decides landing.
+        for primary_res in ("success", "skipped"):
+            self.assertIsNone(verdict("success", "false", "skipped", "skipped", "true", "success",
+                                      lints="skipped", engine_primary=primary_res, event="pull_request"))
+            self.assertIn("the launcher job is",
+                          verdict("success", "false", "skipped", "skipped", "true", "failure",
+                                  lints="skipped", engine_primary=primary_res, event="pull_request"))
+        # Push seeded: engine-primary is skipped; seed stands in for engine and lints.
+        self.assertIsNone(verdict("success", "true", "skipped", "skipped", "false", "skipped",
+                                  tested_run="9", seed="success", lints="skipped",
+                                  engine_primary="skipped", event="push"))
+        # Push full (and workflow_dispatch): engine-primary is skipped; engine + lints decide landing.
+        for ev in ("push", "workflow_dispatch"):
+            self.assertIsNone(verdict("success", "true", "skipped", "success", "true", "success",
+                                      lints="success", engine_primary="skipped", event=ev))
+            for bad in ("failure", "cancelled", "skipped", ""):
+                self.assertIn("the engine job is",
+                              verdict("success", "true", "skipped", bad, "true", "success",
+                                      lints="success", engine_primary="skipped", event=ev), (ev, bad))
+        # CLI --engine-primary wiring for PR pass/fail and push seeded summary.
+        code, out, _, _ = self.run_main([
+            "aggregate", "--classify", "success", "--code", "true", "--launcher", "false",
+            "--docs", "skipped", "--lints", "success", "--engine-primary", "success",
+            "--engine", "skipped", "--launcher-job", "skipped", "--event", "pull_request",
+        ])
+        self.assertEqual(code, 0, out)
+        self.assertIn("engine-primary=success", out)
+        code, out, _, _ = self.run_main([
+            "aggregate", "--classify", "success", "--code", "true", "--launcher", "false",
+            "--docs", "skipped", "--lints", "success", "--engine-primary", "failure",
+            "--engine", "skipped", "--launcher-job", "skipped", "--event", "pull_request",
+        ])
+        self.assertEqual(code, 1, out)
+        self.assertIn("::error::the engine-primary job is 'failure'", out)
+        code, out, _, summary = self.run_main([
+            "aggregate", "--classify", "success", "--code", "true", "--launcher", "false",
+            "--docs", "skipped", "--lints", "skipped", "--engine-primary", "skipped",
+            "--engine", "skipped", "--launcher-job", "skipped", "--tested-run", "42",
+            "--seed", "success", "--event", "push",
+        ])
+        self.assertEqual(code, 0, out)
+        self.assertIn("Engine check not repeated: run 42", summary)
+
+    def test_lazy_pr_body_and_skip_behaviour(self):
+        calls: list[str] = []
+
+        def fake_fetch(pr: str) -> str:
+            calls.append(pr)
+            return body_text[0]
+
+        body_text = [""]
+        # Non-simulation PR skips gh pr view completely.
+        code, out, flags, _ = self.run_main(
+            ["classify", "--event", "pull_request", "--pr", "101"],
+            ["engine/render/src/jam_fx.cpp"], fetch_pr_body=fake_fetch)
+        self.assertEqual((code, calls), (0, []), out)
+        self.assertIn("code=true\n", flags)
+
+        # Simulation PR fetches PR body lazily and enforces Behaviour:.
+        code, out, _, _ = self.run_main(
+            ["classify", "--event", "pull_request", "--pr", "102"],
+            ["engine/core/src/sim_rng.cpp"], fetch_pr_body=fake_fetch)
+        self.assertEqual((code, calls), (1, ["102"]), out)
+        self.assertIn("::error::this pull request changes simulation code", out)
+
+        calls.clear()
+        body_text[0] = "Behaviour: none\n"
+        code, out, flags, summary = self.run_main(
+            ["classify", "--event", "pull_request", "--pr", "103"],
+            ["engine/core/src/sim_rng.cpp"], fetch_pr_body=fake_fetch)
+        self.assertEqual((code, calls), (0, ["103"]), out)
+        self.assertIn("simulation=true\n", flags)
+        self.assertIn("Behaviour: none", summary)
+
+        # Changed behaviour reference fetches PR body and rejects Behaviour: none.
+        calls.clear()
+        code, out, _, _ = self.run_main(
+            ["classify", "--event", "pull_request", "--pr", "104"],
+            ["tests/goldens/behaviour/alamo_headless_replay_workers.crc"],
+            added=[], fetch_pr_body=fake_fetch)
+        self.assertEqual((code, calls), (1, ["104"]), out)
+        self.assertIn("changes behaviour check references", out)
+
+        # --skip-behaviour skips PR body lookup and Behaviour validation (for speculative engine-primary).
+        calls.clear()
+        body_text[0] = ""
+        code, out, flags, summary = self.run_main(
+            ["classify", "--event", "pull_request", "--pr", "105", "--skip-behaviour"],
+            ["engine/core/src/sim_rng.cpp"], fetch_pr_body=fake_fetch)
+        self.assertEqual((code, calls), (0, []), out)
+        self.assertIn("code=true\nlauncher=false\nsimulation=true\n", flags)
+        self.assertEqual(summary, "")
+
+    def test_shallow_depth_2_merge_commit_and_push_diff_resolution(self):
+        with tempfile.TemporaryDirectory() as d:
+            origin = Path(d) / "origin"
+            origin.mkdir()
+
+            def git(repo: Path, *args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(repo), *args],
+                    capture_output=True, encoding="utf-8", check=True,
+                ).stdout.strip()
+
+            def commit(repo: Path, files: dict[str, str], msg: str) -> str:
+                for rel, text in files.items():
+                    p = repo / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(text, encoding="utf-8")
+                git(repo, "add", "-A")
+                git(repo, "commit", "-q", "-m", msg)
+                return git(repo, "rev-parse", "HEAD")
+
+            git(origin, "init", "-q", "-b", "main")
+            git(origin, "config", "user.email", "ci@example.com")
+            git(origin, "config", "user.name", "CI")
+            c0 = commit(origin, {
+                "README.md": "v0\n",
+                "tests/goldens/behaviour/existing.crc": "1\n",
+            }, "initial")
+            c1 = commit(origin, {"README.md": "v1\n"}, "main-1")
+            git(origin, "checkout", "-q", "-b", "pr-branch")
+            commit(origin, {"tools/dev.py": "# pr1\n"}, "pr-1")
+            pr_head = commit(origin, {
+                "tools/dev.py": "# pr2\n",
+                "tests/goldens/behaviour/new_case.crc": "2\n",
+            }, "pr-2")
+            git(origin, "checkout", "-q", "main")
+            base_tip = commit(origin, {"docs/DECISIONS.md": "main-2\n"}, "main-2")
+            # Create GitHub-style merge candidate: HEAD^1 = base_tip, HEAD^2 = pr_head.
+            git(origin, "checkout", "-q", "-b", "pr-merge", base_tip)
+            git(origin, "merge", "-q", "--no-ff", "-m", "Merge PR", pr_head)
+
+            # Full repo: base...head still resolves cleanly without --merge-commit.
+            self.assertEqual(sorted(_changed_files(base_tip, pr_head, cwd=origin)),
+                             ["tests/goldens/behaviour/new_case.crc", "tools/dev.py"])
+            self.assertEqual(sorted(_added_files(base_tip, pr_head, cwd=origin)),
+                             ["tests/goldens/behaviour/new_case.crc", "tools/dev.py"])
+
+            # Shallow fetch-depth: 2 clone of the merge commit (merge-base between HEAD^1 and HEAD^2 is absent).
+            shallow_pr = Path(d) / "shallow-pr"
+            subprocess.run(["git", "clone", "-q", "--depth=2", "--branch", "pr-merge",
+                            origin.as_uri(), str(shallow_pr)], check=True)
+            self.assertFalse(_has_merge_base(base_tip, pr_head, cwd=shallow_pr))
+
+            # --merge-commit resolves HEAD^1..HEAD (both with and without --base/--head).
+            self.assertEqual(sorted(_changed_files(base_tip, pr_head, merge_commit=True, cwd=shallow_pr)),
+                             ["tests/goldens/behaviour/new_case.crc", "tools/dev.py"])
+            self.assertEqual(sorted(_changed_files("", "", merge_commit=True, cwd=shallow_pr)),
+                             ["tests/goldens/behaviour/new_case.crc", "tools/dev.py"])
+            self.assertEqual(sorted(_added_files(base_tip, pr_head, merge_commit=True, cwd=shallow_pr)),
+                             ["tests/goldens/behaviour/new_case.crc", "tools/dev.py"])
+
+            # Without --merge-commit, shallow depth-2 merge commit still falls back cleanly when parents match.
+            self.assertEqual(sorted(_changed_files(base_tip, pr_head, cwd=shallow_pr)),
+                             ["tests/goldens/behaviour/new_case.crc", "tools/dev.py"])
+            self.assertEqual(sorted(_added_files(base_tip, pr_head, cwd=shallow_pr)),
+                             ["tests/goldens/behaviour/new_case.crc", "tools/dev.py"])
+
+            # End-to-end classify on the shallow depth-2 checkout with --merge-commit + --skip-behaviour.
+            code, out, flags, _ = self.run_main(
+                ["classify", "--event", "pull_request", "--base", base_tip, "--head", pr_head,
+                 "--merge-commit", "--skip-behaviour", "--root", str(shallow_pr)],
+                use_real_git=True)
+            self.assertEqual(code, 0, out)
+            self.assertIn("code=true\nlauncher=false\nsimulation=true\n", flags)
+
+            # --merge-commit rejects a mismatched --head.
+            with self.assertRaises(GateError):
+                _changed_files(base_tip, c1, merge_commit=True, cwd=shallow_pr)
+
+            # Shallow fetch-depth: 2 clone of main (single-parent commit).
+            shallow_push = Path(d) / "shallow-push"
+            subprocess.run(["git", "clone", "-q", "--depth=2", "--branch", "main",
+                            origin.as_uri(), str(shallow_push)], check=True)
+            # --merge-commit fails closed on a 1-parent commit.
+            with self.assertRaises(GateError):
+                _changed_files(c1, base_tip, merge_commit=True, cwd=shallow_push)
+            # Single-commit push (base == HEAD^1): base...head works at depth 2.
+            self.assertEqual(_changed_files(c1, base_tip, cwd=shallow_push), ["docs/DECISIONS.md"])
+            # Multi-commit push where base (c0) is beyond depth 2: push classify fails closed to full check.
+            code, out, flags, _ = self.run_main(
+                ["classify", "--event", "push", "--base", c0, "--head", base_tip,
+                 "--root", str(shallow_push)],
+                api=lambda p: {"workflow_runs": []}, use_real_git=True)
+            self.assertEqual((code, flags), (0, "code=true\nlauncher=true\nsimulation=false\n"), out)
+            self.assertIn("cannot classify this push", out)
 
 
 class _BehaviourTests(_RunsMain, unittest.TestCase):
