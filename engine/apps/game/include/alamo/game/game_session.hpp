@@ -164,7 +164,7 @@ public:
 #endif
     // #1915 (06): advances exactly one tick while stopped() (it stays stopped). False otherwise and in a replay.
     bool single_step_tick();
-    bool loop_iteration(uint32_t now_ms);
+    bool loop_iteration(sim::PacingTime now);
     commands::SubmitResult submit(commands::EventData ev);
     // Pause / resume (a command-stream entry; see game_session.cpp). True when the request was submitted.
     bool set_paused(bool pause);

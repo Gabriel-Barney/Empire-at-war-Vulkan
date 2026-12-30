@@ -508,10 +508,10 @@ void App::step_inline(const game::SimGateInput& start, const game::SimTickPlan& 
         if (session_->single_step_tick()) after_tick_reconcile();
         return;
     }
-    const auto now = static_cast<uint32_t>(ms_since(t0_));
+    const sim::PacingTime now(Clock::now() - t0_);
     const auto snap0 = campaign && display_.campaign_trace.enabled() ? gview_.latest_snapshot() : nullptr;
     const uint64_t tick0 = snap0 ? snap0->tick : (session_ ? session_->ticks() : 0u);
-    const bool polled = !campaign || display_.campaign.begin(now);
+    const bool polled = !campaign || display_.campaign.begin(now.ms);
     bool ticked = false;
     if (polled && session_->loop_iteration(now)) {
         ticked = true;
@@ -521,7 +521,7 @@ void App::step_inline(const game::SimGateInput& start, const game::SimTickPlan& 
     }
     if (campaign && display_.campaign_trace.enabled()) {
         const auto snap1 = gview_.latest_snapshot();
-        display_.campaign_trace.on_poll(frames_, now, polled, ticked, tick0, snap1 ? snap1->tick : session_->ticks(),
+        display_.campaign_trace.on_poll(frames_, now.ms, polled, ticked, tick0, snap1 ? snap1->tick : session_->ticks(),
                                         snap1 ? snap1->mode_frame : 0, session_->pause_requested(),
                                         session_->fast_forward_active(), win_.minimized(), display_.limiter.fps() > 0);
     }

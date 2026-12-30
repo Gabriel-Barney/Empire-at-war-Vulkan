@@ -758,10 +758,10 @@ void GameSession::land_skirmish_invade() {
     invaded_ = submit(std::move(ev)).ok();
 }
 
-bool GameSession::loop_iteration(uint32_t now_ms) {
+bool GameSession::loop_iteration(sim::PacingTime now) {
     if (!host_ || (pause_.stopped && !replay_)) return false;
     const uint64_t previous_mode = active_mode_instance();
-    const bool t = host_->loop_iteration(now_ms);
+    const bool t = host_->loop_iteration(now);
     if (pause_.stopped) pause_.pending = false;
     if (t) {
         ++ticks_;

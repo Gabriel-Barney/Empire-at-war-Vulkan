@@ -277,7 +277,7 @@ void App::bench_step_sim() {
         return;
     }
     if (driver_.bench.rt_ticks >= opt_.bench.ticks) return;
-    const auto now = static_cast<uint32_t>(ms_since(t0_));
+    const sim::PacingTime now(Clock::now() - t0_);
     flush_story();  // the host frame stays put until a tick, so "now" and "just before the next tick" are the same
     const auto start = Clock::now();
     if (session_->loop_iteration(now)) {
