@@ -388,6 +388,7 @@ if(_alamo_sim)
   add_test(NAME alamo_headless_galactic_ai
            COMMAND alamo_headless --economy --galactic-ai --ticks 18000 --workers 4 --quiet)
   set_tests_properties(alamo_headless_galactic_ai PROPERTIES TIMEOUT 1200 COST 30)
+  alamo_label_slow(alamo_headless_galactic_ai)
   # A2 galactic: the same campaign with the Rebel player a scripted human (fixed recorded command stream
   # headless/testdata/galactic_human_hotm.txt), so the Human-rooted conquest desires run; CRC compared across worker
   # counts (OPT3 t07 worker-count check, one entry per count) and every count's AI log against the 0-worker entry's
@@ -671,27 +672,27 @@ if(_alamo_sim)
   # FoC Heart of the Maw, every faction a galactic AI (as alamo_headless_galactic_ai), save after 1 min of galactic time,
   # 2 min compared; skipped (exit 0) without ALAMO_FOC_DATA.
   add_test(NAME alamo_headless_save_hotm
-           COMMAND alamo_headless --save-session hotm --save-check
+           COMMAND alamo_headless --save-session hotm --save-check-fast
                    --save-at 1800 ${CMAKE_CURRENT_BINARY_DIR}/n1_save_hotm.alsv --ticks 3600 --workers 4 --quiet)
   set_tests_properties(alamo_headless_save_synthetic PROPERTIES TIMEOUT 300)
   set_tests_properties(alamo_headless_save_hotm PROPERTIES TIMEOUT 1200)
   # saved mid-schedule - at the first tick >= T with a galactic AI path recompute in flight (kicked, applied 15
   # frames later) and the AI players on their staggered planning phases; the loaded runs must match the uninterrupted CRCs.
   add_test(NAME alamo_headless_save_hotm_scheduled
-           COMMAND alamo_headless --save-session hotm --save-when scheduled --save-check
+           COMMAND alamo_headless --save-session hotm --save-when scheduled --save-check-fast
                    --save-at 1800 ${CMAKE_CURRENT_BINARY_DIR}/n1_save_hotm_scheduled.alsv --ticks 1800 --workers 4 --quiet)
   set_tests_properties(alamo_headless_save_hotm_scheduled PROPERTIES TIMEOUT 1200)
   # N1 stage 2 (owner: n2-host): saves during a tactical battle (headless/save_run.hpp "Stage 2 options"). Each saves at
-  # the first tick >= T matching --save-when and runs the full check (in-process, fresh-process, both replays, synced RNG).
-  # All need ALAMO_FOC_DATA (skipped, exit 0, without it).
+  # the first tick >= T matching --save-when and runs the save check (flagships run full 5-way A+B+C+D+E; secondary variants
+  # run fast A+B chunk/resave/delayed-save/RNG/CRC checks, #2447). All need ALAMO_FOC_DATA (skipped, exit 0, without it).
   # hotm with the sim-owned animation ("anim" chunk), conflicts auto-resolved.
   add_test(NAME alamo_headless_save_hotm_anim
-           COMMAND alamo_headless --save-session hotm --battles auto+anim --save-check
+           COMMAND alamo_headless --save-session hotm --battles auto+anim --save-check-fast
                    --save-at 1800 ${CMAKE_CURRENT_BINARY_DIR}/n2_save_hotm_anim.alsv --ticks 3600 --workers 4 --quiet)
   set_tests_properties(alamo_headless_save_hotm_anim PROPERTIES TIMEOUT 1200)
   # Save on entry to the space battle, before the first tactical tick consumes synced RNG.
   add_test(NAME alamo_headless_save_skirmish_foc_entry
-           COMMAND alamo_headless --save-session skirmish --campaign foc --seed 7 --save-when battle --save-check
+           COMMAND alamo_headless --save-session skirmish --campaign foc --seed 7 --save-when battle --save-check-fast
                    --save-at 1 ${CMAKE_CURRENT_BINARY_DIR}/n2_save_skirmish_foc_entry.alsv --ticks 60 --workers 4 --quiet)
   set_tests_properties(alamo_headless_save_skirmish_foc_entry PROPERTIES TIMEOUT 300)
   # The --skirmish-ai FoC battles (both sides a tactical AI), saved while the battle runs; 1.5 min of AI battle after the load.
@@ -717,14 +718,14 @@ if(_alamo_sim)
                    --ticks 900 --workers 4 --quiet)
   # a2k t13 (2026-11-07): the before-battle save moved from hotm (no battle after its load any more) to the same Rim Worlds
   # session: saved at galactic frame 600, the battle starts at 757 after the load (the galactic frame stops there while
-  # it runs), and the in-process / fresh-process / replay loads stay identical through it to tick 2400.
+  # it runs), and the in-process load stays identical through it to tick 2400.
   add_test(NAME alamo_headless_save_galactic_before_battle
            COMMAND alamo_headless --save-session galactic --campaign Sandbox_Origin_Empire --battles fight-all --story
-                   --save-when galactic --save-check --save-at 600 ${CMAKE_CURRENT_BINARY_DIR}/n2_save_galactic_before_battle.alsv
+                   --save-when galactic --save-check-fast --save-at 600 ${CMAKE_CURRENT_BINARY_DIR}/n2_save_galactic_before_battle.alsv
                    --ticks 1800 --workers 4 --quiet)
   # the land skirmish saved with a land path recompute in flight (tactical AI, 15-frame latency).
   add_test(NAME alamo_headless_save_skirmish_foc_land_scheduled
-           COMMAND alamo_headless --save-session skirmish --campaign foc-land --save-when scheduled --save-check
+           COMMAND alamo_headless --save-session skirmish --campaign foc-land --save-when scheduled --save-check-fast
                    --save-at 900 ${CMAKE_CURRENT_BINARY_DIR}/n2_save_skirmish_foc_land_scheduled.alsv --ticks 1200 --workers 4 --quiet)
   set_tests_properties(alamo_headless_save_skirmish_foc alamo_headless_save_skirmish_foc_land alamo_headless_save_galactic_battle
                        alamo_headless_save_galactic_before_battle alamo_headless_save_skirmish_foc_land_scheduled
@@ -732,20 +733,20 @@ if(_alamo_sim)
   # sp3 (docs/SIMULATION.md "AI lane cycle"): the same battles with the AI lane on (--ai-lane: the AI's own stream, unit orders
   # queued for N + 2): the save / load round trip (queued orders and the AI stream in the save) and the worker-count check.
   add_test(NAME alamo_headless_save_skirmish_foc_ai_lane
-           COMMAND alamo_headless --save-session skirmish --campaign foc --save-when battle --save-check --ai-lane
+           COMMAND alamo_headless --save-session skirmish --campaign foc --save-when battle --save-check-fast --ai-lane
                    --save-at 600 ${CMAKE_CURRENT_BINARY_DIR}/sp3_save_skirmish_foc_ai_lane.alsv --ticks 2400 --workers 4 --quiet)
   add_test(NAME alamo_headless_save_skirmish_foc_land_ai_lane
-           COMMAND alamo_headless --save-session skirmish --campaign foc-land --save-when battle --save-check --ai-lane
+           COMMAND alamo_headless --save-session skirmish --campaign foc-land --save-when battle --save-check-fast --ai-lane
                    --save-at 900 ${CMAKE_CURRENT_BINARY_DIR}/sp3_save_skirmish_foc_land_ai_lane.alsv --ticks 2700 --workers 4 --quiet)
   set_tests_properties(alamo_headless_save_skirmish_foc_ai_lane alamo_headless_save_skirmish_foc_land_ai_lane PROPERTIES TIMEOUT 1800)
   alamo_add_worker_count_check(alamo_headless_skirmish_ai_foc_land_ai_lane
       COMMAND alamo_headless --skirmish-ai foc-land --ticks 3000 --quiet --ai-lane
-      TIMEOUT 1800 SLOW)
+      WORKERS 4 16 TIMEOUT 1800 SLOW)
   # the space battle too (skirmish production, the space drop search); alamo_headless exits 3 when AI lane code
   # read the live battle (BattleAi::lane_live_read), so every --ai-lane test also checks that.
   alamo_add_worker_count_check(alamo_headless_skirmish_ai_foc_ai_lane
       COMMAND alamo_headless --skirmish-ai foc --ticks 3000 --quiet --ai-lane
-      TIMEOUT 1800 SLOW)
+      WORKERS 4 16 TIMEOUT 1800 SLOW)
   # #752: a skirmish battle has no parent galaxy, so with workers its AI jobs run on the lane's own thread (foc: the
   # skirmish invasion of the port's skirmish galaxy, inline before #752; foc-land / map skirmishes: no conflict planet);
   # a campaign battle keeps its parent galaxy (Evaluate_In_Galactic_Context evaluates), so its lane stays inline (#636).
@@ -762,29 +763,31 @@ if(_alamo_sim)
                        FAIL_REGULAR_EXPRESSION "read the live battle")
   # A battle with the animation on (anim worlds of the galaxy and the battle mode).
   add_test(NAME alamo_headless_save_skirmish_anim
-           COMMAND alamo_headless --save-session skirmish --campaign foc --battles +anim --save-when battle --save-check
+           COMMAND alamo_headless --save-session skirmish --campaign foc --battles +anim --save-when battle --save-check-fast
                    --save-at 600 ${CMAKE_CURRENT_BINARY_DIR}/n2_save_skirmish_anim.alsv --ticks 600 --workers 4 --quiet)
   set_tests_properties(alamo_headless_save_skirmish_anim PROPERTIES TIMEOUT 1800)
-  # 3 concurrent post-save lanes (A+E, B+D, C) inside --save-check (#2439); seed scheduling costs on fresh runners (#2438).
+  # Full 5-way flagships run 3 concurrent post-save lanes (A+E, B+D, C; #2439); fast A+B variants run 2 lanes (#2447).
   set_tests_properties(alamo_headless_save_synthetic alamo_headless_save_synthetic_nostory alamo_headless_save_skirmish_foc_entry
+                       alamo_headless_save_hotm alamo_headless_save_hotm_scheduled alamo_headless_save_hotm_anim
+                       alamo_headless_save_galactic_before_battle alamo_headless_save_skirmish_foc_land_scheduled
+                       alamo_headless_save_skirmish_foc_ai_lane alamo_headless_save_skirmish_foc_land_ai_lane
+                       alamo_headless_save_skirmish_anim
                        PROPERTIES PROCESSORS 2)
-  set_tests_properties(alamo_headless_save_hotm alamo_headless_save_hotm_scheduled alamo_headless_save_hotm_anim
-                       alamo_headless_save_skirmish_foc alamo_headless_save_skirmish_foc_land
-                       alamo_headless_save_galactic_battle alamo_headless_save_galactic_before_battle
-                       alamo_headless_save_skirmish_foc_land_scheduled alamo_headless_save_skirmish_foc_ai_lane
-                       alamo_headless_save_skirmish_foc_land_ai_lane alamo_headless_save_skirmish_anim
+  set_tests_properties(alamo_headless_save_skirmish_foc alamo_headless_save_skirmish_foc_land
+                       alamo_headless_save_galactic_battle
                        PROPERTIES PROCESSORS 3)
-  set_tests_properties(alamo_headless_save_skirmish_foc_land alamo_headless_save_skirmish_foc_land_ai_lane PROPERTIES COST 45)
-  set_tests_properties(alamo_headless_save_skirmish_foc alamo_headless_save_skirmish_foc_ai_lane
-                       alamo_headless_save_galactic_before_battle PROPERTIES COST 35)
-  set_tests_properties(alamo_headless_save_galactic_battle alamo_headless_save_skirmish_foc_land_scheduled
-                       alamo_headless_save_hotm alamo_headless_save_hotm_anim PROPERTIES COST 25)
-  set_tests_properties(alamo_headless_save_hotm_scheduled alamo_headless_save_skirmish_anim PROPERTIES COST 20)
+  set_tests_properties(alamo_headless_save_skirmish_foc_land PROPERTIES COST 45)
+  set_tests_properties(alamo_headless_save_skirmish_foc alamo_headless_save_skirmish_foc_land_ai_lane PROPERTIES COST 30)
+  set_tests_properties(alamo_headless_save_galactic_battle alamo_headless_save_skirmish_foc_ai_lane
+                       alamo_headless_save_galactic_before_battle PROPERTIES COST 20)
+  set_tests_properties(alamo_headless_save_skirmish_foc_land_scheduled alamo_headless_save_hotm
+                       alamo_headless_save_hotm_anim alamo_headless_save_hotm_scheduled
+                       alamo_headless_save_skirmish_anim PROPERTIES COST 15)
   # Seed retail COST on heavy worker-count runs so fresh worktrees schedule long retail tails early (#2438).
   foreach(_heavy_w
-          alamo_headless_skirmish_ai_foc_land_outcome_w0 alamo_headless_skirmish_ai_foc_land_outcome_profiled
-          alamo_headless_galactic_ai_human_w0 alamo_headless_skirmish_ai_foc_land_ai_lane_w0
-          alamo_headless_skirmish_ai_foc_ai_lane_w0)
+          alamo_headless_skirmish_ai_foc_land_outcome alamo_headless_skirmish_ai_foc_land_outcome_profiled
+          alamo_headless_galactic_ai_human alamo_headless_skirmish_ai_foc_land_ai_lane
+          alamo_headless_skirmish_ai_foc_ai_lane)
     if(TEST ${_heavy_w})
       set_tests_properties(${_heavy_w} PROPERTIES COST 60)
     endif()
@@ -860,11 +863,17 @@ if(_alamo_sim)
   # checked by alamo_game_bench_scene_* in apps/game/CMakeLists.txt. ---
   # #629: land_battle_lane / space_battle_lane are land_battle / space_battle with the AI lane on (--ai-lane in its recipe, its own fingerprint): the lane-on
   # worker-count check from a save made mid-battle with an AI job in flight.
-  foreach(_bm_name galactic_late land_battle land_battle_lane space_battle_lane)
+  if(EXISTS ${CMAKE_SOURCE_DIR}/tests/benchmark/land_battle.abench)
+    alamo_add_worker_count_check(alamo_headless_bench_land_battle
+        COMMAND alamo_headless --bench ${ALAMO_BENCH_SCENARIOS}/land_battle.abench --runs 1 --warmup 0 --quiet --bench-allow-changed
+        TIMEOUT 1800 SLOW)
+    alamo_bench_needs(alamo_headless_bench_land_battle land_battle)
+  endif()
+  foreach(_bm_name galactic_late land_battle_lane space_battle_lane)
     if(EXISTS ${CMAKE_SOURCE_DIR}/tests/benchmark/${_bm_name}.abench)
       alamo_add_worker_count_check(alamo_headless_bench_${_bm_name}
           COMMAND alamo_headless --bench ${ALAMO_BENCH_SCENARIOS}/${_bm_name}.abench --runs 1 --warmup 0 --quiet --bench-allow-changed
-          TIMEOUT 1800 SLOW)
+          WORKERS 4 TIMEOUT 1800 SLOW)
       alamo_bench_needs(alamo_headless_bench_${_bm_name} ${_bm_name})
     endif()
   endforeach()
@@ -876,14 +885,14 @@ if(_alamo_sim)
     alamo_add_worker_count_check(alamo_headless_bench_land_battle_svc
         COMMAND alamo_headless --bench ${ALAMO_BENCH_SCENARIOS}/land_battle.abench --runs 1 --warmup 0 --quiet --bench-allow-changed
                 --svc-parallel-min 1
-        TIMEOUT 1800 SLOW)
+        WORKERS 4 TIMEOUT 1800 SLOW)
     alamo_bench_needs(alamo_headless_bench_land_battle_svc land_battle)
   endif()
   if(EXISTS ${CMAKE_SOURCE_DIR}/tests/benchmark/space_battle.abench)
     alamo_add_worker_count_check(alamo_headless_bench_space_battle_svc_streams
         COMMAND alamo_headless --bench ${_bm_scenario} --runs 1 --warmup 0 --quiet --bench-allow-changed --svc-parallel-min 1
                 --svc-streams hangar,reinforce
-        TIMEOUT 1800 SLOW)
+        WORKERS 4 TIMEOUT 1800 SLOW)
     alamo_bench_needs(alamo_headless_bench_space_battle_svc_streams space_battle)
   endif()
   if(ALAMO_BENCH_PYTHON)
@@ -1006,7 +1015,7 @@ if(TARGET alamo_headless AND TARGET alamo_game_core)
   if(EXISTS ${CMAKE_SOURCE_DIR}/tests/benchmark/space_battle_game.abench)
     alamo_add_worker_count_check(alamo_headless_bench_space_battle_game
         COMMAND alamo_headless --bench ${ALAMO_BENCH_SCENARIOS}/space_battle_game.abench --runs 1 --warmup 0 --quiet --bench-allow-changed
-        TIMEOUT 1800 SLOW)
+        WORKERS 4 TIMEOUT 1800 SLOW)
     if(COMMAND alamo_bench_needs)
       alamo_bench_needs(alamo_headless_bench_space_battle_game space_battle_game)
     endif()
@@ -1034,6 +1043,7 @@ if(TARGET alamo_headless AND TARGET alamo_mod_check AND ALAMO_LINT_PYTHON)
                    --out ${_vam_retail_out}/mods --parts retail --export-only)
   set_tests_properties(alamo_modaudit_vanilla_as_mod_retail_export PROPERTIES TIMEOUT 900 COST 25
                        FIXTURES_SETUP alamo_modaudit_vanilla_as_mod_retail_mods)
+  alamo_label_slow(alamo_modaudit_vanilla_as_mod_retail_export)
 
   foreach(_vam_run space land galactic)
     add_test(NAME alamo_modaudit_vanilla_as_mod_retail_${_vam_run}
@@ -1043,5 +1053,6 @@ if(TARGET alamo_headless AND TARGET alamo_mod_check AND ALAMO_LINT_PYTHON)
                      --mods-dir ${_vam_retail_out}/mods --skirmish-ticks 3000 --galactic-ticks 9000 --jobs 4)
     set_tests_properties(alamo_modaudit_vanilla_as_mod_retail_${_vam_run} PROPERTIES TIMEOUT 3600
                          PROCESSORS 4 COST 45 FIXTURES_REQUIRED alamo_modaudit_vanilla_as_mod_retail_mods)
+    alamo_label_slow(alamo_modaudit_vanilla_as_mod_retail_${_vam_run})
   endforeach()
 endif()

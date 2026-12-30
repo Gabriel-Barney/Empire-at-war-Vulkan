@@ -1338,6 +1338,150 @@ void test_seeded_owner_schedules_2077(const Fixture& f, uint64_t only_seed) {
     }
     CHECK(lua::live_lua_vm_count() == base_vms);
 }
+
+// #2446: cross-thread synthetic stress test for SimOwner fast_clock mode:
+//  1) Queued [Begin, Reset] in CampaignPollChannel MUST NOT burst extra ticks past the trailing Reset.
+//  2) Seeded concurrent fast_clock schedule with post_begin/post_reset, holds, park/resume, ops, and MediaGateFence.
+void test_sim_owner_fast_clock_stress_2446(const Fixture& f, uint64_t only_seed) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    const size_t base_vms = lua::live_lua_vm_count();
+
+    // 1. Deterministic [Begin, Reset] non-overrun check (falsifies queued-Reset TOCTOU bursts).
+    {
+        game::CampaignPollChannel poll_ch(16, 200, /*fast_clock=*/true);
+        constexpr uint64_t kGen = 41;
+        game::SimOwnerConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.spec;
+        cfg.realtime_pacing = true;
+        cfg.fast_clock = true;
+        cfg.max_ticks = 0;
+        cfg.queue_capacity = 4;
+        cfg.session_generation = kGen;
+        cfg.mode_instance = 0;
+        cfg.campaign_poll = &poll_ch;
+
+        game::SimOwnerHooks hooks;
+        hooks.capture_fn = [&](const game::GameSession& s, jobs::JobSystem&, uint64_t seq,
+                               std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string&) {
+            auto pub = make_pub(f, s, seq);
+            out_bytes = pub->copy_bytes;
+            out_payload = pub;
+            return true;
+        };
+
+        game::SimOwner owner;
+        std::string err;
+        CHECK(owner.start(cfg, hooks, &err));
+        const uint32_t m = poll_ch.active_mode_instance();
+        CHECK(m == 2);
+        // Park so both Begin and Reset are enqueued before SimOwner drains either.
+        CHECK(owner.park(500));
+        CHECK(poll_ch.post_begin(kGen, m, 1, 100));
+        CHECK(poll_ch.post_reset(kGen, m, 1, 100));
+        CHECK(poll_ch.has_pending_reset());
+        owner.resume_parked();
+
+        const auto p1 = owner.wait_publication(1, 500);
+        CHECK(p1 != nullptr);
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        // Exactly 1 tick from Begin; trailing Reset must cancel any fast_clock burst beyond tick 1.
+        CHECK(owner.ticks_completed() == 1);
+        CHECK(!poll_ch.has_pending_reset());
+
+        owner.request_stop();
+        owner.join();
+        CHECK(!owner.failed());
+    }
+
+    // 2. Seeded cross-thread stress driving fast_clock with concurrent polls, resets, holds, parks, ops, and media gates.
+    const uint64_t first = only_seed ? only_seed : 1;
+    const uint64_t last = only_seed ? only_seed : 12;
+    for (uint64_t seed = first; seed <= last && g_fail == 0; ++seed) {
+        std::mt19937_64 rng(seed ^ 0x2446a5a55a5a2446ull);
+        game::CampaignPollChannel poll_ch(32, 200, /*fast_clock=*/true);
+        game::MediaGateFence fence;
+        constexpr uint64_t kGen = 50;
+
+        game::SimOwnerConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.spec;
+        cfg.realtime_pacing = true;
+        cfg.fast_clock = true;
+        cfg.max_ticks = 0;
+        cfg.queue_capacity = 4;
+        cfg.session_generation = kGen;
+        cfg.mode_instance = 0;
+        cfg.campaign_poll = &poll_ch;
+        cfg.media_gate = &fence;
+
+        game::SimOwnerHooks hooks;
+        hooks.capture_fn = [&](const game::GameSession& s, jobs::JobSystem&, uint64_t seq,
+                               std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string&) {
+            auto pub = make_pub(f, s, seq);
+            out_bytes = pub->copy_bytes;
+            out_payload = pub;
+            return true;
+        };
+
+        game::SimOwner owner;
+        std::string err;
+        CHECK(owner.start(cfg, hooks, &err));
+        const uint32_t m = poll_ch.active_mode_instance();
+        std::atomic<bool> stop_driver{false};
+        std::atomic<uint32_t> ops_ran{0};
+
+        std::thread driver([&] {
+            std::mt19937_64 drng(seed ^ 0x9e3779b97f4a7c15ull);
+            uint64_t frame = 1;
+            for (int step = 0; step < 40 && !stop_driver.load(std::memory_order_acquire); ++step) {
+                const uint64_t action = drng() % 6;
+                if (action <= 2) {
+                    (void)poll_ch.post_begin(kGen, m, frame, static_cast<uint32_t>(frame * 16));
+                    (void)poll_ch.post_after_present(kGen, m, frame, static_cast<uint32_t>(frame * 16 + 2));
+                    ++frame;
+                } else if (action == 3) {
+                    (void)poll_ch.post_reset(kGen, m, frame, static_cast<uint32_t>(frame * 16));
+                } else if (action == 4) {
+                    (void)owner.enqueue_session_op([&](game::GameSession&) { ops_ran.fetch_add(1); });
+                } else {
+                    const game::MediaGateOpId op =
+                        fence.open_gate(game::MediaGateRequest::pausing_movie(kGen, m, 0, "Fast_Gate"));
+                    if (op != game::kNoMediaGateOpId) {
+                        std::this_thread::sleep_for(std::chrono::microseconds(200));
+                        (void)fence.supply_feedback_and_ack(op, kGen, m, game::make_movie_done_feedback("Fast_Gate"));
+                    }
+                }
+                if ((drng() % 3) == 0) std::this_thread::yield();
+            }
+        });
+
+        for (int i = 0; i < 24; ++i) {
+            while (owner.pop_publication()) {
+            }
+            const uint64_t op = rng() % 4;
+            if (op == 0) {
+                owner.set_tick_hold(true);
+                std::this_thread::sleep_for(std::chrono::microseconds(300));
+                owner.set_tick_hold(false);
+            } else if (op == 1) {
+                CHECK(owner.park(500));
+                owner.resume_parked();
+            } else {
+                std::this_thread::sleep_for(std::chrono::microseconds(300));
+            }
+        }
+        stop_driver.store(true, std::memory_order_release);
+        driver.join();
+        owner.set_tick_hold(false);
+        owner.request_stop();
+        owner.join();
+        CHECK(!owner.running() && !owner.failed());
+    }
+    CHECK(lua::live_lua_vm_count() == base_vms);
+}
 }  // namespace
 
 ALAMO_TEST_MAIN_ARGS("alamo_game_sim_owner_exchange_tests") {
@@ -1363,6 +1507,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_game_sim_owner_exchange_tests") {
         test_sim_owner_campaign_poll_zero_frame_responsiveness_1937(f);
         test_sim_owner_galaxy_battle_mode_transition_1937(f);
         test_seeded_owner_schedules_2077(f, only_seed);
+        test_sim_owner_fast_clock_stress_2446(f, only_seed);
     }
     std::error_code ec;
     remove_all_long(f.root, ec);

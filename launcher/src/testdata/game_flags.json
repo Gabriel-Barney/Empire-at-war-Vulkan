@@ -18,6 +18,7 @@
     {"flag": "--cache-dir", "value": true, "one_of": [], "positive": false},
     {"flag": "--png-dir", "value": true, "one_of": [], "positive": false},
     {"flag": "--smoke", "value": true, "one_of": ["skirmish", "campaign", "land", "saveload", "dedicated"], "positive": false},
+    {"flag": "--no-smoke-replay", "value": false, "one_of": [], "positive": false},
     {"flag": "--movie", "value": true, "one_of": [], "positive": false},
     {"flag": "--no-intro", "value": false, "one_of": [], "positive": false},
     {"flag": "--attract", "value": false, "one_of": [], "positive": false},

@@ -149,7 +149,8 @@ endfunction()
 #   alamo_add_worker_count_check(<name> COMMAND <exe> [arg...]
 #       [SETUP_ARGS arg...]   extra args for the 0-worker entry only (e.g. --golden <checked-in file>, an --expect check)
 #       [CHECK_ARGS arg...]   extra args for the other entries only
-#       [WORKERS n...]        counts besides 0 (default 1 4 16, plus <name>_wmax at the machine default; duplicates and 0 dropped)
+#       [WORKERS n...]        counts besides 0 (default 1 4 16, plus <name>_wmax at the machine default; duplicates and 0 dropped;
+#                             non-synthetic checks omit _wmax when cores - 1 is within +-1 of an explicit count)
 #       [TIMEOUT s] [SLOW]    TIMEOUT for every entry; SLOW labels them all "slow" (do it for runs over ~5 s)
 #       [PROPERTIES p v...]   more test properties for every entry (e.g. SKIP_RETURN_CODE 77)
 #       [REFERENCE])          the behaviour check (docs/SIMULATION.md "Behaviour check"): <name>_reference compares the
@@ -163,8 +164,9 @@ function(alamo_add_worker_count_check name)
   if(NOT _wc_COMMAND)
     message(FATAL_ERROR "alamo_add_worker_count_check(${name}): COMMAND is required")
   endif()
-  # The machine default gets a fixed name, <name>_wmax, so the entry list (tests/required_synthetic.txt) is the same on
-  # every machine whatever its core count.
+  # The machine default gets a fixed name, <name>_wmax, so the synthetic entry list (tests/required_synthetic.txt) is
+  # the same on every machine whatever its core count. Non-synthetic checks (e.g. retail) omit _wmax when cores - 1 is
+  # already within +-1 of an explicit worker count.
   set(_max "")
   if(NOT _wc_WORKERS)
     cmake_host_system_information(RESULT _cores QUERY NUMBER_OF_LOGICAL_CORES)
@@ -173,6 +175,16 @@ function(alamo_add_worker_count_check name)
       set(_max 1)
     endif()
     set(_wc_WORKERS 1 4 16)
+    alamo_test_is_synthetic(${name} _wc_is_synthetic)
+    if(NOT _wc_is_synthetic)
+      foreach(_w IN LISTS _wc_WORKERS)
+        math(EXPR _diff "${_max} - ${_w}")
+        if(_diff GREATER_EQUAL -1 AND _diff LESS_EQUAL 1)
+          set(_max "")
+          break()
+        endif()
+      endforeach()
+    endif()
   endif()
   list(REMOVE_DUPLICATES _wc_WORKERS)
   list(REMOVE_ITEM _wc_WORKERS 0)

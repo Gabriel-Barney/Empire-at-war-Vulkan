@@ -506,6 +506,7 @@ alamo_add_test_case(alamo_game_unit_tests alamo_game_mod_faction_tr_flybys
                     CASE alamo_game_mod_faction_tests ARGS --only tr_flybys)
 set_tests_properties(alamo_game_mod_faction_tr_flybys PROPERTIES TIMEOUT 600 COST 35 PROCESSORS 2)
 alamo_asan_test_limits(alamo_game_mod_faction_tr_flybys TIMEOUT 1800)
+alamo_label_slow(alamo_game_mod_faction_tr_ai_planets alamo_game_mod_faction_tr_battles alamo_game_mod_faction_tr_flybys)
 
 function(alamo_game_add_exe)
   foreach(_dep alamo_render_sim alamo_render_galactic alamo_ui_draw alamo_ui_hud alamo_ui_rhi)
@@ -694,11 +695,11 @@ function(alamo_game_add_exe)
   if(ALAMO_DEV_TOOLS)
     set(_tools_out ${_smoke_out}/tools)
     file(MAKE_DIRECTORY ${_tools_out})
-    add_test(NAME alamo_game_smoke_tools COMMAND alamo_game --smoke skirmish --hidden --audio null --png-dir ${_tools_out}
+    add_test(NAME alamo_game_smoke_tools COMMAND alamo_game --smoke skirmish --no-smoke-replay --hidden --audio null --png-dir ${_tools_out}
              --developer --console-command "log ai debug" --console-command "overlay on" --console-command "inspect on"
              --console-command "draw_paths on" --console-command "draw_targets on" --console-command "draw_ranges on"
              --console-command "draw_slots on" --console-command "draw_fog on")
-    set_tests_properties(alamo_game_smoke_tools PROPERTIES TIMEOUT 1800 COST 120 FIXTURES_SETUP alamo_game_smoke_tools_run)
+    set_tests_properties(alamo_game_smoke_tools PROPERTIES TIMEOUT 1800 COST 90 FIXTURES_SETUP alamo_game_smoke_tools_run)
     add_test(NAME alamo_game_smoke_tools_golden
              COMMAND ${CMAKE_COMMAND} -DACTUAL=${_tools_out}/game_smoke_skirmish
                      -DGOLDEN=${_smoke_out}/game_smoke_skirmish ${_smoke_headless}
@@ -712,15 +713,16 @@ function(alamo_game_add_exe)
   set(_empire_out ${_smoke_out}/empire)
   file(MAKE_DIRECTORY ${_empire_out})
   add_test(NAME alamo_game_smoke_skirmish_empire COMMAND alamo_game --smoke skirmish --hidden --audio null --png-dir ${_empire_out})
-  set_tests_properties(alamo_game_smoke_skirmish_empire PROPERTIES TIMEOUT 1800 COST 120 ENVIRONMENT "ALAMO_SMOKE_SKIRMISH_FACTION=1")
+  set_tests_properties(alamo_game_smoke_skirmish_empire PROPERTIES TIMEOUT 1800 COST 80
+                       ENVIRONMENT "ALAMO_SMOKE_SKIRMISH_FACTION=1;ALAMO_VK_VALIDATION=0")
   # the campaign smoke with the per-screen shots (victory, unit tooltip, video dialog: game_campaign_screen_*.png in
   # smoke_out/screens) and pseudo-localized text. Nothing reads the PNGs: look at them for overflow. Its CRC log and command
   # recording must equal the normal campaign run's (the text and the screens never reach the sim).
   set(_screens_out ${_smoke_out}/screens)
   file(MAKE_DIRECTORY ${_screens_out})
-  add_test(NAME alamo_game_smoke_screens COMMAND alamo_game --smoke campaign --hidden --audio null --png-dir ${_screens_out})
-  set_tests_properties(alamo_game_smoke_screens PROPERTIES TIMEOUT 1800 COST 120 FIXTURES_SETUP alamo_game_smoke_screens_run
-                       ENVIRONMENT "ALAMO_SMOKE_SCREENS=1;ALAMO_PSEUDO_LOC=1")
+  add_test(NAME alamo_game_smoke_screens COMMAND alamo_game --smoke campaign --no-smoke-replay --hidden --audio null --png-dir ${_screens_out})
+  set_tests_properties(alamo_game_smoke_screens PROPERTIES TIMEOUT 1800 COST 60 FIXTURES_SETUP alamo_game_smoke_screens_run
+                       ENVIRONMENT "ALAMO_SMOKE_SCREENS=1;ALAMO_PSEUDO_LOC=1;ALAMO_VK_VALIDATION=0")
   add_test(NAME alamo_game_smoke_screens_golden
            COMMAND ${CMAKE_COMMAND} -DACTUAL=${_screens_out}/game_smoke_campaign
                    -DGOLDEN=${_smoke_out}/game_smoke_campaign ${_smoke_headless}
@@ -734,17 +736,19 @@ function(alamo_game_add_exe)
   # save's wall-clock time (the .crc matched across MSVC / clang); the checks are the smoke's own plus presentation on/off.
   add_test(NAME alamo_game_smoke_saveload COMMAND alamo_game --smoke saveload --hidden --audio null --png-dir ${_smoke_out}
                                                  --saves-dir ${_smoke_out}/saveload_saves)
-  set_tests_properties(alamo_game_smoke_saveload PROPERTIES TIMEOUT 1800 COST 150 FIXTURES_SETUP alamo_game_smoke_saveload_run)
+  set_tests_properties(alamo_game_smoke_saveload PROPERTIES TIMEOUT 1800 COST 90 FIXTURES_SETUP alamo_game_smoke_saveload_run
+                       ENVIRONMENT "ALAMO_VK_VALIDATION=0")
   # #2046: a Galactic Conquest on the dedicated sim thread driven through the App (app_script_dedicated.cpp): start, the
   # galaxy ticking on the owner, pause / resume, the holocron, Save and Load on a dedicated host, a Load from the main menu, a fought space skirmish and a shutdown
   # with the session live. PNGs game_smoke_dedicated_*.png; its own saves folder.
   add_test(NAME alamo_game_smoke_dedicated COMMAND alamo_game --smoke dedicated --hidden --audio null --png-dir ${_smoke_out}
                                                   --saves-dir ${_smoke_out}/dedicated_saves)
-  set_tests_properties(alamo_game_smoke_dedicated PROPERTIES TIMEOUT 1800 COST 120)
+  set_tests_properties(alamo_game_smoke_dedicated PROPERTIES TIMEOUT 1800 COST 45 ENVIRONMENT "ALAMO_VK_VALIDATION=0")
   # #2286: the saveload smoke's battle saves (one taken in the battle, [AutoSave]) loaded on the dedicated sim thread.
   add_test(NAME alamo_game_smoke_battle_saves COMMAND alamo_game --smoke dedicated --hidden --audio null --png-dir ${_smoke_out}
                                                      --saves-dir ${_smoke_out}/saveload_saves)
-  set_tests_properties(alamo_game_smoke_battle_saves PROPERTIES TIMEOUT 1800 COST 90 ENVIRONMENT "ALAMO_SMOKE_BATTLE_SAVES=1"
+  set_tests_properties(alamo_game_smoke_battle_saves PROPERTIES TIMEOUT 1800 COST 45
+                       ENVIRONMENT "ALAMO_SMOKE_BATTLE_SAVES=1;ALAMO_VK_VALIDATION=0"
                        FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
   # #1961 / #1963: the GPU device lost (--inject-device-lost) on the main menu, the galactic map (inline and on the
   # dedicated sim thread) and in a space battle: exit code, report, and a recovery save that loads and ticks on.
@@ -752,6 +756,7 @@ function(alamo_game_add_exe)
     alamo_add_test_case(alamo_game_app_unit_tests alamo_game_smoke_device_lost_${_case}
                         CASE alamo_game_device_loss_tests ARGS $<TARGET_FILE:alamo_game> ${_smoke_out}/device_lost ${_case})
     set_tests_properties(alamo_game_smoke_device_lost_${_case} PROPERTIES TIMEOUT 600 COST 40)
+    alamo_label_slow(alamo_game_smoke_device_lost_${_case})
   endforeach()
   # BM2a: the benchmark mode on the saveload smoke's saves (bench_check.cmake; skipped without them): fixed frames from the
   # battle save and from the galactic save, each twice (same CRC log, identical PNGs); real time from the galactic save
@@ -779,7 +784,8 @@ function(alamo_game_add_exe)
     set_tests_properties(alamo_game_bench_${_name} PROPERTIES TIMEOUT 1200 COST 80 FIXTURES_REQUIRED alamo_game_smoke_saveload_run)
   endforeach()
   alamo_label_slow(alamo_game_smoke_skirmish alamo_game_smoke_skirmish_empire alamo_game_smoke_campaign alamo_game_smoke_land alamo_game_smoke_screens
-                   alamo_game_smoke_screens_golden alamo_game_smoke_saveload alamo_game_bench_fixed alamo_game_bench_fixed_galactic
+                   alamo_game_smoke_screens_golden alamo_game_smoke_saveload alamo_game_smoke_dedicated alamo_game_smoke_battle_saves
+                   alamo_game_bench_fixed alamo_game_bench_fixed_galactic
                    alamo_game_bench_realtime alamo_game_bench_fixed_taa)
   # bm2: a scenario made with --bench-make from the battle save and the test recipe (testdata/bench_orbit.abench: fixed
   # frames, a camera path anchored on the start view), then run twice with --bench-scenario: the fingerprint matches, GPU

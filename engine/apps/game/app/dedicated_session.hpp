@@ -182,6 +182,7 @@ struct DedicatedSessionConfig {
     bool fleet_cohesion = false;
     uint64_t session_generation = 1;
     uint64_t max_ticks = 0;  // zero runs until stopped
+    bool fast_clock = false;
     bool show_path_lines = false;
     StoryTextLookup story_text;
     CommandAdmissionQueue* admission_queue = nullptr;
@@ -203,6 +204,11 @@ struct DedicatedSkirmishRuntime {
 };
 
 bool start_dedicated_live_skirmish(const DedicatedSessionConfig& cfg, DedicatedSkirmishRuntime& out, std::string* err);
+
+// #2446: dedicated smoke runs use synthetic fast-clock stepping unless ALAMO_SMOKE_SOAK requests a realtime soak.
+inline bool smoke_uses_fast_clock(std::string_view smoke, bool soak_enabled) noexcept {
+    return smoke == "dedicated" && !soak_enabled;
+}
 
 // #1937 (19a.3): Opt-in dedicated live campaign on ONE SimOwner across galaxy <-> battle <-> galaxy transitions.
 struct DedicatedCampaignConfig : DedicatedSessionConfig {

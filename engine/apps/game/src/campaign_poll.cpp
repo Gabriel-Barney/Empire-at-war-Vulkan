@@ -6,8 +6,8 @@
 
 namespace alamo::game {
 
-CampaignPollChannel::CampaignPollChannel(size_t capacity, uint32_t fps_cap)
-    : capacity_(capacity > 0 ? capacity : 1u), fps_cap_(fps_cap) {}
+CampaignPollChannel::CampaignPollChannel(size_t capacity, uint32_t fps_cap, bool fast_clock)
+    : capacity_(capacity > 0 ? capacity : 1u), fps_cap_(fps_cap), fast_clock_(fast_clock) {}
 
 void CampaignPollChannel::set_wake_callback(std::function<void()> on_signal) {
     std::lock_guard<std::mutex> lk(wake_mu_);
@@ -46,9 +46,11 @@ void CampaignPollChannel::evict_one_locked() {
             return;
         }
     }
+    const bool evicted_reset = (queue_.front().kind == CampaignPollSignal::Kind::Reset);
     queue_.pop_front();
     ++stats_.dropped_overflow;
     pending_count_.store(queue_.size(), std::memory_order_release);
+    if (evicted_reset) pending_resets_.fetch_sub(1, std::memory_order_release);
 }
 
 void CampaignPollChannel::update_trace_after_present_locked(uint64_t frame_id, uint32_t now_ms,
@@ -75,17 +77,20 @@ void CampaignPollChannel::set_active_epoch(uint64_t session_generation, uint32_t
 
     if (!queue_.empty()) {
         std::deque<CampaignPollSignal> kept;
+        size_t kept_resets = 0;
         for (const CampaignPollSignal& sig : queue_) {
             if (sig.session_generation != active_gen_) {
                 ++stats_.rejected_stale_gen;
             } else if (sig.mode_instance != active_mode_) {
                 ++stats_.rejected_stale_mode;
             } else {
+                if (sig.kind == CampaignPollSignal::Kind::Reset) ++kept_resets;
                 kept.push_back(sig);
             }
         }
         queue_.swap(kept);
         pending_count_.store(queue_.size(), std::memory_order_release);
+        pending_resets_.store(kept_resets, std::memory_order_release);
     }
 }
 
@@ -109,6 +114,8 @@ bool CampaignPollChannel::enqueue_signal(CampaignPollSignal sig) {
             ++stats_.polls_enqueued;
         } else if (sig.kind == CampaignPollSignal::Kind::AfterPresent) {
             ++stats_.after_present_enqueued;
+        } else if (sig.kind == CampaignPollSignal::Kind::Reset) {
+            pending_resets_.fetch_add(1, std::memory_order_release);
         }
     }
     std::lock_guard<std::mutex> lk(wake_mu_);
@@ -140,6 +147,7 @@ PollDecision CampaignPollChannel::drain_next_decision() {
         const CampaignPollSignal sig = queue_.front();
         queue_.pop_front();
         pending_count_.store(queue_.size(), std::memory_order_release);
+        if (sig.kind == CampaignPollSignal::Kind::Reset) pending_resets_.fetch_sub(1, std::memory_order_release);
 
         if (!check_epoch_locked(sig.session_generation, sig.mode_instance)) continue;
 
@@ -153,7 +161,7 @@ PollDecision CampaignPollChannel::drain_next_decision() {
                     if (previous_ms_ != 0 && sig.now_ms < previous_ms_) {
                         ++stats_.timer_wraps;
                     }
-                    delay_ms_ = sim::present_delay_ms(previous_ms_, sig.now_ms, fps_cap_);
+                    delay_ms_ = fast_clock_ ? 0u : sim::present_delay_ms(previous_ms_, sig.now_ms, fps_cap_);
                     previous_ms_ = sig.now_ms;
                     polled_ = false;
                     ++stats_.after_present_armed;
@@ -243,6 +251,7 @@ void CampaignPollChannel::reset_all() {
     std::lock_guard<std::mutex> lk(mu_);
     queue_.clear();
     pending_count_.store(0, std::memory_order_release);
+    pending_resets_.store(0, std::memory_order_release);
     has_active_epoch_ = false;
     active_gen_ = 0;
     active_mode_ = 0;

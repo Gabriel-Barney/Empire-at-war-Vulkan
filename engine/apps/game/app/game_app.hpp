@@ -126,6 +126,7 @@ inline uint64_t final_crc(const CrcLog& log) { return log.records.empty() ? 0 : 
 
 struct Options {
     std::string game, cache_dir, png_dir, smoke;
+    bool no_smoke_replay = false;  // #2445: --no-smoke-replay: skip presentation-off replay in crc_check (still writes .crc/.rec)
     std::vector<std::string> game_args;
     std::vector<std::string> argv;  // argv[1..] as given (the mod picker relaunches with these, its mod args replaced)
     std::vector<std::string> movies;  // --movie NAME: Bink movies played before the main menu (Esc / click skips)
