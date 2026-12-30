@@ -202,6 +202,11 @@ def plot_base(plot: str) -> str:
 STORY_INFO = ("Moving fleet from ", "PlayerListClass::Switch_Sides: Switched to player index")
 
 
+def norm_text(text: str) -> str:
+    """Error or comment text with addresses and spacing that vary between occurrences folded."""
+    return " ".join(re.sub(r"0x[0-9a-fA-F]+", "0x#", text).split())
+
+
 def story_error(message: str) -> tuple[str, str] | None:
     """A story sweep message -> (kind, grouping text): story_reward for the story system's own line ("story: ..."),
     story_lua for a plot script's error (its Lua text, whatever event or thread raised it); None for a line that only
@@ -240,7 +245,7 @@ def story_findings(report: dict, docs: list[dict]) -> tuple[list[dict], dict, st
             if not (error := story_error(m)):
                 continue
             kind, text = error
-            g = groups.setdefault((kind, text), {"events": [], "campaigns": set(), "first": (file, line)})
+            g = groups.setdefault((kind, norm_text(text)), {"events": [], "campaigns": set(), "first": (file, line)})
             g["events"].append(e["event"])
             g["campaigns"].add(e["campaign"])
     for (kind, text), g in groups.items():
@@ -249,14 +254,14 @@ def story_findings(report: dict, docs: list[dict]) -> tuple[list[dict], dict, st
         names = sorted(set(g["events"]), key=str.upper)
         shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
         findings.append({"weight": STORY_WEIGHT[kind], "kind": kind, "file": file, "line": line, "name": names[0], "sweep": "story",
-                         "events": names, "campaigns": sorted(g["campaigns"], key=str.upper), "count": len(names),
+                         "error": text, "events": names, "campaigns": sorted(g["campaigns"], key=str.upper), "count": len(names),
                          "text": f"{text} ({len(names)} event(s)): {shown}"})
     for c in campaigns:
         if c.get("error"):
-            starts.setdefault(c["error"], []).append(c["campaign"])
+            starts.setdefault(norm_text(c["error"]), []).append(c["campaign"])
     for error, names in starts.items():
         findings.append({"weight": STORY_WEIGHT["story_start"], "kind": "story_start", "file": "", "line": 0, "name": names[0], "sweep": "story",
-                         "campaigns": names, "count": len(names), "text": f'{" ".join(error.split())} ({len(names)} campaign(s)): {", ".join(names[:8])}'})
+                         "error": error, "campaigns": names, "count": len(names), "text": f'{error} ({len(names)} campaign(s)): {", ".join(names[:8])}'})
     unloaded: dict[str, list[dict]] = {}
     for e in inventory:
         if (e["plot"].upper(), e["event"].upper()) not in swept:
@@ -481,6 +486,8 @@ def selftest(exe: str | None, out: str | None) -> int:
         for i, e in enumerate(("Start", "Talk", "Later", "Off", "Boom"), 3)] + [
         {"plot": "TACTICAL.XML", "event": e, "file": "Data\\XML\\Tactical.xml", "line": 2} for e in ("Win", "Lose")]}}}
     fam = sweep_family(inv, Sweeps([story], "canned"))
+    assert [x["error"] for x in fam["findings"] if x["kind"].startswith("story_")] == [
+        "story not started: story: cannot read X.xml B", nil, "REVEAL_PLANET failed due to unknown planet type ''"]
     got = [(x["kind"], x["weight"], x.get("count"), x["name"]) for x in fam["findings"]]
     assert got == [("crash", 5, None, "Boom"), ("story_start", 4, 2, "Broken_A"), ("story_lua", 3, 2, "Later"),
                    ("story_reward", 2, 1, "Later"), ("undriven", 1, 2, "TACTICAL.XML"), ("undriven", 1, None, "Off")], got

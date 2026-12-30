@@ -42,6 +42,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import run_coverage  # noqa: E402
 import sweep  # noqa: E402
+from sweep import norm_text  # noqa: E402
 
 CORPUS = os.path.join(ROOT, "tools", "modcorpus", "corpus.json")
 READER_TABLE = os.path.join(ROOT, "docs", "re", "field_reader_sites.tsv")
@@ -259,13 +260,8 @@ FAMILIES = (sweep_family, coverage_family, call_shapes_family, census_family, re
 
 # The directed sweep's tiers (#1860): Lua and load errors, then a type that crashed, threw, was not created or left the
 # map, then the other invariants.
-SWEEP_TIER = {"lua": 0, "script": 0, "crash": 1, "exception": 1, "created": 1, "finite": 1}
+SWEEP_TIER = {"lua": 0, "script": 0, "story_lua": 0, "story_start": 1, "crash": 1, "exception": 1, "created": 1, "finite": 1}
 SHOWN_SUBJECTS = 8  # limit: subjects a grouped finding's text names (audit.json lists them all)
-
-
-def norm_text(text: str) -> str:
-    """Error or comment text with addresses and spacing that vary between occurrences folded."""
-    return " ".join(re.sub(r"0x[0-9a-fA-F]+", "0x#", text).split())
 
 
 def split_lua(x: dict) -> list[dict]:
@@ -336,8 +332,8 @@ def group_findings(family: dict) -> dict:
             out.append(g)
             if key is not None:
                 groups[key] = g
-        g["count"] += 1
-        for name in x.get("types") or [subject(x)]:  # a sweep script finding names its types
+        g["count"] += x.get("count", 1)
+        for name in x.get("types") or x.get("events") or x.get("campaigns") or [subject(x)]:
             if name not in g["subjects"]:
                 g["subjects"].append(name)
     for g in out:
@@ -541,6 +537,13 @@ def installed_setups(exe: str, game: str, out: str) -> list[dict]:
             for m in mods if m.get("has_data")]
 
 
+def setup_argument(key: str, setups: list[dict]) -> str:
+    for setup in setups:
+        if setup["key"].casefold() == key.casefold():
+            return setup["arg"]
+    return "STEAMMOD=" + key  # allow unlisted workshop variants
+
+
 def audit_setup(setup: dict, exe: str, game: str, corpus_root: str, root: str, settled: list[dict]) -> dict:
     """One setup of --all: its audit written to <root>/<name>/, as --setup writes it (an earlier audit there is removed
     first, so a failure leaves none). Raises on failure."""
@@ -679,6 +682,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     assert "| Quirk comments | 3 |" in markdown(audit) and "**engine** `B.LUA(9)`: engine bug here" in markdown(audit)
     selftest_quirks(report, no_tables)
     selftest_grouping()
+    selftest_story_groups()
     selftest_settled()
     selftest_corpus()
     unmeasured = build_audit({"audit": {"ran": False}}, "base", no_tables)["families"]
@@ -710,7 +714,10 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     if exe:
         assert fixture and out, "--selftest with --mod-check needs --fixture and --out"
         game = os.path.join(os.path.abspath(fixture), "corruption")  # a relative MODPATH is relative to the game folder
-        report = run_mod_check(exe, game, ["MODPATH=" + os.path.join(game, "Mods", "FixtureMod")], out)
+        os.makedirs(out, exist_ok=True)
+        local = setup_argument("FixtureMod", installed_setups(exe, game, out))
+        assert local.startswith("MODPATH="), local
+        report = run_mod_check(exe, game, ["--resolve", local], out)
         assert report is not None
         fixture_table = os.path.join(HERE, "testdata", "reader_sites_fixture.tsv")
         # the port's consumer files pinned (the real scan changes with the port): Tactical_Health in one file
@@ -788,6 +795,28 @@ def selftest_grouping() -> None:
     assert [(x["binding"], x["count"], x["weight"]) for x in shapes["findings"]] == [("S", 2, 3)], shapes  # the indexed one leads
     assert [(x["file"], x["count"], x["subjects"]) for x in quirks["findings"]] == [("A.LUA", 2, ["A.LUA(4)", "B.LUA(8)"])], quirks
     assert audit["finding_count"] == 6 and audit["subject_count"] == 9, (audit["finding_count"], audit["subject_count"])
+
+
+def selftest_story_groups() -> None:
+    docs = [{"kind": "story", "campaigns": [{"campaign": n, "error": "cannot start"} for n in ("C1", "C2")],
+             "events": [{"event": n, "plot": "P", "campaign": "C", "fired": True,
+                         "errors": ["story: missing planet", "bad  call at 0x1234"]} for n in ("E1", "E2")]},
+            {"kind": "space", "scripts": [{"type": n, "errors": ["A: load: bad script"]} for n in ("U", "V")],
+             "types": [{"type": "W", "failed": ["moved"]}]}]
+    family = group_findings(sweep.sweep_family({}, sweep.Sweeps(docs, "canned")))
+    groups = {x["kind"]: x for x in family["findings"]}
+    assert family["subject_count"] == 9, groups
+    for k, members in (("script", ["U", "V"]), ("story_start", ["C1", "C2"]), ("story_lua", ["E1", "E2"]),
+                       ("story_reward", ["E1", "E2"])):
+        assert groups[k]["count"] == 2 and groups[k]["subjects"] == members, groups[k]
+    kinds = list(groups)
+    assert max(kinds.index(k) for k in ("story_lua", "story_start")) < kinds.index("moved")
+    for match, text in (("exact", "bad call at 0x#"), ("contains", "bad call")):
+        assert settles(dict(family="sweep", verdict="matches_retail", subject=text, match=match), "sweep", groups["story_lua"], None)
+    audits = [{"key": k, "name": k, "audit": dict(families=[family], finding_count=5, settled_count=0, stale_verdicts=[])}
+              for k, family in (("one", family), ("two", dict(family, findings=[dict(groups["story_lua"], name="Other")])))]
+    assert corpus_summary(audits)["signatures"][0]["subject"] == "bad call at 0x#"
+    assert setup_argument("Local", [{"key": "Local", "arg": r"MODPATH=Mods\Local"}]) == r"MODPATH=Mods\Local"
 
 
 def selftest_settled() -> None:
@@ -981,14 +1010,18 @@ def main() -> int:
         out = a.out or os.path.join(ROOT, "build", "modaudit", name)
     else:
         mod_args = list(a.mod_args)
-        if a.setup:  # as run_corpus.py's check stage: the setup's own argument, its stack resolved by the check
-            mod_args = ["--resolve", "STEAMMOD=" + a.setup] + mod_args
-        if not a.game or not mod_args:
+        if not a.game or not (a.setup or mod_args):
             ap.print_usage(sys.stderr)
             print("run_audit: needs --report, or --game (or ALAMO_FOC_DATA) and --setup or the mod arguments", file=sys.stderr)
             return 2
         exe = a.mod_check or os.path.join(ROOT, "build", "bin", "alamo_mod_check.exe")
         staging = a.out or tempfile.mkdtemp(prefix="run_audit_", dir=os.path.join(ROOT, "build"))
+        if a.setup:
+            os.makedirs(staging, exist_ok=True)
+            try:
+                mod_args = ["--resolve", setup_argument(a.setup, installed_setups(exe, a.game, staging))] + mod_args
+            except RuntimeError as e:
+                ap.error(str(e))
         report = run_mod_check(exe, a.game, mod_args, staging)
         if report is None:
             return 2
@@ -996,7 +1029,7 @@ def main() -> int:
         out = a.out or os.path.join(ROOT, "build", "modaudit", name)
         if staging != out:  # the name is known only now: the report and the check's output join the audit
             os.makedirs(out, exist_ok=True)
-            for f in ("report.json", "check.txt"):
+            for f in os.listdir(staging):
                 shutil.move(os.path.join(staging, f), os.path.join(out, f))
             os.rmdir(staging)
     if a.coverage:
