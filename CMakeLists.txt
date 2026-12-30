@@ -173,6 +173,12 @@ function(alamo_skip_test_exe_manifests)
     if(_t MATCHES "(_tests|_selftest)$")
       target_link_options("${_t}" PRIVATE /MANIFEST:NO)
     elseif(_ALAMO_STRIPPED_VS_LINK_EXE)
+      get_target_property(_t_sources "${_t}" SOURCES)
+      foreach(_src IN LISTS _t_sources)
+        if(_src MATCHES "\\.manifest$")
+          message(FATAL_ERROR "alamo_skip_test_exe_manifests: target '${_t}' has manifest source '${_src}'; forward it to vs_link_exe --manifests")
+        endif()
+      endforeach()
       get_target_property(_t_bin_dir "${_t}" BINARY_DIR)
       set(_vs_link_launcher
         "${CMAKE_COMMAND}" -E vs_link_exe

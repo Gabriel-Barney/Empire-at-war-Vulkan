@@ -868,7 +868,8 @@ def sync_refusal(branch: str, status: str) -> str | None:
 
 
 def launcher_cargo_args(verb: str, args: list[str]) -> list[str]:
-    has_profile = any(a in ("--release", "--profile") or a.startswith("--profile=") for a in args)
+    cargo_args = args[:args.index("--")] if "--" in args else args
+    has_profile = any(a in ("--release", "--profile") or a.startswith("--profile=") for a in cargo_args)
     profile_args = [] if has_profile else (["--profile", "test-fast"] if verb == "test" else ["--release"])
     return [verb, *profile_args, "--locked", *args]
 

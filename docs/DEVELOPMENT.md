@@ -379,7 +379,7 @@ To verify reuse, check both runs in Actions.
 2. Find the push run for the squash commit with
    `gh run list --workflow landing.yml --event push --branch main --commit <merge-sha>`.
    In `gh run view <run-id>`, expect `seed` and `landing` to pass, the engine job to be skipped, and `launcher` to be
-   skipped unless `launcher/` changed (or to pass when it did).
+   skipped unless `launcher/` or `toolchain/` changed (or to pass when it did).
    The `landing` summary names the PR run that tested the tree.
 
 If the engine runs, compare `git rev-parse "<merge-sha>^{tree}"` with the artifact name and check the

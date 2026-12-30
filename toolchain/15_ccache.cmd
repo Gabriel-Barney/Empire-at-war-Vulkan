@@ -12,8 +12,14 @@ set CCACHE_SHA=E3084BD3660319DD27D561EDB95E33A926B11CA1617985EA50ED8A2EC24FE80E
   if exist %CCACHE_DST%\bin\ccache.exe (
     echo ccache %CCACHE_VER% present
   ) else (
-    if not exist "%CCACHE_ZIP%" curl.exe -fsSL --retry 3 -o "%CCACHE_ZIP%" "%CCACHE_URL%" 2>&1
-    call :verify "%CCACHE_ZIP%" %CCACHE_SHA% || goto :fail
+    if not exist "%CCACHE_ZIP%" (
+      if exist "%CCACHE_ZIP%.partial" del /f /q "%CCACHE_ZIP%.partial"
+      curl.exe -fsSL --retry 3 -o "%CCACHE_ZIP%.partial" "%CCACHE_URL%" 2>&1 || goto :fail
+      call :verify "%CCACHE_ZIP%.partial" %CCACHE_SHA% || (del /f /q "%CCACHE_ZIP%.partial" & goto :fail)
+      move /y "%CCACHE_ZIP%.partial" "%CCACHE_ZIP%" >nul || goto :fail
+    ) else (
+      call :verify "%CCACHE_ZIP%" %CCACHE_SHA% || goto :fail
+    )
     if exist downloads\ccache_tmp rmdir /s /q downloads\ccache_tmp
     if exist %CCACHE_DST%.partial rmdir /s /q %CCACHE_DST%.partial
     venv\Scripts\python.exe -I -m zipfile -e "%CCACHE_ZIP%" "downloads\ccache_tmp" 2>&1 || goto :fail

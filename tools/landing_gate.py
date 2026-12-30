@@ -316,13 +316,14 @@ def classify_push(base: str, head: str, api, changed_files) -> tuple[bool, bool,
     """Returns (code, launcher, files) for a push to main. Fails closed to (True, True, []) unless every changed path
     is classifiable and landing passed on main at base. When landing passed at base:
     - docs/skills-only changes skip both engine and launcher (the docs job runs);
-    - changes with no launcher/ paths skip launcher (docs/DECISIONS.md "A tree is checked once");
-    - any launcher/ change runs both engine (or seed) and launcher."""
+    - changes with no launcher/ or toolchain/ paths skip launcher (docs/DECISIONS.md "A tree is checked once");
+    - any launcher/ or toolchain/ change runs both engine (or seed) and launcher so Command Center is verified against
+      toolchain changes and the full toolchain-engine-* cache is populated on main."""
     files = changed_files(base, head)
     if not files:
         return True, True, []
     code = needs_code(files)  # also validates every path
-    launcher = needs_launcher(files)
+    launcher = needs_launcher(files) or any(f.startswith("toolchain/") for f in files)
     if launcher:
         return True, True, files
     if not _main_landing_passed(base, api):
@@ -677,9 +678,9 @@ class _Tests(_RunsMain, unittest.TestCase):
             self.assertEqual(out, code_only, code_file)
             self.assertIn("Launcher check not repeated", summary)
 
-        # Any launcher/ path keeps both engine (or seed) and launcher active; unclassifiable/empty fails closed.
+        # Any launcher/ or toolchain/ path keeps both engine (or seed) and launcher active; unclassifiable/empty fails closed.
         for other in ("launcher/src/mods.rs", "launcher/Cargo.toml", "launcher/src/testdata/game_flags.json",
-                      "tools\\x.py"):
+                      "toolchain/12_rust.cmd", "toolchain/portable-msvc.py", "tools\\x.py"):
             self.assertEqual(push(["README.md", other])[0], full, other)
         self.assertEqual(push(["tools/dev.py", "launcher/src/mods.rs"])[0], full)
         self.assertEqual(push([])[0], full)

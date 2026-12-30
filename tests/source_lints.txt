@@ -50,6 +50,7 @@ alamo_objects_tag_reads_lint
 alamo_objects_tag_reads_lint_selftest
 alamo_package_smoke_selftest
 alamo_pr_cache_selftest
+alamo_prune_slim_selftest
 alamo_roadmap_flow_selftest
 alamo_sim_ai_orders_lint
 alamo_sim_ai_orders_lint_selftest
