@@ -42,6 +42,13 @@ def dimensions(path):
     return struct.unpack_from(">II", path.read_bytes(), 16)
 
 
+def png_ihdr(path):
+    raw = path.read_bytes()
+    assert raw[:8] == b"\x89PNG\r\n\x1a\n"
+    assert raw[12:16] == b"IHDR"
+    return struct.unpack_from(">IIBBBBB", raw, 16)
+
+
 class NativeDiff(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
@@ -130,6 +137,46 @@ class NativeDiff(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(options[0], result.stderr)
                 self.assertFalse(self.out.exists())
+
+    def test_capture_writes_compressed_rgb_pngs_across_burst_and_dedup(self):
+        burst_out = self.root / "burst"
+        result = subprocess.run(
+            [TOOL, "capture", "--rect", "0,0,16,12", "--out", burst_out, "--count", "10",
+             "--every", "0.01", "--preview-width", "8", "--watch-roi", "0,0,8,6", "--change-threshold", "0"],
+            cwd=self.root, capture_output=True, encoding="utf-8", check=False)
+        if result.returncode != 0 and "desktop duplication and GDI capture failed" in result.stderr:
+            self.skipTest("desktop capture unavailable in this session")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        records = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(len(records), 10)
+        for record in records:
+            self.assertEqual((record["schema"], record["version"]), ("alamo.ab_capture", 1))
+            self.assertEqual(record["rect"], [0, 0, 16, 12])
+            self.assertIn(record["backend"], ("dxgi", "gdi", "printwindow"))
+            self.assertIn("roi_mae", record)
+            self.assertIn("roi_changed", record)
+            shot = burst_out / record["path"]
+            preview = burst_out / record["preview"]
+            # Compressed 24-bit RGB PNG (color type 2) for both capture and preview.
+            self.assertEqual(png_ihdr(shot), (16, 12, 8, 2, 0, 0, 0))
+            self.assertEqual(png_ihdr(preview), (8, 6, 8, 2, 0, 0, 0))
+        # Confirm the first and last burst outputs decode cleanly through ab_tool diff.
+        first, last = burst_out / records[0]["path"], burst_out / records[-1]["path"]
+        self_diff = json.loads(self.tool("diff", first, first).stdout)
+        self.assertEqual(self_diff["full"]["max_delta"], 0)
+        self.assertEqual(json.loads(self.tool("diff", last, last).stdout)["full"]["max_delta"], 0)
+
+        dedup_out = self.root / "dedup"
+        dedup_res = self.tool("capture", "--rect", "0,0,16,12", "--out", dedup_out,
+                              "--count", "5", "--every", "0.01", "--dedup")
+        dedup_records = [json.loads(line) for line in dedup_res.stdout.splitlines()]
+        self.assertGreaterEqual(len(dedup_records), 1)
+        self.assertLessEqual(len(dedup_records), 5)
+        for record in dedup_records:
+            self.assertEqual(png_ihdr(dedup_out / record["path"]), (16, 12, 8, 2, 0, 0, 0))
+        for prev, curr in zip(dedup_records, dedup_records[1:]):
+            pair = json.loads(self.tool("diff", dedup_out / prev["path"], dedup_out / curr["path"]).stdout)
+            self.assertGreater(pair["full"]["max_delta"], 0)
 
     def test_metrics(self):
         fixture(self.left, 2, 1, {(0, 0): (0, 0, 0, 0)})

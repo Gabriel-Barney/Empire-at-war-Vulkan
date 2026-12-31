@@ -21,17 +21,20 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "alamo/core/host_fs.hpp"
 #include "alamo/render/png.hpp"
@@ -159,31 +162,70 @@ void check_exclusive(DWORD pid) {
 }
 
 // Mirror ab_guards.check_capture on each sample, including owned popups above the target.
-void check_window(const Options& o, const RECT& bounds) {
-    if (!o.hwnd) return;
-    DWORD pid = 0;
-    RECT current{};
-    if (!GetWindowThreadProcessId(o.hwnd, &pid) || pid != o.pid || !visible(o.hwnd, current) ||
-        !EqualRect(&current, &bounds))
-        throw std::runtime_error("game window closed, moved or changed owner");
-    if (!o.guard) return;
-    if (GetForegroundWindow() != o.hwnd) throw std::runtime_error("game lost foreground");
-    struct Scan {
-        HWND target;
-        RECT bounds;
-        bool reached = false;
-    } scan{o.hwnd, bounds};
-    EnumWindows([](HWND hwnd, LPARAM data) -> BOOL {
-        auto& s = *reinterpret_cast<Scan*>(data);
-        if (hwnd == s.target) {
-            s.reached = true;
-            return FALSE;
+// Verify window identity, geometry and foreground on every sample; throttle OS-wide process
+// snapshots and window enumerations unless Z-order above the target changes or 500 ms elapse.
+class WindowGuard {
+    static constexpr auto kFullCheckInterval = std::chrono::milliseconds(500);
+    const Options& o_;
+    RECT bounds_;
+    std::optional<Clock::time_point> last_full_check_;
+    HWND last_above_ = nullptr;
+
+    bool check_fast(HWND& above) const {
+        if (!o_.hwnd) return false;
+        DWORD pid = 0;
+        RECT current{};
+        if (!GetWindowThreadProcessId(o_.hwnd, &pid) || pid != o_.pid || !visible(o_.hwnd, current) ||
+            !EqualRect(&current, &bounds_))
+            throw std::runtime_error("game window closed, moved or changed owner");
+        if (!o_.guard) return false;
+        if (GetForegroundWindow() != o_.hwnd) throw std::runtime_error("game lost foreground");
+        above = GetWindow(o_.hwnd, GW_HWNDPREV);
+        return true;
+    }
+
+    void check_occlusion() const {
+        struct Scan {
+            HWND target;
+            RECT bounds;
+            bool reached = false;
+        } scan{o_.hwnd, bounds_};
+        EnumWindows([](HWND hwnd, LPARAM data) -> BOOL {
+            auto& s = *reinterpret_cast<Scan*>(data);
+            if (hwnd == s.target) {
+                s.reached = true;
+                return FALSE;
+            }
+            RECT other{}, overlap{};
+            return !(visible(hwnd, other) && IntersectRect(&overlap, &s.bounds, &other));
+        }, reinterpret_cast<LPARAM>(&scan));
+        if (!scan.reached) throw std::runtime_error("game is occluded or no longer visible");
+    }
+
+public:
+    WindowGuard(const Options& o, const RECT& bounds) : o_(o), bounds_(bounds) {}
+
+    void before_capture(Clock::time_point now) {
+        HWND above = nullptr;
+        if (!check_fast(above)) return;
+        const bool periodic_due = !last_full_check_ || (now - *last_full_check_) >= kFullCheckInterval;
+        if (periodic_due || above != last_above_) {
+            check_exclusive(o_.pid);
+            check_occlusion();
+            last_above_ = above;
+            last_full_check_ = now;
         }
-        RECT other{}, overlap{};
-        return !(visible(hwnd, other) && IntersectRect(&overlap, &s.bounds, &other));
-    }, reinterpret_cast<LPARAM>(&scan));
-    if (!scan.reached) throw std::runtime_error("game is occluded or no longer visible");
-}
+    }
+
+    void after_capture() {
+        HWND above = nullptr;
+        if (!check_fast(above)) return;
+        if (above != last_above_) {
+            check_occlusion();
+            last_above_ = above;
+        }
+    }
+};
 
 int64_t epoch_ms() {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
@@ -191,10 +233,12 @@ int64_t epoch_ms() {
 }
 
 void convert(const void* bgra, size_t pitch, AbImage& image) {
-    for (uint32_t y = 0; y < image.height; ++y) {
+    const uint32_t width = image.width;
+    const uint32_t height = image.height;
+    for (uint32_t y = 0; y < height; ++y) {
         const auto* src = static_cast<const uint8_t*>(bgra) + y * pitch;
-        auto* dst = image.rgba.data() + static_cast<size_t>(y) * image.width * 4;
-        for (uint32_t x = 0; x < image.width; ++x, src += 4, dst += 4) {
+        auto* dst = image.rgba.data() + static_cast<size_t>(y) * width * 4;
+        for (uint32_t x = 0; x < width; ++x, src += 4, dst += 4) {
             dst[0] = src[2];
             dst[1] = src[1];
             dst[2] = src[0];
@@ -202,6 +246,50 @@ void convert(const void* bgra, size_t pitch, AbImage& image) {
         }
     }
 }
+
+class ImagePool {
+    static constexpr size_t kMaxCached = 6;
+    struct State {
+        uint32_t width;
+        uint32_t height;
+        std::mutex mutex;
+        std::vector<std::unique_ptr<AbImage>> free_list;
+        State(uint32_t w, uint32_t h) : width(w), height(h) { free_list.reserve(kMaxCached); }
+    };
+    std::shared_ptr<State> state_;
+
+public:
+    ImagePool(uint32_t width, uint32_t height) : state_(std::make_shared<State>(width, height)) {}
+
+    std::shared_ptr<AbImage> acquire() {
+        std::unique_ptr<AbImage> image;
+        {
+            std::lock_guard lock(state_->mutex);
+            if (!state_->free_list.empty()) {
+                image = std::move(state_->free_list.back());
+                state_->free_list.pop_back();
+            }
+        }
+        if (!image) {
+            image = std::make_unique<AbImage>();
+            image->width = state_->width;
+            image->height = state_->height;
+            image->rgba.resize(static_cast<size_t>(state_->width) * state_->height * 4);
+        }
+        auto state = state_;
+        AbImage* raw = image.release();
+        return std::shared_ptr<AbImage>(raw, [state = std::move(state)](AbImage* p) noexcept {
+            std::unique_ptr<AbImage> owned(p);
+            try {
+                std::lock_guard lock(state->mutex);
+                if (state->free_list.size() < kMaxCached) state->free_list.push_back(std::move(owned));
+            } catch (...) {
+            }
+        });
+    }
+};
+
+enum class ReadStatus { Updated, Unchanged, Failed };
 
 // Duplication is per output. Keep both the session and the cropped staging texture for the burst.
 // Rotated and spanning rectangles use Windows' physical-pixel GDI coordinates instead.
@@ -252,8 +340,8 @@ public:
         }
     }
 
-    bool read(AbImage& image, int64_t& timestamp) {
-        if (!stream_) return false;
+    ReadStatus read(ImagePool& pool, std::shared_ptr<AbImage>& image, int64_t& timestamp) {
+        if (!stream_) return ReadStatus::Failed;
         DXGI_OUTDUPL_FRAME_INFO info{};
         Com<IDXGIResource> frame;
         const HRESULT hr = stream_->AcquireNextFrame(populated_ ? 0u : 32u, &info, frame.put());
@@ -268,74 +356,116 @@ public:
             const HRESULT released = stream_->ReleaseFrame();
             if ((has_image && !src) || FAILED(released)) {
                 stream_.reset();
-                return false;
+                return ReadStatus::Failed;
             }
-            if (!has_image && !populated_) return false;
+            if (!has_image) return populated_ ? ReadStatus::Unchanged : ReadStatus::Failed;
         } else if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
-            if (!populated_) return false;
+            return populated_ ? ReadStatus::Unchanged : ReadStatus::Failed;
         } else {
             stream_.reset();
-            return false;
+            return ReadStatus::Failed;
         }
-        // No update on a static desktop: staging still holds the latest desktop pixels.
+        auto buffer = pool.acquire();
         D3D11_MAPPED_SUBRESOURCE map{};
         if (FAILED(context_->Map(staging_.p, 0, D3D11_MAP_READ, 0, &map))) {
             stream_.reset();
-            return false;
+            return ReadStatus::Failed;
         }
-        convert(map.pData, map.RowPitch, image);
+        convert(map.pData, map.RowPitch, *buffer);
         context_->Unmap(staging_.p, 0);
         if (!populated_) {
-            for (size_t i = 0; i < image.rgba.size(); i += 4) {
-                if (image.rgba[i] || image.rgba[i + 1] || image.rgba[i + 2]) {
+            for (size_t i = 0; i < buffer->rgba.size(); i += 4) {
+                if (buffer->rgba[i] || buffer->rgba[i + 1] || buffer->rgba[i + 2]) {
                     populated_ = true;
                     break;
                 }
             }
-            if (!populated_) return false;  // Confirm a black first frame with an independent capture.
+            if (!populated_) return ReadStatus::Failed;  // Confirm a black first frame with an independent capture.
         }
-        return true;
+        image = std::move(buffer);
+        return ReadStatus::Updated;
     }
 };
 
-const char* fallback(HWND hwnd, const RECT& bounds, AbImage& image, int64_t& timestamp) {
-    const LONG width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
-    BITMAPINFO info{};
-    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth = width;
-    info.bmiHeader.biHeight = -height;  // top-down
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    void* pixels = nullptr;
-    HDC screen = GetDC(nullptr);
-    HDC memory = screen ? CreateCompatibleDC(screen) : nullptr;
-    HBITMAP bitmap = memory ? CreateDIBSection(screen, &info, DIB_RGB_COLORS, &pixels, nullptr, 0) : nullptr;
-    HGDIOBJ old = bitmap ? SelectObject(memory, bitmap) : nullptr;
-    const char* backend = nullptr;
-    if (old) {
-        if (hwnd && !IsHungAppWindow(hwnd) && PrintWindow(hwnd, memory, PW_RENDERFULLCONTENT)) {
-            GdiFlush();
-            // Hardware-rendered windows can report success while returning a black bitmap.
-            auto* data = static_cast<const uint32_t*>(pixels);
-            if (std::any_of(data, data + image.rgba.size() / 4, [](uint32_t px) { return px & 0x00ffffffu; }))
-                backend = "printwindow";
+class GdiFallback {
+    RECT bounds_;
+    LONG width_;
+    LONG height_;
+    size_t byte_size_;
+    HDC screen_ = nullptr;
+    HDC memory_ = nullptr;
+    HBITMAP bitmap_ = nullptr;
+    HGDIOBJ old_ = nullptr;
+    void* pixels_ = nullptr;
+
+    void reset() noexcept {
+        if (memory_ && old_) SelectObject(memory_, old_);
+        if (bitmap_) DeleteObject(bitmap_);
+        if (memory_) DeleteDC(memory_);
+        if (screen_) ReleaseDC(nullptr, screen_);
+        screen_ = nullptr;
+        memory_ = nullptr;
+        bitmap_ = nullptr;
+        old_ = nullptr;
+        pixels_ = nullptr;
+    }
+
+    bool ensure() {
+        if (old_) return true;
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = width_;
+        info.bmiHeader.biHeight = -height_;  // top-down
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        screen_ = GetDC(nullptr);
+        memory_ = screen_ ? CreateCompatibleDC(screen_) : nullptr;
+        bitmap_ = memory_ ? CreateDIBSection(screen_, &info, DIB_RGB_COLORS, &pixels_, nullptr, 0) : nullptr;
+        old_ = bitmap_ ? SelectObject(memory_, bitmap_) : nullptr;
+        if (!old_ || !pixels_) {
+            reset();
+            return false;
         }
-        if (!backend && BitBlt(memory, 0, 0, width, height, screen, bounds.left, bounds.top, SRCCOPY | CAPTUREBLT)) {
+        return true;
+    }
+
+public:
+    explicit GdiFallback(const RECT& bounds)
+        : bounds_(bounds),
+          width_(bounds.right - bounds.left),
+          height_(bounds.bottom - bounds.top),
+          byte_size_(static_cast<size_t>(width_) * static_cast<size_t>(height_) * 4) {}
+    ~GdiFallback() { reset(); }
+    GdiFallback(const GdiFallback&) = delete;
+    GdiFallback& operator=(const GdiFallback&) = delete;
+
+    const char* capture(HWND hwnd, AbImage& image, int64_t& timestamp) {
+        if (!ensure()) throw std::runtime_error("desktop duplication and GDI capture failed");
+        const char* backend = nullptr;
+        if (hwnd && !IsHungAppWindow(hwnd)) {
+            std::memset(pixels_, 0, byte_size_);
+            if (PrintWindow(hwnd, memory_, PW_RENDERFULLCONTENT)) {
+                GdiFlush();
+                // Hardware-rendered windows can report success while returning a black bitmap.
+                const auto* data = static_cast<const uint32_t*>(pixels_);
+                if (std::any_of(data, data + byte_size_ / 4, [](uint32_t px) { return px & 0x00ffffffu; }))
+                    backend = "printwindow";
+            }
+        }
+        if (!backend &&
+            BitBlt(memory_, 0, 0, width_, height_, screen_, bounds_.left, bounds_.top, SRCCOPY | CAPTUREBLT)) {
             GdiFlush();
             backend = "gdi";
         }
-        if (backend) {
-            timestamp = epoch_ms();
-            convert(pixels, static_cast<size_t>(width) * 4, image);
+        if (!backend) {
+            reset();
+            throw std::runtime_error("desktop duplication and GDI capture failed");
         }
-        SelectObject(memory, old);
+        timestamp = epoch_ms();
+        convert(pixels_, static_cast<size_t>(width_) * 4, image);
+        return backend;
     }
-    if (bitmap) DeleteObject(bitmap);
-    if (memory) DeleteDC(memory);
-    if (screen) ReleaseDC(nullptr, screen);
-    if (!backend) throw std::runtime_error("desktop duplication and GDI capture failed");
-    return backend;
-}
+};
 
 double roi_mae(const RECT& roi, const AbImage& a, const AbImage& b) {
     uint64_t sum = 0;
@@ -349,17 +479,45 @@ double roi_mae(const RECT& roi, const AbImage& a, const AbImage& b) {
     return static_cast<double>(sum) / (3.0 * (roi.right - roi.left) * (roi.bottom - roi.top));
 }
 
-void write_image(const std::filesystem::path& path, const AbImage& image) {
-    // CREATE_NEW also protects earlier evidence if a PID is reused or the clock moves backwards.
-    const auto full = alamo::long_path(path);
-    HANDLE file = CreateFileW(full.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot create " + alamo::path_to_utf8(path));
-    CloseHandle(file);
-    const auto name = alamo::path_to_utf8(path);
-    if (!alamo::render::write_png_rgba(name, image.width, image.height, image.rgba)) {
-        DeleteFileW(full.c_str());
-        throw std::runtime_error("cannot write " + name);
+// CREATE_NEW protects earlier evidence if a PID is reused or the clock moves backwards.
+// On failure discard only the file we created, through its handle.
+struct NewFile {
+    explicit NewFile(const std::filesystem::path& path)
+        : handle(CreateFileW(alamo::long_path(path).c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                             FILE_ATTRIBUTE_NORMAL, nullptr)) {}
+    ~NewFile() {
+        if (handle == INVALID_HANDLE_VALUE) return;
+        if (!keep) {
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof disposition);
+        }
+        CloseHandle(handle);
     }
+    NewFile(const NewFile&) = delete;
+    NewFile& operator=(const NewFile&) = delete;
+
+    bool write(const void* data, size_t size) const {
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        while (size > 0) {
+            const DWORD chunk = static_cast<DWORD>(std::min<size_t>(size, MAXDWORD));
+            DWORD written = 0;
+            if (!WriteFile(handle, bytes, chunk, &written, nullptr) || written != chunk) return false;
+            bytes += written;
+            size -= written;
+        }
+        return true;
+    }
+    HANDLE handle;
+    bool keep = false;
+};
+
+void write_image(const std::filesystem::path& path, const AbImage& image) {
+    NewFile file(path);
+    if (file.handle == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot create " + alamo::path_to_utf8(path));
+    const auto png = alamo::render::encode_png_rgb_from_rgba(image.width, image.height, image.rgba);
+    if (png.empty() || !file.write(png.data(), png.size()))
+        throw std::runtime_error("cannot write " + alamo::path_to_utf8(path));
+    file.keep = true;
 }
 
 struct Sample {
@@ -416,10 +574,13 @@ void capture(Options o) {
     const auto width = static_cast<uint32_t>(bounds.right - bounds.left);
     const auto height = static_cast<uint32_t>(bounds.bottom - bounds.top);
     std::filesystem::create_directories(alamo::long_path(o.out));
+    ImagePool pool(width, height);
     Duplication desktop(bounds);
+    GdiFallback gdi(bounds);
+    WindowGuard guard(o, bounds);
     std::shared_ptr<const AbImage> previous;
 
-    // Four in flight keeps expensive PNG checksums off the sample clock while bounding memory at 4K.
+    // Four in flight keeps PNG encoding off the sample clock while bounding memory at 4K.
     // Wait for the oldest job first so the JSONL stream is ordered even when disks complete out of order.
     std::deque<std::future<std::string>> jobs;
     auto publish = [&] {
@@ -433,25 +594,36 @@ void capture(Options o) {
     std::exception_ptr error;
     try {
         for (uint64_t i = 0; !o.count || i < o.count; ++i) {
+            if (i > 0 && o.interval.count()) next = std::max(next + o.interval, Clock::now());
             while (!jobs.empty() && (jobs.size() == 4 || jobs.front().wait_until(next) == std::future_status::ready))
                 publish();
-            if (o.interval.count()) std::this_thread::sleep_until(next);
-            next += o.interval;
-            if (o.guard) check_exclusive(o.pid);
-            check_window(o, bounds);
-            auto image = std::make_shared<AbImage>();
-            image->width = width;
-            image->height = height;
-            image->rgba.resize(static_cast<size_t>(width) * height * 4);
+            if (o.interval.count()) {
+                if (i > 0) std::this_thread::sleep_until(next);
+                next = std::max(next, Clock::now());
+            }
+            guard.before_capture(Clock::now());
+            std::shared_ptr<AbImage> fresh;
             int64_t timestamp = 0;
-            // PrintWindow can return a cropped logical surface for DPI-virtualized retail windows.
-            // A guarded capture already established that the physical screen rectangle is visible.
-            const char* backend = desktop.read(*image, timestamp) ? "dxgi" :
-                                  fallback(o.guard ? nullptr : o.hwnd, bounds, *image, timestamp);
-            check_window(o, bounds);
-            if (o.dedup && previous && previous->rgba == image->rgba) continue;
-            const double mae = o.watch && previous ? roi_mae(*o.watch, *image, *previous) : 0;
-            if (o.dedup || o.watch) previous = image;
+            const ReadStatus status = desktop.read(pool, fresh, timestamp);
+            std::shared_ptr<const AbImage> image;
+            const char* backend = "dxgi";
+            bool unchanged = false;
+            if (status == ReadStatus::Updated) {
+                image = std::move(fresh);
+            } else if (status == ReadStatus::Unchanged && previous) {
+                image = previous;
+                unchanged = true;
+            } else {
+                fresh = pool.acquire();
+                // PrintWindow can return a cropped logical surface for DPI-virtualized retail windows.
+                // A guarded capture already established that the physical screen rectangle is visible.
+                backend = gdi.capture(o.guard ? nullptr : o.hwnd, *fresh, timestamp);
+                image = std::move(fresh);
+            }
+            guard.after_capture();
+            if (o.dedup && previous && (unchanged || previous->rgba == image->rgba)) continue;
+            const double mae = (!unchanged && o.watch && previous) ? roi_mae(*o.watch, *image, *previous) : 0;
+            previous = image;
             jobs.push_back(std::async(std::launch::async, encode, o, bounds, Sample{image, timestamp, i, backend, mae}));
         }
     } catch (...) {

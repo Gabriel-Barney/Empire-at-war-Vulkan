@@ -81,7 +81,7 @@ def parse(argv):
     snap.add_argument("--dedup", action="store_true")
     snap.add_argument("--keep-cursor", action="store_true")
     snap.add_argument("--bring-to-front", action="store_true")
-    snap.add_argument("--native", action="store_true", help="use ab_tool even for one frame")
+    snap.add_argument("--native", action="store_true", help="require ab_tool (build if stale) instead of GPU or Python fallback")
     snap.add_argument("--preview-width", type=int)
     snap.add_argument("--watch-roi", help="x,y,width,height relative to the game window")
     snap.add_argument("--change-threshold", type=float, help="mark region changes above this mean RGB error")
@@ -391,6 +391,8 @@ def video_tool(name, *, build=True):
         return Path(os.environ["ALAMO_AB_TOOL"])
     root = Path(__file__).resolve().parents[1]
     exe = build_dir("fast") / "bin" / (name + ".exe")
+    if not build:
+        return exe
     sources = Path(__file__).parent / "video"
     codec = [
         root / "engine/render/include/alamo/render/png.hpp",
@@ -409,7 +411,7 @@ def video_tool(name, *, build=True):
         inputs = [sources / "framegrab.cpp", sources / "com.hpp", *codec]
     exe_mtime = exe.stat().st_mtime_ns if exe.is_file() else -1
     stale = exe_mtime < 0 or any(path.is_file() and path.stat().st_mtime_ns > exe_mtime for path in inputs)
-    if build and stale:
+    if stale:
         import dev
 
         if dev.main(["build", name]):
@@ -643,7 +645,9 @@ def snap(a, desktop, session):
     if not native and session.get("ab_control_port"):
         import ab_control
         return ab_control.snap(a, desktop, session, folder, lambda: live(desktop, session))
-    tool = video_tool("ab_tool", build=native) if native or a.count > 1 or a.every else None
+    tool = video_tool("ab_tool", build=native)
+    if native and not tool.is_file():
+        raise ValueError(f"Missing {tool}. Rebuild with dev.cmd build ab_tool.")
     label = re.sub(r"[^\w-]+", "-", a.label)
     burst = Burst(a.dedup)
     for taken in burst.samples(a.count, a.every):
@@ -651,7 +655,7 @@ def snap(a, desktop, session):
         if not window or not live(desktop, session):
             raise ValueError("No visible game window for this session")
         check_capture(desktop, window, a.bring_to_front, a.keep_cursor or taken > 0)
-        if tool and tool.is_file():
+        if tool.is_file():
             return native_snap(a, tool, window, run, folder)
         now = datetime.now().astimezone()
         pixels = desktop.capture(window.rect)

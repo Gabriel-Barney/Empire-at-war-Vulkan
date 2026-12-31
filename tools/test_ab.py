@@ -35,6 +35,68 @@ class Commands(unittest.TestCase):
             desktop.capture.assert_not_called()
             desktop.foreground.assert_not_called()
 
+    def test_single_shot_snap_defaults_to_ab_tool_when_present_and_falls_back_when_absent(self):
+        from contextlib import redirect_stdout
+        import io
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, Mock, patch
+
+        window = SimpleNamespace(hwnd=55, pid=1, owner=0, rect=(0, 0, 8, 4))
+        desktop = Mock()
+        desktop.identity.return_value = ("exe", "time")
+        desktop.processes.return_value = {1: "starwarsg.exe"}
+        desktop.windows.return_value = [window]
+        desktop.foreground.return_value = 55
+        desktop.capture.return_value = bytes(8 * 4 * 4)
+        desktop.png.return_value = b"python-png"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = dict(game="retail", pid=1, exe="exe", created="time", dir=str(root / "native"))
+            fake_tool = root / "ab_tool.exe"
+            fake_tool.write_bytes(b"exe")
+            process = MagicMock()
+            process.__enter__.return_value = process
+            process.stdout = [json.dumps(dict(schema="alamo.ab_capture", version=1, epoch_ms=5000,
+                                              path="capture_5000_1_0.png", rect=[0, 0, 8, 4], backend="dxgi"))]
+            process.wait.return_value = 0
+
+            with (redirect_stdout(io.StringIO()),
+                  patch.object(ab, "video_tool", return_value=fake_tool) as lookup,
+                  patch("subprocess.Popen", return_value=process) as launch,
+                  patch("time.sleep")):
+                ab.snap(ab.parse(["ab", "snap", "--label", "menu"]), desktop, session)
+            lookup.assert_called_once_with("ab_tool", build=False)
+            cmd = launch.call_args.args[0]
+            self.assertEqual(cmd[:6], [fake_tool, "capture", "--hwnd", "55", "--pid", "1"])
+            self.assertNotIn("--count", cmd)
+            self.assertNotIn("--every", cmd)
+            desktop.capture.assert_not_called()
+            desktop.png.assert_not_called()
+            row = json.loads((root / "native" / "snaps.jsonl").read_text())
+            self.assertEqual((row["label"], row["backend"]), ("menu", "dxgi"))
+
+            # When ab_tool.exe is absent and --native was not requested, fall back cleanly to Python.
+            fallback_session = dict(game="retail", pid=1, exe="exe", created="time", dir=str(root / "py"))
+            missing_tool = root / "missing_ab_tool.exe"
+            with (redirect_stdout(io.StringIO()),
+                  patch.object(ab, "video_tool", return_value=missing_tool) as lookup,
+                  patch("time.sleep")):
+                ab.snap(ab.parse(["ab", "snap", "--label", "fallback"]), desktop, fallback_session)
+            lookup.assert_called_once_with("ab_tool", build=False)
+            desktop.capture.assert_called_once_with((0, 0, 8, 4))
+            desktop.png.assert_called_once()
+            py_row = json.loads((root / "py" / "snaps.jsonl").read_text())
+            self.assertEqual(py_row["label"], "fallback")
+            self.assertEqual((root / "py" / py_row["path"]).read_bytes(), b"python-png")
+
+            # Explicit --native requires ab_tool and requests a build instead of falling back.
+            with (patch.object(ab, "video_tool", return_value=missing_tool) as lookup,
+                  self.assertRaisesRegex(ValueError, "Missing")):
+                ab.snap(ab.parse(["ab", "snap", "--native"]), desktop, fallback_session)
+            lookup.assert_called_once_with("ab_tool", build=True)
+
     def test_legacy_extras_cannot_override_the_manifest_or_evade_game_detection(self):
         from contextlib import redirect_stderr
         import io
@@ -254,6 +316,14 @@ class Sessions(unittest.TestCase):
                   patch.object(ab, "build_dir", return_value=fake_build)):
                 result = ab.video_tool("ab_tool")
                 self.assertEqual(result, exe)
+                self.assertNotIn("dev", sys.modules)
+
+            # build=False returns the expected path without importing dev even when absent.
+            missing_build = fake_build / "empty"
+            with (patch.dict(os.environ, env, clear=True),
+                  patch.dict(sys.modules, clean_modules, clear=True),
+                  patch.object(ab, "build_dir", return_value=missing_build)):
+                self.assertEqual(ab.video_tool("ab_tool", build=False), missing_build / "bin" / "ab_tool.exe")
                 self.assertNotIn("dev", sys.modules)
 
             # Making only engine/render/src/png.cpp newer than exe marks ab_tool stale.
