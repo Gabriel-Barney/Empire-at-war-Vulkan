@@ -426,7 +426,7 @@ private:
     bool loaded_with_different_data_ = false;  // mcx3 t05
     void make_pipeline(const commands::SchedulerConfig& cfg);
     commands::RejectReason handle(uint64_t tick, const commands::Command& cmd);
-    commands::RejectReason apply(uint8_t player, const commands::EventData& ev);
+    commands::RejectReason apply(uint8_t player, const commands::Command& command);
     std::vector<ObjectHandle> owned_units(uint8_t player, const std::vector<uint32_t>& ids) const;
     void register_crc();
     // --- S4 (owner: S4 agent): accepted human move / guard orders of the order hook -> STORY_COMMAND_UNIT /

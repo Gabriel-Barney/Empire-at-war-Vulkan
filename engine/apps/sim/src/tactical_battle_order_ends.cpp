@@ -1,5 +1,3 @@
-#include <cassert>
-
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_internal.hpp"
@@ -95,8 +93,8 @@ void TacticalBattle::end_for_order(NewOrder order, OrderStage stage, std::span<c
         }
     if (ends & kQueue) fleet_state_.clear_queues(ids);
     if (ends & kSignal) raise_order_replaced(ids);
-    assert((ends & kFollow) == 0 || ai);
-    if (ends & kFollow) ai->follow_drop({ids.begin(), ids.end()});
+    // Object scripts can issue Lua orders in a battle with no AI follow records.
+    if (ai && (ends & kFollow)) ai->follow_drop({ids.begin(), ids.end()});
     if (ends & kGarrisonEntry) s4_cancel(ids);
     if (ends & kObjectAttack) team_attack_drop(ids);
     if (combat_ && (ends & (kCombatOrder | kSquadTargets | kAttackGoal)))

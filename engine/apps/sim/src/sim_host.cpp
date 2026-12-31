@@ -859,7 +859,7 @@ cmd::RejectReason SimHost::handle(uint64_t tick, const cmd::Command& c) {
         }
     }
     // --- end P host ---
-    cmd::RejectReason r = (g && g->sim()) ? g->sim()->handle_command(tick, c) : apply(player, c.payload);
+    cmd::RejectReason r = (g && g->sim()) ? g->sim()->handle_command(tick, c) : apply(player, c);
     if (r == cmd::RejectReason::Unhandled && g && g->sim() && galactic_cmd_) r = galactic_cmd_(*this, player, c.payload);  // Int-final
     // --- P4 host (owner: game host agent): an original event no system handled (e.g. Withdrawl 49) goes to the port hook ---
     if (r == cmd::RejectReason::Unhandled && port_hook_ && c.payload.type() != cmd::EventType::PortExtension)
@@ -891,7 +891,8 @@ void SimHost::station_replaced(ObjectId old_station, ObjectId new_station) {
     }
 }
 
-cmd::RejectReason SimHost::apply(uint8_t player, const cmd::EventData& ev) {
+cmd::RejectReason SimHost::apply(uint8_t player, const cmd::Command& command) {
+    const auto& ev = command.payload;
     using R = cmd::RejectReason;
     using T = cmd::EventType;
     GameMode* top = modes_.top();
@@ -1013,6 +1014,10 @@ cmd::RejectReason SimHost::apply(uint8_t player, const cmd::EventData& ev) {
             for (ObjectHandle h : units) tm->clear_order(store.id(h));
             return units.empty() ? R::InvalidUnit : R::None;
         }
+        case T::PortExtension:
+            // The game host already had first refusal. Only scripts can issue Lua object orders here.
+            if (command.header.source != cmd::CommandSource::Script) return R::Unhandled;
+            [[fallthrough]];
         default: return (tm && tactical_cmd_) ? tactical_cmd_(*this, player, ev) : R::Unhandled;  // S10-int
     }
 }
