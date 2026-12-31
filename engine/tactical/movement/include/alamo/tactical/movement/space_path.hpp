@@ -154,6 +154,7 @@ public:
         uint32_t layer = 0;
         uint32_t bits = 0;  // of a static entry
         bool within(V2 p, float reach) const;  // the ground comes nearer to `p` than `reach`
+        float distance_to(V2 p) const;         // from `p` to the line
     };
     // Returns every one with its edge within `reach` of `p`, and maybe others. The span is good until the next mutation or
     // call. Derived state: never saved or hashed.
