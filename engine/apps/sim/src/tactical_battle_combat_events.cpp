@@ -63,6 +63,8 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
     // c. hardpoint destructions: Death_Explosion_Particles, then Death_Breakoff_Prop (each an id).
     for (const tc::HardpointEvent& e : combat_->hardpoint_events()) consume_hardpoint_event(mode, e);
     events_.consumed.hardpoints = static_cast<uint32_t>(combat_->hardpoint_events().size());
+    // before the deaths take their objects away: SELF_DESTRUCT creates its object, then its user dies (0x630c20)
+    spawn_ability_objects(mode);
     // d. deaths: destroy, death clone object, one Death_Explosions entry (synced pick, #358).
     for (const tc::DeathEvent& d : combat_->deaths()) process_death(mode, d, rng);
     events_.consumed.deaths = static_cast<uint32_t>(combat_->deaths().size());
@@ -100,7 +102,6 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
                 records_.engines_restarted_.push_back(e.id);
                 engine_loops_.engines_online(e.id, frame_);  // §3.3: idle loop on
             }
-        if (e.kind == ta::AbilityEventKind::SpawnObject) spawn_ability_object(mode, e);  // fog follow-up: FOW_REVEAL_PING
         // cu8g t01 (legacy docs/re/CU8F_T01_T02_T07_RE.md §2.3): Saber_Throw's throw snaps the saber holstered (0x635450: suppress, fade 0).
         // cu8k t01 (§2.7 items 1-4): the apply records T (e.point); the throw comes kSaberThrowDelay frames later (anim 0x6c
         // past its half [M]) and spawns the Saber_Name projectile (saber_throw_service); hg_holster_service snaps the saber
@@ -315,28 +316,52 @@ void TacticalBattle::death_effects(TacticalMode& mode, Unit& unit, const tc::Dea
     }
 }
 
-// --- fog follow-up: S9 SpawnObject (FOW_REVEAL_PING, FOG_OF_WAR §3.3): the record's Spawned_Object_Type at the
-// target's position (the user's when the target is gone) for the user's owner. The shipped ping projectiles have
-// Max_Speed 0 / no flight distance and detonate at once [M]: the object lives one tick (PARTICLE-style expiry) and
-// reveals through its REVEAL behaviour meanwhile (fog_ping). It consumes an object id.
-void TacticalBattle::spawn_ability_object(TacticalMode& mode, const ta::AbilityEvent& e) {
-    const ta::UnitAbilityRecord* r = abilities_->record(e.id, e.type);
-    if (!r || r->spawned_object_type.empty()) return;
-    const objects::TypeIndex t = catalog_->types().raw().find(r->spawned_object_type);
-    if (t == objects::kNone || t >= catalog_->types().size()) return;
-    objects::ObjectStore& store = mode.primary();
-    const objects::ObjectHandle user = store.find(e.id);
-    objects::ObjectHandle at = store.find(e.target);
-    if (!store.alive(at)) at = user;
-    if (!store.alive(at)) return;
-    const objects::ObjectHandle h =
-        spawn_prop(mode, static_cast<int32_t>(t), store.position(at), store.facing(at), store.exists(user) ? store.owner(user) : -1);
-    if (!h) return;
-    visuals_.particles.push_back({store.id(h), h, frame_ + 1});
-    fog_ping(store.id(h));
+// S9 SpawnObject (0x3a3e20 [H]): the record's Spawned_Object_Type at the target's position (the user's without one), with
+// the user's owner and facing. Retail creates it with the general creator (0x29f810), as Lua Spawn_Unit's single path does,
+// and sets no lifetime: the object ends by its own type's behaviours. Read by index: a spawned unit may add events.
+// [port] Two gaps, harmless because no shipped or surveyed mod type has them: BOMB objects are not armed with
+// Bomb_Countdown_Seconds, and an Active_By_Default ability of the spawned unit that spawns an object itself does nothing.
+void TacticalBattle::spawn_ability_objects(TacticalMode& mode) {
+    const size_t count = abilities_->events().size();
+    for (size_t i = 0; i < count; ++i) {
+        const ta::AbilityEvent e = abilities_->events()[i];
+        if (e.kind == ta::AbilityEventKind::SpawnObject) spawn_ability_object(mode, e);
+    }
 }
 
-// --- end fog follow-up ---
+void TacticalBattle::spawn_ability_object(TacticalMode& mode, const ta::AbilityEvent& e) {
+    objects::ObjectStore& store = mode.primary();
+    const objects::ObjectHandle user = store.find(e.id);
+    if (!store.alive(user)) return;
+    const ta::UnitAbilityRecord* r = abilities_->record(e.id, e.type);
+    if (!r)  // the user died in this combat tick, which drops its abilities (SELF_DESTRUCT): its type's record
+        for (const ta::UnitAbilityRecord& own : tables_state_.data->abilities.objects[desc_of(static_cast<uint32_t>(store.type(user)))].unit_abilities)
+            if (own.type == e.type) r = &own;
+    if (!r || r->spawned_object_type.empty()) return;
+    const objects::GameObjectTypes& types = catalog_->types();
+    const objects::TypeIndex t = types.raw().find(r->spawned_object_type);
+    if (t == objects::kNone || t >= types.size()) return;
+    const objects::ObjectHandle target = store.find(e.target);
+    objects::SpawnParams p;
+    p.type = t;
+    p.owner = store.owner(user);
+    p.position = store.position(store.alive(target) ? target : user);
+    p.facing = store.facing(user);
+    if (types.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Projectile)) {
+        // The shipped FOW_REVEAL_PING projectiles have no speed, range or Projectile_Max_Lifetime, so retail ends them at
+        // their first service (0x4c7050). [port] Combat does not know this one: it expires next tick, the same end, and
+        // reveals until then.
+        const objects::ObjectHandle h = spawn_prop(mode, static_cast<int32_t>(t), p.position, p.facing, p.owner);
+        if (!h) return;
+        visuals_.particles.push_back({store.id(h), h, frame_ + 1});
+        fog_ping(store.id(h));
+    } else if (types.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Particle)) {
+        const objects::ObjectHandle h = spawn_particle(mode, static_cast<int32_t>(t), p.position, p.owner);
+        if (h) store.set_facing(h, p.facing);
+    } else {
+        script_spawn(mode, p);
+    }
+}
 
 // --- OI tactical: crush (MOVEMENT.md 5.5) - 1,000,000 damage of the crusher type's Squash_Damage_Type ---
 // r3g t05 (MOVEMENT §5.5, S9_DEATH_CLONE_SHIELDS §1.4): Squash_Damage_Type (type +0x36c) is a tDamageType, the kill's kind

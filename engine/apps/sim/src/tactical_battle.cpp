@@ -214,7 +214,7 @@ void TacticalBattle::collect_preload_types(size_t first_used, size_t first_proj,
             const ta::AbilityObjectDesc& ab = tables_state_.data->abilities.objects[d];
             for (const ta::UnitAbilityRecord& r : ab.unit_abilities) {
                 if (r.type == ta::kLure) add_name(r.particle_effect);
-                else if (r.type == ta::kFowRevealPing) add_name(r.spawned_object_type);
+                else if (r.type == ta::kFowRevealPing || r.spawned_projectile < 0) add_name(r.spawned_object_type);
             }
         }
     }
@@ -779,7 +779,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     fog_after_deploy(mode);  // fog of war: dense mask, battle scale (owner: fog agent)
     vm_setup(mode);          // victory monitor records (§2.5) and the start's victory-relevant objects
     // the setup's tables are complete. The build is kept (serial preload from now on) so a type first
-    // spawned by a game-object script can join the live tables (script_add_types); nothing else extends them after setup.
+    // spawned by a game-object script or an ability can join the live tables (script_add_types); nothing else extends them after setup.
     tables_state_.build->pf = serial_for;
 }
 
