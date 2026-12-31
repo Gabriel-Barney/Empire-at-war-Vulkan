@@ -3,6 +3,7 @@
 #include "world_clip.hpp"
 #include "renderer_core.hpp"  // RendererCore inspection points (src/, target alamo_render_internal)
 #include "renderer_shared.hpp"  // #1147 param_src
+#include "alamo/assets/texture.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/render/bombard_flash.hpp"
 #include "alamo/render/frame_fade.hpp"
@@ -1395,32 +1396,220 @@ void test_png() {
     CHECK(alamo::crc32(iend, sizeof iend) == 0xAE426082u);
     const char* wiki = "Wikipedia";
     CHECK(render::adler32({reinterpret_cast<const uint8_t*>(wiki), 9}) == 0x11E60398u);
+
+    // Deferred-modulo adler32 (> 5552 bytes + non-canonical initial seeds must match exact 64-bit reference).
+    {
+        auto ref_adler = [](std::span<const uint8_t> data, uint32_t seed) -> uint32_t {
+            uint64_t a = (seed & 0xFFFFu) % 65521u;
+            uint64_t b = (seed >> 16) % 65521u;
+            for (uint8_t x : data) {
+                a = (a + x) % 65521u;
+                b = (b + a) % 65521u;
+            }
+            return static_cast<uint32_t>((b << 16) | a);
+        };
+        std::vector<uint8_t> all_ff(20000, 0xFF);
+        for (uint32_t seed : {1u, 0u, 0xFFFFFFFFu, 0xFFFEFFFFu, 0x12345678u}) {
+            CHECK(render::adler32(all_ff, seed) == ref_adler(all_ff, seed));
+            CHECK(render::adler32({}, seed) == ref_adler({}, seed));
+        }
+        // Incremental chaining across unaligned splits matches single-pass.
+        const uint32_t whole = render::adler32(all_ff, 0xFFFFFFFFu);
+        uint32_t split = render::adler32(std::span<const uint8_t>(all_ff).subspan(0, 5553), 0xFFFFFFFFu);
+        split = render::adler32(std::span<const uint8_t>(all_ff).subspan(5553, 7777), split);
+        split = render::adler32(std::span<const uint8_t>(all_ff).subspan(5553 + 7777), split);
+        CHECK(split == whole);
+    }
+
     std::vector<uint8_t> px(3 * 2 * 4);
     for (size_t i = 0; i < px.size(); ++i) px[i] = static_cast<uint8_t>(i * 7);
     const std::vector<uint8_t> f = render::encode_png_rgba(3, 2, px);
     CHECK(f.size() > 8 + 25 + 12);
     CHECK(f[0] == 0x89 && f[1] == 'P' && f[12] == 'I' && f[13] == 'H');
-    // Walk the chunks: CRCs valid, IDAT = zlib header + one stored block holding the scanlines.
-    size_t pos = 8;
-    bool saw_iend = false;
+    // Walk the chunks: CRCs valid (verifies local slice-by-8 CRC matches alamo::crc32), IDAT = zlib header + one stored block.
+    auto check_chunks = [](const std::vector<uint8_t>& png, uint8_t expect_ctype, std::vector<uint8_t>* out_idat = nullptr) {
+        CHECK(png.size() > 8 + 25 + 12);
+        CHECK(png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G');
+        size_t pos = 8;
+        bool saw_ihdr = false, saw_iend = false;
+        if (out_idat) out_idat->clear();
+        while (pos + 12 <= png.size()) {
+            const uint32_t len = (uint32_t(png[pos]) << 24) | (uint32_t(png[pos + 1]) << 16) |
+                                 (uint32_t(png[pos + 2]) << 8) | png[pos + 3];
+            if (pos + 12 + len > png.size()) {
+                CHECK(false);
+                return;
+            }
+            const std::span<const uint8_t> typed(png.data() + pos + 4, len + 4);
+            const size_t c = pos + 8 + len;
+            const uint32_t crc = (uint32_t(png[c]) << 24) | (uint32_t(png[c + 1]) << 16) |
+                                 (uint32_t(png[c + 2]) << 8) | png[c + 3];
+            CHECK(alamo::crc32(typed.data(), typed.size()) == crc);
+            if (!std::memcmp(png.data() + pos + 4, "IHDR", 4)) {
+                saw_ihdr = true;
+                CHECK(len == 13 && png[pos + 8 + 8] == 8 && png[pos + 8 + 9] == expect_ctype);
+            }
+            if (!std::memcmp(png.data() + pos + 4, "IDAT", 4) && out_idat)
+                out_idat->insert(out_idat->end(), png.begin() + static_cast<std::ptrdiff_t>(pos + 8),
+                                 png.begin() + static_cast<std::ptrdiff_t>(pos + 8 + len));
+            if (!std::memcmp(png.data() + pos + 4, "IEND", 4)) saw_iend = true;
+            pos = c + 4;
+        }
+        CHECK(saw_ihdr && saw_iend && pos == png.size());
+    };
     std::vector<uint8_t> idat;
-    while (pos + 12 <= f.size()) {
-        const uint32_t len = (uint32_t(f[pos]) << 24) | (uint32_t(f[pos + 1]) << 16) | (uint32_t(f[pos + 2]) << 8) | f[pos + 3];
-        const std::span<const uint8_t> typed(f.data() + pos + 4, len + 4);
-        const size_t c = pos + 8 + len;
-        const uint32_t crc = (uint32_t(f[c]) << 24) | (uint32_t(f[c + 1]) << 16) | (uint32_t(f[c + 2]) << 8) | f[c + 3];
-        CHECK(alamo::crc32(typed.data(), typed.size()) == crc);
-        if (!std::memcmp(f.data() + pos + 4, "IDAT", 4)) idat.assign(f.begin() + static_cast<std::ptrdiff_t>(pos + 8),
-                                                                   f.begin() + static_cast<std::ptrdiff_t>(pos + 8 + len));
-        if (!std::memcmp(f.data() + pos + 4, "IEND", 4)) saw_iend = true;
-        pos = c + 4;
-    }
-    CHECK(saw_iend && pos == f.size());
+    check_chunks(f, 6, &idat);
     CHECK(idat.size() == 2 + 5 + 2 * (1 + 12) + 4);
     if (idat.size() == 2 + 5 + 26 + 4) {
         CHECK(idat[0] == 0x78 && ((idat[0] << 8) | idat[1]) % 31 == 0);
         CHECK(idat[2] == 1 && idat[3] == 26 && idat[4] == 0 && idat[5] == static_cast<uint8_t>(~26));
         CHECK(idat[7] == 0 && idat[8] == px[0] && idat[7 + 13] == 0 && idat[7 + 14] == px[12]);
+    }
+
+    // Multi-block stored RGBA (> 65535 raw bytes) round-trips cleanly with valid slice-by-8 CRC.
+    {
+        const uint32_t mw = 200, mh = 100;  // 80100 raw bytes -> 2 stored deflate blocks
+        std::vector<uint8_t> mpx(mw * mh * 4);
+        for (size_t i = 0; i < mpx.size(); ++i) mpx[i] = static_cast<uint8_t>((i * 37 + 13) & 0xFFu);
+        const std::vector<uint8_t> mf = render::encode_png_rgba(mw, mh, mpx);
+        check_chunks(mf, 6);
+        assets::TextureAsset tex;
+        std::string err;
+        CHECK(assets::decode_png_no_mips(mf, tex, &err));
+        CHECK(tex.width == mw && tex.height == mh && tex.mip_levels == 1 && tex.data.size() == mpx.size());
+        for (size_t i = 0; i < mw * mh; ++i) {
+            CHECK(tex.data[i * 4 + 2] == mpx[i * 4 + 0] && tex.data[i * 4 + 1] == mpx[i * 4 + 1] &&
+                  tex.data[i * 4 + 0] == mpx[i * 4 + 2] && tex.data[i * 4 + 3] == mpx[i * 4 + 3]);
+        }
+    }
+
+    // Compressed 24-bit RGB from RGBA: invalid inputs (including 64-bit wraparound dimensions), edge dimensions, determinism, noise fallback, compression ratio.
+    CHECK(render::encode_png_rgba(0x80000000u, 0x80000000u, {}).empty());
+    CHECK(render::encode_png_rgb_from_rgba(0x80000000u, 0x80000000u, {}).empty());
+    CHECK(render::encode_png_rgb_from_rgba(0, 4, {}).empty());
+    CHECK(render::encode_png_rgb_from_rgba(4, 0, {}).empty());
+    CHECK(render::encode_png_rgb_from_rgba(2, 2, px).empty());  // wrong span size
+
+    auto check_rgb_roundtrip = [&](uint32_t w, uint32_t h, const std::vector<uint8_t>& rgba) -> std::vector<uint8_t> {
+        const std::vector<uint8_t> png1 = render::encode_png_rgb_from_rgba(w, h, rgba);
+        const std::vector<uint8_t> png2 = render::encode_png_rgb_from_rgba(w, h, rgba);
+        CHECK(!png1.empty() && png1 == png2);  // strict byte determinism
+        check_chunks(png1, 2);
+        assets::TextureAsset full, nomip;
+        std::string err;
+        CHECK(assets::decode_png(png1, full, &err));
+        CHECK(assets::decode_png_no_mips(png1, nomip, &err));
+        CHECK(full.width == w && full.height == h && nomip.width == w && nomip.height == h && nomip.mip_levels == 1);
+        CHECK(nomip.data.size() == static_cast<size_t>(w) * h * 4);
+        CHECK(std::memcmp(full.data.data(), nomip.data.data(), nomip.data.size()) == 0);
+        for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i) {
+            if (nomip.data[i * 4 + 2] != rgba[i * 4 + 0] || nomip.data[i * 4 + 1] != rgba[i * 4 + 1] ||
+                nomip.data[i * 4 + 0] != rgba[i * 4 + 2] || nomip.data[i * 4 + 3] != 255) {
+                CHECK(false);
+                break;
+            }
+        }
+        return png1;
+    };
+
+    // Edge dimensions: 1x1, 1x7, 7x1, 13x17.
+    for (auto [ew, eh] : std::array<std::pair<uint32_t, uint32_t>, 4>{{{1, 1}, {1, 7}, {7, 1}, {13, 17}}}) {
+        std::vector<uint8_t> epx(static_cast<size_t>(ew) * eh * 4);
+        for (size_t i = 0; i < epx.size(); ++i) epx[i] = static_cast<uint8_t>((i * 53 + 17) & 0xFFu);
+        (void)check_rgb_roundtrip(ew, eh, epx);
+    }
+
+    // Incompressible random noise: triggers stored-block fallback and stays strictly smaller than RGBA stored PNG.
+    {
+        const uint32_t nw = 127, nh = 89;
+        std::vector<uint8_t> noise(static_cast<size_t>(nw) * nh * 4);
+        uint32_t rng = 0xC0FFEE11u;
+        for (uint8_t& b : noise) {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            b = static_cast<uint8_t>(rng >> 24);
+        }
+        const std::vector<uint8_t> rgb_png = check_rgb_roundtrip(nw, nh, noise);
+        const std::vector<uint8_t> rgba_png = render::encode_png_rgba(nw, nh, noise);
+        const size_t rgb_raw = static_cast<size_t>(nh) * (1 + static_cast<size_t>(nw) * 3);
+        const size_t max_stored_rgb_png = 8 + 25 + 12 + (2 + ((rgb_raw + 65534) / 65535) * 5 + rgb_raw + 4) + 12;
+        CHECK(rgb_png.size() <= max_stored_rgb_png && rgb_png.size() < rgba_png.size());
+    }
+
+    // Realistic synthetic UI + 3D scene image (1920x1080): compression ratio >= 4x vs raw RGBA.
+    {
+        const uint32_t sw = 1920, sh = 1080;
+        std::vector<uint8_t> scene(static_cast<size_t>(sw) * sh * 4, 255);
+        for (uint32_t y = 0; y < sh; ++y) {
+            for (uint32_t x = 0; x < sw; ++x) {
+                uint8_t r = 0, g = 0, b = 0;
+                if (y >= sh - 180) {
+                    // Bottom command bar UI panel with bevelled button cells.
+                    const bool border = (y == sh - 180) || (x % 96 < 2) || ((y - (sh - 180)) % 60 < 2);
+                    r = border ? 140 : 28;
+                    g = border ? 170 : 38;
+                    b = border ? 210 : 54;
+                } else if (x < 240 && y < 240) {
+                    // Top-left minimap frame.
+                    const bool grid = (x % 32 == 0) || (y % 32 == 0);
+                    r = grid ? 45 : 14;
+                    g = grid ? 95 : 26;
+                    b = grid ? 70 : 22;
+                } else {
+                    // Space/nebula gradient + ships/stars.
+                    r = static_cast<uint8_t>(10 + (x * 40) / sw);
+                    g = static_cast<uint8_t>(14 + (y * 36) / sh);
+                    b = static_cast<uint8_t>(26 + ((x + y) * 55) / (sw + sh));
+                    if (((x * 73u + y * 151u) & 255u) == 0u) r = g = b = 235;
+                    if (x >= 700 && x < 1220 && y >= 320 && y < 620) {
+                        // Textured hull block with subtle panel shading.
+                        const uint32_t panel = ((x - 700) / 16 + (y - 320) / 12) & 7u;
+                        r = static_cast<uint8_t>(110 + panel * 6);
+                        g = static_cast<uint8_t>(116 + panel * 6);
+                        b = static_cast<uint8_t>(128 + panel * 5);
+                    }
+                }
+                const size_t idx = (static_cast<size_t>(y) * sw + x) * 4;
+                scene[idx + 0] = r;
+                scene[idx + 1] = g;
+                scene[idx + 2] = b;
+                scene[idx + 3] = static_cast<uint8_t>((x + y) & 0xFFu);  // alpha must be dropped
+            }
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        const std::vector<uint8_t> comp = render::encode_png_rgb_from_rgba(sw, sh, scene);
+        const auto t1 = std::chrono::steady_clock::now();
+        assets::TextureAsset nomip;
+        std::string err;
+        CHECK(!comp.empty() && assets::decode_png_no_mips(comp, nomip, &err));
+        const auto t2 = std::chrono::steady_clock::now();
+        CHECK(nomip.width == sw && nomip.height == sh && nomip.mip_levels == 1 && nomip.data.size() == scene.size());
+        for (size_t i = 0; i < static_cast<size_t>(sw) * sh; ++i) {
+            if (nomip.data[i * 4 + 2] != scene[i * 4 + 0] || nomip.data[i * 4 + 1] != scene[i * 4 + 1] ||
+                nomip.data[i * 4 + 0] != scene[i * 4 + 2] || nomip.data[i * 4 + 3] != 255) {
+                CHECK(false);
+                break;
+            }
+        }
+        const double ratio = static_cast<double>(scene.size()) / static_cast<double>(comp.size());
+        const double enc_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        const double dec_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+        std::printf("png rgb 1920x1080: %zu -> %zu bytes (%.2fx vs RGBA, enc %.1f ms, dec_no_mips %.1f ms)\n",
+                    scene.size(), comp.size(), ratio, enc_ms, dec_ms);
+        CHECK(ratio >= 4.0);
+    }
+
+    // write_png_rgb_from_rgba round-trip to disk.
+    {
+        const std::string path = ::alamo::test::artifact_dir() + "/test_png_rgb.png";
+        std::filesystem::create_directories(::alamo::test::artifact_dir());
+        CHECK(render::write_png_rgb_from_rgba(path, 3, 2, px));
+        std::vector<uint8_t> disk;
+        CHECK(alamo::read_host_file(path, disk));
+        CHECK(disk == render::encode_png_rgb_from_rgba(3, 2, px));
+        std::error_code ec;
+        std::filesystem::remove(alamo::long_path(alamo::path_from_utf8(path)), ec);
     }
 }
 
