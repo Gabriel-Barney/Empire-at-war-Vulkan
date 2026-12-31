@@ -103,7 +103,7 @@ struct GalacticAiTypeInfo {
     // STRATEGIC_GAPS §1.1 / §1.2 / §1.5 [H]:
     bool squadron_member = false;  // flag +0x29: listed in some type's Squadron_Units (0x377500)
     bool company_member = false;   // flag +0x2A: listed in some type's Company_Units
-    bool dummy_base = false;       // behaviour 0x5C DUMMY_STAR_BASE or 0x5B DUMMY_GROUND_BASE (generic base-level type)
+    uint8_t dummy_base = 0;        // behaviour 0x5C DUMMY_STAR_BASE or 0x5B DUMMY_GROUND_BASE (generic base-level type)
     bool super_category = false;   // CategoryMask contains "Super" (0x375270: never MagicPlan-spawned)
     // A non-empty Space_Model_Name (+0x200, after variant inheritance): the type has a space model (0x3729f0(T, 2) is
     // type +0x2a8, loaded from that name; [port] a non-empty name counts as a loaded model). A named hero with one is never

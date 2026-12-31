@@ -91,6 +91,7 @@ inline constexpr TokenSpec kTokenSpecs[] = {
     {TokenScope::Target, "CONNECTSISOLATEDPLANETSBYFORCE", "", "", 0, 0x0, 0},
     {TokenScope::Target, "CONNECTSISOLATEDPLANETSBYLENGTH", "", "", 0, 0x0, 0},
     {TokenScope::Target, "CONNECTSLARGESTISLANDS", "", "", 0, 0x0, 0},
+    {TokenScope::Target, "DISTANCETONEARESTFRIENDLY", "T:DISTANCETONEARESTFRIENDLY", "", 15, 0x0, 0},
     {TokenScope::Target, "ENEMYEXTERNALCONNECTIVITY", "T:ENEMYEXTERNALCONNECTIVITY", "", 15, 0x0, 0},
     {TokenScope::Target, "ENEMYINTERNALCONNECTIVITY", "T:ENEMYINTERNALCONNECTIVITY", "", 15, 0x0, 0},
     {TokenScope::Target, "FRIENDLYEXTERNALCONNECTIVITY", "T:FRIENDLYEXTERNALCONNECTIVITY", "", 15, 0x0, 0},

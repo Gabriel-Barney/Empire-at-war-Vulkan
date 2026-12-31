@@ -57,7 +57,8 @@ std::vector<GalacticAiTypeInfo> make_galactic_ai_type_info(const objects::GameOb
             }
         }
         // STRATEGIC_GAPS Â§1.1 / Â§1.2 / Â§1.5 [H]
-        o.dummy_base = types.behavior_count(ti, "DUMMY_STAR_BASE") > 0 || types.behavior_count(ti, "DUMMY_GROUND_BASE") > 0;
+        if (types.behavior_count(ti, "DUMMY_STAR_BASE") > 0) o.dummy_base = gal::kDummyStarBase;
+        else if (types.behavior_count(ti, "DUMMY_GROUND_BASE") > 0) o.dummy_base = gal::kDummyGroundBase;
         o.super_category = o.has_category("Super");
         // gai1 t01 (legacy docs/re/BKG1_RE_ANSWERS.md §2.1 rule f): Space_Model_Name +0x200 after variant inheritance.
         o.space_model = types.has_model(ti, objects::ModeKind::Space);
